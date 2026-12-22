@@ -3,11 +3,12 @@
 # Sources, traced row by row:
 # (a) S. Koseki, N. Matsunaga, T. Asada, M. W. Schmidt and M. S. Gordon, J. Phys. Chem. A 123, 2325
 #     (2019), doi:10.1021/acs.jpca.8b09218, supporting information, tables S5 to S7: all rows not
-#     named below. Of its columns "Expt(M)" is used where it has a value; "PMT" (semi-empirical) for
+#     named below. Of its columns "Expt(M)" is used where it has a value; "PMT" for
 #     Co3+ Ni3+ Mo2+ Hf2+ Hf3+ Ta3+ Ta4+ W3+ W5+ Re6+; "SCS" for W4+; "Expt(F)" for Tc4+ Ru4+ Ru6+
 #     Rh3+ Pd3+ Pd4+ Ag3+ W2+ Re3+ Re4+ Os4+ Os5+ Ir5+ Ir6+. The authors call their own
 #     values for third-row ions, from the Lande interval rule, not reliable.
-# (b) Haverkort, arXiv:cond-mat/0505214, appendix A (Hartree-Fock): Mn2+ Fe3+ Ru3+ Rh4+.
+# (b) Haverkort, arXiv:cond-mat/0505214, appendix A (Hartree-Fock, given to 0.001 eV = 8 cm^-1):
+#     Mn2+ Fe3+ Ru3+ Rh4+.
 # (c) W6+: M. Vijayakumar and M. S. Gopinathan, J. Mol. Struct. THEOCHEM 361, 15 (1996),
 #     doi:10.1016/0166-1280(95)04297-0, as PyCrystalField states; not checked.
 # (d) no source found: Ta2+ Os2+ Os6+ Os7+ Ir2+ Ir3+ Pt2+ Pt4+ Au3+ (marked doubtful).
@@ -67,12 +68,12 @@ Hf3+,1877
 Ta2+,2000,doubtful: no source found; the calculations of Koseki et al. give 1791 to 2441
 Ta3+,2254
 Ta4+,2643
-W2+,1500,doubtful: from the column Expt(F), which has 1800 for W3+ where PMT has 2686
+W2+,1500,doubtful: from the column Expt(F), which is 26 to 38 % below PMT for Ta3+, W3+ and W4+, so probably too low; the calculations of Koseki et al. give 3687 to 5021
 W3+,2686
 W4+,3108
 W5+,3483
 W6+,5070,doubtful: 5d0 has no open 5d shell
-Re3+,2500,doubtful: from the column Expt(F), which has 1800 for W3+ where PMT has 2686
+Re3+,2500,doubtful: from the column Expt(F), which is 26 to 38 % below PMT for Ta3+, W3+ and W4+, so probably too low; the calculations of Koseki et al. give 5019 to 6633
 Re4+,3300
 Re6+,4398
 Os2+,-2200,doubtful: no source found; the calculations of Koseki et al. give 2098 to 2572

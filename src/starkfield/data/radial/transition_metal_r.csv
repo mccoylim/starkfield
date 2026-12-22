@@ -4,11 +4,13 @@
 # (a) M. W. Haverkort, PhD thesis, Cologne (2005), arXiv:cond-mat/0505214, appendix A (Hartree-Fock,
 #     ground configuration): Ti2+ Ti3+ V2+ V3+ Cr2+ Cr3+ Mn2+ Mn3+ Mn4+ Fe2+ Fe3+ Co2+ Co3+ Ni2+
 #     Ni3+ Cu2+ Zr+ Tc4+ Ru3+ Rh3+ Pd2+ Pd3+ Pd4+ Cd3+.
-# (b) all other rows: computed by the PyCrystalField author with NIST data
-#     (https://data.nist.gov/od/id/6CF509047B474AC9E05324570681DE731930), as that package states.
+# (b) all other rows: probably computed by the PyCrystalField author with NIST data
+#     (https://data.nist.gov/od/id/6CF509047B474AC9E05324570681DE731930). The package says so for "5d
+#     ions and others" missing in (a). V4+ Cr4+ Y2+ Zr2+ Zr3+ Nb3+ Mo2+ Mo3+ Mo4+ Ru2+ Ru4+ Rh2+ Rh4+
+#     Ag2+ Ag3+ are in (a) too, with <r^2> larger by 1 to 6 % and <r^4> by 2 to 13 %.
 # Changed here, because PyCrystalField differs from (a) and breaks the trends of the series:
-# Zr+ (4.102, 25.077), Pd4+ (0.545, 0.519), Cd3+ (0.732, 1.739); and <r^4> of Cu2+ (0.210), a slip
-# in copying (a).
+# Zr+ (4.102, 25.077), Pd4+ (0.545, 0.519), Cd3+ (0.732, 1.739); and <r^4> of Cu2+ (0.210),
+# probably a slip in copying (a).
 # <r^2> in angstrom^2, <r^4> in angstrom^4. No shielding factors are given.
 # starkfield logs a warning when a row marked "doubtful" is used.
 # ion,r2,r4[,doubtful: reason]
@@ -66,7 +68,7 @@ W2+,1.080,2.025
 W3+,0.950,1.482
 W4+,0.857,1.160
 W5+,0.785,0.946
-W6+,0.113,0.027,doubtful: 5d0 has no open 5d shell; the value is six times smaller than for W5+
+W6+,0.113,0.027,doubtful: 5d0 has no open 5d shell; the value is seven times smaller than for W5+
 Re3+,0.868,1.237
 Re4+,0.789,0.986
 Re6+,0.678,0.692
