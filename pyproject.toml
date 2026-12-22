@@ -1,0 +1,46 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "starkfield"
+version = "0.1.0"
+description = "Crystal-field levels, spectra and fits for open-shell (4f, 5f, 3d) ions, from first principles"
+readme = "README.md"
+requires-python = ">=3.10"
+license = "GPL-3.0-only"
+license-files = ["LICENSE", "THIRD_PARTY_NOTICES.md"]
+authors = [{ name = "McCoy Lim" }]
+keywords = ["crystal field", "rare earth", "lanthanide", "Stark levels", "spectroscopy", "hyperfine"]
+classifiers = [
+  "Development Status :: 3 - Alpha",
+  "Intended Audience :: Science/Research",
+  "Programming Language :: Python :: 3",
+  "Topic :: Scientific/Engineering :: Physics",
+]
+dependencies = ["numpy>=1.24", "scipy>=1.10"]
+
+[project.optional-dependencies]
+plot = ["matplotlib>=3.7"]
+test = ["pytest>=7", "matplotlib>=3.7"]
+crosscheck = ["dieke", "PyCrystalField"]
+
+[project.scripts]
+starkfield = "starkfield.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+starkfield = ["data/**/*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = [
+  "slow: takes more than a few seconds; run with -m slow",
+  "crosscheck: needs another crystal-field package installed",
+]
+addopts = "-m 'not slow and not crosscheck'"
+
+[tool.ruff]
+line-length = 100
