@@ -1,4 +1,5 @@
-"""Plots: levels, Zeeman and Breit-Rabi diagrams, fit residuals, correlations, spectra, maps.
+"""Plots: levels, Zeeman and Breit-Rabi diagrams, fit residuals, correlations, matrices, spectra,
+maps.
 
 Every function draws into ``ax`` (a new figure if None) and returns the Axes; nothing is shown or
 saved. The text is 9 pt. Colours are those of M. Okabe and K. Ito (colour-blind safe), and line
@@ -16,8 +17,8 @@ from .field import unit_factor
 
 log = logging.getLogger(__name__)
 
-__all__ = ["plot_levels", "plot_zeeman", "plot_residuals", "plot_correlations", "plot_spectrum",
-           "plot_map"]
+__all__ = ["plot_levels", "plot_zeeman", "plot_residuals", "plot_correlations", "plot_matrix",
+           "plot_spectrum", "plot_map", "wavelength_color"]
 
 FONT = 9                      # pt
 _LINE = 1.3 * FONT            # distance of two text lines, pt
@@ -274,7 +275,42 @@ def plot_correlations(result, names=None, ax=None):
     return ax
 
 
+def plot_matrix(hamiltonian, params, ax=None, **options):
+    """Absolute values of the matrix elements of H (cm^-1, logarithmic), zeros left white.
+
+    options : the field and k, as in :meth:`starkfield.hamiltonian.Hamiltonian.matrix`. Up to 20 SLJ
+    levels are separated by lines and named.
+    """
+    from matplotlib.colors import LogNorm
+    ion = hamiltonian.ion
+    size = np.abs(hamiltonian.matrix(params, **options))
+    size = np.ma.masked_less(size, 1e-9 * size.max())
+    ax = _axes(ax, (4.4, 3.6))
+    image = ax.imshow(size, cmap="viridis_r", norm=LogNorm(), interpolation="nearest")
+    edges = np.append(np.flatnonzero(np.diff(ion.level_index, prepend=-1)), ion.dim) - 0.5
+    if len(ion.levels) <= 20:
+        ax.hlines(edges, -0.5, ion.dim - 0.5, color="0.7", lw=0.5)
+        ax.vlines(edges, -0.5, ion.dim - 0.5, color="0.7", lw=0.5)
+        middle = (edges[1:] + edges[:-1]) / 2
+        ax.set_yticks(middle, [level.label for level in ion.levels], fontsize=FONT)
+        ax.set_xticks(middle, [level.label for level in ion.levels], fontsize=FONT, rotation=90)
+    bar = ax.figure.colorbar(image, ax=ax)
+    bar.set_label("|H$_{ij}$| (cm$^{-1}$)", fontsize=FONT)
+    bar.ax.tick_params(labelsize=FONT)
+    return ax
+
+
 # ---------------------------------------------------------------- spectra
+
+def wavelength_color(wavelength) -> np.ndarray:
+    """RGB (0 to 1) of light of a wavelength in nm, for display only; grey if it is invisible.
+
+    Linear between pure screen colours: blue 440, cyan 490, green 510, yellow 580, red 645 nm.
+    """
+    nodes = [380, 440, 490, 510, 580, 645, 750]
+    rgb = [(.5, 0, 0, 0, 1, 1, .5), (0, 0, 1, 1, 1, 0, 0), (.5, 1, 1, 0, 0, 0, 0)]
+    return np.stack([np.interp(wavelength, nodes, c, left=.5, right=.5) for c in rgb], axis=-1)
+
 
 def plot_spectrum(x, y, data=None, sticks=None, xlabel: str = "Energy transfer (meV)",
                   ylabel: str = "Intensity", ax=None):
@@ -282,7 +318,8 @@ def plot_spectrum(x, y, data=None, sticks=None, xlabel: str = "Energy transfer (
 
     y : one curve, or ``{label: curve}``, on the axis x.
     data : (x, y) or (x, y, error), as returned by :func:`starkfield.io.read_columns`.
-    sticks : (positions, strengths) of the lines, drawn below the curves on a scale of their own.
+    sticks : (positions, strengths) of the lines, drawn below the curves on a scale of their own, or
+        (positions, strengths, colours), for example with the colours of :func:`wavelength_color`.
     """
     ax = _axes(ax, (3.6, 2.8))
     if data is not None:
@@ -295,12 +332,12 @@ def plot_spectrum(x, y, data=None, sticks=None, xlabel: str = "Energy transfer (
     for (label, curve), (color, style) in zip(curves.items(), _STYLES):
         ax.plot(x, curve, color=color, ls=style, lw=1.4, label=label, zorder=2)
     if sticks is not None:
-        at, strength = (np.asarray(s, float) for s in sticks)
+        at, strength = (np.asarray(s, float) for s in sticks[:2])
         inside = (at >= np.min(x)) & (at <= np.max(x))
         low, high = ax.get_ylim()
         length = 0.15 * (high - low) * strength[inside] / strength[inside].max(initial=1e-300)
         ax.vlines(at[inside], low - 0.18 * (high - low), low - 0.18 * (high - low) + length,
-                  color=_BLACK, lw=1)
+                  color=np.asarray(sticks[2])[inside] if len(sticks) > 2 else _BLACK, lw=1)
         ax.set_ylim(low - 0.2 * (high - low), None)
     ax.margins(x=0)
     if data is not None or isinstance(y, Mapping):

@@ -1,12 +1,17 @@
 """Fits of user residuals: point charges, orbital reduction, joint data sets, linear closed
 forms."""
+import os
+from itertools import count
+from types import SimpleNamespace
+
 import numpy as np
 import pytest
 
 from starkfield import Hamiltonian, Ion, LevelFit
 from starkfield.environment import Environment
+from starkfield.fit import _core
 from starkfield.fit.general import fit, joint
-from starkfield.freeion import crystal_field, free_ion
+from starkfield.freeion import crystal_field, free_ion, from_orthogonal, to_orthogonal
 from starkfield.ligand_field import point_charge_matrix
 from starkfield.magnetism import susceptibility
 
@@ -105,3 +110,84 @@ def test_wrong_input():
             fit(residual, ["a", "b"], start, **options)
     with pytest.raises(ValueError, match="start must give"):
         fit(residual, ["a", "b"], {"a": 1.0})
+
+
+# ---------------------------------------------------------------- limits of a search
+
+def two_wells(p):
+    """chi2 has the minima x = +-2, y = 1; at top level so that worker processes can import it."""
+    return np.array([p["x"] ** 2 - 4, p["y"] - 1, 0.1 * (p["x"] - 2)])
+
+
+WELLS = dict(names=["x", "y"], start={"x": 0.5, "y": 0.0}, method="multistart",
+             bounds={"x": (-5, 5), "y": (-5, 5)}, n_starts=12)
+
+
+def test_time_limit_of_a_search(monkeypatch):
+    """A clock that advances by 1 s at each reading: read once at the begin and before each start
+    but the first."""
+    monkeypatch.setattr(_core, "time", SimpleNamespace(monotonic=count().__next__))
+    result = fit(two_wells, max_seconds=4.5, **WELLS)
+    assert result.refined == 5
+    assert "The time limit of 4.5 s ended the search after 5 of 13 starts." in result.warnings
+    assert result.values == pytest.approx({"x": 2, "y": 1})
+    free = fit(two_wells, max_seconds=1e6, **WELLS)
+    assert free.refined == 13 and not any("time limit" in w for w in free.warnings)
+
+
+def test_two_workers_give_the_result_of_one():
+    calls = []
+    one = fit(two_wells, **WELLS)
+    before = dict(os.environ)
+    two = fit(two_wells, workers=2, callback=lambda *a: calls.append(a[1:]), **WELLS)
+    assert dict(os.environ) == before
+    assert two.values == pytest.approx(one.values, abs=1e-12)
+    assert [(m.params, m.found) for m in two.minima] == [
+        (pytest.approx(m.params, abs=1e-6), m.found) for m in one.minima]
+    assert len(one.minima) == 2 and two.refined == one.refined == 13
+    assert [c[:2] for c in calls] == [(i, 13) for i in range(1, 14)]
+    late = fit(two_wells, workers=2, max_seconds=1e-9, **WELLS)
+    assert late.refined == 1
+
+
+def test_wrong_search_limits():
+    with pytest.raises(ValueError, match="top level"):
+        fit(lambda p: two_wells(p), workers=2, **WELLS)
+    for wrong in ({"workers": 0}, {"workers": 1.5}, {"max_seconds": 0}):
+        with pytest.raises(ValueError, match=next(iter(wrong))):
+            fit(two_wells, **wrong, **WELLS)
+    for method in ("lm", "de", "basinhopping", "annealing"):
+        with pytest.raises(ValueError, match="multistart"):
+            fit(two_wells, max_seconds=5.0, **{**WELLS, "method": method})
+
+
+# ---------------------------------------------------------------- change of parameters
+
+def test_fit_in_orthogonal_parameters():
+    """A linear change of all fitted parameters, without bounds, leaves the best fit as it is.
+
+    Free-ion levels of Pr3+ with invented errors, fitted in F^k, alpha, beta, gamma and in the
+    orthogonal set of Judd and Crosswhite. With a part of the parameters fixed the two differ.
+    """
+    h = Hamiltonian(Ion("Pr3+"), None)
+    planted = {n: free_ion("Pr3+")[n] for n in ("zeta", "F2", "F4", "F6", "alpha", "beta", "gamma")}
+
+    e = h.solve(planted).states
+    first = np.flatnonzero(np.diff(e, prepend=-np.inf) > 1)     # one state of each of 13 J levels
+    assert len(first) == 13
+    observed = (e - e[0])[first] + 5.0 * np.random.default_rng(2).normal(size=13)
+
+    def best(convert, start, **held):
+        def residual(p):
+            states = h.solve(convert({**held, **p})).states
+            return ((states - states[0])[first] - observed)[1:] / 5
+        return fit(residual, list(start), start)
+    primed = lambda p: from_orthogonal(p, 2)                             # noqa: E731
+    start = to_orthogonal(planted, 2)
+    direct, other = best(dict, planted), best(primed, start)
+    assert direct.chi2 > 0.5 and other.chi2 == pytest.approx(direct.chi2, rel=1e-6)
+    assert from_orthogonal(other.values, 2) == pytest.approx(direct.values, rel=1e-4, abs=1e-2)
+
+    gamma, gammap = planted.pop("gamma"), start.pop("gammap")
+    held, held_primed = best(dict, planted, gamma=gamma), best(primed, start, gammap=gammap)
+    assert abs(held.chi2 - held_primed.chi2) > 0.01

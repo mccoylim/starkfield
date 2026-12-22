@@ -520,7 +520,7 @@ class Hamiltonian:
         return np.sort(np.hstack(out), axis=1)
 
     def export(self, path, params=None) -> None:
-        """Write the matrix of every parameter to ``path``, as ``.npz`` or ``.json`` (by suffix).
+        """Write the matrix of every parameter to ``path``: ``.npz``, ``.h5`` or ``.json``.
 
         The file holds dH/dp for each independent parameter p (cm^-1), L and S for the Zeeman term,
         the basis states and the conventions; see :mod:`starkfield.export` for the layout. With

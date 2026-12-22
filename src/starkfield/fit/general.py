@@ -116,14 +116,16 @@ def joint(*residuals: Residual, **named: Residual) -> Residual:
 def fit(residual: Residual, names: Sequence[str], start: Mapping[str, float],
         bounds: Mapping[str, tuple[float, float]] | None = None, method: str = "lm",
         jac: Callable[[dict], np.ndarray] | None = None, seed: int = 0, n_starts: int = 50,
-        n_offsets: int | None = None, callback: Callable | None = None, **options) -> FitResult:
+        n_offsets: int | None = None, callback: Callable | None = None,
+        max_seconds: float | None = None, workers: int = 1, **options) -> FitResult:
     """Minimise sum r^2 for a weighted residual r = residual(params) = (calculated -
     observed)/sigma.
 
     names : parameters to fit; ``params`` is a dict with these names. start : start value of each.
     bounds : name -> (lo, hi); missing ones are unbounded, which only "lm" allows.
-    method, seed, n_starts, callback, options : as in :meth:`starkfield.fit.levels.LevelFit.fit`,
-        without "stages".
+    method, seed, n_starts, callback, max_seconds, workers, options : as in
+        :meth:`starkfield.fit.levels.LevelFit.fit`, without "stages". With ``workers`` > 1 the
+        residual must be a function (or object of a class) at the top level of a module.
     jac : function returning d r_i / d parameter_j, shape (n, p); default: central differences.
     n_offsets : number of parameters that ``residual`` eliminates internally (scale factors,
         backgrounds). They reduce dof. Default: the attribute ``residual.n_offsets``, or 0.
@@ -148,4 +150,5 @@ def fit(residual: Residual, names: Sequence[str], start: Mapping[str, float],
     if n_offsets is None:
         n_offsets = getattr(residual, "n_offsets", 0)
     problem = _GeneralProblem(residual, names, lo, hi, jac, n_offsets, len(first))
-    return analyse(problem, search(problem, method, x0, seed, n_starts, callback, **options))
+    return analyse(problem, search(problem, method, x0, seed, n_starts, callback,
+                                   max_seconds=max_seconds, workers=workers, **options))

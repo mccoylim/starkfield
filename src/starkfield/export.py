@@ -7,6 +7,8 @@ suffix of the path selects the format:
 ``.npz``  numpy arrays ``<name>.row``, ``<name>.col``, ``<name>.value`` for every matrix,
           ``basis.level``, ``basis.S``, ``basis.L``, ``basis.J``, ``basis.M`` for the states, and
           the JSON text ``info`` with all the rest. No pickled objects.
+``.h5``   HDF5 with the same names and arrays, if h5py is installed (``pip install
+          starkfield[hdf5]``).
 ``.json`` one object with the keys of ``info`` and, besides them, ``basis`` and ``matrices``:
           ``{"B20": {"row": [...], "col": [...], "re": [...]}, ...}``, plus ``"im"`` if the
           matrix is complex. Any JSON reader opens it, such as Import in Mathematica,
@@ -74,8 +76,8 @@ def _independent(h) -> list[str]:
 def write_matrices(h, path: str | Path, params=None) -> None:
     """See :meth:`starkfield.hamiltonian.Hamiltonian.export`."""
     path = Path(path)
-    if path.suffix not in (".npz", ".json"):
-        raise ValueError(f"the file name must end in .npz or .json, not {path.name!r}")
+    if path.suffix not in _WRITERS:
+        raise ValueError(f"the file name must end in .npz, .h5 or .json, not {path.name!r}")
     values = None if params is None else h.resolve(params)
     ion = h.ion
     names = _independent(h) if values is None else [n for n in _independent(h) if n in values]
@@ -90,17 +92,32 @@ def write_matrices(h, path: str | Path, params=None) -> None:
     levels = [ion.levels[i] for i in ion.level_index]
     basis = {"level": ion.labels, "S": [v.S for v in levels], "L": [v.L for v in levels],
              "J": ion.J.tolist(), "M": ion.M.tolist()}
-    write = _write_npz if path.suffix == ".npz" else _write_json
-    write(path, info, basis, operators)
+    _WRITERS[path.suffix](path, info, basis, operators)
 
 
-def _write_npz(path: Path, info: dict, basis: dict, operators: dict) -> None:
+def _arrays(info: dict, basis: dict, operators: dict) -> dict[str, np.ndarray]:
     arrays = {"info": np.array(json.dumps(info))}
     arrays |= {f"basis.{key}": np.array(column) for key, column in basis.items()}
     for name, op in operators.items():
         op = op.tocoo()
         arrays |= {f"{name}.row": op.row, f"{name}.col": op.col, f"{name}.value": op.data}
-    np.savez_compressed(path, **arrays)
+    return arrays
+
+
+def _write_npz(path: Path, *content) -> None:
+    np.savez_compressed(path, **_arrays(*content))
+
+
+def _write_h5(path: Path, *content) -> None:
+    try:
+        import h5py
+    except ImportError as error:
+        raise ImportError("a .h5 file needs the package h5py; .npz and .json need none") from error
+    with h5py.File(path, "w") as out:
+        for name, array in _arrays(*content).items():
+            if array.dtype.kind == "U":
+                array = array.astype(h5py.string_dtype())
+            out.create_dataset(name, data=array, compression="gzip" if array.ndim else None)
 
 
 def _write_json(path: Path, info: dict, basis: dict, operators: dict) -> None:
@@ -114,6 +131,9 @@ def _write_json(path: Path, info: dict, basis: dict, operators: dict) -> None:
                 entry["im"] = op.data.imag.tolist()
             out.write((",\n" if i else "\n") + json.dumps(name) + ": " + json.dumps(entry))
         out.write("\n}}\n")
+
+
+_WRITERS = {".npz": _write_npz, ".h5": _write_h5, ".json": _write_json}
 
 
 class MatrixElement(NamedTuple):

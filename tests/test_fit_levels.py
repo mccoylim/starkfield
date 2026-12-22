@@ -83,6 +83,19 @@ def test_planted_erbium_without_a_start():
                for c in [result.values, *result.equivalents]) < 1e-5
 
 
+@pytest.mark.parametrize("method", ["multistart", "stages"])
+def test_workers_and_time_limit_of_level_fits(yb, method):
+    _, free, cf, data = yb
+    fit = LevelFit("Yb3+", data, "D2d", free=["zeta", "B20", "B40", "B44", "B64"],
+                   fixed={"B60": cf["B60"]})
+    options = dict(method=method, start={"zeta": 2850.0}, n_starts=12)
+    one, two = fit.fit(**options), fit.fit(workers=2, **options)
+    assert two.values == pytest.approx(one.values, abs=1e-6) and two.refined == one.refined
+    assert [m.found for m in two.minima] == [m.found for m in one.minima]
+    short = fit.fit(max_seconds=1e-9, **options)
+    assert any("ended the search after 1 of 13 starts" in w for w in short.warnings)
+
+
 def test_free_ion_and_crystal_field_in_stages(yb):
     _, free, cf, data = yb
     fit = LevelFit("Yb3+", data, "D2d", free=["zeta", "B20", "B40", "B44", "B64"],

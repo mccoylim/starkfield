@@ -13,6 +13,7 @@ from starkfield.magnetism import (entropy, g_tensor, heat_capacity, inverse_susc
                                   susceptibility, zeeman_levels, zeeman_operators)
 
 GAS = N_A * K_B_SI
+EMU_PER_MU_B = N_A * MU_B_SI * 0.1             # emu/mol of 1 mu_B/T per ion
 
 
 def brillouin(j, x):
@@ -209,6 +210,48 @@ def test_molecular_field(low_symmetry, free):
     assert np.abs(a - b).max() < 1e-6 * np.abs(a).max()
     m = magnetization(h, params, 4.0, [0, 0, 3.0], molecular_field=lam)
     assert magnetization(h, params, 4.0, np.array([0, 0, 3.0]) + lam * m) == pytest.approx(m)
+
+
+def test_differential_susceptibility_of_a_free_multiplet(free):
+    """Along B it is dM/dB with M the Brillouin function; across B it is M/B."""
+    j, g = 7.5, free.ion.lande_g()
+    slope = g * j * MU_B / K_B
+    n = np.array([1.0, 2.0, -2.0]) / 3
+    for T, b in ((2.0, 1.0), (10.0, 5.0), (3.0, 20.0)):
+        x, dx = slope * b / T, 1e-5
+        along = (brillouin(j, x + dx) - brillouin(j, x - dx)) / (2 * dx) * g * j * slope / T
+        across = g * j * brillouin(j, x) / b
+        expected = across * np.eye(3) + (along - across) * np.outer(n, n)
+        chi = susceptibility(free, {}, T, B=b * n) / EMU_PER_MU_B
+        np.testing.assert_allclose(chi, expected, atol=1e-8 * across)
+
+
+@pytest.mark.parametrize("coupling", [0.0, -0.3, 0.02])
+def test_differential_susceptibility_is_the_slope_of_the_magnetization(low_symmetry, coupling):
+    h, params = low_symmetry
+    B, T, d = np.array([1.0, -3.0, 6.0]), np.array([0.8, 4.0, 40.0]), 1e-3
+    chi = susceptibility(h, params, T, B=B, molecular_field=coupling)
+    m = [[magnetization(h, params, T, B + s * d * e, molecular_field=coupling) for s in (1, -1)]
+         for e in np.eye(3)]
+    slope = np.array([(a - b) / (2 * d) for a, b in m]).transpose(1, 2, 0) * EMU_PER_MU_B
+    assert np.abs(chi - slope).max() < 1e-6 * np.abs(chi).max()
+    numeric = susceptibility(h, params, T, B=B, molecular_field=coupling, method="field", step=d)
+    assert np.abs(chi - numeric).max() < 1e-6 * np.abs(chi).max()
+    zero = susceptibility(h, params, T, molecular_field=coupling)
+    assert np.abs(chi - zero).max() > 0.05 * np.abs(zero).max()
+    np.testing.assert_array_equal(susceptibility(h, params, T, B=[0, 0, 0],
+                                                 molecular_field=coupling), zero)
+
+
+def test_inverse_susceptibility_in_a_field(low_symmetry):
+    h, params = low_symmetry
+    chi = susceptibility(h, params, 5.0, B=[0, 0, 4.0])
+    assert inverse_susceptibility(h, params, 5.0, [0, 0, 1], B=[0, 0, 4.0]) == pytest.approx(
+        1 / chi[2, 2])
+    with pytest.raises(ValueError, match="powder"):
+        inverse_susceptibility(h, params, 5.0, B=[0, 0, 4.0])
+    with pytest.raises(ValueError, match="B must be a 3-vector"):
+        susceptibility(h, params, 5.0, B=4.0)
 
 
 # ---------------------------------------------------------------- heat capacity and entropy

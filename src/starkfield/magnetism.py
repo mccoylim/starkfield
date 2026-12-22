@@ -246,15 +246,22 @@ def powder_magnetization(hamiltonian, params, T, B: float, n: int = 8, k: float 
 
 
 def susceptibility(hamiltonian, params, T, method: str = "vanvleck", units: str = "cgs",
-                   k: float = 1.0, molecular_field: float = 0.0, step: float = 1e-4) -> np.ndarray:
-    """Zero-field molar susceptibility tensor chi_ab = dM_a/dH_b, shape (3, 3) or (n_T, 3, 3).
+                   k: float = 1.0, molecular_field: float = 0.0, step: float = 1e-4,
+                   B=None) -> np.ndarray:
+    """Molar susceptibility tensor chi_ab = dM_a/dH_b, shape (3, 3) or (n_T, 3, 3).
+
+    B : field (T, 3 components) at which the derivative is taken, default zero. In a field chi is
+        the differential susceptibility: chi_ab n_a n_b is the slope of M.n for a field along n.
 
     ``method="vanvleck"``: with Z = k L + g_s S and populations p_n,
     dm_a/dB_b = mu_B sum_nm W_nm <n|Z_a|m><m|Z_b|n> - mu_B <Z_a><Z_b>/(k_B T), where
     W_nm = p_n (1 - exp(-(E_m - E_n)/k_B T))/(E_m - E_n), which is p_n/(k_B T) for degenerate
     states and (p_n - p_m)/(E_m - E_n) in general (J. H. Van Vleck, *The Theory of Electric and
-    Magnetic Susceptibilities*, 1932).
-    ``method="field"``: central difference of the magnetisation at fields +-``step`` (T).
+    Magnetic Susceptibilities*, 1932). The states are those in the field B.
+    ``method="field"``: central difference of the magnetisation at fields B +- ``step`` (T).
+
+    With ``molecular_field`` the states and populations are those in B + lambda M(B), and chi is
+    the slope of the self-consistent M(B) that :func:`magnetization` returns.
     """
     scale = {"cgs": 1e6 / (4 * np.pi), "si": 1.0}
     if units not in scale:
@@ -262,12 +269,19 @@ def susceptibility(hamiltonian, params, T, method: str = "vanvleck", units: str 
     temperatures = np.atleast_1d(np.asarray(T, float))
     if not np.all((temperatures > 0) & np.isfinite(temperatures)):
         raise ValueError("T must be positive and finite")
+    field = np.zeros(3) if B is None else finite_vector(B, "B")
     if method == "vanvleck":
-        chi = _van_vleck(hamiltonian, params, temperatures, k)
-        if molecular_field:           # M = chi0 (B + lambda M)
+        if molecular_field and field.any():
+            m = _magnetizations(hamiltonian, params, temperatures, field, k, molecular_field,
+                                zeeman_operators(hamiltonian.ion, k))
+            chi = np.concatenate([_van_vleck(hamiltonian, params, [t], k, b)
+                                  for t, b in zip(temperatures, field + molecular_field * m)])
+        else:
+            chi = _van_vleck(hamiltonian, params, temperatures, k, field)
+        if molecular_field:           # dM = chi0 (dB + lambda dM), chi0 at fixed lambda M
             chi = np.linalg.solve(np.eye(3) - molecular_field * chi, chi)
     elif method == "field":
-        fields = step * np.vstack([np.eye(3), -np.eye(3)])
+        fields = field + step * np.vstack([np.eye(3), -np.eye(3)])
         m = magnetization(hamiltonian, params, temperatures, fields, k, molecular_field)
         chi = ((m[:, :3] - m[:, 3:]) / (2 * step)).transpose(0, 2, 1)
     else:
@@ -276,9 +290,9 @@ def susceptibility(hamiltonian, params, T, method: str = "vanvleck", units: str 
     return chi[0] if np.ndim(T) == 0 else chi
 
 
-def _van_vleck(hamiltonian, params, temperatures, k) -> np.ndarray:
-    """dm_a/dB_b in mu_B per tesla, shape (n_T, 3, 3)."""
-    e, v = hamiltonian.eigenstates(params, None, k)
+def _van_vleck(hamiltonian, params, temperatures, k, field) -> np.ndarray:
+    """dm_a/dB_b at the given field in mu_B per tesla, shape (n_T, 3, 3)."""
+    e, v = hamiltonian.eigenstates(params, field if field.any() else None, k)
     z = np.array([v.conj().T @ (op @ v) for op in zeeman_operators(hamiltonian.ion, k)])
     diagonal = np.einsum("aii->ai", z).real
     e = above_ground(e)
@@ -307,8 +321,12 @@ def _thermal_weight(gap: np.ndarray, beta: float) -> np.ndarray:
 def inverse_susceptibility(hamiltonian, params, T, direction=None, **options):
     """1/chi (mol/emu, or mol/m^3 with units="si") for a powder or along ``direction``.
 
-    The powder value is 1/(trace(chi)/3); ``options`` go to :func:`susceptibility`.
+    The powder value is 1/(trace(chi)/3), which holds in zero field only; ``options`` go to
+    :func:`susceptibility`.
     """
+    if direction is None and np.any(options.get("B")):
+        raise ValueError("in a field the powder average is not trace(chi)/3: give a direction, or "
+                         "take the difference of powder_magnetization at two fields")
     chi = susceptibility(hamiltonian, params, T, **options)
     if direction is None:
         return 3 / np.trace(chi, axis1=-2, axis2=-1)

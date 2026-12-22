@@ -13,7 +13,8 @@ from starkfield.freeion import crystal_field                           # noqa: E
 from starkfield.hyperfine import SpinSystem                            # noqa: E402
 from starkfield.magnetism import zeeman_levels                         # noqa: E402
 from starkfield.plot import (_spread, plot_correlations, plot_levels, plot_map,  # noqa: E402
-                             plot_residuals, plot_spectrum, plot_zeeman)
+                             plot_matrix, plot_residuals, plot_spectrum, plot_zeeman,
+                             wavelength_color)
 
 
 @pytest.fixture(autouse=True)
@@ -162,3 +163,26 @@ def test_spectrum_and_map():
     assert np.ma.filled(shown, np.nan).reshape(z.shape) == pytest.approx(z, nan_ok=True)
     with pytest.raises(ValueError, match="shape"):
         plot_map(x, q, z)
+
+
+def test_matrix():
+    h = Hamiltonian(Ion("Yb3+"))
+    params = {"zeta": 2900.0, "B20": 300.0, "B43": 200.0}
+    ax = plot_matrix(h, params)
+    assert_no_overlap(ax)
+    shown = ax.images[0].get_array()
+    size = np.abs(h.matrix(params))
+    assert np.ma.allequal(shown.filled(0), np.where(size > 1e-6, size, 0))
+    assert [t.get_text() for t in ax.get_yticklabels()] == [v.label for v in h.ion.levels]
+    border = 2 * h.ion.levels[0].J + 0.5                     # last state of the first level + 1/2
+    assert border in [line[0][1] for line in ax.collections[0].get_segments()]
+
+
+def test_colour_of_a_wavelength():
+    r, g, b = wavelength_color([450.0, 532.0, 640.0]).T
+    assert b[0] > max(r[0], g[0]) and g[1] > max(r[1], b[1]) and r[2] > max(g[2], b[2])
+    assert wavelength_color(1540.0).tolist() == [0.5, 0.5, 0.5]
+    x = np.linspace(400, 700, 50)
+    lines = np.array([450.0, 532.0, 900.0])
+    ax = plot_spectrum(x, 0 * x + 1, sticks=(lines, [1, 2, 3], wavelength_color(lines)))
+    assert ax.collections[-1].get_colors()[:, :3] == pytest.approx(wavelength_color(lines[:2]))

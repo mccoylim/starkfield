@@ -9,10 +9,12 @@ import numpy as np
 import pytest
 
 from starkfield import Hamiltonian, Ion
+from starkfield.constants import MU_B
 from starkfield.environment import Environment, reference_shape
 from starkfield.field import convert
 from starkfield.fit.general import fit
 from starkfield.ligand_field import COULOMB, point_charge_field
+from starkfield.magnetism import zeeman_levels
 from starkfield.phonon import VibronicModel
 from starkfield.radial import radial_integrals
 
@@ -124,6 +126,9 @@ def test_functions_and_tests_of_the_table_exist(feature):
     names = re.findall(r"`([a-z_]+(?:\.\w+)+)`", function)
     for name in names:
         resolve(name)
+    if feature == "Measured levels from the literature":       # files, not a function
+        folder = ROOT / "examples" / "literature"
+        assert len(list(folder.glob("*.json"))) == int(function.split()[0])
     if function.startswith("no"):
         assert test == "-" and len(function) > 20, "a missing feature needs a reason"
         return
@@ -189,6 +194,16 @@ def test_multiplets_with_their_own_factors_are_fitted_together():
     assert result.determined
     other = fit(lambda p: levels(p, own=False) - observed, list(planted), start)
     assert other.rms > 0.5
+
+
+def test_g_values_from_the_zeeman_splitting():
+    """The splitting of a doublet in a small field is g(n) mu_B B, with g from its states."""
+    h = Hamiltonian(Ion("Er3+", basis="multiplet"))
+    params = {"B20": 200.0, "B22i": -60.0, "B40": -300.0, "B43": 120.0, "B65i": -40.0}
+    g = h.solve(params).g_tensor(0)
+    for n in (*np.eye(3), np.array([0.6, 0.0, 0.8])):
+        e = zeeman_levels(h, params, [1e-4 * n]).energies[0]
+        assert (e[1] - e[0]) / (MU_B * 1e-4) == pytest.approx(g.along(n), rel=1e-5)
 
 
 def test_phonon_energy_and_coupling_are_fitted():

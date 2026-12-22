@@ -7,8 +7,15 @@ nothing to choose). At a fixed match r is a smooth function of x.
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable
+import os
+import pickle
+import time
+from collections.abc import Callable, Iterator
+from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, wait
+from concurrent.futures.process import BrokenProcessPool
+from contextlib import contextmanager
 from dataclasses import dataclass, field
+from multiprocessing import get_context
 
 import numpy as np
 from scipy.optimize import (OptimizeResult, basinhopping, differential_evolution, dual_annealing,
@@ -222,17 +229,26 @@ class Search:
 
 
 def search(problem: Problem, method: str, start: np.ndarray | None, seed: int, n_starts: int,
-           callback: Callable | None = None, stage: np.ndarray | None = None, **options) -> Search:
+           callback: Callable | None = None, stage: np.ndarray | None = None, *,
+           max_seconds: float | None = None, workers: int = 1, **options) -> Search:
     """Run one of ``METHODS``; every method ends in :func:`refine`.
 
     ``stage``: for "stages", True for the parameters that are fitted first. ``callback`` is called
     as callback(name of the step, done, total, lowest chi2). ``options`` go to the scipy optimiser;
-    "multistart" and "stages" know ``n_screen`` (number of Sobol points).
+    "multistart" and "stages" know ``n_screen`` (number of Sobol points), ``max_seconds`` (no new
+    start after this time) and ``workers`` (processes that share the starts).
     """
+    begin = time.monotonic()
     if method not in METHODS:
         raise ValueError(f"method must be one of {', '.join(METHODS)}, not {method!r}")
     if n_starts < 1:
         raise ValueError("n_starts must be at least 1")
+    if workers != int(workers) or workers < 1:
+        raise ValueError("workers must be a positive integer")
+    if max_seconds is not None and not max_seconds > 0:
+        raise ValueError("max_seconds must be positive")
+    if (workers > 1 or max_seconds is not None) and method not in ("multistart", "stages"):
+        raise ValueError("max_seconds and workers are for 'multistart' and 'stages'")
     if method == "lm":
         if options:
             raise ValueError(f"unknown options for 'lm': {', '.join(options)}")
@@ -243,12 +259,13 @@ def search(problem: Problem, method: str, start: np.ndarray | None, seed: int, n
         raise ValueError(f"method={method!r} searches a box: give finite bounds for "
                          "every free parameter")
     if method == "stages":
-        return _stages(problem, start, stage, seed, n_starts, callback, **options)
+        return _stages(problem, start, stage, seed, n_starts, callback, max_seconds=max_seconds,
+                       workers=workers, **options)
     if method == "multistart":
         points = _screened(problem, seed, n_starts, **options)
         if start is not None:
             points = np.vstack([start, points])
-        return _collect(problem, points, method, callback)
+        return _collect(problem, points, method, callback, begin, max_seconds, int(workers))
     if method == "basinhopping":
         return _hop(problem, start, seed, n_starts, callback, **options)
 
@@ -278,24 +295,98 @@ def _screened(problem: Problem, seed: int, n_starts: int, n_screen: int = 1024) 
     return points[np.argsort(problem.screen(points), kind="stable")[:n_starts]]
 
 
-def _collect(problem: Problem, points, method: str, callback) -> Search:
-    """Refine every point, first coarsely if there are many, and sort them into distinct minima."""
-    solutions, failure = [], None
-    for i, point in enumerate(points):
-        try:
-            solutions.append(refine(problem, point, coarse=len(points) > 2))
-        except ValueError as error:                     # e.g. no valid assignment at this start
-            failure = error
-            log.info("start %d failed: %s", i, error)
+def _collect(problem: Problem, points, method: str, callback, begin: float = 0.0,
+             max_seconds: float | None = None, workers: int = 1) -> Search:
+    """Refine every point, first coarsely if there are many, and sort them into distinct minima.
+
+    No start begins later than ``max_seconds`` after ``begin``, except the first one.
+    """
+    found, failure, done, lowest = {}, None, 0, np.inf
+    in_time = lambda: max_seconds is None or time.monotonic() - begin < max_seconds  # noqa: E731
+    run = _in_turn if min(workers, len(points)) == 1 else _in_parallel
+    for i, outcome in run(problem, points, len(points) > 2, in_time, workers):
+        done += 1
+        if isinstance(outcome, ValueError):             # e.g. no valid assignment at this start
+            failure = outcome
+            log.info("start %d failed: %s", i, outcome)
             continue
-        lowest = min(s.chi2 for s in solutions)
-        log.info("%s: start %d of %d, chi2 %.6g, lowest %.6g", method, i + 1, len(points),
-                 solutions[-1].chi2, lowest)
+        found[i], lowest = outcome, min(lowest, outcome.chi2)
+        log.info("%s: start %d of %d, chi2 %.6g, lowest %.6g", method, done, len(points),
+                 outcome.chi2, lowest)
         if callback is not None:
-            callback(method, i + 1, len(points), lowest)
-    if not solutions:
+            callback(method, done, len(points), lowest)
+    if not found:
         raise failure
-    return _sorted(problem, solutions, method)
+    result = _sorted(problem, [found[i] for i in sorted(found)], method)
+    if done < len(points):
+        result.notes.append(f"The time limit of {max_seconds:g} s ended the search after {done} of "
+                            f"{len(points)} starts.")
+    return result
+
+
+def _attempt(problem: Problem, point: np.ndarray, coarse: bool) -> Local | ValueError:
+    try:
+        return refine(problem, point, coarse)
+    except ValueError as error:
+        return error
+
+
+def _in_turn(problem, points, coarse, in_time, workers) -> Iterator[tuple[int, Local | ValueError]]:
+    for i, point in enumerate(points):
+        if i and not in_time():
+            return
+        yield i, _attempt(problem, point, coarse)
+
+
+def _in_parallel(problem, points, coarse, in_time, workers):
+    """The same in ``workers`` new processes, in the order in which the starts finish."""
+    try:
+        data = pickle.dumps(problem)
+    except (pickle.PicklingError, AttributeError, TypeError) as error:
+        raise ValueError("workers > 1 needs a model that can be pickled: define the residual at "
+                         f"the top level of a module, not inside a function ({error})") from error
+    started, running = 0, {}
+    with _one_thread_each(), ProcessPoolExecutor(
+            min(workers, len(points)), get_context("spawn"), _receive, (data,)) as pool:
+        try:
+            while True:
+                while (len(running) < workers and started < len(points)
+                       and (started == 0 or in_time())):
+                    running[pool.submit(_attempt_received, points[started], coarse)] = started
+                    started += 1
+                if not running:
+                    return
+                for future in wait(running, return_when=FIRST_COMPLETED).done:
+                    yield running.pop(future), future.result()
+        except BrokenProcessPool as error:
+            raise RuntimeError("the worker processes could not start. The residual must be defined "
+                               "in a module or script file, and a script must call the fit under "
+                               "'if __name__ == \"__main__\":'") from error
+
+
+_received: Problem | None = None                        # the problem, in a worker process
+
+
+def _receive(data: bytes) -> None:
+    global _received
+    _received = pickle.loads(data)
+
+
+def _attempt_received(point: np.ndarray, coarse: bool) -> Local | ValueError:
+    return _attempt(_received, point, coarse)
+
+
+@contextmanager
+def _one_thread_each():
+    """New processes read these when they load numpy; this one has done so already."""
+    names = ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS")
+    before = {n: os.environ.get(n) for n in names}
+    os.environ.update(dict.fromkeys(names, "1"))
+    try:
+        yield
+    finally:
+        for n, value in before.items():
+            os.environ.pop(n) if value is None else os.environ.update({n: value})
 
 
 def _sorted(problem: Problem, solutions: list[Local], method: str) -> Search:
@@ -351,4 +442,6 @@ def _stages(problem: Problem, start, stage, seed, n_starts, callback, **options)
     begin = None if start is None else x[~stage]
     inner = search(second, "multistart", begin, seed, n_starts, callback, **options)
     points = [second.embed(s.x) for s, _ in inner.minima[:max(3, n_starts // 4)]]
-    return _collect(problem, points, "stages", callback)
+    result = _collect(problem, points, "stages", callback)
+    result.notes += inner.notes
+    return result

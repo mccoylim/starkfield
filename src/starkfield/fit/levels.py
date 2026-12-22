@@ -781,7 +781,7 @@ class LevelFit:
     # ------------------------------------------------------------ fitting
     def fit(self, method: str = "multistart", start: Mapping[str, float] | None = None,
             seed: int = 0, n_starts: int = 50, callback: Callable | None = None,
-            **options) -> FitResult:
+            max_seconds: float | None = None, workers: int = 1, **options) -> FitResult:
         """Fit and return a :class:`~starkfield.fit.result.FitResult`.
 
         The default is enough for ordinary level fits; use "lm" to refine known parameters,
@@ -799,12 +799,19 @@ class LevelFit:
         start : start values by name; required in full for "lm", otherwise an extra starting point
             in which missing entries are the middle of the bounds.
         callback : called as callback(step, done, total, lowest chi2).
+        max_seconds : for "multistart" and "stages": no new start after this time. The result then
+            depends on the speed of the computer; ``refined`` and a warning say how many starts were
+            done.
+        workers : for "multistart" and "stages": number of processes that share the starts, with the
+            same result as one. It pays for searches of more than about 10 s. A script must call the
+            fit under ``if __name__ == "__main__":``.
         """
         problem = self.problem._copy()                      # results keep their own bounds
         x0 = self._start(problem, start, method)
         kind = np.array([n in self.hamiltonian.ion.configuration.scalar_names
                          for n in problem.names])
-        found = search(problem, method, x0, seed, n_starts, callback, kind, **options)
+        found = search(problem, method, x0, seed, n_starts, callback, kind,
+                       max_seconds=max_seconds, workers=workers, **options)
         return analyse(problem, found)
 
     def _start(self, p, start, method) -> np.ndarray | None:

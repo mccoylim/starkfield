@@ -6,10 +6,10 @@ import numpy as np
 import pytest
 
 from starkfield import CrystalField, Hamiltonian, Ion, PointGroup, free_ion
-from starkfield.constants import G_S, MEV, MU_B
+from starkfield.constants import G_S, MEV, MU_B, MU_B_SI, N_A
 from starkfield.field import convert
 from starkfield.freeion import crystal_field
-from starkfield.magnetism import magnetization
+from starkfield.magnetism import magnetization, susceptibility
 
 ERROR_STATE = np.geterr()
 
@@ -196,6 +196,11 @@ PCF_LEVELS = [0.0, 1.4444255, 3.01822588, 3.59177531, 5.07727632, 6.18798773, 7.
 PCF_M = [(2.0, [2.0, -3.0, 4.0], [-1.22751719, -3.90837293, 7.18218147]),
          (20.0, [1.0, 0.0, 0.0], [0.462284, 0.28931889, -0.07049243]),
          (20.0, [0.0, 1.0, 0.0], [0.28726403, 1.13738906, -0.14978313])]
+# .susceptibility(g_J, [2, 20], B, 0.003): derivative of the same -M (mu_B/T) for B along itself
+PCF_CHI = [([2.0, -3.0, 4.0], [[-0.037230902, 0.0569361908, -0.0518449098],
+                               [0.01693385, 0.3386530524, -0.5332675546]]),
+           ([0.0, 0.0, 6.0], [[-0.0625169853, -0.0768502422, -0.0974574916],
+                              [0.0124034014, 0.0775305809, -0.5093857545]])]
 
 
 def test_multiplet_basis_against_pycrystalfield():
@@ -207,6 +212,10 @@ def test_multiplet_basis_against_pycrystalfield():
     for T, field, expected in PCF_M:
         # PyCrystalField rounds mu_B and k_B at the 1e-6 level
         assert np.abs(magnetization(h, params, T, field) - expected).max() < 1e-5
+    for field, expected in PCF_CHI:
+        chi = susceptibility(h, params, [2.0, 20.0], B=field) / (N_A * MU_B_SI * 0.1)
+        slope = -chi @ field / np.linalg.norm(field)
+        assert np.abs(slope - expected).max() < 5e-6
 
 
 # ---------------------------------------------------------------- derivatives

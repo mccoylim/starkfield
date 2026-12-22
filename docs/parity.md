@@ -22,13 +22,13 @@ arguments. Tests are in the folder `tests`.
 
 | Feature | PyCrystalField | qlanth | YouZhiSan | starkfield | Test |
 |---|---|---|---|---|---|
-| Ions covered | trivalent lanthanides, U3+, U4+, and many 3d, 4d, 5d ions (`LandeGFactor`) | f^1 to f^13 (`AllowedNKSLTerms`) | Ce3+ to Yb3+ without Gd3+; excited terms for nine of them | `ion.Ion`, `ion.SUPPORTED_IONS` (4f, 5f, 3d, 4d, 5d, or any p, d, f shell) | `test_ion.py::test_ion_names`, `test_shell.py::test_f_shell_counts`, `test_shell.py::test_d_shell_counts` |
+| Ions covered | trivalent lanthanides, U3+, U4+; many 3d, 4d, 5d ions in the basis of one term | f^1 to f^13 (`AllowedNKSLTerms`) | Ce3+ to Yb3+ without Gd3+; excited terms for nine of them | `ion.Ion`, `ion.SUPPORTED_IONS` (4f, 5f, 3d, 4d, 5d, or any p, d, f shell) | `test_ion.py::test_ion_names`, `test_shell.py::test_f_shell_counts`, `test_shell.py::test_d_shell_counts` |
 | Lande factors | `LandeGFactor` | `LandeFactor` | no | `ion.Ion.lande_g` | `test_ion.py::test_lande_g` |
 | Terms, seniority, Nielson-Koster labels | no | `AllowedNKSLTerms`, `Seniority`, `FindNKLSTerm` | no | `shell.Shell`, `shell.Term`, `shell.Shell.find_term` | `test_shell.py::test_labels_follow_nielson_and_koster`, `test_shell.py::test_level_lookup` |
 | Bases of all states, of one term, of one multiplet | one term (`LS_CFLevels`) or one multiplet (`CFLevels`) | all states (`BasisLSJMJ`) or levels (`BasisLSJ`) | one multiplet at a time | `ion.Ion` (`basis=`) | `test_ion.py::test_truncated_bases_are_projections`, `test_magnetism.py::test_full_and_term_basis_field_moment` |
 | Angular momentum matrices | `Operator`, `LSOperator` | `AngularMomentumMatrices` | no | `ion.Ion.operator` | `test_ion.py::test_angular_momentum_algebra` |
 | Rotation of states and operators | `Ket.R` | no | no | `angular.wigner_d`, `field.rotate` | `test_angular.py::test_wigner_d`, `test_field.py::test_rotation_matches_wigner_matrices_and_keeps_levels` |
-| 3j and 6j symbols | no | `ThreeJay`, `SixJay` | no | `angular.wigner3j`, `angular.wigner6j`, `angular.wigner9j` | `test_angular.py::test_known_values`, `test_angular.py::test_6j_orthogonality` |
+| 3j and 6j symbols | no | `ThreeJay`, `SixJay` | no | `angular.wigner3j`, `angular.wigner6j`, `angular.wigner9j` | `test_angular.py::test_known_values`, `test_angular.py::test_6j_orthogonality`, `test_angular.py::test_9j_with_a_zero_is_a_6j` |
 | Coefficients of fractional parentage | no | `CFP`, `CFPExpander` | no | `shell.Shell.cfp` | `test_cfp.py::test_one_electron_tensors_from_fractional_parentage`, `test_cfp.py::test_against_qlanth` |
 | Unit tensors U^k and V^1k | no | `ReducedUk`, `ReducedV1k`, `UkOperator` | no | `shell.Shell.reduced`, `ion.Ion.U`, `ion.Ion.W` | `test_shell.py::test_sum_rule_of_unit_tensors`, `test_shell.py::test_term_tables_against_qlanth` |
 | Shells more than half full | per multiplet | `HoleElectronConjugation` | per multiplet | `shell.Shell`, `freeion.hole_conjugate` | `test_shell.py::test_hole_rules_against_direct_construction`, `test_freeion.py::test_hole_conjugation` |
@@ -42,7 +42,7 @@ arguments. Tests are in the folder `tests`.
 |---|---|---|---|---|---|
 | Allowed crystal-field parameters of a point group | no | `CrystalFieldForm` | table per site symmetry | `symmetry.PointGroup.allowed_parameters` | `test_symmetry.py::test_all_32_groups_and_names`, `test_symmetry.py::test_allowed_parameters_against_qlanth` |
 | Ties of the cubic groups | no | in `CrystalFieldForm` | yes | `symmetry.PointGroup.constraints` | `test_symmetry.py::test_cubic_ties_match_lea_leask_wolf_and_takegahara` |
-| Number of Stark levels, check of a level list | no | no | yes | `symmetry.PointGroup.stark_count`, `fit.levels.LevelFit` | `test_symmetry.py::test_stark_counts`, `test_fit_levels.py::test_wrong_input` |
+| Number of Stark levels, check of a level list | no | no | yes | `symmetry.PointGroup.stark_count`, `fit.levels.LevelFit` (refuses more levels than a multiplet has; fewer are allowed) | `test_symmetry.py::test_stark_counts`, `test_fit_levels.py::test_wrong_input` |
 | Conversion between Stevens and Wybourne parameters | `StevensToWybourne`, `WybourneToStevens` | no | no | `field.convert`, `field.CrystalField.to` | `test_field.py::test_stevens_conversion_reproduces_the_hamiltonian`, `test_field.py::test_round_trips` |
 | Parameters A_n^m <r^n> that hold for all multiplets | no | no | yes | `field.convert` (`"ar"`) | `test_field.py::test_ar_values_and_errors` |
 | Slater and Racah parameters | no | `FtoE`, `EtoF` | no | `freeion.slater_to_racah`, `freeion.racah_to_slater` | `test_freeion.py::test_racah_parameters` |
@@ -65,7 +65,7 @@ arguments. Tests are in the folder `tests`.
 | Point charges, transition metals; own radial integrals | `TMPointChargeModel`, `UnknownTMPointChargeModel` | no | no | `ligand_field.point_charge_field` (`rk=`) | `test_parity.py::test_point_charges_around_a_transition_metal` |
 | Equivalent ligands with one charge | in `PointChargeModel` | no | no | `ligand_field.point_charge_matrix` (`groups=`), `environment.Environment.equivalent_groups` | `test_ligand_field.py::test_charge_derivative_groups_and_fit` |
 | Fit of the ligand charges | `FitCharges` | no | no | `fit.general.fit` | `test_general_fit.py::test_point_charges_from_levels` |
-| Transfer of a field to another ion | `rescaleCEF` | no | no | `field.rescale` | `test_field.py::test_rescale` |
+| Transfer of a field to another ion | `rescaleCEF` | no | no | `field.rescale` (the user gives the radial integrals, for example from `radial.radial_integrals`) | `test_field.py::test_rescale` |
 | Export and drawing of the ligand cluster | `exportCif`, `plotPCF` | no | drawing, through PyCrystalField | `environment.Environment.to_cif`, `environment.Environment.to_xyz`, `environment.Environment.plot` | `test_environment.py::test_export_round_trip`, `test_environment.py::test_plot` |
 
 ## Hamiltonian
@@ -75,7 +75,7 @@ arguments. Tests are in the folder `tests`.
 | Crystal field from given parameters | `CFLevels.Bdict`, `CFLevels.newCoeff` | `CrystalField` | `HAM_Eigen` | `hamiltonian.Hamiltonian.solve` | `test_hamiltonian.py::test_multiplet_basis_against_pycrystalfield`, `test_hamiltonian.py::test_levels_against_dieke` |
 | A user's own operator or matrix | `CFLevels.Hamiltonian` | no | no | `hamiltonian.Hamiltonian` (`extra=`) | `test_spin_dependent.py::test_blocks_agree_with_the_dense_matrix`, `test_spin_dependent.py::test_extra_operators_are_checked` |
 | Electrostatic and spin-orbit interaction | spin-orbit in one term (`LS_CFLevels`) | `Electrostatic`, `SpinOrbit` | no | `shell.Shell.scalar` | `test_shell.py::test_electrostatic_energies`, `test_shell.py::test_spin_orbit_lande_rule` |
-| Configuration interaction alpha, beta, gamma | no | `ElectrostaticConfigInteraction`, `CasimirG2`, `CasimirSO7` | no | `shell.Shell.scalar` | `test_shell.py::test_free_ion_hamiltonian_against_dieke`, `test_ion.py::test_operators_with_known_constants` |
+| Configuration interaction alpha, beta, gamma | no | `ElectrostaticConfigInteraction`, `CasimirG2`, `CasimirSO7` | no | `shell.Shell.scalar` | `test_shell.py::test_free_ion_hamiltonian_against_dieke`, `test_freeion.py::test_orthogonal_parameters` |
 | Three-body operators T^i | no | `ThreeBodyTables` | no | `shell.Shell.scalar` | `test_shell.py::test_three_body_operators_are_orthogonal`, `test_shell.py::test_term_tables_against_qlanth` |
 | Spin-spin, spin-other-orbit and P^k operators | no | `SpinSpin`, `SOOandECSO` | no | `shell.Shell.scalar` | `test_shell.py::test_spin_spin_against_the_magnetic_dipole_interaction`, `test_shell.py::test_term_tables_against_qlanth` |
 | Corrected or historical tables of the magnetic operators | no | option `ChenDeltas` of `MagneticInteractions` | no | `shell.Shell.scalar` (`M0`, or `M0_cw`) | `test_freeion.py::test_carnall_needs_the_crosswhite_operators` |
@@ -83,7 +83,7 @@ arguments. Tests are in the folder `tests`.
 | Basis truncated at an energy | no | in `ClassicalFit` | no | `hamiltonian.Hamiltonian` (`truncate=`) | `test_hamiltonian.py::test_truncation_and_its_error_estimate` |
 | Free-ion levels | no | `LevelSolver`, `FreeHam` | no | `optical.free_ion_states`, `hamiltonian.Hamiltonian.solve` | `test_freeion.py::test_carnall_levels`, `test_optical.py::test_squared_u_against_carnall_laf3` |
 | Zeeman term | `CFLevels.magnetization` | option `IncludeZeeman` of `EffectiveHamiltonian` | no | `hamiltonian.Hamiltonian.solve` (`B=`), `magnetism.zeeman_levels` | `test_hamiltonian.py::test_field_uses_the_full_matrix`, `test_magnetism.py::test_tracking_through_zero_field` |
-| Matrices for other programs | no | `ExportToH5`, `ToPythonSparseFunction` | no | `hamiltonian.Hamiltonian.export` (npz and json; no HDF5, which would need another package) | `test_export.py::test_round_trip` |
+| Matrices for other programs | no | `ExportToH5`, `ToPythonSparseFunction` | no | `hamiltonian.Hamiltonian.export` (npz, json, and HDF5 if h5py is installed) | `test_export.py::test_round_trip` |
 | Symbolic matrix elements | no | `ToPythonSymPyExpression`, `HamTeX` | no | `hamiltonian.Hamiltonian.symbolic` | `test_export.py::test_formulas_evaluate_to_the_matrix` |
 
 ## Levels and wave functions
@@ -100,10 +100,10 @@ arguments. Tests are in the folder `tests`.
 | Feature | PyCrystalField | qlanth | YouZhiSan | starkfield | Test |
 |---|---|---|---|---|---|
 | g tensor of a doublet | `gtensor` | no | no | `levels.LevelScheme.g_tensor` | `test_levels.py::test_cubic_doublets`, `test_literature_data.py::test_moull_g_values` |
-| g values from the Zeeman splitting | `gtensorzeeman` | no | no | `magnetism.zeeman_levels` | `test_magnetism.py::test_kramers_doublet_at_zero_temperature`, `test_magnetism.py::test_paths_hold_the_levels_of_every_field` |
+| g values from the Zeeman splitting | `gtensorzeeman` | no | no | `magnetism.zeeman_levels` | `test_parity.py::test_g_values_from_the_zeeman_splitting` |
 | Magnetisation, single crystal and powder | `CFLevels.magnetization` | no | no | `magnetism.magnetization`, `magnetism.powder_magnetization` | `test_magnetism.py::test_brillouin_function`, `test_magnetism.py::test_powder_accuracy` |
 | Zero-field susceptibility, by perturbation and by differences | `susceptibilityPert`, `CFLevels.susceptibility` | no | no | `magnetism.susceptibility` | `test_magnetism.py::test_van_vleck_equals_finite_field`, `test_magnetism.py::test_curie_value_and_units` |
-| Differential susceptibility dM/dH in a finite field | `CFLevels.susceptibility`, `LS_CFLevels.susceptibilityDeriv` | no | no | no: take the difference of `magnetism.magnetization` at two fields | - |
+| Differential susceptibility dM/dH in a finite field | `CFLevels.susceptibility`, `LS_CFLevels.susceptibilityDeriv` | no | no | `magnetism.susceptibility` (`B=`; for a powder take the difference of `powder_magnetization` at two fields) | `test_magnetism.py::test_differential_susceptibility_of_a_free_multiplet`, `test_magnetism.py::test_differential_susceptibility_is_the_slope_of_the_magnetization`, `test_hamiltonian.py::test_multiplet_basis_against_pycrystalfield` |
 | Heat capacity and partition function | `Cp_from_CEF`, `partition_func` | no | no | `magnetism.heat_capacity`, `magnetism.entropy` (the partition function is not returned) | `test_magnetism.py::test_schottky_two_levels`, `test_magnetism.py::test_heat_capacity_is_t_ds_dt` |
 
 ## Optical transitions
@@ -141,14 +141,14 @@ arguments. Tests are in the folder `tests`.
 | Feature | PyCrystalField | qlanth | YouZhiSan | starkfield | Test |
 |---|---|---|---|---|---|
 | Fit of levels of several multiplets | no | `ClassicalFit` | yes, without mixing between multiplets | `fit.levels.LevelFit` | `test_fit_levels.py::test_planted_erbium_without_a_start`, `test_fit_levels.py::test_planted_parameters_without_a_start` |
-| Fit in orthogonal parameters | no | `MostlyOrthogonalFit` | no | no: a linear change of parameters leaves the best fit as it is; convert the result with `freeion.to_orthogonal` | - |
+| Fit in orthogonal parameters | no | `MostlyOrthogonalFit` | no | `fit.general.fit` with `freeion.from_orthogonal` in the residual. Without bounds and with the whole set free the best fit is the same as in F^k, alpha, beta, gamma, T2; otherwise it is not | `test_general_fit.py::test_fit_in_orthogonal_parameters` |
 | Fit of any data with a user's cost | `CFLevels.fitdata`, `makeFitFunction` | no | no | `fit.general.fit`, `fit.general.joint` | `test_general_fit.py::test_orbital_reduction_from_susceptibility_and_joint_fit` |
-| Global search | `fitdata_GlobalOpt` (basin hopping) | no | basin hopping, annealing and random starts | `fit.levels.LevelFit.fit` (multistart and others; `fit.certify.certify` gives a lower bound of chi2 over the box) | `test_fit_levels.py::test_other_searches`, `test_certify.py::test_bound_never_exceeds_the_minimum` |
-| Search for a set time, on all processor cores | no | no | `MCTIME` | no: searches stop at convergence or after `n_starts`, on one core, so that a seed gives the same result everywhere | - |
+| Global search | `fitdata_GlobalOpt` (basin hopping) | no | basin hopping, annealing and random starts | `fit.levels.LevelFit.fit` (multistart and others; `fit.certify.certify` gives a lower bound of chi2 over the box) | `test_fit_levels.py::test_other_searches`, `test_certify.py::test_minimum_equals_best_of_many_local_fits` |
+| Search for a set time, on all processor cores | no | no | `MCTIME` | `fit.levels.LevelFit.fit` (`max_seconds=`, `workers=`; it ends earlier when `n_starts` are done) | `test_general_fit.py::test_time_limit_of_a_search`, `test_general_fit.py::test_two_workers_give_the_result_of_one`, `test_fit_levels.py::test_workers_and_time_limit_of_level_fits` |
 | Fixed parameters, ratios and ties | fixed values, in `makeFitFunction` | `Constrainer`, `caseConstraints` | no | `fit.levels.LevelFit` (`fixed=`, `ties=`), `freeion.apply_ratios` | `test_fit_levels.py::test_ties_to_free_and_fixed_parameters`, `test_freeion.py::test_ratio_rules` |
 | Bounds | no | no | `BOUNDS` | `fit.levels.LevelFit` (`bounds=`) | `test_fit_levels.py::test_bound_is_reported` |
 | Assignment of observed to calculated levels, missing levels, labels | no | `FlowMatching`, `GreedyMatching`, `energyAndLabelCostFunTemplate` | sorted energies, `None` for a missing one | `fit.assign.assign_levels` | `test_assign.py::test_matches_brute_force`, `test_fit_levels.py::test_missing_level_is_found`, `test_fit_levels.py::test_irrep_labels_change_the_assignment` |
-| Common shift of the energies | no | option `AddConstantShift` of `ClassicalFit` | shift per multiplet | `fit.levels.LevelFit` (`offset=`) | `test_assign.py::test_complete_levels_with_a_common_shift`, `test_assign.py::test_offset_per_multiplet_and_missing_levels` |
+| Common shift of the energies | no | option `AddConstantShift` of `ClassicalFit` | shift per multiplet | `fit.levels.LevelFit` (`offset=`) | `test_assign.py::test_complete_levels_with_a_common_shift`, `test_assign.py::test_offset_per_multiplet_and_missing_levels`, `test_general_fit.py::test_orbital_reduction_from_susceptibility_and_joint_fit` |
 | Errors of fitted parameters | not part of the package | `EllipsoidBoundingBox`, in `ClassicalFit` | no | `fit.result.FitResult.errors`, `fit.uncertainty.profile`, `fit.uncertainty.bootstrap`, `fit.uncertainty.mcmc` | `test_uncertainty.py::test_level_fit_all_methods_agree`, `test_uncertainty.py::test_coverage_and_cramer_rao_bound` |
 | Report: parameters, observed and calculated levels | parameters and chi2 | yes | yes | `fit.result.FitResult.summary`, `fit.result.FitResult.table` | `test_fit_levels.py::test_reports` |
 | Progress of a running fit | no | `ProgressNotebook` | no | `fit.levels.LevelFit.fit` (`callback=`) | `test_fit_levels.py::test_reports` |
@@ -157,24 +157,24 @@ arguments. Tests are in the folder `tests`.
 
 | Feature | PyCrystalField | qlanth | YouZhiSan | starkfield | Test |
 |---|---|---|---|---|---|
-| Command line | no | no | script with an input file | `cli.main` (`starkfield`, or `python -m starkfield`) | `test_cli.py::test_levels`, `test_cli.py::test_as_a_program` |
+| Command line | no | no | script with an input file | `cli.main` (`starkfield`, or `python -m starkfield.cli`) | `test_cli.py::test_levels`, `test_cli.py::test_as_a_program` |
 | Text file with ion, site symmetry, bounds and levels | no | no | yes | `io.load_problem`, `io.template` (own format; the files of YouZhiSan are not read) | `test_io.py::test_text_problem`, `test_cli.py::test_template` |
 | Measured spectra and maps from text files | `importfile`, `importGridfile` | no | no | `io.read_columns`, `io.read_map` | `test_io.py::test_read_columns`, `test_io.py::test_read_map` |
 | Background through given points | `backgroundfunction` | no | no | `io.background` | `test_io.py::test_background` |
 | Level diagram, observed and calculated | no | `EnergyLevelDiagram` | yes | `plot.plot_levels` | `test_plot.py::test_level_diagram` |
 | Picture of a spectrum | no | `SpectrumPlot` | no | `plot.plot_spectrum` | `test_plot.py::test_spectrum_and_map` |
-| Lines drawn in the colour of their wavelength | no | `WaveToRGB` | no | no: decoration; most lines of interest are in the infrared | - |
-| Picture of the Hamiltonian matrix | no | `HamiltonianMatrixPlot` | no | no: one line with matplotlib, `spy(h.matrix(params))` | - |
+| Lines drawn in the colour of their wavelength | no | `WaveToRGB` | no | `plot.wavelength_color`, as the third entry of `sticks` in `plot.plot_spectrum` | `test_plot.py::test_colour_of_a_wavelength` |
+| Picture of the Hamiltonian matrix | no | `HamiltonianMatrixPlot` | no | `plot.plot_matrix` | `test_plot.py::test_matrix` |
 | Typesetting and notebook helpers | no | `LabeledGrid`, `AutoGraphicsGrid`, `HelperNotebook` | no | no: they belong to the Mathematica notebook | - |
-| Rounding a value to its error | no | `RoundValueWithUncertainty` | no | no public function; `fit.result.FitResult.to_latex` prints values with errors | - |
+| Rounding a value to its error | no | `RoundValueWithUncertainty` | no | no: `fit.result.FitResult.to_latex` prints values and errors with one decimal, whatever the error | - |
 
 ## Stored data and examples
 
 | Feature | PyCrystalField | qlanth | YouZhiSan | starkfield | Test |
 |---|---|---|---|---|---|
-| Parameters and levels of lanthanides in LaF3 | no | `LoadLaF3Parameters`, `LoadCarnall` | no | `freeion.free_ion`, `freeion.crystal_field` | `test_freeion.py::test_carnall_levels` |
+| Parameters of lanthanides in LaF3 | no | `LoadLaF3Parameters`, `LoadCarnall` | no | `freeion.free_ion`, `freeion.crystal_field` | `test_freeion.py::test_carnall_levels` |
 | Parameters of lanthanides in LiYF4 | no | `paramsChengLiYF4` | no | `freeion.literature_set` | `test_freeion.py::test_liyf4_parameters`, `test_freeion.py::test_liyf4_set_against_qlanth` |
-| Measured levels from the literature | in the examples | LaF3 and LiYF4 | 14 publications | `io.load_problem` with the 14 files in examples/literature | `test_literature_data.py::test_format`, `test_literature_data.py::test_capobianco_calculated_levels` |
+| Measured levels from the literature | in the examples | LaF3 and LiYF4 | 14 publications | 14 files in `examples/literature`, plain JSON for the scripts in `examples` (no loader; they are data sheets, not problem files for `io.load_problem`). The LaF3 levels are not among them | `test_literature_data.py::test_format`, `test_literature_data.py::test_capobianco_calculated_levels` |
 | Worked examples | notebooks and scripts | notebooks | input files | no: planned; the docstrings hold short examples | - |
 
 ## Where results can differ
@@ -188,11 +188,13 @@ later versions may differ.
   choice of axes; starkfield uses the complex vectors (`test_neutron.py::test_complex_field`).
 - **PyCrystalField, Debye-Waller factor.** The spectra that take a mean-square displacement u^2
   multiply by exp(+Q^2 u^2/3). The usual factor for the intensity is exp(-Q^2 u^2/3). starkfield uses
-  exp(-Q^2 `msd`), where `msd` is the displacement along one axis, u^2/3 (`test_neutron.py::test_spectrum_options`).
+  exp(-Q^2 `msd`), where `msd` is the displacement along one axis, u^2/3
+  (`test_neutron.py::test_spectrum_options`).
 - **PyCrystalField, phonons.** The phonon space has two states, 0 and 1 quantum, which suits weak
   coupling. The operator Jy enters through its real part, which is zero, so the y polarisation is
   missing (`test_phonon.py::test_levels_and_spectrum_against_pycrystalfield`).
 - **qlanth, orthogonal operators.** The option `OperatorBasis -> "Orthogonal"` is documented as not
-  implemented. The mostly orthogonal set is available and is the one that starkfield converts to and from.
+  implemented. The mostly orthogonal set is available and is the one that starkfield converts to and
+  from.
 - **YouZhiSan, multiplets.** Each multiplet is fitted on its own, without mixing between multiplets.
   starkfield mixes all states by default. Use `Ion(..., basis="multiplet")` to compare the two.

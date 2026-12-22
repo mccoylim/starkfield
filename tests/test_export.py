@@ -1,6 +1,7 @@
 """Export of the Hamiltonian: files are read back without starkfield, formulas are evaluated."""
 import json
 import re
+import sys
 from math import sqrt
 
 import numpy as np
@@ -21,6 +22,13 @@ def read(path):
         basis, parts = info["basis"], info["matrices"]
         parts = {n: (m["row"], m["col"], np.array(m["re"]) + 1j * np.array(m.get("im", 0)))
                  for n, m in parts.items()}
+    elif path.suffix == ".h5":
+        with pytest.importorskip("h5py").File(path) as data:
+            info = json.loads(data["info"].asstr()[()])
+            basis = {k[6:]: (data[k].asstr() if k == "basis.level" else data[k])[:].tolist()
+                     for k in data if k.startswith("basis.")}
+            parts = {n: tuple(data[f"{n}.{x}"][:] for x in ("row", "col", "value"))
+                     for n in info["names"] + info["angular_momentum"]}
     else:
         with np.load(path) as data:                          # allow_pickle is off by default
             info = json.loads(str(data["info"]))
@@ -38,10 +46,12 @@ def random_parameters(h, seed=0):
     return {n: float(x) for n, x in zip(names, rng.uniform(-500, 500, len(names)))}
 
 
-@pytest.mark.parametrize("suffix", [".npz", ".json"])
+@pytest.mark.parametrize("suffix", [".npz", ".json", ".h5"])
 @pytest.mark.parametrize("name, group, options", CASES)
 def test_round_trip(tmp_path, name, group, options, suffix):
     h = Hamiltonian(Ion(name, **options), group)
+    if suffix == ".h5":
+        pytest.importorskip("h5py")
     path = tmp_path / f"h{suffix}"
     h.export(path)
     info, basis, matrices = read(path)
@@ -105,8 +115,8 @@ def test_stated_relations_between_operators(tmp_path, name):
 
 
 def test_unknown_suffix(tmp_path):
-    with pytest.raises(ValueError, match="npz or .json"):
-        Hamiltonian(Ion("Ce3+")).export(tmp_path / "h.h5")
+    with pytest.raises(ValueError, match=r"\.npz, \.h5 or \.json"):
+        Hamiltonian(Ion("Ce3+")).export(tmp_path / "h.mat")
     assert not list(tmp_path.iterdir())
 
 
@@ -176,3 +186,10 @@ def test_extra_operators_are_exported(tmp_path, suffix):
     np.testing.assert_allclose(rebuilt.toarray(), h.matrix(params), atol=1e-10)
     text, latex = h.symbolic(0, 0)
     assert text.endswith("49/4*Jz_2") and latex.endswith(r"\,\mathrm{Jz\_2}")
+
+
+def test_hdf5_without_h5py(tmp_path, monkeypatch):
+    monkeypatch.setitem(sys.modules, "h5py", None)
+    with pytest.raises(ImportError, match="needs the package h5py"):
+        Hamiltonian(Ion("Ce3+"), "Oh").export(tmp_path / "h.h5")
+    assert not list(tmp_path.iterdir())
