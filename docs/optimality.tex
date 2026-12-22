@@ -1,0 +1,151 @@
+% Chapter of the manual; \input by manual.tex.
+\section{What is optimal, and how you can check it}
+\label{sec:optimality}
+
+``Optimal'' is used in this manual only for statements with a proof, or with a certificate that the
+program computes and you can check. This section gives the proofs. Section~\ref{sec:notproved} lists
+what we only measure.
+
+\subsection{The best assignment of observed to calculated levels}
+\label{sec:assign}
+
+Let $a_1\le\dots\le a_m$ be observed levels and $\lambda_1\le\dots\le\lambda_n$ calculated ones,
+$m\le n$, with cost $\sum_j w(a_j-\lambda_{\sigma(j)})^2$ for an injective assignment $\sigma$ and equal
+weights $w$.
+
+\textbf{Claim.} Some order-preserving assignment is optimal.
+
+\textbf{Proof.} Suppose $i<j$ but $\sigma(i)>\sigma(j)$. Swapping the two targets changes the cost by
+$2w(a_i-a_j)(\lambda_{\sigma(i)}-\lambda_{\sigma(j)})\le 0$, because the first factor is $\le 0$ and
+the second is $\ge 0$. A finite number of swaps removes all inversions. \hfill$\square$
+
+It is therefore enough to search order-preserving assignments. The recursion
+$D(j,k)=\min\{D(j,k-1),\;D(j-1,k-1)+w(a_j-\lambda_k)^2\}$ does this exactly in $O(mn)$ operations. With unequal
+weights the exchange argument fails, so the program then solves the general linear assignment problem
+instead. If symmetry labels are known, each label is a separate problem of the same kind.
+
+\subsection{The smallest possible matrices}
+\label{sec:schur}
+
+Let $G$ be the (double) site group acting on the many-electron space
+$V=\bigoplus_\Gamma \mathbb{C}^{m_\Gamma}\otimes V_\Gamma$, where $m_\Gamma$ is the number of times the
+irreducible representation $\Gamma$, of dimension $d_\Gamma$, occurs.
+
+\textbf{Claim.} In a symmetry-adapted basis every invariant Hamiltonian is
+$\bigoplus_\Gamma H_\Gamma\otimes 1_{d_\Gamma}$ with $H_\Gamma$ of size $m_\Gamma$, and no change of basis that is
+independent of the parameters splits a generic invariant Hamiltonian further.
+
+\textbf{Proof.} The first part is Schur's lemma. For the second, the invariant operators are exactly
+$\bigoplus_\Gamma M_{m_\Gamma}\otimes 1$. A parameter-independent splitting of $H_\Gamma$ would be a projector that
+commutes with every $M\in M_{m_\Gamma}$, and only multiples of the identity do. \hfill$\square$
+
+The crystal-field terms in use span only part of the invariant operators, so the program also checks the
+statement for them: \code{adapted\_basis(...).is\_minimal()} computes the dimension of the commutant of the
+operators themselves and compares it with the number of blocks. One caution: in $C_6$, $C_{3h}$ and
+$C_{6h}$ a field of rank six or less has a single off-axis term, so turning the $x$ axis removes its imaginary part and
+the field has the higher symmetry $D_6$. Such a field can be split further, which is a property of the field
+and not of the group. Time reversal then removes one of each
+pair of conjugate blocks. One diagonalisation of each remaining block is needed to know all levels, and
+one is what the program does.
+
+\subsection{Linear sub-problems}
+\label{sec:convex}
+
+Intensity parameters, barycentres and transition matrices enter linearly once the levels are fixed. The
+sub-problem is
+\begin{equation}
+ \min_{W\in\mathcal{K}}\; f(W)=\tfrac12\lVert AW-b\rVert^2 ,
+\end{equation}
+with $\mathcal K$ a subspace or the cone of positive-semidefinite matrices. This is convex, so a
+Karush--Kuhn--Tucker point is a global minimum. For the cone, with $g=A^T(AW-b)$ and $\mu\ge0$ the smallest
+number such that $g+\mu 1\succeq0$, convexity gives, for every feasible $V$ with $\operatorname{tr}V\le\tau$,
+\begin{equation}
+ f(V)\;\ge\; f(W)+\langle g,V-W\rangle\;\ge\; f(W)-\langle g,W\rangle-\mu\tau .
+\end{equation}
+The program reports this gap.
+
+\subsection{A certificate for level fits}
+\label{sec:certificate}
+
+Fitting crystal-field parameters $x$ to levels is not convex and usually has many local minima. More
+random starts make a better answer likely, but never prove it. The following does.
+
+\paragraph{Setting.} $H(x)=H_0+\sum_i x_iH_i$ is Hermitian and affine in $x$. Its ordered eigenvalues are
+$\lambda_1(x)\le\lambda_2(x)\le\dots$. The misfit is
+$\chi^2(x)=\min_c\sum_j w_j\,(\lambda_{k_j}(x)-c-E_j)^2$, with $c$ an optional common shift.
+
+\paragraph{Step 1: sums of the lowest eigenvalues are concave.} By Ky Fan's theorem
+\begin{equation}
+ S_m(x)=\sum_{k\le m}\lambda_k(x)=\min_{P=P^\dagger=P^2,\ \operatorname{tr}P=m}\operatorname{tr}[P\,H(x)] .
+\end{equation}
+For each $P$ the trace is affine in $x$, and a minimum of affine functions is concave. On a simplex $T$ with
+vertices $v_0,\dots,v_d$ two bounds follow for $x=\sum_it_iv_i$:
+\begin{align}
+ S_m(x)&\ge \sum_i t_i\,S_m(v_i) &&\text{(chord)},\label{eq:chord}\\
+ S_m(x)&\le S_m(z)+\nabla S_m(z)\cdot(x-z) &&\text{(tangent, any point $z$)}.\label{eq:tangent}
+\end{align}
+The gradient is given by the Hellmann--Feynman theorem. If $\lambda_m(z)=\lambda_{m+1}(z)$, any choice of
+eigenvectors in the degenerate space gives a valid tangent, because it is still $\operatorname{tr}[PH(x)]$
+for an admissible $P$.
+
+\paragraph{Step 2: from levels to a single linear function.} Write the residual vector, weighted and with the
+common shift projected out, as $r(x)$, so that $\chi^2=\lVert r\rVert^2$. For every unit vector $u$,
+$\chi^2(x)\ge[\max(0,u\cdot r(x))]^2$. Here $u\cdot r(x)=\sum_k y_k\lambda_k(x)-e$, with $y$ and $e$ fixed by $u$ and
+the data. Since $\lambda_k=S_k-S_{k-1}$,
+\begin{equation}
+ \sum_k y_k\lambda_k(x)=\sum_m a_m S_m(x),\qquad a_m=y_m-y_{m+1}.
+\end{equation}
+Use the chord~\eqref{eq:chord} where $a_m\ge0$ and the tangent~\eqref{eq:tangent} where $a_m<0$. The result is an
+affine function $\ell_u(x)\le u\cdot r(x)$, and an affine function on a simplex is smallest at a vertex. Hence
+\begin{equation}
+ \boxed{\;\min_{x\in T}\chi^2(x)\;\ge\;\Bigl[\max\bigl(0,\;\min_i \ell_u(v_i)\bigr)\Bigr]^2\;}
+ \label{eq:bound}
+\end{equation}
+for \emph{every} $u$. A poor $u$ only makes the bound weak, never wrong. The program improves $u$ with a few steps of a
+minimum-norm-point iteration.
+
+\paragraph{Step 3: branch and bound.} Cover the search region with simplices. Discard a simplex when its bound
+exceeds $(1-\varepsilon)\chi^2_{\text{best}}$; otherwise cut its longest edge in two. When none is left,
+\begin{equation}
+ (1-\varepsilon)\,\chi^2_{\text{best}}\;\le\;\min_x\chi^2(x)\;\le\;\chi^2_{\text{best}} .
+\end{equation}
+Both bounds in Step 1 have an error of second order in the simplex size where the $S_m$ are smooth, so good fits are
+certified quickly. If the time limit is reached first, the smallest remaining bound is still a valid lower bound,
+and the program reports the gap it has.
+
+\paragraph{Step 4: a region that contains every possible solution.} For one complete $J$ multiplet
+$H(x)=\sum_ix_iO_i$ with $O_i$ traceless and orthogonal. Then
+$\sum_ix_i^2\lVert O_i\rVert^2=\operatorname{tr}H^2=g\sum_k\lambda_k^2$, where $g$ is the level degeneracy. If
+$\chi^2(x)\le\chi^2_{\text{best}}$ with unit weights and a free shift, the triangle inequality gives
+\begin{equation}
+ \Bigl(\sum_ix_i^2\lVert O_i\rVert^2\Bigr)^{1/2}\le
+ \sqrt g\,\bigl(\lVert E-\bar E\rVert+\chi_{\text{best}}\bigr).
+\end{equation}
+Every parameter set at least as good as the best one lies in this ball, so the certificate then covers \emph{all}
+parameter values and not just a chosen box. In other cases the certificate holds for the box that you give,
+and the program says so.
+
+\paragraph{Rounding.} Eigenvalues are computed in double precision. The program lowers each bound by a margin
+of a few $N\epsilon_{\text{mach}}\lVert H\rVert$. This makes the certificate reliable in practice; it is not an
+interval-arithmetic proof.
+
+\subsection{How good the uncertainties can be}
+\label{sec:crlb}
+
+For independent Gaussian errors, no unbiased estimator has a covariance below the Cram\'er--Rao bound
+$(J^TWJ)^{-1}$, with $J$ the Jacobian of the levels. The covariance reported by the fit is this matrix. The
+coverage test fits simulated data and compares the scatter with the bound: a ratio near one shows that, for that
+problem and noise level, the fit uses all the information in the data. A singular $J^TWJ$ means that the data do
+not determine the parameters. The program then names the undetermined combinations and refuses to give error bars for them.
+
+\subsection{What is not proved}
+\label{sec:notproved}
+
+\begin{itemize}
+ \item \textbf{Run time.} There is no useful theorem saying that a program is the fastest possible. We report timings
+  against other packages and against the bare cost of the unavoidable diagonalisations.
+ \item \textbf{Fits with many free parameters.} The number of simplices grows quickly with the number of free parameters.
+  Above five or six the program gives multistart statistics and local optimality conditions, and calls them that.
+ \item \textbf{The model.} A certified global minimum is the best fit \emph{of the chosen model with the chosen level
+  assignment}. It says nothing about whether the parameters are physically right.
+\end{itemize}
