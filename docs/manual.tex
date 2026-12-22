@@ -392,7 +392,7 @@ Levels are differences. What they count from is part of the model.
 \bottomrule
 \end{tabular}
 
-The summary and \code{result.offset} say which one was used. With \code{"ground"} and \code{"common"} the summary also says if the level observed at 0 is not the lowest calculated level.
+The summary and \code{result.offset} say which one was used. With \code{"ground"} and \code{"common"} the summary also says if the level observed at 0 is not the lowest calculated level, provided no energy is negative.
 
 The first two differ in the error bars. If the ground level has an error, all differences share it. With \code{"ground"} the program does not know this, and the error bars come out too small (Section~\ref{sec:crlb}).
 Every shift costs one degree of freedom. With \code{"multiplet"} a level that is alone in its multiplet says nothing, because its shift always makes it fit. It is not counted as a datum, and a warning says so. If such a level has $g$ values, they are data, and they alone choose which calculated level it is.

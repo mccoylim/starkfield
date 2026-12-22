@@ -967,6 +967,44 @@ def test_a_zero_inside_an_excited_multiplet_is_no_wrong_ground_level():
     assert not any("ground level is not" in w for w in result.warnings)
 
 
+def test_energies_counted_from_a_higher_level_are_no_wrong_ground_level():
+    """offset="common" is for data with an arbitrary zero: here Z2, with Z1 at a negative energy."""
+    ion = Ion("Yb3+", basis="multiplet")
+    fixed = {"B44": 500.0, "B60": 50.0, "B64": 100.0}
+    start = {"B20": 300.0, "B40": -600.0}
+    e = Hamiltonian(ion, "D2d").solve(fixed | start).relative
+    data = [Level(v, sigma=1.0) for v in e - e[1]]
+    result = LevelFit(ion, data, "D2d", free=list(start), fixed=fixed).fit("lm", start=start)
+    assert result.offset == "common" and result.chi2 < 1e-9
+    assert not any("ground level is not" in w for w in result.warnings)
+
+
+@pytest.mark.parametrize("sigma, wrong", [(1.0, False), (0.01, True)])
+def test_the_order_of_two_levels_within_their_error_is_no_wrong_ground_level(sigma, wrong):
+    """Two levels less than 1 cm^-1 apart in the calculation, observed in the other order."""
+    ion = Ion("Ce3+", basis="multiplet", multiplet="2F5/2")
+    x = np.array([1.0])
+    scheme = Hamiltonian(ion, "D2d").solve({"B20": x[0]})
+    other = next(i for i, name in enumerate(scheme.irreps) if name != scheme.irreps[0])
+    assert 0.1 < scheme.relative[other] < 1.0
+    data = [Level(0.0, sigma=sigma, irrep=scheme.irreps[other]),
+            Level(0.1, sigma=sigma, irrep=scheme.irreps[0])]
+    problem = LevelFit(ion, data, "D2d", free=["B20"], offset="common").problem
+    assert bool(problem.contradiction(x, problem.match(x))) is wrong
+
+
+def test_a_start_at_a_bound_where_g_is_undefined_still_works():
+    """The search moves such a start inside the bounds, where g is defined."""
+    ion = Ion("Yb3+", basis="multiplet")
+    true = {"B20": 60.0, "B40": 500.0, "B44": 330.0}
+    scheme = Hamiltonian(ion, "D2d").solve(true)
+    data = [Level(e, irrep=name) for e, name in zip(scheme.relative, scheme.irreps)]
+    data[1] = Level(data[1].energy, irrep=data[1].irrep, g_sigma=0.05,
+                    g={"z": float(scheme.g_tensor(1).along([0, 0, 1]))})
+    fit = LevelFit(ion, data, "D2d", free=list(true), bounds={n: (0.0, 800.0) for n in true})
+    assert fit.fit("lm", start=dict.fromkeys(true, 0.0)).chi2 < 1e-9
+
+
 def test_a_start_where_g_is_undefined_says_so():
     ion = Ion("Yb3+", basis="multiplet")
     data = [Level(0.0, g={"z": 3.0}, g_sigma=0.1, irrep="E1/2"), 200.0, 300.0]

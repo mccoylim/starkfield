@@ -394,10 +394,15 @@ class _LevelProblem(Problem):
     def contradiction(self, x, match) -> str:
         """What is wrong with a solution whatever its chi2; it goes into the first line."""
         below = self.levels_below_zero(x, match) if self.zero is not None else 0
-        if self.offset == "common":            # here the level at 0 is a datum; it must be lowest
-            _, index = self._indices(self.solve(x).irreps, match)
-            below = min((int(i) for lev, i in zip(self.levels, index) if lev.energy == 0
-                         and 0 in self.members.get(lev.multiplet, [0])), default=0)
+        if self.offset == "common" and self.energies.min() == 0:    # the zero is a datum here
+            scheme = self.solve(x)
+            _, index = self._indices(scheme.irreps, match)
+            zero, sigma = min(((int(i), lev.sigma) for lev, i in zip(self.levels, index)
+                               if lev.energy == 0 and 0 in self.members.get(lev.multiplet, [0])),
+                              default=(0, 0))
+            errors = dict(zip(index.tolist(), self.sigma))          # order within them is open
+            below = sum(scheme.energies[zero] - scheme.energies[i]
+                        > math.hypot(sigma, errors.get(i, 0)) for i in range(zero))
         return (f"The calculated ground level is not the observed one: {below} level(s) lie below "
                 "the level at zero." if below else "")
 
@@ -953,8 +958,15 @@ class LevelFit:
         x0 = self._start(problem, start, method)
         kind = np.array([n in self.hamiltonian.ion.configuration.scalar_names
                          for n in problem.names])
-        found = search(problem, method, x0, seed, n_starts, callback, kind,
-                       max_seconds=max_seconds, workers=workers, **options)
+        try:
+            found = search(problem, method, x0, seed, n_starts, callback, kind,
+                           max_seconds=max_seconds, workers=workers, **options)
+        except ValueError as error:
+            if method != "lm" or "not an isolated doublet" not in str(error):
+                raise
+            raise ValueError("a measured g value is undefined at the start values, where its level "
+                             "coincides with another one; move them a little, e.g. a zero B to "
+                             f"1 cm^-1 ({error})") from None
         return analyse(problem, found)
 
     def _start(self, p, start, method) -> np.ndarray | None:
@@ -980,13 +992,6 @@ class LevelFit:
         if other := [n for n in sorted(others) if not np.isclose(start[n], held[n], 1e-6, 1e-6)]:
             raise ValueError("start differs from the value of a fixed or tied parameter: "
                              + ", ".join(f"{n} = {start[n]:g}, here {held[n]:g}" for n in other))
-        if method == "lm" and p.g:
-            try:
-                p.residual(x)
-            except ValueError as error:
-                raise ValueError("a measured g value is undefined at the start values, where its "
-                                 "level coincides with another one; move them a little, e.g. a "
-                                 f"zero B to 1 cm^-1 ({error})") from None
         return x
 
     # ------------------------------------------------------------ joint fits
