@@ -8,6 +8,7 @@ from scipy.optimize import minimize
 
 from starkfield import Hamiltonian, Ion, LevelFit, free_ion
 from starkfield.fit.levels import Level
+from starkfield.fit.uncertainty import profile
 from starkfield.freeion import crystal_field, ions
 from starkfield.spin_dependent import spin_dependent_operators
 
@@ -474,3 +475,178 @@ def test_reports(yb_small):
     seen = []
     fit.fit(n_starts=3, callback=lambda *a: seen.append(a))
     assert [a[1] for a in seen] == [1, 2, 3]
+
+
+# ------------------------------------------------------------------ what a certificate may claim
+
+YB = Ion("Yb3+", basis="multiplet")
+YB_LEVELS = {"2F7/2": [0, 231, 396, 491]}
+YB_FIXED = {"B44": -843.0, "B60": -23.0, "B64": -512.0}
+
+
+def label_above_the_ground(b20, **fixed):
+    """Yb3+ fit in which the level called zero is the first excited one at the true parameters."""
+    s = Hamiltonian(YB, "D2d").solve({"B20": b20, **fixed})
+    assert s.irreps[0] != s.irreps[1]
+    levels = [Level(e - s.energies[1], irrep=i) for e, i in zip(s.energies, s.irreps)][1:]
+    return LevelFit(YB, {"2F7/2": levels}, "D2d", free=["B20"], fixed=fixed,
+                    bounds={"B20": (-900, 900)})
+
+
+def scan(fit, result=None):
+    """Lowest chi2 on a grid of B20 with the right ground level; at the assignment of ``result``."""
+    p, lowest = fit.problem, np.inf
+    for x in np.linspace(-900, 900, 1801)[:, None]:
+        match = p.match(x) if result is None else result.match
+        s = p.solve(x)
+        if s.irreps[0] == p.zero.irrep:
+            lowest = min(lowest, p.chi2(x, match))
+    return lowest
+
+
+@pytest.mark.parametrize("b20, fixed", [
+    (538.3793365646927, {"B40": -301.06967678322326, "B44": 453.99586938354537}),
+    (407.8578252376906, {"B40": 15.193410434415, "B44": 506.5333306799198}),
+    (-285.0063446998782, {"B40": -126.09789723367157, "B44": 263.55274202439466})])
+def test_certificate_and_ground_level_never_contradict(b20, fixed):
+    """chi2 = 0 exists only where another level is the ground level."""
+    fit = label_above_the_ground(b20, **fixed)
+    assert fit.problem.chi2(np.array([b20])) < 1 < scan(fit)
+    outcomes = set()
+    for start in np.linspace(-880, 880, 12):
+        result = fit.certify(fit.fit("lm", start={"B20": start}), max_seconds=10)
+        cert, first = result.certificate, result.summary().splitlines()[0]
+        reference = result.problem._indices(result.scheme().irreps, result.match)[0]
+        outcomes.add(cert is None)
+        if reference:
+            assert cert is None and "certified" not in result.statements()["global_minimum"][:9]
+            assert "ground level" in first
+            assert any(w.startswith("No certificate") for w in result.warnings)
+        elif cert is not None:
+            assert cert.lower_bound <= min(result.chi2, scan(fit, result)) + 1e-6
+            for text in (result.statements()["global_minimum"], cert.summary()):
+                assert "the level observed at zero is the calculated ground level" in text
+    assert True in outcomes
+
+
+def test_result_below_its_own_bound_is_an_error(monkeypatch, yb_small):
+    from starkfield.fit import levels as module
+    fit, result = yb_small
+
+    def wrong(*args, **options):
+        cert = certify(*args, **options)
+        cert.lower_bound = result.chi2 + 1
+        return cert
+    certify = module.certify
+    monkeypatch.setattr(module, "certify", wrong)
+    with pytest.raises(RuntimeError, match="below the lower bound"):
+        fit.certify(result, max_seconds=20)
+
+
+def test_box_wider_than_the_bounds():
+    fit = LevelFit(YB, YB_LEVELS, "D2d", free=["B20", "B40"], fixed=YB_FIXED,
+                   bounds={"B20": (-1500, -900), "B40": (-100, 100)})
+    before = fit.fit()
+    assert before.chi2 > 1e4
+    box = {"B20": (-1500.0, 1500.0), "B40": (-1500.0, 1500.0)}
+    result = fit.certify(before, box=box, max_seconds=20)
+    free = LevelFit(YB, YB_LEVELS, "D2d", free=["B20", "B40"], fixed=YB_FIXED).fit()
+    assert result.chi2 == pytest.approx(free.chi2, rel=1e-6) and result.bounds == box
+    assert result.statements()["global_minimum"].startswith("certified")
+    assert before.certificate is None and before.bounds["B20"] == (-1500, -900)
+
+
+def test_box_without_the_best_fit(yb_small):
+    """The fit returned with a certificate lies in the certified box."""
+    fit, best = yb_small
+    box = {"B20": (best.values["B20"] + 20, best.values["B20"] + 60)}
+    result = fit.certify(best, box=box, max_seconds=20)
+    assert box["B20"][0] <= result.values["B20"] <= box["B20"][1]
+    assert result.certificate.lower_bound <= result.chi2 and result.chi2 > best.chi2
+    assert result.optimality.active == ["B20"]
+
+
+def test_certified_only_if_the_gap_is_within_the_tolerance(yb_small):
+    fit, result = yb_small
+    result = fit.certify(result, max_seconds=20)
+    assert result.statements()["global_minimum"].startswith("certified")
+    result.certificate.lower_bound = result.chi2 - 1.0
+    said = result.statements()["global_minimum"]
+    assert said.startswith("not certified") and "1 above" in said
+
+
+def test_stated_symmetry_is_named_as_a_condition():
+    fit = LevelFit(YB, YB_LEVELS, "D2d", free=["B20", "B40", "B44"], fixed={"B60": -23.0})
+    stated = fit.certify(symmetries=[[1, 1, -1]], max_seconds=15)
+    derived = fit.certify(max_seconds=15)
+    assert "conditional" in stated.statements()["global_minimum"]
+    assert "conditional" not in derived.statements()["global_minimum"]
+
+
+def test_no_certificate_if_the_assignment_does_not_settle(monkeypatch, yb_small):
+    from starkfield.fit import levels as module
+    fit, best = yb_small
+    worse = max(best.minima, key=lambda m: m.chi2)
+    result = fit.fit("lm", start={n: worse.params[n] for n in best.free})
+    count = iter(range(100))
+    monkeypatch.setattr(module, "is_better", lambda *a: True)
+    monkeypatch.setattr(module, "_same_levels", lambda *a: next(count) < 0)
+    result = fit.certify(result, max_seconds=5)
+    assert result.certificate is None and any("kept changing" in w for w in result.warnings)
+
+
+def test_zero_with_a_sigma_is_pointed_out():
+    def notes(zero, offset="ground"):
+        fit = LevelFit(YB, [zero, 231.0, 396.0, 491.0], "D2d", free=["B20", "B40"],
+                       fixed=YB_FIXED, offset=offset)
+        return [w for w in fit.fit(n_starts=4).warnings if "offset='common'" in w]
+    assert len(notes(Level(0.0, sigma=1.0))) == 1
+    assert not notes(0.0) and not notes(Level(0.0, sigma=1.0), "common")
+
+
+def test_shared_error_of_the_ground_level():
+    """All four levels measured with sigma 1: only the common shift gives honest intervals."""
+    options = dict(free=["B20", "B40"], fixed=YB_FIXED)
+    best = LevelFit(YB, YB_LEVELS, "D2d", **options).fit(n_starts=10)
+    levels, rng, hits = best.scheme().relative, np.random.default_rng(0), {}
+    noise = rng.normal(size=(150, 4))
+    for offset in ("ground", "common"):
+        hits[offset] = []
+        for row in noise:
+            y = levels + row
+            fit = LevelFit(YB, {"2F7/2": list(y - y[0])}, "D2d", offset=offset, **options)
+            r = fit.fit("lm", start=best.values)
+            hits[offset].append(abs(r.values["B40"] - best.values["B40"]) <= r.errors["B40"])
+    assert np.mean(hits["ground"]) < 0.55
+    assert abs(np.mean(hits["common"]) - 0.683) < 3.5 * np.sqrt(0.683 * 0.317 / 150)
+
+
+def test_first_order_zero_is_not_called_no_effect():
+    """The levels depend on B44^2, so B44 = 0 has no first-order effect but is well bounded."""
+    data = simulate(Hamiltonian(YB, "D2d"), {"B20": 300.0, "B40": -200.0}, ["2F7/2"])
+    fit = LevelFit(YB, data, "D2d", free=["B20", "B40", "B44"])
+    result = fit.fit("lm", start={"B20": 310.0, "B40": -190.0, "B44": 0.0})
+    said = result.statements()["parameters"]
+    assert "B44 has no first-order effect" in said and "profile()" in said
+    assert "no effect on the data" not in said and "more independent" not in said
+    limits = profile(result, "B44")
+    assert -100 < limits.lower < 0 < limits.upper < 100
+
+
+def test_parameters_at_a_bound_are_not_called_determined():
+    fit = LevelFit(YB, YB_LEVELS, "D2d", free=["B20", "B40"], fixed=YB_FIXED,
+                   bounds={"B20": (-1500, -900)})
+    result = fit.fit(n_starts=10)
+    said = result.statements()["parameters"]
+    assert result.optimality.active == ["B20"]
+    assert "all determined" not in said and "B20" in said and "no error bar" in said
+
+
+def test_moving_basis_has_no_certificate():
+    free, cf = truth("Er3+", "LiYF4")
+    fixed = {n: v for n, v in {**free, **cf}.items() if n not in ("zeta", "B20")}
+    fit = LevelFit("Er3+", {"4I15/2": [0.0, 20.0, 30.0, 60.0]}, "D2d", free=["zeta", "B20"],
+                   fixed=fixed, truncate=20000)
+    result = fit.fit("lm", start={"zeta": 2370.0, "B20": 300.0})
+    with pytest.raises(ValueError, match="fixed free-ion parameters"):
+        fit.certify(result)

@@ -28,24 +28,31 @@ class Identifiability:
     """Which parameters the data determine, to first order at the solution.
 
     ``singular_values`` : of J with columns scaled to length 1, divided by the largest one.
-    ``undetermined`` : combinations {parameter: relative change} that change no datum.
+    ``undetermined`` : combinations {parameter: relative change} that change no datum to first
+    order.
+    ``acts`` : for each of them, whether a larger step does change the data (as at B44 = 0 when the
+    levels depend on B44^2).
     ``advice`` : what would determine them ("" if nothing is missing).
     """
 
     singular_values: np.ndarray
     undetermined: list[dict[str, float]]
+    acts: list[bool] = field(default_factory=list)
     advice: str = ""
 
     def sentences(self) -> list[str]:
         """The undetermined combinations in words."""
         out = []
-        for combination in self.undetermined:
+        for combination, acts in zip(self.undetermined, self.acts):
             if len(combination) == 1:
-                out.append(f"{next(iter(combination))} has no effect on the data.")
+                name = next(iter(combination))
+                out.append(f"{name} has no first-order effect here, but a larger change does "
+                           "alter the data: profile() gives its limits." if acts else
+                           f"{name} has no effect on the data.")
             else:
                 ratios = " : ".join(f"{v:.3g}" for v in combination.values())
                 out.append(f"Changing {', '.join(combination)} together in the ratio {ratios} "
-                           "leaves all data unchanged.")
+                           f"leaves all data unchanged{' to first order' if acts else ''}.")
         return out
 
 
@@ -84,7 +91,8 @@ class FitResult:
     sigma : sqrt(sum d^2 / dof), the "standard deviation" of the crystal-field literature; nan if
         dof <= 0, and for a level fit that also uses g values.
     aic, bic : chi2 + 2 k and chi2 + k ln(n), k = free parameters + shifts (constants dropped; for
-        known sigmas).
+        known sigmas). They compare only fits to the same data with the same ``offset``: the level
+        at zero is a datum with "common" and not with "ground".
     optimality, identifiability : see these classes.
     minima : distinct local minima that were found, with chi2 and the number of starts that led
         there.
@@ -180,7 +188,10 @@ class FitResult:
                 "parameters": self._parameters()}
 
     def _best_fit(self) -> str:
-        text = f"chi2 = {self.chi2:.6g}, {self.n_data} data, dof = {self.dof}, rms = {self.rms:.4g}"
+        wrong = getattr(self.problem, "contradiction", lambda *_: "")(self.x, self.match)
+        text = f"{wrong} " if wrong else ""
+        text += (f"chi2 = {self.chi2:.6g}, {self.n_data} data, dof = {self.dof}, "
+                 f"rms = {self.rms:.4g}")
         if np.isfinite(self.sigma):
             text += f", sigma = {self.sigma:.4g}"
         text += f"; method '{self.method}'"
@@ -197,16 +208,20 @@ class FitResult:
             cert = self.certificate
             if cert.covers_all:
                 where = "for all parameter values"
-            elif np.array_equal([cert.lo, cert.hi], [self.problem.lo, self.problem.hi]):
-                where = "inside the bounds"
             else:
                 where = "inside the box " + ", ".join(
                     f"{a:.6g} <= {n} <= {b:.6g}" for n, a, b in zip(self.free, cert.lo, cert.hi))
-            if cert.finished:
-                return (f"certified {where}: for this assignment no parameters give chi2 below "
+            gap = self.chi2 - cert.lower_bound
+            tolerance = max(cert.rel_tol * self.chi2, cert.abs_tol) + CHI2_TOL * (1 + self.chi2)
+            if cert.finished and gap <= tolerance:
+                text = (f"certified {where}: for this assignment no parameters give chi2 below "
                         f"{cert.lower_bound:.6g}.")
-            return (f"not certified: the search stopped at its limit; {where} chi2 is at least "
-                    f"{cert.lower_bound:.6g}.")
+            else:
+                text = ("not certified: " + ("" if cert.finished else
+                                             "the search stopped at its limit; ")
+                        + f"{where} chi2 is at least {cert.lower_bound:.6g}, and this fit is "
+                        f"{gap:.3g} above that, so a better one is not excluded.")
+            return " ".join([text, *cert.conditions()])
         if self.method == "lm":
             return ("not known. This is only a local minimum, reached from one start; "
                     "another start may give a better one.")
@@ -218,11 +233,20 @@ class FitResult:
             if self.dof == 0:
                 return ("as many data as unknowns: the errors rest on the given sigmas alone, and "
                         "the fit cannot test the model.")
-            return "all determined to first order by the data."
+            held = self.optimality.active
+            if not held:
+                return "all determined to first order by the data."
+            text = f"{', '.join(held)}: at a bound, no error bar."
+            if len(held) < len(self.x):
+                text += (" The others are determined to first order by the data for these fixed "
+                         "values.")
+            return text
         ident = self.identifiability
         open_ = len(ident.undetermined)
         count = (f"{self.n_data} independent data for {len(self.x) + self.n_offsets} unknowns. "
                  if self.dof < 0 else "")
+        if self.dof >= 0 and all(ident.acts):               # more data are not what is missing
+            return f"no error bars. {' '.join(ident.sentences())}"
         return (f"not determined, no error bars. {count}{' '.join(ident.sentences())} "
                 f"At least {open_} more independent {'datum is' if open_ == 1 else 'data are'} "
                 "needed. "
@@ -360,7 +384,30 @@ def identify(problem: Problem, x: np.ndarray, match, jacobian: np.ndarray) -> Id
     directions = _echelon(null) / length
     directions /= np.abs(directions).max(axis=1, keepdims=True)
     named = [{n: float(v) for n, v in zip(problem.names, d) if v} for d in directions]
-    return Identifiability(relative, named, problem.advice(x, directions, match))
+    acts = [_acts(problem, x, match, jacobian, d) for d in directions]
+    return Identifiability(relative, named, acts, problem.advice(x, directions, match))
+
+
+def _acts(problem: Problem, x: np.ndarray, match, jacobian: np.ndarray, d: np.ndarray) -> bool:
+    """Does a finite step along ``d``, which has no first-order effect, change the data?
+
+    The steps go both ways, up to a quarter of the bounds. The residuals are compared with their
+    linear prediction, so what the rank tolerance lets through does not count.
+    """
+    width = problem.hi - problem.lo
+    reach = np.where(np.isfinite(width), width / 4, np.maximum(np.abs(x), 1.0))
+    used = d != 0
+    step = float(np.min(reach[used] / np.abs(d[used])))
+    r = problem.residual(x, match)
+    # change of r along the most effective parameter for the same step
+    size = step * float(np.linalg.norm(jacobian, axis=0).max()) or 1.0
+    for side in (step, -step):
+        room = np.where(side * d > 0, problem.hi - x, x - problem.lo)[used] / np.abs(side * d[used])
+        t = side * min(1.0, float(room.min()))
+        change = problem.residual(x + t * d, match) - r - t * (jacobian @ d)
+        if not np.abs(change).max() <= 1e-6 * size:         # nan counts as an effect
+            return True
+    return False
 
 
 def _at_bound(problem: Problem, x: np.ndarray, gradient: np.ndarray) -> np.ndarray:
@@ -424,7 +471,7 @@ def _warnings(best, chi2, dof, local, ident, covariance, minima, names) -> list[
     if dof < 0:
         out.append(f"The fit is under-determined (dof = {dof}); a small chi2 means nothing here.")
     elif ident.undetermined:
-        out.append("The data do not determine all parameters although dof >= 0.")
+        out.append("The data do not determine all parameters to first order although dof >= 0.")
     elif dof > 0 and chi2 / dof > 2:
         out.append(f"chi2/dof = {chi2 / dof:.3g}: the sigmas are too small or the model is "
                    "incomplete; the errors from the sigmas are then too small.")

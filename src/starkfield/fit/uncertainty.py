@@ -18,7 +18,7 @@ from scipy.stats import chi2 as chi2_law
 from scipy.stats import norm
 
 from ._core import CHI2_TOL, Held, Problem, refine
-from .result import FitResult, covariance_matrix, scaled_svd
+from .result import FitResult, _at_bound, covariance_matrix, scaled_svd
 
 __all__ = ["Profile", "Samples", "LeaveOneOut", "Chain", "Coverage", "profile", "bootstrap",
            "leave_one_out", "mcmc", "coverage"]
@@ -255,7 +255,9 @@ class Coverage:
 def coverage(fit: FitResult, n: int = 300, level: float = 0.68, seed: int = 0) -> Coverage:
     """Test the error bars: simulate data at the best fit with the given sigmas, refit, count.
 
-    Each refit reports its own covariance, as a real fit would. A fraction near ``level`` and a
+    Each refit reports its own covariance, as a real fit would, and no error (a miss) for a
+    parameter that ends at a bound. Errors that the sigmas do not describe are not simulated, such
+    as that of a measured ground level with ``offset="ground"``. A fraction near ``level`` and a
     scatter ratio near 1 mean that the linear error bars are right for this problem and that the
     fit uses all the information in the data (Cramer-Rao bound, manual section "How good the
     uncertainties can be").
@@ -277,8 +279,9 @@ def coverage(fit: FitResult, n: int = 300, level: float = 0.68, seed: int = 0) -
 
 
 def _covariance(problem: Problem, local, dof: int) -> np.ndarray:
-    return covariance_matrix(problem.jacobian(local.x, local.match), dof,
-                             np.zeros(len(local.x), bool))
+    jacobian = problem.jacobian(local.x, local.match)
+    gradient = jacobian.T @ problem.residual(local.x, local.match)
+    return covariance_matrix(jacobian, dof, _at_bound(problem, local.x, gradient))
 
 
 # ------------------------------------------------------------------------------ MCMC
@@ -287,7 +290,8 @@ def _covariance(problem: Problem, local, dof: int) -> np.ndarray:
 class Chain:
     """Samples of :func:`mcmc` after burn-in, shape (steps, walkers, parameters).
 
-    ``rhat`` : split R-hat per parameter; ``autocorrelation`` : integrated autocorrelation time in
+    ``rhat`` : split R-hat between the walkers per parameter (optimistic, see :func:`mcmc`);
+    ``autocorrelation`` : integrated autocorrelation time in
         steps;
     ``converged`` : rhat < 1.05 and more than 50 autocorrelation times for every parameter.
     """
@@ -334,6 +338,10 @@ def mcmc(fit: FitResult, steps: int = 2000, walkers: int | None = None, burn: in
     10.2140/camcos.2010.5.65: stretch moves with density 1/sqrt(z) on [1/2, 2], the two halves of
     the ensemble in turn. The level assignment is that of the best fit. ``walkers``: default
     max(4 p, 16); ``burn``: steps discarded first, default steps // 4 (in addition to ``steps``).
+
+    The walkers of one ensemble move by each other's positions, so they are not independent chains
+    and R-hat between them is optimistic; for a real test compare runs with different ``seed``. All
+    walkers start around the best fit: other minima are not sampled.
     """
     p = len(fit.x)
     walkers = max(4 * p, 16) if walkers is None else walkers

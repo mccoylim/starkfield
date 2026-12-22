@@ -91,8 +91,8 @@ class _GValue:
         return f"g_{which} {self.level.label}"
 
 
-def _read_levels(data, sigma: float) -> list[Level]:
-    """Observed levels from any accepted form of input."""
+def _read_levels(data) -> list[Level]:
+    """Observed levels from any accepted form of input; ``sigma`` stays None where not given."""
     grouped = data.items() if isinstance(data, Mapping) else [(None, data)]
     out = []
     for multiplet, entries in grouped:
@@ -105,9 +105,7 @@ def _read_levels(data, sigma: float) -> list[Level]:
                 if entry.multiplet not in (None, multiplet):
                     raise ValueError(f"level listed under {multiplet} says it is {entry.multiplet}")
                 entry = replace(entry, multiplet=multiplet)
-            if entry.sigma is None:
-                entry = replace(entry, sigma=sigma)
-            if not (np.isfinite(entry.sigma) and entry.sigma > 0):
+            if entry.sigma is not None and not (np.isfinite(entry.sigma) and entry.sigma > 0):
                 raise ValueError("sigma must be positive and finite")
             if entry.g is not None and not entry.seen:
                 raise ValueError("g values need a level with an energy that identifies it")
@@ -156,7 +154,7 @@ class _LevelProblem(Problem):
     """
 
     def __init__(self, hamiltonian: Hamiltonian, levels: list[Level], offset: str | None,
-                 names: list[str], constant: dict, tied: dict):
+                 names: list[str], constant: dict, tied: dict, sigma: float):
         self.hamiltonian, self.offset, self.names = hamiltonian, offset, names
         # parameters that vary: value = base + matrix @ x
         self.constant = {n: v for n, v in constant.items() if n not in tied}
@@ -172,6 +170,8 @@ class _LevelProblem(Problem):
                 raise ValueError("several multiplets have a level at 0; for energies relative to "
                                  "each multiplet use offset='multiplet'")
             self.zero = zeros[0] if zeros else None
+        levels = [replace(lev, sigma=sigma) if lev.sigma is None and lev is not self.zero else lev
+                  for lev in levels]
         self.levels = [lev for lev in levels if lev is not self.zero]
         self.g = [v for lev in levels for v in _read_g(lev)]
         self.energies = np.array([lev.energy for lev in self.levels], float)
@@ -312,6 +312,24 @@ class _LevelProblem(Problem):
         position = {key: i for i, key in enumerate(_keys(irreps))}
         reference = None if match[0] is None else position[match[0]]
         return reference, np.array([position[key] for key in match[1]], int)
+
+    def assignment(self, x, match) -> tuple[list[str | None], list[int]]:
+        """(irrep, position) of every datum as a certificate counts them: within the irrep if its
+        label was observed, else (None, number in the whole spectrum)."""
+        _, index = self._indices(self.solve(x).irreps, match)
+        labelled = [lev.irrep is not None for lev in self.levels]
+        return ([key[0] if known else None for key, known in zip(match[1], labelled)],
+                [key[1] if known else int(i) for key, known, i in zip(match[1], labelled, index)])
+
+    def levels_below_zero(self, x, match) -> int:
+        """Number of calculated levels below the one that is taken as the observed zero."""
+        return self._indices(self.solve(x).irreps, match)[0] or 0
+
+    def contradiction(self, x, match) -> str:
+        """What is wrong with a solution whatever its chi2; it goes into the first line."""
+        below = self.levels_below_zero(x, match) if self.zero is not None else 0
+        return (f"The calculated ground level is not the observed one: {below} level(s) lie below "
+                "the level at zero." if below else "")
 
     # ------------------------------------------------------------ residual and derivatives
     def _centred(self, values: np.ndarray) -> np.ndarray:
@@ -530,10 +548,14 @@ class _LevelProblem(Problem):
     def warnings(self, x, match=None):
         out = []
         scheme = self.solve(x)
-        reference, index = self._indices(scheme.irreps, match or self.match(x))
-        if reference:
-            out.append(f"The calculated ground level is not the observed one: {reference} level(s) "
-                       "lie below the level at zero.")
+        match = match or self.match(x)
+        _, index = self._indices(scheme.irreps, match)
+        if text := self.contradiction(x, match):
+            out.append(text)
+        if self.zero is not None and self.zero.sigma is not None:
+            out.append(f"The level at zero was given with sigma = {self.zero.sigma:g}, but "
+                       "offset='ground' takes it as exact. Its error is shared by all energies and "
+                       "is missing in the error bars; offset='common' includes it.")
         if scheme.truncation_error is not None and len(index):
             error = float(np.max(scheme.truncation_error[index]))
             out.append(f"The truncated basis shifts the fitted levels by up to about {error:.2g} "
@@ -656,9 +678,13 @@ class LevelFit:
     sigma : standard deviation (cm^-1) of levels without one of their own.
     offset : what the energies are measured from.
         ``"ground"``: the lowest level. An observed level at exactly 0 defines the zero and is not
-        a datum; its labels still say which calculated level is the zero.
-        ``"common"``: one fitted shift. ``"multiplet"``: one fitted shift per multiplet (only
-        splittings count). ``None``: calculated absolute energies.
+        a datum; its labels still say which calculated level is the zero. The zero is taken as
+        exact. That is right for transitions that start from the ground level. If the ground level
+        was measured like the others, its error is part of every difference, the error bars are too
+        small, and :func:`~starkfield.fit.uncertainty.coverage` cannot see it: use ``"common"``.
+        ``"common"``: one fitted shift; every level, also one at 0, is a datum with its sigma.
+        ``"multiplet"``: one fitted shift per multiplet (only splittings count).
+        ``None``: calculated absolute energies.
     truncate, extra : see :class:`~starkfield.hamiltonian.Hamiltonian`. The names in ``extra`` are
         parameters like any other, e.g. those of
         :func:`~starkfield.spin_dependent.spin_dependent_operators`.
@@ -686,14 +712,16 @@ class LevelFit:
                              f"not {offset!r}")
         ion = Ion(ion) if isinstance(ion, str) else ion
         self.hamiltonian = h = Hamiltonian(ion, group, truncate=truncate, extra=extra)
-        observed = _read_levels(levels, sigma)
+        if not (np.isfinite(sigma) and sigma > 0):
+            raise ValueError("sigma must be positive and finite")
+        observed = _read_levels(levels)
         names, constant = list(free), h.resolve(fixed or {})
         tied = self._check(names, fixed, constant, ties or {})
         self._user_bounds = dict(bounds or {})
         if unknown := set(self._user_bounds) - set(names):
             raise ValueError(f"bounds for parameters that are not free: {sorted(unknown)}")
         self._observed = observed
-        self.problem = _LevelProblem(h, observed, offset, names, constant, tied)
+        self.problem = _LevelProblem(h, observed, offset, names, constant, tied, sigma)
         self._set_bounds(self.problem, None)
 
     def _check(self, names, fixed, constant, ties) -> dict[str, tuple[float, np.ndarray]]:
@@ -753,6 +781,10 @@ class LevelFit:
             **options) -> FitResult:
         """Fit and return a :class:`~starkfield.fit.result.FitResult`.
 
+        The default is enough for ordinary level fits; use "lm" to refine known parameters,
+        "stages" when free-ion parameters are free too, and "de" (slower), "basinhopping" or
+        "annealing" (both often weaker) as an independent check of the best minimum.
+
         method : ``"multistart"``: Sobol points in the bounds (``n_screen``, default 1024), the
             ``n_starts`` best refined. ``"lm"``: local fit from ``start``. ``"de"`` (differential
             evolution), ``"basinhopping"`` (``n_starts`` hops), ``"annealing"``: scipy's
@@ -809,44 +841,62 @@ class LevelFit:
     def certify(self, result: FitResult | None = None, box=None, **options) -> FitResult:
         """Prove how good a fit is, by :func:`starkfield.fit.certify.certify`.
 
-        The certificate is for the data, bounds (or ``box``) and assignment of ``result`` (default:
-        a new ``fit()``) and is stored in the returned result. If the search finds a better fit,
-        that one is returned, with a certificate for its assignment. A level without an irrep keeps
-        its number in the whole spectrum. With ``offset="ground"`` the energies count from the lowest
-        calculated level, also where that has another irrep than the label of the observed ground
-        level. ``options``: rel_tol, near, max_seconds ... Not available with g values.
+        The certificate is for the data, bounds and assignment of ``result`` (default: a new
+        ``fit()``) and is stored in the returned copy of it. If the search finds a better fit, that
+        one is returned, with a certificate for its assignment. A level without an irrep keeps its
+        number in the whole spectrum. ``options``: rel_tol, near, max_seconds ... Not available with
+        g values.
+
+        box : name -> (lo, hi) to use instead of the bounds; it can be narrower or wider. The fit
+            that is returned is the best one inside it and has it as its bounds.
+
+        With ``offset="ground"`` the certificate covers all parameters for which the level observed
+        at zero is the calculated ground level, and says nothing about others. A fit in which
+        another level is lowest gets no certificate but a warning.
         """
         result = self.fit() if result is None else result
+        result = replace(result, certificate=None, warnings=list(result.warnings))
+        if box:
+            result = _refit_in_box(result, box)
         for _ in range(4):                          # a new assignment needs a new certificate
-            problem, match = result.problem, result.match
-            names = problem.names
-            limits = result.bounds | dict(box or {})
-            lo, hi = np.array([limits[n] for n in names], float).T
-            cert = certify(self._certificate_input(result), (lo, hi), x0=np.clip(result.x, lo, hi),
-                           names=names, **options)
+            problem = result.problem
+            if problem.levels_below_zero(result.x, result.match):
+                result.warnings.append("No certificate: it would cover only parameters for which "
+                                       "the level observed at zero is the calculated ground level.")
+                return result
+            cert = certify(self._certificate_input(result), (problem.lo, problem.hi), x0=result.x,
+                           names=problem.names, **options)
             local = refine(problem, cert.x)
-            if not is_better(local.chi2, result.chi2):
-                break
-            better = analyse(problem, Search(local, [(local, 1)], result.refined, result.method, [
-                "The certified search found a better minimum than the fit before it."]))
-            better.minima += result.minima
-            result = better
-            if local.match == match:
+            before = result
+            if is_better(local.chi2, result.chi2):
+                note = "The certified search found a better minimum than the fit before it."
+                result = analyse(problem, Search(local, [(local, 1)], before.refined, before.method,
+                                                 [note]))
+                result.minima += before.minima
+            if _same_levels(result, before):
                 break
         else:
-            result.warnings.append("The assignment kept changing; the certificate is for "
-                                   "an earlier one.")
+            result.warnings.append("No certificate: the assignment of the levels kept changing.")
+            return result
+        if is_better(result.chi2, cert.lower_bound):
+            raise RuntimeError(f"internal error, please report: chi2 = {result.chi2:.9g} is below "
+                               f"the lower bound {cert.lower_bound:.9g} of its certificate")
+        # without a label the lowest level is the zero by definition
+        if problem.zero is not None and (problem.zero.irrep or problem.by_multiplet):
+            cert.condition = ("It covers only parameters for which the level observed at zero is "
+                              "the calculated ground level.")
         result.certificate = cert
         return result
 
     def _certificate_input(self, result: FitResult) -> list[LevelProblem]:
-        p, match = result.problem, result.match
+        p = result.problem
         if p.g:
             raise ValueError("a certificate covers energies only, not g values")
-        scheme = p.solve(result.x)
-        reference, index = p._indices(scheme.irreps, match)
-        if reference:
-            raise ValueError("no certificate: the calculated ground level is not the observed one")
+        if p.basis_moves:
+            raise ValueError("a certificate with a truncated basis needs fixed free-ion "
+                             "parameters, because the basis changes with them; fix them or drop "
+                             "truncate")
+        irreps, positions = p.assignment(result.x, result.match)
         parts = self.hamiltonian.blocks(p.vary, p.constant)
         number = {b.irrep: i for i, b in enumerate(parts)}
         blocks = []
@@ -854,12 +904,30 @@ class LevelFit:
             shift = np.tensordot(p.base, b.derivatives, 1)
             blocks.append(Block(b.constant + shift, np.tensordot(p.matrix.T, b.derivatives, 1),
                                 b.degeneracy, b.repeat))
-        # a level is counted within its irrep if the label was observed, else in the whole spectrum
-        labelled = [lev.irrep is not None for lev in p.levels]
-        irreps = [number[key[0]] if known else None for key, known in zip(match[1], labelled)]
-        positions = [key[1] if known else int(i)
-                     for key, known, i in zip(match[1], labelled, index)]
+        irreps = [None if name is None else number[name] for name in irreps]
         kind = {"ground": "ground", None: "fixed"}.get(p.offset, "free")
         return [LevelProblem(blocks, p.energies[rows], p.sigma[rows] ** -2,
                              [positions[j] for j in rows], [irreps[j] for j in rows], kind)
                 for rows in (p.groups or [np.arange(len(p.energies))])]
+
+
+def _same_levels(a: FitResult, b: FitResult) -> bool:
+    """Do both fits assign the zero and the data to the same levels, counted as in a certificate?"""
+    if a is b:
+        return True
+    zero, levels = zip(*((r.problem.levels_below_zero(r.x, r.match),
+                          r.problem.assignment(r.x, r.match)) for r in (a, b)))
+    return zero[0] == zero[1] and levels[0] == levels[1]
+
+
+def _refit_in_box(result: FitResult, box: Mapping[str, tuple[float, float]]) -> FitResult:
+    """The fit refined inside another box, which becomes its bounds."""
+    problem = result.problem._copy()
+    if unknown := set(box) - set(problem.names):
+        raise ValueError(f"box for parameters that are not free: {sorted(unknown)}")
+    limits = result.bounds | dict(box)
+    problem.lo, problem.hi = np.array([limits[n] for n in problem.names], float).T
+    if not np.all(problem.lo < problem.hi):
+        raise ValueError("box needs lo < hi for every parameter")
+    local = refine(problem, result.x)
+    return analyse(problem, Search(local, [(local, 1)], 1, result.method))

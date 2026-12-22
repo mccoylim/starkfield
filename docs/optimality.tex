@@ -168,7 +168,8 @@ If a sign change $s$ of some parameters leaves all levels unchanged, only one of
 diagonal sign matrices $D$ with $DH_iD=s_iH_i$ and $DH_0D=H_0$; only matrix elements at the level of rounding count as zero in
 this. Copies are skipped only if all copies of the region searched lie in the box that you gave. The program reports the
 copy that it searched, so the signs of the result do not depend on rounding. A symmetry that you state yourself is only tested at a few random
-points, and the certificate is then conditional on it.
+points, and the certificate is then conditional on it. In the list of regions, two groups of simplices on the edge of the half
+that was searched are joined if one touches the mirror image of the other: they are parts, or copies, of one region.
 
 \paragraph{Step 4: a region that contains every possible solution.} Consider one complete $J$ multiplet,
 $H(x)=\sum_ix_iO_i$, with $O_i$ traceless and mutually orthogonal, \emph{all} levels observed with unit weights, and a free
@@ -203,6 +204,14 @@ The bound extends to three other cases that the program recognises:
 \end{itemize}
 In all other cases the certificate holds for the box that you give, and the program says so.
 
+\paragraph{What the certificate of a level fit covers.} With \code{offset="ground"} the energies count from the lowest calculated
+level, because $\lambda_k-\lambda_1=S_k-S_{k-1}-S_1$ is then a combination of the $S_m$ of the whole spectrum. If the label of the level observed at zero
+belongs to another calculated level, this is not the misfit that was minimised. The certificate therefore covers all parameters for which the
+level observed at zero is the calculated ground level, and says so. A fit in which another level is lowest is reported as such in the first line of
+its summary, whatever its $\chi^2$, and gets no certificate. The fit and its certificate always belong to the same box and the same assignment.
+The word \emph{certified} is used only if the $\chi^2$ of the fit exceeds the lower bound by no more than the tolerance $\eta$ (and rounding);
+otherwise the gap is given.
+
 \paragraph{Rounding.} Three errors are bounded, and their sum is subtracted from $\ell_u$ \emph{before} it is squared
 in~\eqref{eq:bound}, since a large residual would amplify an error added afterwards. Let $h$ be a bound of $\lVert H(x)\rVert$ in the
 region searched, so that $|S_m|\le mh$, and $\epsilon$ the machine precision.
@@ -220,6 +229,12 @@ region searched, so that $|S_m|\le mh$, and $\epsilon$ the machine precision.
   $H_i=K_i+R_i$ with the neglected part $\lVert R_i\rVert\le\rho_i$ and $DK_iD=s_iK_i$. Then $H(x)-DH(sx)D=R(x)-DR(sx)D$, whose norm is at most
   $2\,(\rho_0+\sum_i|x_i|\rho_i)$. By Weyl's inequality no level differs by more between a point and its copy, and $S_m$ by no more than $m$ times that.
 \end{itemize}
+The region of Step 4 has a rounding error of its own. Scale the $d$ rows of matrix elements of the $H_i$ (length $N$) to length one, let $G$ be their
+Gram matrix, $\mu$ its smallest eigenvalue, $v_0$ the row of $H_0$ and $z_0=-G^{-1}b$ the centre. The error of $G$ is at most
+$\gamma=4\epsilon Nd$. Hence $G^{-1}$ has a relative error $\gamma/\mu$, the centre moves by at most
+$(\gamma/\mu)(\lVert v_0\rVert+\sqrt d\,\lVert z_0\rVert)$, and a limit at distance $\le Q/\sqrt\mu$ from it by $(\gamma/\mu)\,Q/\sqrt\mu$. The region is
+enlarged by both. For nearly dependent parameters this grows as $1/\mu$, the condition number of $G$. If $\mu<10^{-10}$ or $\gamma/\mu>0.1$ the
+parameters count as dependent, and a box is needed.
 With weights so different that these margins exceed the residuals, the lower bound falls to zero; it does not become wrong.
 This makes the certificate reliable in practice; it is not an interval-arithmetic proof.
 
@@ -235,10 +250,18 @@ of small errors. The covariance that the fit reports is this matrix, and the cov
 approximation is for your problem: it fits simulated data and compares the scatter with the bound. A ratio near one
 shows that the fit uses all the information in the data.
 
+The errors must really be independent. With \code{offset="ground"} the level at zero is taken as exact, which is right for transitions that
+start from it. If it was measured like the others, with error $\sigma_0$, the differences $E_j-E_0$ have the covariance
+$\sigma_j^2\delta_{jk}+\sigma_0^2$, and the weights $1/\sigma_j^2$ ignore the shared part. For four levels of Yb$^{3+}$ with equal errors the 68\,\% interval of
+$B_{40}$ then contains the truth in only 44\,\% of simulated experiments. The coverage test does not show this, because it simulates the errors that were
+stated. With \code{offset="common"} all levels are data, the shift takes up the shared error, and the interval is right.
+
 If $J^TWJ$ is singular, some combination of parameters has no effect on the levels \emph{to first order}. Usually the
 data then do not determine it. There are exceptions: for $H=\left(\begin{smallmatrix}1&x\\x&-1\end{smallmatrix}\right)$ the levels
-$\pm\sqrt{1+x^2}$ fix $x=0$ uniquely although $J(0)=0$. The program therefore names the combination, gives no error bar
-for it, and points to the profile likelihood, which does not rely on the linear approximation.
+$\pm\sqrt{1+x^2}$ fix $x=0$ uniquely although $J(0)=0$. The same happens at $B_{44}=0$ when the levels depend on $B_{44}^2$. The program therefore
+names the combination, gives no error bar for it, and takes a finite step along it in both directions. If the data do not change, the parameter has no
+effect. If they do, it says that only the first-order effect vanishes and points to the profile likelihood, which does not rely on the linear
+approximation.
 
 \subsection{What is not proved}
 \label{sec:notproved}

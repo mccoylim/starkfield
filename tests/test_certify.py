@@ -728,3 +728,41 @@ def test_limits_are_kept():
 def test_tolerances_are_checked(bad):
     with pytest.raises(ValueError, match="needs"):
         certify(LevelProblem([(0 * SX, SX[None])], [-1.0, 1.0]), **bad)
+
+
+def test_region_of_nearly_dependent_parameters():
+    """H = x1 f A + x2 g (A + eps B): the data q B need x ~ q/eps, with a Gram matrix ~ eps^2."""
+    rng, q = np.random.default_rng(0), 1000.0
+    a, b = np.array([-1.0, 3, -3, 1]) / np.sqrt(20), np.array([-3.0, -1, 1, 3]) / np.sqrt(20)
+    checked = 0
+    for _ in range(600):
+        eps, (f, g) = 10 ** rng.uniform(-4.8, -3.0), 10 ** rng.uniform(-1, 1, 2)
+        h = np.array([np.diag(a) * f, np.diag(a + eps * b) * g])
+        problem = LevelProblem([(np.zeros((4, 4)), h)], q * b)
+        region = module._all_parameter_box(module._Model([problem]), [problem], 0.0)
+        if region is None:
+            continue
+        x = np.array([-q / eps / f, q / eps / g])
+        assert np.all((region[0] <= x) & (x <= region[1]))
+        assert np.all(region[1] - region[0] < 3 * np.abs(x))
+        checked += 1
+    assert checked > 300
+
+
+def test_copies_on_the_folding_plane_are_one_region():
+    """Only (x1, x2) -> -(x1, x2) is a symmetry; (0, 4) and (0, -4) are the same fit."""
+    h0 = np.array([[-5.0, 0, 2], [0, 0, 0], [2, 0, 7]])
+    h = np.zeros((2, 3, 3))
+    h[0, 0, 1] = h[0, 1, 0] = h[1, 1, 2] = h[1, 2, 1] = 1
+    truth = np.array([0.0, 4.0])
+    problem = LevelProblem([(h0, h)], np.linalg.eigvalsh(h0 + np.tensordot(truth, h, 1)),
+                           weights=[100] * 3)
+    options = dict(near=0.0, abs_tol=1.0, resolution=0.01)
+    cert = certify(problem, **options)
+    assert [s.tolist() for s in cert.symmetries] == [[-1, -1]]
+    alone = certify(problem, symmetries=None, **options)
+    assert len(alone.regions) == 4 and len(cert.regions) == 2
+    for r in cert.regions:                                  # no wider than one copy
+        assert np.all(r.hi - r.lo < 1.5) and np.all((r.lo <= r.x) & (r.x <= r.hi))
+        assert any(np.all((q.lo <= s * r.x) & (s * r.x <= q.hi)) for q in alone.regions
+                   for s in (1, -1))

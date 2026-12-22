@@ -456,8 +456,8 @@ def _all_parameter_box(model: _Model, problems: Sequence[LevelProblem], chi: flo
         ellipsoid = _ellipsoid(v0, rows, q * q)
         if ellipsoid is None:
             continue
-        x0, half, inverse = ellipsoid
-        low, high = x0 - half, x0 + half
+        x0, half, inverse, error = ellipsoid
+        low, high = x0 - half - error, x0 + half + error
         if e is not None and center and (len(set(g)) == 1 or None not in p.irreps):
             for i in range(d):                              # x_i - x0_i = <D_i, H(x)'>
                 dual = [sum(inverse[i, j] * shifted[j][b] for j in range(d))
@@ -468,14 +468,15 @@ def _all_parameter_box(model: _Model, problems: Sequence[LevelProblem], chi: flo
                 up = np.concatenate(eig)
                 down = np.concatenate([v[::-1] for v in eig])
                 slack = math.sqrt(level_g @ up**2) * delta
-                high[i] = min(high[i], x0[i] + (level_g * e) @ up + slack)
-                low[i] = max(low[i], x0[i] + (level_g * e) @ down - slack)
+                high[i] = min(high[i], x0[i] + (level_g * e) @ up + slack + error[i])
+                low[i] = max(low[i], x0[i] + (level_g * e) @ down - slack - error[i])
         boxes.append((low, high))
     if len(stacked) > 1:                                    # several multiplets bound x together
         ellipsoid = _ellipsoid(np.concatenate([v for v, _ in stacked]),
                                np.concatenate([r for _, r in stacked], 1), budget)
         if ellipsoid is not None:
-            boxes.append((ellipsoid[0] - ellipsoid[1], ellipsoid[0] + ellipsoid[1]))
+            x0, half, _, error = ellipsoid
+            boxes.append((x0 - half - error, x0 + half + error))
     if not boxes:
         return None
     low, high = np.max([b[0] for b in boxes], 0), np.min([b[1] for b in boxes], 0)
@@ -484,16 +485,33 @@ def _all_parameter_box(model: _Model, problems: Sequence[LevelProblem], chi: flo
 
 
 def _ellipsoid(v0: np.ndarray, rows: np.ndarray, q2: float):
-    """{x: |v0 + x.rows|^2 <= q2} as centre, half-widths and inverse Gram matrix; None if unbounded."""
-    gram = rows @ rows.T
-    scale = np.sqrt(np.diag(gram))
-    if not np.all(scale > 0) or np.linalg.eigvalsh(gram / np.outer(scale, scale))[0] < 1e-10:
+    """{x: |v0 + x.rows|^2 <= q2} as (centre, half-widths, inverse Gram matrix, rounding error of a
+    limit of x); None if unbounded.
+
+    Rounding (paragraph "Rounding" of the manual): the Gram matrix G of the rows scaled to length 1 has
+    an error of at most ``small``, so its inverse has a relative error small / (smallest eigenvalue).
+    """
+    d, n = rows.shape
+    scale = np.linalg.norm(rows, axis=1)
+    if not np.all(scale > 0):
+        return None
+    unit = rows / scale[:, None]
+    small = 4 * _EPS * n * d
+    gram = unit @ unit.T
+    lowest = np.linalg.eigvalsh(gram)[0] - small
+    if lowest < 1e-10 or small / lowest > 0.1:
         return None
     inverse = np.linalg.inv(gram)
-    x0 = -inverse @ (rows @ v0)
-    rest = v0 + x0 @ rows
-    radius2 = max(q2 - rest @ rest, 0.0) + 1e-12 * q2
-    return x0, np.sqrt(radius2 * np.diag(inverse)), inverse
+    z0 = -inverse @ (unit @ v0)
+    rest = v0 + z0 @ unit
+    size = np.linalg.norm(v0) + math.sqrt(d) * np.linalg.norm(z0)
+    shift = small / lowest * size                           # error of z0
+    # |rest| is smallest at the exact centre: an error of z0 enters its square to second order
+    loss = 2 * np.linalg.norm(rest) * small * size + (small * size) ** 2 + d * shift**2
+    radius2 = max(q2 - rest @ rest, 0.0) + 1e-12 * q2 + loss
+    error = shift + small / lowest * math.sqrt((q2 + radius2) / lowest)
+    return (z0 / scale, np.sqrt(radius2 * np.diag(inverse)) / scale, inverse / np.outer(scale, scale),
+            error / scale)
 
 
 # ---------------------------------------------------------------------------- symmetry copies
@@ -731,6 +749,7 @@ class Certificate:
     parameter values. ``symmetries``: sign changes of the parameters used to skip equivalent copies;
     ``x`` is the copy whose first sign-changing parameters are not negative.
     If ``symmetry_source`` is "stated by the caller", the bound is conditional on them.
+    ``condition``: a restriction that the caller of :func:`certify` adds to the claim.
     ``regions``: see ``near`` in :func:`certify`; None if not asked for or not finished. They contain
     every x between ``lo`` and ``hi`` (up to ``symmetries``) with chi2(x) <= ``threshold``.
     """
@@ -753,6 +772,15 @@ class Certificate:
     near: float | None = None
     regions: list[Region] | None = None
     threshold: float | None = None
+    condition: str = ""
+
+    def conditions(self) -> list[str]:
+        """What the claim depends on, in plain English."""
+        out = [self.condition] if self.condition else []
+        if self.symmetries and self.symmetry_source == "stated by the caller":
+            out.append("The symmetry that you stated was only tested at a few random points: the bound "
+                       "is conditional on it.")
+        return out
 
     @property
     def gap(self) -> float:
@@ -789,9 +817,7 @@ class Certificate:
             flips = "; ".join(", ".join(n for n, v in zip(self.names, s) if v < 0) for s in self.symmetries)
             lines.append(f"Changing the sign of all of ({flips}) gives the same levels "
                          f"({self.symmetry_source}); one of each set of copies was searched.")
-            if self.symmetry_source == "stated by the caller":
-                lines.append("This symmetry was only tested at a few random points: the bound is "
-                             "conditional on it.")
+        lines += self.conditions()
         if self.regions is not None:
             n = len(self.regions)
             lines.append(
@@ -836,7 +862,8 @@ def certify(problems: LevelProblem | Sequence[LevelProblem], box=None, *, x0=Non
         simplices of size ``resolution`` times the size of the box. This threshold is fixed when the
         second search starts, and stored; a better fit found later replaces the best one but does not
         lower the threshold. Regions are merged when they might touch, so two regions in the list are
-        proved separate at this threshold. More than one region means that the levels do not
+        proved separate at this threshold. Regions that ``symmetries`` map onto each other are listed
+        once, as the copy with the better point. More than one region means that the levels do not
         determine the parameters uniquely. This second search has the same limits.
     starts : number of random local fits for the first incumbent. The certificate does not depend on it.
     max_cells, max_seconds : limits; the bound returned is valid also when a limit stops the search.
@@ -918,7 +945,8 @@ def certify(problems: LevelProblem | Sequence[LevelProblem], box=None, *, x0=Non
         cert.cells += second.cells
         found = [second]
         if second.finished:
-            cert.regions = _regions(model, second.kept, metric, domain.start, domain.hi)
+            cert.regions = _regions(model, second.kept, metric, domain.start, domain.hi,
+                                    signs if domain.folded else [])
             found += cert.regions
         best = min(found, key=lambda f: f.chi2)
         if best.chi2 < cert.chi2:
@@ -1000,8 +1028,14 @@ def _flat_traceless(b: Block) -> np.ndarray:
     return (b.h - trace[:, None, None] * np.eye(n)).reshape(len(b.h), -1)
 
 
-def _regions(model: _Model, simplices: np.ndarray, metric: np.ndarray, lo, hi) -> list[Region]:
-    """Group simplices that may touch, and fit locally in each group."""
+def _regions(model: _Model, simplices: np.ndarray, metric: np.ndarray, lo, hi,
+             signs: Sequence[np.ndarray] = ()) -> list[Region]:
+    """Group simplices that may touch, and fit locally in each group.
+
+    ``signs`` : symmetries used to skip copies. Two groups on the edge of the half that was searched
+    can be parts of one region, or copies of each other: they are joined if one touches the mirror
+    image of the other.
+    """
     if not len(simplices):
         return []
     y = simplices @ metric.T
@@ -1023,4 +1057,37 @@ def _regions(model: _Model, simplices: np.ndarray, metric: np.ndarray, lo, hi) -
         x, value = _local_fits(model, begin, np.maximum(low, lo), np.minimum(high, hi))
         k = int(value.argmin())
         out.append(Region(x[k], float(value[k]), low, high, len(member)))
-    return sorted(out, key=lambda r: r.chi2)
+    links = set()                                           # (a, b, s): group a touches s times group b
+    tree = cKDTree(centre)
+    for k, s in enumerate(signs):
+        image = ((simplices * s) @ metric.T).mean(1)
+        at = np.linalg.norm(((simplices * s) @ metric.T) - image[:, None], axis=2).max(1)
+        pairs = tree.sparse_distance_matrix(cKDTree(image), (radius.max() + at.max()) * (1 + 1e-9),
+                                            output_type="coo_matrix")
+        near = pairs.data <= (radius[pairs.row] + at[pairs.col]) * (1 + 1e-9)
+        for a, b in {*zip(label[pairs.row[near]].tolist(), label[pairs.col[near]].tolist())}:
+            links |= {(a, b, k), (b, a, k)}
+    return _joined(out, [(a, b, signs[k]) for a, b, k in links])
+
+
+def _joined(regions: list[Region], links: list) -> list[Region]:
+    """Union of linked regions, each turned into the copy that touches the best one; best first."""
+    out, done = [], set()
+    for root in np.argsort([r.chi2 for r in regions], kind="stable").tolist():
+        if root in done:
+            continue
+        done.add(root)
+        best, todo = regions[root], [(root, np.ones(len(regions[root].x)))]
+        lo, hi, cells = best.lo, best.hi, best.cells
+        while todo:
+            a, turn = todo.pop()
+            for _, b, s in (link for link in links if link[0] == a):
+                if b in done:
+                    continue
+                done.add(b)
+                ends = np.array([regions[b].lo, regions[b].hi]) * turn * s
+                lo, hi = np.minimum(lo, ends.min(0)), np.maximum(hi, ends.max(0))
+                cells += regions[b].cells
+                todo.append((b, turn * s))
+        out.append(Region(best.x, best.chi2, lo, hi, cells))
+    return out

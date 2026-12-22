@@ -177,3 +177,14 @@ def test_autocorrelation_and_rhat_of_known_chains():
     assert module._autocorrelation(x)[0] == pytest.approx(9.0, rel=0.1)
     assert module._split_rhat(x)[0] == pytest.approx(1.0, abs=0.01)
     assert module._split_rhat(x + 5 * np.arange(8)[:, None])[0] > 1.5
+
+
+def test_coverage_gives_no_error_bar_at_a_bound():
+    """y = a with a >= 0 and truth 0.1 sigma: refits with y < 0 end at the bound without an error."""
+    result = fit(lambda p: np.array([p["a"] - 0.1, p["b"] - 1.0, p["b"] - 1.0]), ["a", "b"],
+                 {"a": 0.5, "b": 0.0}, bounds={"a": (0.0, 50.0), "b": (-50.0, 50.0)})
+    assert np.isfinite(result.errors["a"])
+    c = coverage(result, 400, seed=2)
+    # hit: 0 < a < 1.0945, with z = -0.1 ... 0.9945
+    expected = norm.cdf(Z68) - norm.cdf(-0.1)
+    assert abs(c.fraction[0] - expected) < 3.5 * np.sqrt(expected * (1 - expected) / 400)
