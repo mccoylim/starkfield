@@ -110,3 +110,12 @@ def test_lande_factors_and_d_ions():
     with pytest.raises(KeyError):
         coefficients("Ce3+")                             # the source tables have Ce2+ only
     assert set(available(6)) >= {"Er3", "U3"}
+
+
+def test_no_form_factor_without_a_moment():
+    """f is a ratio of moments: undefined for g = 0 and J = 0."""
+    for moment in ("multiplet", "spin"):
+        with pytest.raises(ValueError, match="g = 0"):
+            form_factor("Er3+", 1.0, g=0, moment=moment)
+    with pytest.raises(ValueError, match="J = 0"):
+        form_factor("Eu3+", 1.0)

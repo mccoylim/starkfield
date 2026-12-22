@@ -420,3 +420,13 @@ def test_displacement_against_pycrystalfield(pcf):
     expected = np.linalg.eigvalsh((plus - minus) / (2 * h))
     assert np.linalg.eigvalsh(ours.toarray()) / MEV == pytest.approx(
         expected, abs=1e-3 * np.abs(expected).max())
+
+
+def test_neutron_form_factor_acts_on_the_vibronic_states(coupled, ytterbium):
+    """Inside one multiplet L is proportional to J, so <j2> only rescales the whole spectrum."""
+    x = np.linspace(-5, 70, 60)
+    plain = coupled.neutron().spectrum(x, 5, 90, 1.0)
+    at_q = coupled.neutron().spectrum(x, 5, 90, 1.0, Q=4.0, form_factor="Yb3+")
+    scale = Neutron(ytterbium).spectrum(x, 5, 90, 1.0, Q=4.0, form_factor="Yb3+").sum() / Neutron(
+        ytterbium).spectrum(x, 5, 90, 1.0).sum()
+    assert at_q == pytest.approx(scale * plain, rel=1e-9, abs=1e-12)

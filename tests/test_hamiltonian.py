@@ -1,11 +1,12 @@
 """Hamiltonian: blocks against dense diagonalisation, other codes, derivatives, truncation."""
 from functools import lru_cache
+from itertools import islice, permutations
 
 import numpy as np
 import pytest
 
 from starkfield import CrystalField, Hamiltonian, Ion, PointGroup, free_ion
-from starkfield.constants import MEV
+from starkfield.constants import G_S, MEV, MU_B
 from starkfield.field import convert
 from starkfield.freeion import crystal_field
 from starkfield.magnetism import magnetization
@@ -311,3 +312,124 @@ def test_truncation_above_everything_is_exact():
     moved = params | {"zeta": 2800.0}
     many = h.evaluate_many([[2800.0]], ["zeta"], params | {"zeta": 0.0})
     assert np.abs(many[0] - Hamiltonian(Ion("Yb3+"), "D2d").energies(moved)).max() < 1e-8
+
+
+@pytest.mark.parametrize("group", ["C1", "C2v", "S4", "D2d"])
+def test_truncation_keeps_whole_multiplets(group):
+    """A cut exactly on a multiplet keeps its 2J + 1 states, in every block of every group."""
+    ion, params = Ion("Er3+"), literature("Er3+", "LiYF4")
+    free = {n: v for n, v in params.items() if n in ion.configuration.scalar_names}
+    first = np.unique(Hamiltonian(ion, "D2d").solve(free).relative.round(6))[1]      # 4I13/2
+    cut = Hamiltonian(ion).solve(free).relative
+    cut = cut[np.abs(cut - first) < 1e-3][0]
+    for emax, states in ((0.0, 16), (cut - 1e-3, 16), (cut, 30)):
+        h = Hamiltonian(ion, group, truncate=emax)
+        scheme = h.solve(params)
+        assert scheme.degeneracy.sum() == states
+        assert len(h.solve(params, B=[0, 0.1, 0.2]).states) == states
+        fixed = {n: v for n, v in params.items() if n != "B20"}
+        assert h.evaluate_many([[params["B20"]]], ["B20"], fixed)[0] == pytest.approx(
+            scheme.energies, abs=1e-8)
+        # the same retained space as the whole multiplets in C1
+        whole = Hamiltonian(ion, truncate=1.0 if states == 16 else cut + 1.0).solve(params)
+        assert scheme.states == pytest.approx(whole.states, abs=1e-8)
+
+
+def test_truncation_that_empties_a_block():
+    """3H4 = A1 + E + T1 + T2 in O: no state of A2."""
+    scheme = Hamiltonian(Ion("Pr3+"), "O", truncate=0.0).solve({**free_ion("Pr3+"), "B40": 500.0})
+    assert sorted(zip(scheme.irreps, scheme.degeneracy)) == [("A1", 1), ("E", 2), ("T1", 3),
+                                                             ("T2", 3)]
+    with pytest.raises(ValueError, match="truncate"):
+        Hamiltonian(Ion("Pr3+"), truncate=-1.0)
+
+
+# ---------------------------------------------------------------- order, caches, arguments
+
+@pytest.mark.parametrize("b20", [1e-7, -1e-7, 3e-9])
+def test_energies_ascend_whatever_the_scale(b20):
+    """The levels of B20 C20 in J = 7/2 are proportional to B20, however small."""
+    h = Hamiltonian(Ion("Yb3+", basis="multiplet"), "D4")
+    unit = np.sort(np.sign(b20) * h.energies({"B20": 1.0}))
+    e = h.solve({"B20": b20}).energies
+    assert np.all(np.diff(e) > 0)
+    assert e == pytest.approx(abs(b20) * unit, rel=1e-12, abs=0)
+    assert np.array_equal(h.evaluate_many([[b20]], ["B20"])[0], h.energies({"B20": b20}))
+
+
+def test_jacobian_of_nearly_degenerate_levels():
+    """B44 splits |+-2> of 3H4 by 4.7e-7 cm^-1, in second order: d(split)/dB44 = 2 split/B44."""
+    h = Hamiltonian(Ion("Pr3+", basis="multiplet"))
+    params = {"B20": 500.0, "B44": 0.1}
+    e = h.energies(params)
+    slope = h.jacobian(params, ["B44"])[:, 0]
+    wide = np.diff(h.energies(params | {"B44": 1.0})[:2])[0]
+    assert 1e-8 < e[1] - e[0] < 1e-6
+    assert slope[1] - slope[0] == pytest.approx((e[1] - e[0]) / 0.1 * 2, rel=1e-3)
+    assert wide == pytest.approx((e[1] - e[0]) * 100, rel=1e-3)         # second order in B44
+
+
+def test_operators_are_read_only_and_not_shared():
+    user = np.diag(np.arange(-3.5, 4) ** 2)
+    h = Hamiltonian(Ion("Yb3+", basis="multiplet"), "D2d", extra={"Q": user})
+    params = {"B20": 300.0, "B44": 50.0, "Q": 2.0}
+    before = h.energies(params)
+    for name in ("B20", "B44", "Q"):
+        with pytest.raises(ValueError, match="read-only"):
+            h.operator(name).data[:] *= 2
+        own = h.operator(name)
+        own.data = own.data * 2                                   # changes this object only
+    user *= 2
+    assert np.array_equal(Hamiltonian.matrix(h, params), h.matrix(params))
+    assert np.array_equal(np.linalg.eigvalsh(h.matrix(params))[::2].round(8), before.round(8))
+    assert h.operator("Q").toarray()[0, 0] == 3.5**2
+
+
+def test_cache_does_not_grow_with_the_order_or_number_of_parameter_sets():
+    h = Hamiltonian(Ion("Yb3+"), "C2v")
+    params = {"zeta": 2900.0, "B20": 100.0, "B22": 50.0, "B40": 80.0, "B44": -90.0}
+    e = h.energies(params)
+    size = len(h._designs)
+    for order in islice(permutations(params), 40):
+        assert np.array_equal(h.energies({n: params[n] for n in order}), e)
+    assert len(h._designs) == size
+    names = [f"B{k}{q}" for k in (2, 4, 6) for q in range(0, k + 1, 2)]
+    for i in range(1, 2 ** 7):
+        h.energies({n: 10.0 for j, n in enumerate(names[:7]) if i >> j & 1})
+    assert len(h._designs) <= 32
+    assert np.array_equal(h.energies(params), e)
+
+
+def test_orbital_reduction_factor():
+    """k scales L only: at k = 0 the field sees g_s S, at k the operator k L + g_s S."""
+    ion = Ion("Yb3+")
+    h, field = Hamiltonian(ion), np.array([3.0, -2.0, 5.0])
+    zero = h.matrix({"zeta": 2900.0})
+    for k in (0.0, 0.8, 1.0):
+        zeeman = sum(MU_B * b * (k * ion.operator("L" + a) + G_S * ion.operator("S" + a))
+                     for a, b in zip("xyz", field)).toarray()
+        expected = np.linalg.eigvalsh(zero + zeeman)
+        assert h.solve({"zeta": 2900.0}, field, k=k).energies == pytest.approx(expected, abs=1e-8)
+    # without spin-orbit coupling the states are |m_l, m_s>, E = mu_B B (k m_l + g_s m_s)
+    levels = np.add.outer(0.5 * np.arange(-3, 4), G_S * np.array([-0.5, 0.5])).ravel()
+    assert h.energies({}, [0, 0, 2.0], k=0.5) == pytest.approx(2 * MU_B * np.sort(levels))
+
+
+def test_bad_arguments():
+    h = Hamiltonian(Ion("Yb3+", basis="multiplet"), "D4")
+    params = {"B20": 300.0, "B40": 200.0}
+    for field in ([np.nan, 0, 0], [0, 0, np.inf], [1.0, 2.0], 3.0):
+        with pytest.raises(ValueError, match="3-vector"):
+            h.energies(params, B=field)
+    for bad in (np.nan, np.inf):
+        with pytest.raises(ValueError, match="finite"):
+            h.evaluate_many([[bad]], ["B20"])
+    with pytest.raises(ValueError, match="text"):
+        h.solve("B20")
+    with pytest.raises(ValueError, match="text"):
+        h.jacobian(params, "B20")
+    names = ["B20", "B40"]
+    assert np.array_equal(h.jacobian(params, iter(names)), h.jacobian(params, names))
+    assert len(h.blocks(iter(names))[0].derivatives) == 2
+    assert np.array_equal(h.evaluate_many([[1.0, 2.0]], iter(names)),
+                          h.evaluate_many([[1.0, 2.0]], names))

@@ -19,12 +19,12 @@ import numpy as np
 from scipy.optimize import linear_sum_assignment, root
 
 from .constants import G_S, K_B, K_B_SI, MU_0, MU_B, MU_B_SI, N_A
+from .levels import above_ground, check_temperature, equal_groups, finite_vector, populations
 
 __all__ = ["GTensor", "ZeemanPath", "g_tensor", "zeeman_operators", "zeeman_levels",
            "magnetization", "sphere_quadrature", "powder_magnetization", "susceptibility",
            "inverse_susceptibility", "heat_capacity", "entropy"]
 
-_DEGENERATE = 1e-6      # cm^-1
 _AXES = "xyz"
 
 
@@ -53,7 +53,7 @@ class GTensor:
 
     def along(self, direction) -> float:
         """|g| for a field along ``direction``: sqrt(n.G.n)."""
-        n = np.asarray(direction, float)
+        n = finite_vector(direction, "direction", nonzero=True)
         n = n / np.linalg.norm(n)
         return float(np.sqrt(max(n @ self.G @ n, 0.0)))
 
@@ -97,37 +97,61 @@ def zeeman_levels(hamiltonian, params, fields, k: float = 1.0, *, n_states: int 
                   vectors: bool = False) -> ZeemanPath:
     """Energies along a path of field vectors, shape (n_fields, 3), following each state.
 
-    States are numbered by ascending energy at the first field; at the next points they are
-    matched by the largest overlap with the previous eigenvectors. Real crossings are therefore
-    followed; an anticrossing is followed adiabatically only if the steps resolve it.
-    ``n_states`` keeps only the lowest states at the first field.
+    States are numbered by ascending energy at the first field (states degenerate there: at the
+    second); at the next points they are matched by the largest overlap with the previous
+    eigenvectors. Real crossings are therefore followed; an anticrossing is followed adiabatically
+    only if the steps resolve it. ``n_states`` keeps only the lowest states at the first field.
     """
-    fields = np.atleast_2d(np.asarray(fields, float))
-    e, v = hamiltonian.eigenstates(params, fields[0], k)
-    if len(fields) > 1:       # fix the basis of degenerate states from the second point
-        e1, v1 = hamiltonian.eigenstates(params, fields[1], k)
-        e, v = _follow(v1, e, v)
-        order = np.argsort(np.round(e, 6), kind="stable")
-        e, v = e[order], v[:, order]
-    energies, kept = [e], [v]
-    for index, field in enumerate(fields[1:], 1):
-        next_e, next_v = (e1, v1) if index == 1 else hamiltonian.eigenstates(params, field, k)
-        e, v = _follow(v, next_e, next_v)
-        energies.append(e)
-        if vectors:
-            kept.append(v)
-    pick = slice(None, n_states)
-    stack = np.array([x[:, pick] for x in kept]) if vectors else None
-    return ZeemanPath(fields, np.array(energies)[:, pick], stack)
+    fields = np.array([finite_vector(b, "each field (tesla)")
+                       for b in np.atleast_2d(np.asarray(fields, float))])
+    blocks = hamiltonian._field_blocks(params, fields, k)
+
+    def solve(block, field):
+        _, constant, slopes = block
+        return np.linalg.eigh(constant + sum(field[a] * m for a, m in slopes.items()))
+
+    first, second = [], []
+    for block in blocks:          # the second point fixes the basis where the first is degenerate
+        e, v = solve(block, fields[0])
+        e1, v1 = solve(block, fields[1]) if len(fields) > 1 else (e, v)
+        first.append(_follow(v1, e, v))
+        second.append(e1)
+    start = np.concatenate([e for e, _ in first])
+    order = np.lexsort((np.concatenate(second), equal_groups(start)))[:n_states]
+    owner = np.repeat(np.arange(len(blocks)), [len(e) for e in second])[order]
+    column = np.concatenate([np.arange(len(e)) for e in second])[order]
+
+    energies = np.empty((len(fields), len(order)))
+    kept = [None] * len(blocks)
+    for b in np.unique(owner):
+        mine, wanted = np.flatnonzero(owner == b), column[owner == b]
+        e, v = first[b]
+        path = []
+        for f, field in enumerate(fields):
+            if f:
+                e, v = _follow(v, *solve(blocks[b], field))
+            energies[f, mine] = e[wanted]
+            if vectors:
+                path.append(blocks[b][0] @ v[:, wanted])
+        kept[b] = mine, path
+    if not vectors:
+        return ZeemanPath(fields, energies)
+    kept = [x for x in kept if x is not None]
+    stack = np.empty((len(fields), hamiltonian.ion.dim, len(order)),
+                     np.result_type(*(path[0] for _, path in kept)))
+    for mine, path in kept:
+        stack[:, :, mine] = path
+    return ZeemanPath(fields, energies, stack)
 
 
 def _follow(previous: np.ndarray, energies: np.ndarray, vectors: np.ndarray):
     """Reorder (and rotate within degenerate sets) ``vectors`` to continue ``previous``."""
-    edges = np.flatnonzero(np.diff(energies) > _DEGENERATE) + 1
+    edges = np.flatnonzero(np.diff(equal_groups(energies))) + 1
     clusters = np.split(np.arange(len(energies)), edges)
     overlap = np.abs(previous.conj().T @ vectors) ** 2
     for cluster in clusters:          # only the weight in the whole degenerate set is defined
-        overlap[:, cluster] = overlap[:, cluster].sum(axis=1, keepdims=True)
+        if len(cluster) > 1:
+            overlap[:, cluster] = overlap[:, cluster].sum(axis=1, keepdims=True)
     _, column = linear_sum_assignment(overlap, maximize=True)
     out = vectors.astype(np.result_type(vectors, previous))
     for cluster in clusters:
@@ -139,15 +163,6 @@ def _follow(previous: np.ndarray, energies: np.ndarray, vectors: np.ndarray):
 
 
 # ---------------------------------------------------------------- thermal quantities
-
-def _boltzmann(energies: np.ndarray, T: float) -> np.ndarray:
-    """Populations; at T = 0 the ground states share the weight."""
-    if T < 0:
-        raise ValueError("T must not be negative")
-    shifted = energies - energies.min()
-    weights = (shifted < _DEGENERATE).astype(float) if T == 0 else np.exp(-shifted / (K_B * T))
-    return weights / weights.sum()
-
 
 def _expectations(vectors: np.ndarray, operators: list) -> np.ndarray:
     """<n|O_a|n> for every state, shape (3, n_states)."""
@@ -167,7 +182,7 @@ def _magnetizations(hamiltonian, params, temperatures, field, k, coupling, opera
 
     def bare(b, T):
         e, m = moments(b)
-        return m @ _boltzmann(e, T)
+        return m @ populations(e, T)
 
     out = []
     for T in temperatures:
@@ -236,16 +251,17 @@ def susceptibility(hamiltonian, params, T, method: str = "vanvleck", units: str 
 
     ``method="vanvleck"``: with Z = k L + g_s S and populations p_n,
     dm_a/dB_b = mu_B sum_nm W_nm <n|Z_a|m><m|Z_b|n> - mu_B <Z_a><Z_b>/(k_B T), where
-    W_nm = (p_n - p_m)/(E_m - E_n), and p_n/(k_B T) for degenerate states (J. H. Van Vleck,
-    *The Theory of Electric and Magnetic Susceptibilities*, 1932).
+    W_nm = p_n (1 - exp(-(E_m - E_n)/k_B T))/(E_m - E_n), which is p_n/(k_B T) for degenerate
+    states and (p_n - p_m)/(E_m - E_n) in general (J. H. Van Vleck, *The Theory of Electric and
+    Magnetic Susceptibilities*, 1932).
     ``method="field"``: central difference of the magnetisation at fields +-``step`` (T).
     """
     scale = {"cgs": 1e6 / (4 * np.pi), "si": 1.0}
     if units not in scale:
         raise ValueError("units must be 'cgs' or 'si'")
     temperatures = np.atleast_1d(np.asarray(T, float))
-    if np.any(temperatures <= 0):
-        raise ValueError("T must be positive")
+    if not np.all((temperatures > 0) & np.isfinite(temperatures)):
+        raise ValueError("T must be positive and finite")
     if method == "vanvleck":
         chi = _van_vleck(hamiltonian, params, temperatures, k)
         if molecular_field:           # M = chi0 (B + lambda M)
@@ -264,18 +280,28 @@ def _van_vleck(hamiltonian, params, temperatures, k) -> np.ndarray:
     """dm_a/dB_b in mu_B per tesla, shape (n_T, 3, 3)."""
     e, v = hamiltonian.eigenstates(params, None, k)
     z = np.array([v.conj().T @ (op @ v) for op in zeeman_operators(hamiltonian.ion, k)])
-    gap = e[None, :] - e[:, None]                       # E_m - E_n
-    near = np.abs(gap) < _DEGENERATE
+    diagonal = np.einsum("aii->ai", z).real
+    e = above_ground(e)
+    # pairs n <= m, E_n <= E_m; the pair (m, n) adds the complex conjugate
+    n, m = np.triu_indices(len(e))
+    gap = e[m] - e[n]
+    products = np.array([[(za[n, m] * zb[n, m].conj()).real for zb in z] for za in z])
+    products[:, :, n != m] *= 2
     out = []
     for T in temperatures:
-        p = _boltzmann(e, T)
-        kt = K_B * T
-        w = np.where(near, (p[:, None] + p[None, :]) / (2 * kt),
-                     (p[:, None] - p[None, :]) / np.where(near, 1, gap))
-        mean = np.einsum("aii,i->a", z, p).real
-        chi = np.einsum("nm,anm,bmn->ab", w, z, z, optimize=True).real
-        out.append(MU_B * (chi - np.outer(mean, mean) / kt))
+        beta = 1 / (K_B * T)
+        p = populations(e, T)
+        # initial states with p < 1e-40 add nothing; n ascends and p descends, so they come last
+        stop = np.searchsorted(n, np.count_nonzero(p > 1e-40))
+        chi = products[:, :, :stop] @ (p[n[:stop]] * _thermal_weight(gap[:stop], beta))
+        mean = diagonal @ p
+        out.append(MU_B * (chi - beta * np.outer(mean, mean)))
     return np.array(out)
+
+
+def _thermal_weight(gap: np.ndarray, beta: float) -> np.ndarray:
+    """(1 - exp(-beta gap))/gap for gap >= 0; beta at gap = 0."""
+    return np.divide(-np.expm1(-beta * gap), gap, out=np.full(gap.shape, beta), where=gap > 0)
 
 
 def inverse_susceptibility(hamiltonian, params, T, direction=None, **options):
@@ -286,40 +312,50 @@ def inverse_susceptibility(hamiltonian, params, T, direction=None, **options):
     chi = susceptibility(hamiltonian, params, T, **options)
     if direction is None:
         return 3 / np.trace(chi, axis1=-2, axis2=-1)
-    n = np.asarray(direction, float)
+    n = finite_vector(direction, "direction", nonzero=True)
     n = n / np.linalg.norm(n)
     return 1 / np.einsum("...ab,a,b->...", chi, n, n)
 
 
-def _state_energies(levels) -> np.ndarray:
-    return np.asarray(getattr(levels, "states", levels), float)
+def _state_energies(levels, degeneracy) -> np.ndarray:
+    """Energy of every state, from zero."""
+    if hasattr(levels, "states"):
+        if degeneracy is not None:
+            raise ValueError("a level scheme has its own degeneracies")
+        return above_ground(levels.states)
+    if degeneracy is None:
+        raise ValueError("give degeneracy= with an array of energies: the number of states of each "
+                         "level, or 1 if the array has one energy per state (Hamiltonian.energies "
+                         "has one per level); or pass the LevelScheme")
+    energies = np.atleast_1d(np.asarray(levels, float))
+    return above_ground(np.repeat(energies, np.broadcast_to(degeneracy, energies.shape)))
 
 
-def heat_capacity(levels, T):
-    """Schottky heat capacity, J/(mol K): C = R (<E^2> - <E>^2)/(k_B T)^2.
+def heat_capacity(levels, T, degeneracy=None):
+    """Schottky heat capacity, J/(mol K): C = R (<E^2> - <E>^2)/(k_B T)^2, and 0 at T = 0.
 
-    ``levels``: a :class:`~starkfield.levels.LevelScheme` or the energies (cm^-1) of all states.
-    T: scalar or array, positive.
+    levels : a :class:`~starkfield.levels.LevelScheme`, which knows its degeneracies, or an array of
+        energies (cm^-1).
+    T : scalar or array, not negative.
+    degeneracy : required with an array: the number of states of each level, or 1 if every state has
+        its own entry. Without the weights a quartet would count like a doublet, which changes
+        both C and S.
     """
-    e = _state_energies(levels)
-    e = e - e.min()
+    e = _state_energies(levels, degeneracy)
     out = []
     for t in np.atleast_1d(T):
-        p = _boltzmann(e, t)
-        out.append(N_A * K_B_SI * (p @ (e - p @ e) ** 2) / (K_B * t) ** 2)
+        p = populations(e, t)
+        x = np.where(p > 0, e, 0.0) / (K_B * t) if t > 0 else np.zeros_like(e)
+        out.append(N_A * K_B_SI * (p @ (x - p @ x) ** 2))
     return float(out[0]) if np.ndim(T) == 0 else np.array(out)
 
 
-def entropy(levels, T):
-    """Entropy of the level system, J/(mol K): S = R [ln Z + <E>/(k_B T)], E from the ground level.
+def entropy(levels, T, degeneracy=None):
+    """Entropy of the level system, J/(mol K): S = -R sum_n p_n ln p_n over the states.
 
-    Arguments as in :func:`heat_capacity`.
+    At T = 0 it is R ln(degeneracy of the ground level). Arguments as in :func:`heat_capacity`.
     """
-    e = _state_energies(levels)
-    e = e - e.min()
-    out = []
-    for t in np.atleast_1d(T):
-        x = e / (K_B * t)
-        w = np.exp(-x)
-        out.append(N_A * K_B_SI * (np.log(w.sum()) + x @ w / w.sum()))
-    return float(out[0]) if np.ndim(T) == 0 else np.array(out)
+    e = _state_energies(levels, degeneracy)
+    p = np.array([populations(e, t) for t in np.atleast_1d(T)])
+    out = -N_A * K_B_SI * np.sum(p * np.log(p, where=p > 0, out=np.zeros_like(p)), axis=1)
+    return float(out[0]) if np.ndim(T) == 0 else out

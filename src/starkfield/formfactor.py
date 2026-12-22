@@ -100,6 +100,10 @@ def form_factor(ion: str, Q: float | np.ndarray, g: float | None = None,
 
     ``g`` defaults to the Hund's-rule ground multiplet for "multiplet". For d ions ``g`` must be given
     (2 for a fully quenched orbital moment), and ``moment`` too if g is not 2.
+
+    f describes the moment of one multiplet or one spin. Transitions between multiplets go as
+    <j0> - <j2>; ``Neutron.spectrum(..., form_factor=ion)`` treats both, and also ions with J = 0 or
+    g = 0, for which f does not exist.
     """
     if moment not in (None, "multiplet", "spin"):
         raise ValueError(f"moment must be 'multiplet' or 'spin', not {moment!r}")
@@ -109,6 +113,9 @@ def form_factor(ion: str, Q: float | np.ndarray, g: float | None = None,
         if moment != "multiplet":
             raise ValueError("give g for a d ion (g = 2 if the orbital moment is quenched)")
         g = hund_lande_g(ion)
+    if g == 0 or not np.isfinite(g):
+        raise ValueError(f"g = {g}: f is the moment at Q over the moment at Q = 0, which needs a "
+                         "finite g other than 0; use Neutron.spectrum(..., form_factor=ion)")
     f = radial_bessel(ion, Q, 0)
     if g == 2:
         return f

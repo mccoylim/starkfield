@@ -1,4 +1,6 @@
 """Magnetism against closed forms: Lande, Brillouin, Curie, Van Vleck = finite field."""
+import tracemalloc
+
 import numpy as np
 import pytest
 from scipy.integrate import lebedev_rule
@@ -6,9 +8,9 @@ from scipy.integrate import lebedev_rule
 from starkfield import Hamiltonian, Ion, free_ion
 from starkfield.constants import G_S, K_B, K_B_SI, MU_B, MU_B_SI, N_A
 from starkfield.freeion import crystal_field
-from starkfield.magnetism import (entropy, heat_capacity, inverse_susceptibility, magnetization,
-                                  powder_magnetization, sphere_quadrature, susceptibility,
-                                  zeeman_levels, zeeman_operators)
+from starkfield.magnetism import (entropy, g_tensor, heat_capacity, inverse_susceptibility,
+                                  magnetization, powder_magnetization, sphere_quadrature,
+                                  susceptibility, zeeman_levels, zeeman_operators)
 
 GAS = N_A * K_B_SI
 
@@ -188,7 +190,7 @@ def test_curie_value_and_units(low_symmetry):
     chi = susceptibility(h, params, 1e5)
     assert np.trace(chi) / 3 * 1e5 == pytest.approx(exact, rel=1e-4)
     si = susceptibility(h, params, 1e5, units="si")
-    assert si == pytest.approx(chi * 4e-6 * np.pi)
+    assert si == pytest.approx(chi * 4e-6 * np.pi, rel=1e-12, abs=0)
     assert inverse_susceptibility(h, params, 1e5) == pytest.approx(3 / np.trace(chi))
     assert inverse_susceptibility(h, params, 1e5, [0, 0, 2.0]) == pytest.approx(1 / chi[2, 2])
 
@@ -223,8 +225,10 @@ def test_schottky_two_levels():
     levels = np.array([0.0, 0.0, gap, gap])
     T = np.array([3.0, 8.0, 40.0])
     x = gap / (K_B * T)
-    assert heat_capacity(levels, T) == pytest.approx(GAS * x**2 * np.exp(x) / (1 + np.exp(x)) ** 2)
-    assert isinstance(heat_capacity(levels, 3.0), float)
+    exact = GAS * x**2 * np.exp(x) / (1 + np.exp(x)) ** 2
+    assert heat_capacity(levels, T, degeneracy=1) == pytest.approx(exact)
+    assert heat_capacity([0.0, gap], T, degeneracy=[2, 2]) == pytest.approx(exact)
+    assert isinstance(heat_capacity(levels, 3.0, degeneracy=1), float)
 
 
 def test_heat_capacity_is_t_ds_dt(low_symmetry):
@@ -240,3 +244,135 @@ def test_g_s_is_the_package_value():
     ion = Ion.shell(1, 1, basis="multiplet", multiplet="2P3/2")
     m = magnetization(Hamiltonian(ion), {}, 0.0, [0, 0, 1.0])
     assert m[2] == pytest.approx(1.5 * (2 + G_S) / 3)
+
+
+def test_zero_temperature_limits_and_weights():
+    """Cubic Yb3+: S(0) = R ln(g_0), C(0) = 0, S(inf) = R ln 8 only with the degeneracies."""
+    h = Hamiltonian(Ion("Yb3+", basis="multiplet"), "Oh")
+    params = {"B40": -400.0}
+    scheme = h.solve(params)
+    T = np.array([0.0, 1e-3, 1e7])
+    assert entropy(scheme, T) == pytest.approx(
+        GAS * np.log([scheme.degeneracy[0], scheme.degeneracy[0], 8]))
+    assert heat_capacity(scheme, T) == pytest.approx([0, 0, 0], abs=1e-6)
+    assert entropy(scheme, 0.0) == pytest.approx(GAS * np.log(scheme.degeneracy[0]))
+    levels = h.energies(params)
+    for f in (entropy, heat_capacity):
+        assert f(levels, 90.0, degeneracy=scheme.degeneracy) == pytest.approx(f(scheme, 90.0))
+        with pytest.raises(ValueError, match="degeneracy"):
+            f(levels, 90.0)
+        with pytest.raises(ValueError, match="own"):
+            f(scheme, 90.0, degeneracy=1)
+        for bad in (-1.0, np.nan):
+            with pytest.raises(ValueError, match="T must"):
+                f(scheme, bad)
+
+
+# ---------------------------------------------------------------- small splittings, low temperature
+
+def test_van_vleck_of_a_tunnel_splitting():
+    """B44 splits |+-2> of 3H4 by 4.7e-7 cm^-1. The two states alone give
+    dm_z/dB_z = 2 mu_B (g/2)^2 tanh(gap/2kT)/gap: Curie at high T, constant at low T."""
+    h = Hamiltonian(Ion("Pr3+", basis="multiplet"), "D4")
+    params = {"B20": 500.0, "B44": 0.1}
+    scheme = h.solve(params)
+    gap = scheme.relative[1]
+    assert 4e-7 < gap < 5e-7
+    half_g = scheme.g_tensor(0, 1).along([0, 0, 1]) / 2
+    molar = 1e6 / (4 * np.pi) * N_A * MU_B_SI * 4e-7 * np.pi
+    T = np.array([1e-8, 1e-7, 1e-6, 1e-4])
+    exact = molar * 2 * MU_B * half_g**2 * np.tanh(gap / (2 * K_B * T)) / gap
+    assert susceptibility(h, params, T)[:, 2, 2] == pytest.approx(exact, rel=1e-6)
+    numeric = susceptibility(h, params, 1e-7, method="field", step=1e-9)[2, 2]
+    assert susceptibility(h, params, 1e-7)[2, 2] == pytest.approx(numeric, rel=1e-4)
+
+
+def test_van_vleck_scales():
+    """chi(s H, s T) = chi(H, T)/s: no energy is special, down to s = 1e-9."""
+    h = Hamiltonian(Ion("Er3+", basis="multiplet"))
+    params = {"B20": 200.0, "B22": -60.0, "B43": 120.0}
+    chi = susceptibility(h, params, 20.0)
+    for s in (1e-3, 1e-7, 1e-9):
+        small = susceptibility(h, {n: s * v for n, v in params.items()}, s * 20.0)
+        assert np.abs(small * s - chi).max() < 1e-10 * np.abs(chi).max()
+
+
+@pytest.mark.parametrize("b", [1e-3, 1e-6, 1e-7, 1e-9])
+def test_saturation_in_a_small_field(b):
+    """At T = 0 the moment of a Kramers doublet along z is g_z/2, however small the field."""
+    h = Hamiltonian(Ion("Yb3+", basis="multiplet"), "D2d")
+    params = {"B20": 300.0, "B40": -400.0}
+    half_g = h.solve(params).g_tensor(0).along([0, 0, 1]) / 2
+    # the Van Vleck slope adds less than 0.02 mu_B/T
+    assert magnetization(h, params, 0.0, [0, 0, b])[2] == pytest.approx(half_g, abs=0.02 * b + 1e-6)
+
+
+def test_tracked_states_are_eigenstates():
+    """2P3/2 of p^1, from 1 T along z to 1e-7 T along x, where the splitting is 6e-8 cm^-1."""
+    ion = Ion.shell(1, 1, basis="multiplet", multiplet="2P3/2")
+    fields = np.array([[0, 0, 1.0], [1e-7, 0, 0], [0, 1e-7, 0]])
+    path = zeeman_levels(Hamiltonian(ion), {}, fields, vectors=True)
+    for field, e, v in zip(fields, path.energies, path.vectors):
+        matrix = sum(MU_B * b * op for b, op in zip(field, zeeman_operators(ion)))
+        assert np.linalg.norm(matrix @ v - v * e) < 1e-12 * np.linalg.norm(e)
+        assert np.abs(v.conj().T @ v - np.eye(4)).max() < 1e-12
+
+
+@pytest.mark.parametrize("truncate", [None, 20000.0])
+@pytest.mark.parametrize("direction", [[0, 0, 1.0], [0.6, 0.48, 0.64]])
+def test_paths_hold_the_levels_of_every_field(truncate, direction):
+    """The invariant blocks of a path against a new diagonalisation at each field."""
+    ion = Ion("Pr3+")
+    params = {**free_ion("Pr3+"), "B20": 300.0, "B44": -500.0, "B64i": 200.0}
+    h = Hamiltonian(ion, "C4", truncate=truncate)
+    fields = np.outer([0.0, 0.5, 8.0, 30.0], direction)
+    path = zeeman_levels(h, params, fields, k=0.9, vectors=True)
+    for field, e, v in zip(fields, path.energies, path.vectors):
+        assert np.sort(e) == pytest.approx(h.eigenstates(params, field, 0.9)[0], abs=1e-8)
+        projected = v.conj().T @ h.matrix(params, field, 0.9) @ v
+        assert np.abs(projected - np.diag(e)).max() < 1e-7
+    few = zeeman_levels(h, params, fields, k=0.9, vectors=True, n_states=5)
+    assert few.energies == pytest.approx(path.energies[:, :5], abs=1e-9)
+    overlap = np.einsum("fij,fij->fj", few.vectors.conj(), path.vectors[:, :, :5])
+    assert np.abs(overlap) == pytest.approx(np.ones((4, 5)))
+
+
+def test_a_path_stores_only_the_states_asked_for():
+    ion = Ion("Nd3+")
+    h, params = Hamiltonian(ion), {**free_ion("Nd3+"), "B20": 300.0, "B44": -500.0}
+    fields = np.outer(np.linspace(1, 2, 30), [0, 0, 1.0])
+    zeeman_levels(h, params, fields[:2])                             # fill the caches
+    tracemalloc.start()
+    zeeman_levels(h, params, fields, vectors=True, n_states=4)
+    peak = tracemalloc.get_traced_memory()[1]
+    tracemalloc.stop()
+    assert peak < 0.5 * len(fields) * ion.dim**2 * 8                  # all vectors, real
+
+
+def test_sign_of_the_moment_matrices():
+    """mu = -mu_B (L + g_s S): the state |J, M> has mu_z/mu_B = -g_J M."""
+    ion = Ion("Yb3+", basis="multiplet")
+    scheme = Hamiltonian(ion, "D2d").solve({"B20": -100.0})
+    v = scheme.states_of(0)
+    jz = (v.conj().T @ (ion.operator("Jz") @ v)).real
+    assert np.sort(np.diag(jz)) == pytest.approx([-3.5, 3.5])
+    assert scheme.g_tensor(0).matrices[2] == pytest.approx(-ion.lande_g() * jz, abs=1e-10)
+    pauli = np.array([[[0, 1], [1, 0]], [[0, -1j], [1j, 0]], [[1, 0], [0, -1]]])
+    assert g_tensor(pauli).matrices == pytest.approx(-pauli)
+    # and it lowers the energy: M is along B
+    assert magnetization(Hamiltonian(ion), {}, 1.0, [0, 0, 1.0])[2] > 0
+
+
+def test_bad_fields_and_temperatures(low_symmetry):
+    h, params = low_symmetry
+    with pytest.raises(ValueError, match="3-vector"):
+        zeeman_levels(h, params, [[0, 0, 1.0], [0, np.nan, 0]])
+    with pytest.raises(ValueError, match="3-vector"):
+        magnetization(h, params, 1.0, [0, 0, np.inf])
+    for bad in (np.nan, -1.0, np.inf):
+        with pytest.raises(ValueError, match="T must"):
+            magnetization(h, params, bad, [0, 0, 1.0])
+        with pytest.raises(ValueError, match="T must"):
+            susceptibility(h, params, bad)
+    with pytest.raises(ValueError, match="direction"):
+        inverse_susceptibility(h, params, 5.0, [0, 0, 0])

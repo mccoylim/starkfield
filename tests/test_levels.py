@@ -6,8 +6,9 @@ import numpy as np
 import pytest
 
 from starkfield import Hamiltonian, Ion, free_ion
-from starkfield.constants import G_S, MEV
+from starkfield.constants import G_S, K_B, MEV
 from starkfield.freeion import crystal_field
+from starkfield.levels import equal_groups, populations
 
 
 @pytest.fixture(scope="module")
@@ -213,3 +214,56 @@ def test_no_vectors():
         scheme.multiplet("2F7/2")
     with pytest.raises(ValueError, match="vectors"):
         scheme.g_tensor(0)
+
+
+# ---------------------------------------------------------------- degeneracy and populations
+
+def test_barycentre_counts_states():
+    """A crystal field is traceless in a multiplet, so its barycentre stays at 0, but only with
+    the quartet of a cubic field counted twice as often as a doublet."""
+    ion = multiplet_ion("Yb3+")
+    m = Hamiltonian(ion, "Oh").solve({"B40": 400.0, "B60": 70.0}).multiplet("2F7/2")
+    assert sorted(m.degeneracy) == [2, 2, 4]
+    assert m.barycentre == pytest.approx(0, abs=1e-10)
+    assert abs(m.energies.mean()) > 0.5
+
+
+def test_populations():
+    """Only states equal within rounding share the ground population; the scale does not matter."""
+    for scale in (1e-9, 1.0, 1e5):
+        assert populations(np.array([0.0, 1e-7, 1.0]) * scale, 0.0).tolist() == [1, 0, 0]
+        assert populations(np.array([-1.0, -1.0 + 4e-16, 2.0]) * scale, 0).tolist() == [.5, .5, 0]
+    e = np.array([5.0, 5.0 + 1e-7, 9.0])
+    t = 1e-7 / K_B
+    assert populations(e, t)[1] / populations(e, t)[0] == pytest.approx(np.exp(-1), rel=1e-7)
+    assert populations(e, 1e-300).tolist() == [1, 0, 0]
+    assert equal_groups([3.0, 1.0, 3.0, 2.0]).tolist() == [2, 0, 2, 1]
+    for bad in (-1.0, np.nan, np.inf):
+        with pytest.raises(ValueError, match="T must"):
+            populations(e, bad)
+
+
+def test_ground_states_of_the_full_basis_are_equal_within_rounding():
+    """Without symmetry the 16 states of free 4I15/2 come from one dense matrix."""
+    e = np.linalg.eigvalsh(Hamiltonian(Ion("Er3+")).matrix(free_ion("Er3+")))
+    assert np.ptp(e[:16]) > 0
+    assert populations(e, 0.0)[:17] == pytest.approx([1 / 16] * 16 + [0])
+
+
+def test_g_tensor_does_not_depend_on_the_energy_scale():
+    h = Hamiltonian(multiplet_ion("Er3+"), "D2d")
+    big, small = ({"B20": 200.0 * s, "B40": -300.0 * s} for s in (1.0, 1e-9))
+    for i in range(8):
+        assert h.solve(small).g_tensor(i).G == pytest.approx(h.solve(big).g_tensor(i).G, abs=1e-9)
+    with pytest.raises(ValueError, match="twice"):
+        Hamiltonian(multiplet_ion("Pr3+")).solve({"B20": 1.0, "B22": 0.3}).g_tensor(0, 0)
+    with pytest.raises(ValueError, match="direction"):
+        h.solve(big).g_tensor(0).along([0, 0, 0])
+
+
+def test_multiplet_removed_by_truncation():
+    h = Hamiltonian(Ion("Yb3+"), "D2d", truncate=5000.0)
+    scheme = h.solve({"zeta": 2900.0, "B20": 300.0})
+    assert len(scheme.multiplet("2F7/2").indices) == 4
+    with pytest.raises(ValueError, match="truncat"):
+        scheme.multiplet("2F5/2")

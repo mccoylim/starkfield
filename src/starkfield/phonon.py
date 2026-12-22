@@ -38,9 +38,10 @@ from .constants import GHZ, MEV
 from .environment import Environment
 from .field import CrystalField, unit_factor
 from .hamiltonian import Hamiltonian
+from .levels import populations
 from .ligand_field import point_charge_field
 from .neutron import Neutron
-from .optical import Transitions, boltzmann, voigt
+from .optical import Transitions, voigt
 
 __all__ = ["Mode", "VibronicModel", "zero_point_amplitude", "coupling_from_displacement", "Phonons",
            "read_phonopy"]
@@ -236,7 +237,7 @@ class VibronicModel:
         The moment acts on the electronic part only: phonon states appear through their admixture.
         """
         out = copy(Neutron(self.scheme, **options))
-        out.moments = self.dress(out.moments)
+        out.moments, out.orbital = self.dress(out.moments), self.dress(out.orbital)
         out.energies = self.energies / MEV
         return out
 
@@ -265,7 +266,7 @@ class VibronicModel:
         E and the widths (Gaussian ``fwhm``, Lorentzian ``gamma``) in cm^-1, T in kelvin. The
         position of the phonon in Raman or nuclear neutron scattering, without its cross-section.
         """
-        strength = np.abs(self.displacement(mode)) ** 2 * boltzmann(self.energies, T)
+        strength = np.abs(self.displacement(mode)) ** 2 * populations(self.energies, T)
         shift = self.energies[:, None] - self.energies[None, :]
         E, out = np.asarray(E, float), 0.0
         for f, i in zip(*np.nonzero(strength > 1e-10 * strength.max())):

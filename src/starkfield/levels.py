@@ -7,17 +7,99 @@ import re
 from dataclasses import dataclass, field
 from functools import cached_property
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import numpy as np
 from scipy.optimize import linear_sum_assignment
 
+from .constants import K_B
 from .field import unit_factor
-from .magnetism import GTensor, g_tensor, zeeman_operators
 
-#: Levels closer than this (cm^-1) have no g tensor of their own.
-DEGENERACY_TOL = 1e-6
+if TYPE_CHECKING:
+    from .magnetism import GTensor
 
 __all__ = ["LevelScheme", "Multiplet"]
+
+
+# ---------------------------------------------------------------- energies equal within rounding
+
+def rounding(energies) -> float:
+    """Difference (cm^-1) up to which two of these eigenvalues may be equal.
+
+    LAPACK returns eigenvalues to p eps ||H||, with ||H|| = max |E| and p a slowly growing function
+    of the size. Exactly degenerate free-ion and Kramers states of f^1 to f^4 (up to 1001 states)
+    came out up to 39 eps max |E| apart, so 128 leaves a factor of 3. For a full 4f shell this is
+    about 1e-9 cm^-1. Pass energies as computed: relative to the ground level they may be much
+    smaller than ||H||, and so is the estimate then.
+    """
+    return 128 * np.finfo(float).eps * float(np.max(np.abs(energies), initial=0.0))
+
+
+def equal_groups(energies) -> np.ndarray:
+    """For each energy the number of its set, counted upwards; a set is equal within rounding."""
+    energies = np.asarray(energies, float)
+    order = np.argsort(energies, kind="stable")
+    group = np.empty(len(energies), int)
+    group[order] = np.cumsum(np.diff(energies[order], prepend=energies[order[:1]])
+                             > rounding(energies))
+    return group
+
+
+def above_ground(energies) -> np.ndarray:
+    """Energies from the lowest one, exactly 0 for the states equal to it within rounding."""
+    energies = np.asarray(energies, float)
+    shifted = energies - energies.min()
+    return np.where(shifted <= rounding(energies), 0.0, shifted)
+
+
+def populations(energies, T: float) -> np.ndarray:
+    """Boltzmann populations of states with these energies (cm^-1, one per state) at T (K).
+
+    At T = 0 the states that equal the lowest within :func:`rounding` share the population. No other
+    difference is neglected, at any temperature.
+    """
+    shifted = above_ground(energies)
+    if check_temperature(T) == 0:
+        weights = (shifted == 0).astype(float)
+    else:
+        with np.errstate(over="ignore"):             # a gap far above kT: exp(-inf) = 0
+            weights = np.exp(-shifted / (K_B * T))
+    return weights / weights.sum()
+
+
+# ---------------------------------------------------------------- checks of arguments
+
+def check_temperature(T: float) -> float:
+    """T, or ``ValueError`` unless it is finite and not negative."""
+    if not (np.isfinite(T) and T >= 0):
+        raise ValueError(f"T must not be negative or infinite, got {T}")
+    return T
+
+
+def finite_vector(value, name: str, nonzero: bool = False) -> np.ndarray:
+    """A 3-vector as an array, or ``ValueError``; ``nonzero`` for directions."""
+    vector = np.asarray(value, float)
+    if vector.shape != (3,) or not np.isfinite(vector).all():
+        raise ValueError(f"{name} must be a 3-vector of finite numbers")
+    if nonzero and not vector.any():
+        raise ValueError(f"{name} must not be zero")
+    return vector
+
+
+def free_ion_multiplets(ion, params) -> list[tuple[float, np.ndarray, np.ndarray, np.ndarray]]:
+    """Free-ion eigenstates per J: (J, positions in ``ion.levels``, energies, vectors as columns).
+
+    Only the free-ion parameters in ``params`` are used. Solved per J, without M, so that the
+    2J + 1 states of a multiplet have one energy.
+    """
+    pick = np.array([lev.index for lev in ion.levels])
+    h = np.zeros((len(pick), len(pick)))
+    for name, value in params.items():
+        if name in ion.configuration.scalar_names:
+            h += value * ion.configuration.scalar(name)[np.ix_(pick, pick)]
+    js = np.array([lev.J for lev in ion.levels])
+    members = [np.flatnonzero(js == j) for j in np.unique(js)]
+    return [(float(js[m[0]]), m, *np.linalg.eigh(h[np.ix_(m, m)])) for m in members]
 
 
 @dataclass(frozen=True, eq=False)
@@ -153,18 +235,10 @@ class LevelScheme:
         label of one S L J level, one-to-one, such that the sum of squared amplitudes is largest.
         """
         ion = self.ion
-        pick = np.array([lev.index for lev in ion.levels])
-        h = np.zeros((len(pick), len(pick)))
-        for name, value in self.params.items():
-            if name in ion.configuration.scalar_names:
-                h += value * ion.configuration.scalar(name)[np.ix_(pick, pick)]
-        js = np.array([lev.J for lev in ion.levels])
         out = []
-        for j in np.unique(js):
-            members = np.flatnonzero(js == j)
-            e, c = np.linalg.eigh(h[np.ix_(members, members)])
+        for j, members, e, c in free_ion_multiplets(ion, self.params):
             rows, columns = linear_sum_assignment(c**2, maximize=True)
-            out += [(ion.levels[members[r]].label, float(j), float(e[col]), members, c[:, col])
+            out += [(ion.levels[members[r]].label, j, float(e[col]), members, c[:, col])
                     for r, col in zip(rows, columns)]
         return sorted(out, key=lambda parent: parent[2])
 
@@ -207,7 +281,8 @@ class LevelScheme:
         Multiplets are labelled by S L J levels as in ``ion.levels`` ("2H(2)11/2"); a label
         without the term number ("2H11/2") means the lowest multiplet of that S, L and J. Each
         level goes to the multiplet in which it has most weight, keeping 2J + 1 states per
-        multiplet where the degeneracies allow.
+        multiplet where the degeneracies allow. ``ValueError`` if the scheme holds no level of it,
+        because the Hamiltonian was truncated below it.
         """
         wanted = label.replace(" ", "")
         names = [p[0] for p in self._parents]
@@ -215,7 +290,11 @@ class LevelScheme:
                    or [i for i, n in enumerate(names) if re.sub(r"\(\d+\)", "", n) == wanted])
         if not matches:
             raise ValueError(f"no multiplet {label!r}; available: {', '.join(names)}")
-        return self._multiplet(matches[0])
+        found = self._multiplet(matches[0])
+        if not len(found.indices):
+            raise ValueError(f"no level of {label} in this scheme: it lies above the truncation of "
+                             "the Hamiltonian; raise truncate")
+        return found
 
     def multiplets(self) -> list[Multiplet]:
         """All multiplets that hold at least one level, by barycentre."""
@@ -230,16 +309,19 @@ class LevelScheme:
         A doublet that coincides with another level (an undeclared symmetry, or no crystal field)
         has no g tensor of its own and is refused. See :func:`starkfield.magnetism.g_tensor`.
         """
+        from .magnetism import g_tensor, zeeman_operators     # it imports this module
         v = self.states_of(i)
         if j is not None:
+            if range(len(self))[i] == range(len(self))[j]:
+                raise ValueError(f"level {i} is given twice; a pair needs two different levels")
             v = np.hstack([v, self.states_of(j)])
         if v.shape[1] != 2:
             raise ValueError(f"need a doublet, got {v.shape[1]} states; "
                              "for two singlets give both level indices")
         chosen = [range(len(self))[n] for n in (i, j) if n is not None]
+        group = equal_groups(self.energies)
         for n in chosen:
-            near = np.flatnonzero(np.abs(self.energies - self.energies[n]) < DEGENERACY_TOL)
-            others = [int(m) for m in near if m not in chosen]
+            others = [int(m) for m in np.flatnonzero(group == group[n]) if m not in chosen]
             if others:
                 raise ValueError(f"level {n} is not an isolated doublet: it has the energy of "
                                  f"level {others[0]}; declare the point group of the site")

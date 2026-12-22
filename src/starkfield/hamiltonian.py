@@ -10,6 +10,7 @@ the connected components of its non-zero pattern.
 from __future__ import annotations
 
 from collections.abc import Mapping
+from copy import copy
 from dataclasses import dataclass
 
 import numpy as np
@@ -19,14 +20,14 @@ from scipy.sparse.csgraph import connected_components
 from ._rotations import time_reversal_matrix, wigner_d_su2
 from .constants import G_S, MU_B
 from .field import CrystalField
-from .levels import LevelScheme
+from .ion import _frozen
+from .levels import (LevelScheme, equal_groups, finite_vector, free_ion_multiplets, rounding)
 from .symmetry import PointGroup, param_name, parse_param
 
 __all__ = ["Hamiltonian", "BlockMatrices"]
 
-#: Eigenvalues of one block closer than this (cm^-1) are treated as one degenerate level.
-DEGENERACY_TOL = 1e-6
 _ZEEMAN = ("_Lx", "_Ly", "_Lz", "_Sx", "_Sy", "_Sz")
+_MAX_DESIGNS = 32       # assembled operator sets kept, one per block and set of parameter names
 
 
 @dataclass(eq=False)
@@ -77,9 +78,9 @@ class Hamiltonian:
     ----------
     ion : :class:`~starkfield.ion.Ion`.
     group : :class:`~starkfield.symmetry.PointGroup`, its name, or None (no symmetry, C1).
-    truncate : None, or Emax in cm^-1. Keep only the free-ion eigenstates up to Emax above the
-        lowest one. ``LevelScheme.truncation_error`` then estimates, level by level, how far the
-        truncated energy lies above the full one.
+    truncate : None, or Emax in cm^-1. Keep only the free-ion multiplets up to Emax above the
+        lowest one, each with all its 2J + 1 states. ``LevelScheme.truncation_error`` then
+        estimates, level by level, how far the truncated energy lies above the full one.
     extra : ``{name: matrix}``, further operators in the basis of the ion (dense or sparse, unit
         coefficient = 1 cm^-1), e.g. :func:`starkfield.spin_dependent.spin_dependent_operators`.
         Their names are then parameters like any other. Each must be Hermitian, time-even and
@@ -100,6 +101,8 @@ class Hamiltonian:
                  truncate: float | None = None, extra: Mapping | None = None):
         self.ion = ion
         self.group = PointGroup(group) if isinstance(group, str) else group
+        if truncate is not None and not truncate >= 0:
+            raise ValueError("truncate must be an energy of at least 0 cm^-1")
         self.truncate = truncate
         kmax = 2 * ion.l
         self._free_ion = set(ion.configuration.scalar_names)
@@ -131,7 +134,7 @@ class Hamiltonian:
         """
         if not isinstance(name, str) or name in taken or name.startswith("_"):
             raise ValueError(f"extra operator {name!r}: the name is taken or not allowed")
-        m = sparse.csr_matrix(matrix)
+        m = sparse.csr_matrix(matrix, copy=True)
         if m.shape != (self.ion.dim, self.ion.dim):
             raise ValueError(f"extra operator {name}: shape {m.shape}, but {self.ion.name} has "
                              f"{self.ion.dim} states in this basis")
@@ -178,6 +181,8 @@ class Hamiltonian:
         return {n: float(v) for n, v in values.items() if v and n not in self._ties}
 
     def _as_dict(self, params) -> dict:
+        if isinstance(params, str):
+            raise ValueError(f"parameters must be a dict of values, not the text {params!r}")
         if isinstance(params, CrystalField):
             if params.convention != "starkfield":    # operator conventions need one multiplet
                 params = params.to("starkfield",
@@ -194,6 +199,9 @@ class Hamiltonian:
         return merged
 
     def _check_names(self, names) -> tuple[str, ...]:
+        if isinstance(names, str):
+            raise ValueError(f"names must be a list, not the text {names!r}")
+        names = tuple(names)
         for name in names:
             if name not in self._known:
                 raise ValueError(f"unknown parameter {name!r} for {self.ion.name}")
@@ -202,13 +210,11 @@ class Hamiltonian:
                                  f"{', '.join(self._ties[name])}")
             if name not in self._free_ion and name not in self._allowed:
                 raise ValueError(f"not allowed in {self.group.name}: {name}")
-        return tuple(names)
+        return names
 
     def _with_field(self, values: dict, B, k: float) -> tuple[dict, list[_Sector]]:
         """Add the Zeeman terms to ``values`` and choose the sectors."""
-        field = np.zeros(3) if B is None else np.asarray(B, float)
-        if field.shape != (3,):
-            raise ValueError("B must be a 3-vector in tesla")
+        field = np.zeros(3) if B is None else finite_vector(B, "B (tesla)")
         if not field.any():
             return values, self._symmetry_sectors()
         factors = MU_B * np.concatenate([k * field, G_S * field])
@@ -217,14 +223,17 @@ class Hamiltonian:
 
     # ------------------------------------------------------------ operators and blocks
     def operator(self, name: str) -> sparse.csr_matrix:
-        """dH/dp in the basis of the ion, including the parameters tied to p."""
+        """dH/dp in the basis of the ion, including the parameters tied to p.
+
+        The arrays are read-only, because they are cached: ``.copy()`` before changing entries.
+        """
         if name not in self._operators:
             op = self._bare_operator(name)
             for tied, tie in self._ties.items():
                 if name in tie:
                     op = op + tie[name] * self._bare_operator(tied)
-            self._operators[name] = op.tocsr()
-        return self._operators[name]
+            self._operators[name] = _frozen(op.tocsr())
+        return copy(self._operators[name])
 
     def _bare_operator(self, name: str):
         if name in _ZEEMAN:
@@ -278,21 +287,35 @@ class Hamiltonian:
         size = sector.size
         if not values:
             return np.zeros((size, size))
-        key = (sector.irrep, tuple(values))
+        names = sorted(values)                 # one design for every order of the parameters
+        key = (sector.irrep, *names)
         if key not in self._designs:
-            columns = [self._block_operator(sector, n).reshape((size * size, 1)) for n in values]
+            columns = [self._block_operator(sector, n).reshape((size * size, 1)) for n in names]
+            if len(self._designs) >= _MAX_DESIGNS:
+                del self._designs[next(iter(self._designs))]       # the oldest
             self._designs[key] = sparse.hstack(columns, format="csc")
-        weights = np.fromiter(values.values(), float, len(values))
+        weights = np.array([values[n] for n in names], float)
         return (self._designs[key] @ weights).reshape(size, size)
 
     # ------------------------------------------------------------ diagonalisation
+    def _cutoff(self, free: dict) -> float:
+        """Energy halfway between the highest retained and the lowest discarded multiplet.
+
+        The multiplet energies are the same whatever the group and the block, so every block of
+        every group keeps the same states. Multiplets equal within rounding stay together.
+        """
+        e = np.concatenate([part[2] for part in free_ion_multiplets(self.ion, free)])
+        group = equal_groups(e)
+        kept = group <= group[e <= e.min() + self.truncate + rounding(e)].max()
+        return np.inf if kept.all() else (e[kept].max() + e[~kept].min()) / 2
+
     def _free_ion_split(self, sectors: list[_Sector], values: dict) -> list:
         """(kept vectors P, discarded vectors Q, discarded energies) of H_free per sector."""
         free = {n: v for n, v in values.items() if n in self._free_ion}
         key = (sectors[0].irrep, tuple(free.items()))
         if key not in self._projections:
             solved = [_eigh(self._assemble(s, free), split=True) for s in sectors]
-            limit = min(e[0] for e, _ in solved) + self.truncate
+            limit = self._cutoff(free)
             self._projections = {key: [(v[:, e <= limit], v[:, e > limit], e[e > limit])
                                        for e, v in solved]}      # keep the latest only
         return self._projections[key]
@@ -316,7 +339,11 @@ class Hamiltonian:
             yield e, kept @ c, ratio.sum(axis=0)
 
     def _ordered_levels(self, solved: list, sectors: list):
-        """Level energies of all sectors in ascending order, with their (sector, position)."""
+        """Level energies of all sectors in ascending order, with their (sector, position).
+
+        Levels equal within rounding are listed in the order of the sectors, so that the irreps do
+        not depend on rounding; the energies themselves always ascend.
+        """
         energies, owner, position = [], [], []
         for i, (sector, (e, *_)) in enumerate(zip(sectors, solved)):
             level = e.reshape(-1, sector.repeat).mean(axis=1)
@@ -324,8 +351,8 @@ class Hamiltonian:
             owner.append(np.full(len(level), i))
             position.append(np.arange(len(level)))
         energies, owner, position = map(np.concatenate, (energies, owner, position))
-        order = np.lexsort((owner, np.round(energies, 7)))      # fixed order for exact ties
-        return energies[order], owner[order], position[order]
+        order = np.lexsort((owner, equal_groups(energies)))
+        return np.sort(energies), owner[order], position[order]
 
     # ------------------------------------------------------------ public
     def matrix(self, params, B=None, k: float = 1.0, *, csr: bool = False):
@@ -364,6 +391,29 @@ class Hamiltonian:
                            states, {n: v for n, v in values.items() if n not in _ZEEMAN},
                            np.zeros(3) if B is None else np.array(B, float), k, error)
 
+    def _field_blocks(self, params, fields: np.ndarray, k: float) -> list[tuple]:
+        """H(B) = constant + sum_a B_a slopes[a] on each subspace that no field of a path leaves.
+
+        List of (states, constant, slopes): ``states`` (dim, size) spans the subspace, the dense
+        matrices are in its basis, and ``slopes`` is {axis: matrix} for the axes in use. For fields
+        along a symmetry axis the subspaces are small and need not be found anew at each field.
+        """
+        values = self.resolve(params)
+        constant = self._assemble(self._full, values)
+        slopes = {a: (MU_B * (k * self.operator(_ZEEMAN[a])
+                              + G_S * self.operator(_ZEEMAN[a + 3]))).toarray()
+                  for a in np.flatnonzero(fields.any(axis=0))}
+        states = sparse.identity(self.ion.dim, format="csc")
+        if self.truncate is not None:
+            states = self._free_ion_split([self._full], values)[0][0]
+            constant = states.conj().T @ constant @ states
+            slopes = {a: states.conj().T @ m @ states for a, m in slopes.items()}
+        pattern = sum(((m != 0) for m in slopes.values()), constant != 0)
+        count, label = connected_components(sparse.csr_matrix(pattern), directed=False)
+        blocks = [np.flatnonzero(label == c) for c in range(count)]
+        return [(states[:, i], constant[np.ix_(i, i)],
+                 {a: m[np.ix_(i, i)] for a, m in slopes.items()}) for i in blocks]
+
     def _level_vectors(self, solved, sectors, owner, position) -> np.ndarray:
         """Eigenvectors in the ion basis, shape (dim, n_states), grouped by level."""
         expanded = []
@@ -392,8 +442,8 @@ class Hamiltonian:
     def jacobian(self, params, names, B=None, k: float = 1.0) -> np.ndarray:
         """d(level energy)/d(parameter), shape (n_levels, n_params), rows as in ``energies``.
 
-        Hellmann-Feynman, dE/dp = <psi|dH/dp|psi>. Eigenvalues of one block that agree within
-        1e-6 cm^-1 (Kramers pairs, accidental multiplets) all get the trace of dH/dp over their
+        Hellmann-Feynman, dE/dp = <psi|dH/dp|psi>. Eigenvalues of one block that are equal within
+        rounding (Kramers pairs, accidental multiplets) all get the trace of dH/dp over their
         eigenspace divided by its size, which is the exact derivative of their barycentre; the
         individual derivatives do not exist there. A parameter with ties (B40 in Oh) includes the
         tied operators. With ``truncate``, derivatives with respect to free-ion parameters
@@ -407,8 +457,8 @@ class Hamiltonian:
         for sector, (e, v, _) in zip(sectors, solved):
             d = np.array([np.einsum("ij,ij->j", v.conj(), self._block_operator(sector, n) @ v).real
                           for n in names]).reshape(len(names), len(e)).T
-            d = _cluster_mean(d, e)
-            per_sector.append(d[::sector.repeat])
+            d = _cluster_mean(d, e).reshape(-1, sector.repeat, len(names))
+            per_sector.append(d.mean(axis=1))
         return np.array([per_sector[i][p] for i, p in zip(owner, position)])
 
     def blocks(self, names, fixed=None, B=None, k: float = 1.0) -> list[BlockMatrices]:
@@ -450,6 +500,8 @@ class Hamiltonian:
         names = self._check_names(names)
         if X.shape[1] != len(names):
             raise ValueError(f"X must have {len(names)} columns")
+        if not np.isfinite(X).all():
+            raise ValueError("parameters must be finite")
         if self.truncate is not None and set(names) & self._free_ion:
             base = {} if fixed is None else self.resolve(fixed)
             return np.array([self.energies(base | dict(zip(names, x)), B, k) for x in X])
@@ -517,7 +569,7 @@ def _eigh(h: np.ndarray, split: bool = False, vectors: bool = True):
 
 def _cluster_mean(values: np.ndarray, energies: np.ndarray) -> np.ndarray:
     """Replace the rows of each degenerate cluster of sorted ``energies`` by their mean."""
-    edges = np.flatnonzero(np.diff(energies) > DEGENERACY_TOL) + 1
+    edges = np.flatnonzero(np.diff(equal_groups(energies))) + 1
     out = values.copy()
     for start, stop in zip(np.r_[0, edges], np.r_[edges, len(energies)]):
         out[start:stop] = values[start:stop].mean(axis=0)
