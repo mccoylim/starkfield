@@ -24,6 +24,7 @@ used here.
 from __future__ import annotations
 
 import itertools
+import logging
 from collections.abc import Callable, Mapping, Sequence
 from copy import copy
 from dataclasses import dataclass, field, replace
@@ -46,8 +47,11 @@ from .optical import Transitions, voigt
 __all__ = ["Mode", "VibronicModel", "zero_point_amplitude", "coupling_from_displacement", "Phonons",
            "read_phonopy"]
 
+log = logging.getLogger(__name__)
+
 _MAX_STATES = 4000
-_DEGENERATE = 1e-6                                             # cm^-1
+_DEGENERATE = 1e-6                                             # cm^-1, vibronic levels
+_SAME_MODE = 0.01                                              # cm^-1, phonons
 
 
 @dataclass(frozen=True, eq=False)
@@ -85,7 +89,9 @@ class VibronicModel:
         :class:`~starkfield.hamiltonian.Hamiltonian` together with ``params``.
     modes : :class:`Mode` objects or tuples ``(energy, coupling)`` or ``(energy, coupling, label)``.
     n_quanta : largest number of quanta, one number for all modes or one per mode. Check it with
-        :meth:`convergence`; the number needed grows with (V/E)^2.
+        :meth:`convergence`; the number needed grows with (V/E)^2. Spectra at a temperature T also
+        need n_quanta well above kT/E, which ``convergence`` does not test: with 3 quanta of
+        100 cm^-1 at 300 K the Stokes line has 58 % of its area, with 12 quanta 98 %.
     emax : keep only the electronic levels up to this energy (cm^-1) above the lowest one. The
         coupling to the levels left out is neglected.
 
@@ -263,15 +269,30 @@ class VibronicModel:
                         mode: int = 0) -> np.ndarray:
         """Response of the displacement, sum_if p_i |<f|a + a^+|i>|^2 L(E - E_f + E_i), per cm^-1.
 
-        E and the widths (Gaussian ``fwhm``, Lorentzian ``gamma``) in cm^-1, T in kelvin. The
-        position of the phonon in Raman or nuclear neutron scattering, without its cross-section.
+        E and the widths in cm^-1, T in kelvin; ``fwhm`` (Gaussian) and ``gamma`` (Lorentzian) are
+        both full widths at half maximum. The position of the phonon in Raman or nuclear neutron
+        scattering, without its cross-section. A warning is logged if more than 1 % of the
+        population is in the highest phonon level kept.
         """
-        strength = np.abs(self.displacement(mode)) ** 2 * populations(self.energies, T)
+        p = populations(self.energies, T)
+        self._check_population(p, T)
+        strength = np.abs(self.displacement(mode)) ** 2 * p
         shift = self.energies[:, None] - self.energies[None, :]
-        E, out = np.asarray(E, float), 0.0
+        E = np.asarray(E, float)
+        out = np.zeros_like(E)
         for f, i in zip(*np.nonzero(strength > 1e-10 * strength.max())):
             out = out + strength[f, i] * voigt(E - shift[f, i], fwhm, gamma)
         return out
+
+    def _check_population(self, p: np.ndarray, T: float):
+        """Warn if the cut at n_quanta removes thermally populated states."""
+        occupied = p @ self.phonon_weights
+        for i, (mode, n) in enumerate(zip(self.modes, self.n_quanta)):
+            top = occupied[self.quanta[:, i] == n].sum()
+            if n and top > 0.01:                               # n = 0 leaves the mode out
+                log.warning("%s (%g cm^-1): %.0f %% of the population at %g K is in its highest "
+                            "level, %d quanta; raise n_quanta", mode.label or f"mode {i}",
+                            mode.energy, 100 * top, T, n)
 
 
 # ---------------------------------------------------------------- coupling from displacements
@@ -289,7 +310,7 @@ def zero_point_amplitude(energy, mass):
 
 
 def coupling_from_displacement(env: Environment, displacements,
-                               model: Callable[[Environment], dict] | None = None,
+                               model: Callable[[Environment], object] | None = None,
                                **options) -> dict[str, float]:
     """dB^k_q/dQ (cm^-1) at Q = 0 when every ligand moves from R_j to R_j + Q u_j.
 
@@ -297,12 +318,14 @@ def coupling_from_displacement(env: Environment, displacements,
         the ion. With u_j the zero-point displacement of a mode the result is its coupling V. For a
         single coordinate shared by equal ligands use ``zero_point_amplitude(energy, mass) * unit
         vector / sqrt(number of ligands)``; for a crystal see :meth:`Phonons.modes`.
-    model : function from an ``Environment`` to parameters, e.g. ``lambda e: superposition_model(e,
-        ...)``. Default: :func:`~starkfield.ligand_field.point_charge_field` with ``options``
-        (``ion``, ``shielding``, ``rk``, ``k``).
+    model : function from an ``Environment`` to parameters (dict or ``CrystalField``), e.g.
+        ``lambda e: superposition_model(e, ...)``. Default:
+        :func:`~starkfield.ligand_field.point_charge_field` with ``options`` (``ion``,
+        ``shielding``, ``rk``, ``k``).
 
     Only linear coupling is kept. The derivative is a five-point difference with displacements of at
-    most 0.02 angstrom (relative error about 1e-7).
+    most 0.02 angstrom. Its error is about 1e-7 of the change of the whole field; a parameter in
+    which the ligands nearly cancel has a larger relative error, and one below 1e-6 is dropped.
     """
     u = np.asarray(displacements, float)
     if u.shape != env.vectors.shape:
@@ -318,7 +341,10 @@ def coupling_from_displacement(env: Environment, displacements,
     total: dict[str, float] = {}
     size = 0.0                                                 # of the field itself
     for n, weight in ((-2, 1), (-1, -8), (1, 8), (2, -1)):
-        for name, value in model(replace(env, vectors=env.vectors + n * h * u)).items():
+        field = model(replace(env, vectors=env.vectors + n * h * u))
+        if isinstance(field, CrystalField):
+            field = field.to("starkfield").params
+        for name, value in field.items():
             total[name] = total.get(name, 0.0) + weight * float(value) / (12 * h)
             size = max(size, abs(float(value)))
     floor = 1e-6 * size * largest / env.distances.min()        # rounding of forbidden terms
@@ -387,9 +413,13 @@ class Phonons:
         """Zero-point displacements u_j (angstrom) of the ligands relative to the ion, in the
         axes of ``env``.
 
-        One array for a mode at q = -q (zone centre or boundary). Any other q has a partner -q of
-        the same energy, and the two are combined into two standing waves: two arrays, two real
-        modes. Arguments as in :meth:`modes`.
+        One array for a mode at q = -q (zone centre or boundary), where the modes are real. A solver
+        returns arbitrary complex mixtures of degenerate ones; the bands within 0.01 cm^-1 of
+        their neighbours are therefore replaced by a real orthonormal basis, the one closest to
+        the given eigenvectors (real ones stay as they are). Use all bands of such a set.
+
+        Any other q has a partner -q of the same energy, and the two are combined into two standing
+        waves: two arrays, two real modes. Arguments as in :meth:`modes`.
         """
         energy = self.energies[q, band]
         if energy < 1.0:
@@ -401,19 +431,42 @@ class Phonons:
         atoms, vectors = self._match(env, site, rotation, tol)
         paired = np.abs(2 * self.q[q] - np.round(2 * self.q[q])).max() > 1e-6
         cells = 1 + paired if cells is None else cells
+        if not cells > 0:
+            raise ValueError(f"cells must be positive, not {cells}")
         amplitude = zero_point_amplitude(energy, self.masses) / sqrt(cells)
-        moved = amplitude[:, None] * self.eigenvectors[q, band]
+        e = self.eigenvectors[q, band] if paired else self._real_mode(site, q, band)
+        moved = amplitude[:, None] * e
         phase = np.exp(2j * np.pi * vectors @ self.q[q])
         u = (phase[:, None] * moved[atoms] - moved[site]) @ rotation.T
         if paired:
             # x_q = (X1 + i X2)/sqrt 2 and x_-q = (X1 - i X2)/sqrt 2
             return [sqrt(2) * u.real, -sqrt(2) * u.imag]
-        square = np.sum(u**2)                                  # its phase is twice that of u
-        u = u * np.exp(-0.5j * np.angle(square)) if abs(square) > 0 else u
-        if np.abs(u.imag).max() > 1e-4 * max(np.abs(u).max(), 1e-12):
-            raise ValueError("this eigenvector is a complex mixture of degenerate modes; give real "
-                             "combinations of the degenerate eigenvectors")
         return [u.real]
+
+    def _real_mode(self, site: int, q: int, band: int) -> np.ndarray:
+        """Eigenvector of ``band`` at q = -q, in a basis in which the ligands move in real patterns.
+
+        Without the phase exp(-2 pi i q.r_j) of phonopy's convention the eigenvectors of one energy
+        span a space with a real basis R. Of all R the one with the largest overlap with the given
+        vectors is taken (orthogonal Procrustes problem). The phase is put back relative to
+        ``site``.
+        """
+        order = np.argsort(self.energies[q])
+        steps = np.cumsum(np.diff(self.energies[q, order], prepend=-np.inf) > _SAME_MODE)
+        bands = np.sort(order[steps == steps[order == band]])
+        phase = np.exp(2j * np.pi * (self.positions - self.positions[site]) @ self.q[q])[:, None]
+        e = (self.eigenvectors[q, bands] * phase).reshape(len(bands), -1)
+        e = e * np.exp(-0.5j * np.angle(np.sum(e**2, axis=1)))[:, None]     # real if it can be
+        _, s, basis = np.linalg.svd(np.vstack([e.real, e.imag]), full_matrices=False)
+        n = len(bands)
+        if s[n:].max(initial=0) > 1e-4:
+            raise ValueError(
+                f"band {band} at q-point {q} is not a real mode, although q = -q. Either its "
+                f"degenerate partner is missing or differs by more than {_SAME_MODE} cm^-1, or the "
+                "eigenvectors do not have phonopy's phase exp(2 pi i q.(r_j + l))")
+        left, _, right = np.linalg.svd(e.real @ basis[:n].T)
+        real = (left @ right @ basis[:n])[list(bands).index(band)]
+        return real.reshape(-1, 3) * phase.conj()
 
     def modes(self, env: Environment, site: int, q: int, band: int,
               model: Callable | None = None, *, cells: float | None = None, rotation=None,
@@ -424,8 +477,8 @@ class Phonons:
         env : surroundings of the ion with charges; ``site`` : index of the ion among the atoms of
             the phonon calculation; ``q``, ``band`` : indices.
         model, options : see :func:`coupling_from_displacement`.
-        cells : number N of primitive cells that share the mode. In a crystal V ~ 1/sqrt(N), and an
-            ion sees N wavevectors. By default one wavevector (N = 1), or one pair +-q (N = 2),
+        cells : number N > 0 of primitive cells that share the mode. In a crystal V ~ 1/sqrt(N), and
+            an ion sees N wavevectors. By default one wavevector (N = 1), or one pair +-q (N = 2),
             stands for the whole branch. This is right if energy and pattern hardly depend on q;
             otherwise take a mesh of N wavevectors, one of each pair +-q, with ``cells=N``.
         rotation : matrix from the Cartesian axes of the phonons to those of ``env``. Default: for

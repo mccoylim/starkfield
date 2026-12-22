@@ -8,7 +8,7 @@ from starkfield import Hamiltonian, Ion
 from starkfield._rotations import rotation_matrix
 from starkfield.constants import GHZ, MEV
 from starkfield.environment import Environment
-from starkfield.field import convert, rotate
+from starkfield.field import CrystalField, convert, rotate
 from starkfield.ligand_field import point_charge_field, superposition_model
 from starkfield.neutron import SIGMA_0, Neutron
 from starkfield.phonon import (Mode, Phonons, VibronicModel, coupling_from_displacement,
@@ -155,6 +155,32 @@ def test_phonon_spectrum(ytterbium):
     assert y[x < -50].sum() * step == pytest.approx(n, rel=1e-3)
 
 
+def test_lorentzian_width_is_a_fwhm(ytterbium):
+    model = VibronicModel(ytterbium, [(100.0, {})], n_quanta=2)
+    top, half = model.phonon_spectrum(np.array([100.0, 105.0]), T=1.0, fwhm=1e-3, gamma=10.0)
+    assert half / top == pytest.approx(0.5, rel=1e-6)
+
+
+def test_thermal_spectra_need_enough_quanta(ytterbium, caplog):
+    """300 K, 100 cm^-1: the Stokes area is n + 1 = 2.63. A cut at n_quanta = N leaves the sum of
+    (n + 1) p_n over n < N, with p_n the populations of the N + 1 levels."""
+    x = np.linspace(0.5, 400, 8000)
+    boltzmann = np.exp(-100 / (0.6950348 * 300.0))
+    for quanta, warned in ((3, True), (20, False)):
+        caplog.clear()
+        model = VibronicModel(ytterbium, [Mode(100.0, {}, "soft"), (900.0, {})], (quanta, 1))
+        area = model.phonon_spectrum(x, 300.0, 2.0).sum() * (x[1] - x[0])
+        p = boltzmann ** np.arange(quanta + 1)
+        assert area == pytest.approx(np.arange(quanta + 1) @ p / p.sum() / boltzmann, rel=1e-3)
+        assert ("soft" in caplog.text and "n_quanta" in caplog.text) == warned
+    assert area == pytest.approx(1 / (1 - boltzmann), rel=2e-3)
+
+
+def test_spectrum_without_quanta(ytterbium, caplog):
+    y = VibronicModel(ytterbium, [(100.0, {})], 0).phonon_spectrum(np.zeros((2, 3)), 300.0, 2.0)
+    assert np.array_equal(y, np.zeros((2, 3))) and not caplog.text
+
+
 def test_emax(ytterbium):
     limit = ytterbium.relative[1] + 1
     small = VibronicModel(ytterbium, [(140.0, LOW)], 3, emax=limit)
@@ -229,6 +255,17 @@ def test_even_and_odd_modes_of_an_octahedron():
         coupling_from_displacement(env, [[0, 0, 1]])
 
 
+def test_derivative_of_a_crystal_field():
+    """``model`` may return a CrystalField in any convention that needs no ion."""
+    env = Environment([[0.4, 0.1, 2.2], [1.9, -1.0, 0.3]], -2.0, ion="Er3+")
+    u = [[0.01, 0.02, -0.03], [0.02, 0.0, 0.01]]
+    model = lambda e: superposition_model(e, {2: 300.0, 4: 50.0}, {2: 5.0, 4: 9.0}, 2.3)
+    expected = coupling_from_displacement(env, u, model)
+    assert coupling_from_displacement(env, u, lambda e: CrystalField(model(e))) == expected
+    other = coupling_from_displacement(env, u, lambda e: CrystalField(model(e)).to("ar"))
+    assert other == pytest.approx(expected)
+
+
 # ---------------------------------------------------------------- phonons of a crystal
 
 def synthetic_phonons(q, seed=0):
@@ -282,6 +319,87 @@ def test_displacement_correlations(q):
     assert total == pytest.approx(unit * np.kron(expected, np.eye(3)), abs=1e-9)
 
 
+def spring_crystal(name, q=(0, 0, 0.5)):
+    """Phonons of a polar crystal with central and transverse springs. The dynamical matrix has the
+    phases exp(i q.(r_j + l - r_i)) of phonopy, so it is complex at a zone boundary and the solver
+    returns arbitrary complex mixtures of degenerate modes."""
+    if name == "tetragonal":
+        lattice = np.diag([4.0, 4.0, 5.0])
+        positions = np.array([[0, 0, 0.03], [0.5, 0.5, 0.27], [0, 0, 0.46]])
+    else:
+        lattice = np.array([[4.0, 0, 0], [-2.0, 2 * sqrt(3), 0], [0, 0, 5.5]])
+        positions = np.array([[0, 0, 0.02], [1 / 3, 2 / 3, 0.21], [2 / 3, 1 / 3, 0.33],
+                              [0, 0, 0.55]])
+    masses, n = np.array([90.0, 16.0, 35.0, 28.0])[:len(positions)], len(positions)
+    d = np.zeros((n, 3, n, 3), complex)
+    for i, j, *cell in np.ndindex(n, n, 5, 5, 5):
+        f = positions[j] + np.array(cell) - 2 - positions[i]
+        r = np.linalg.norm(f @ lattice)
+        if 0 < r < 4.6:
+            e = f @ lattice / r
+            k = 2e6 * np.exp(-r) * (1 + i + j) * (np.outer(e, e) + 0.2 * np.eye(3))
+            d[i, :, i] += k / masses[i]
+            d[i, :, j] -= k / sqrt(masses[i] * masses[j]) * np.exp(2j * np.pi * f @ np.array(q))
+    w, v = np.linalg.eigh(d.reshape(3 * n, 3 * n))
+    return Phonons(lattice, positions, masses, q, np.sqrt(w)[None], v.T.reshape(1, 3 * n, n, 3))
+
+
+def neighbours_of(phonons):
+    """Three cells of every other atom around atom 0: (environment, [(atom, cell)])."""
+    cells = [(j, np.array(c)) for j in range(1, len(phonons.positions))
+             for c in ((0, 0, 0), (0, 0, -1), (-1, 0, 0))]
+    p = phonons.positions
+    return Environment([(p[j] + c - p[0]) @ phonons.lattice for j, c in cells], -1.0,
+                       ion="Yb3+"), cells
+
+
+@pytest.mark.parametrize("name, degenerate", [("tetragonal", 6), ("trigonal", 8)])
+def test_degenerate_modes_at_the_zone_boundary(name, degenerate):
+    """Each degenerate level must give the correlations sum_b u_b u_b^T of its eigenspace, which no
+    choice of eigenvectors changes: Re sum_b (moved_b)(moved_b)^+."""
+    phonons = spring_crystal(name)
+    env, cells = neighbours_of(phonons)
+    energies = phonons.energies[0]
+    levels = np.split(np.arange(len(energies)), np.flatnonzero(np.diff(energies) > 1e-6) + 1)
+    assert sum(len(b) for b in levels if len(b) > 1) == degenerate
+    for bands in levels:
+        ours = expected = 0
+        for b in bands:
+            u, = phonons.displacements(env, 0, 0, b, rotation=np.eye(3))
+            ours = ours + np.outer(u, u)
+            e = phonons.eigenvectors[0, b] * zero_point_amplitude(energies[b],
+                                                                  phonons.masses)[:, None]
+            phase = [np.exp(2j * np.pi * phonons.q[0] @ (phonons.positions[j] + c
+                                                       - phonons.positions[0])) for j, c in cells]
+            w = np.array([f * e[j] - e[0] for f, (j, _) in zip(phase, cells)])
+            expected = expected + np.outer(w, w.conj())
+        assert np.abs(np.imag(expected)).max() < 1e-12
+        assert ours == pytest.approx(np.real(expected), abs=1e-12)
+
+
+def test_real_eigenvectors_are_kept():
+    """Degenerate eigenvectors that are real already come back unchanged, up to a sign."""
+    phonons = synthetic_phonons((0.5, 0, 0.5))
+    env, _ = environment_of(phonons)
+    alone = [phonons.displacements(env, 0, 0, b, rotation=np.eye(3))[0] for b in range(3)]
+    amplitude = np.sqrt(phonons.energies[0, :3])
+    phonons.energies[0, :3] = 200.0
+    for b in range(3):
+        u = phonons.displacements(env, 0, 0, b, rotation=np.eye(3))[0] * sqrt(200) / amplitude[b]
+        assert u * np.sign(np.vdot(u, alone[b])) == pytest.approx(alone[b], abs=1e-12)
+
+
+def test_all_bands_degenerate():
+    """An Einstein crystal: any unitary matrix is a set of eigenvectors, the patterns stay real."""
+    phonons = synthetic_phonons((0.2, 0.35, -0.1))
+    phonons.q[:], phonons.energies[:] = 0.0, 150.0
+    env, _ = environment_of(phonons)
+    u = np.array([phonons.displacements(env, 0, 0, b, rotation=np.eye(3))[0] for b in range(9)])
+    square = 150.0 * np.einsum("bix,biy->ixy", u, u)[0]        # ligand 0 is atom 1
+    unit = zero_point_amplitude(1.0, 1.0) ** 2
+    assert square == pytest.approx(unit * (1 / 170 + 1 / 16) * np.eye(3))
+
+
 def test_mode_does_not_depend_on_the_frame():
     """The same crystal described in two orientations gives the same operator up to a rotation."""
     phonons = synthetic_phonons((0.2, 0.35, -0.1))
@@ -327,10 +445,13 @@ def test_phonon_errors():
     phonons.energies[0, 2] = -30.0
     with pytest.raises(ValueError, match="acoustic or unstable"):
         phonons.displacements(env, 0, 0, 2, rotation=np.eye(3))
+    for cells in (0, -2, np.nan):
+        with pytest.raises(ValueError, match="cells"):
+            phonons.displacements(env, 0, 0, 1, rotation=np.eye(3), cells=cells)
     e = phonons.eigenvectors[0]
     real = [e[b] * np.exp(-0.5j * np.angle(np.sum(e[b] ** 2))) for b in (0, 1)]
     phonons.eigenvectors[0, 0] = (real[0] + 1j * real[1]) / sqrt(2)
-    with pytest.raises(ValueError, match="mixture"):
+    with pytest.raises(ValueError, match="partner"):
         phonons.displacements(env, 0, 0, 0, rotation=np.eye(3))
     with pytest.raises(ValueError, match="normalised"):
         Phonons(phonons.lattice, phonons.positions, phonons.masses, phonons.q, phonons.energies,

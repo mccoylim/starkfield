@@ -29,6 +29,37 @@ def test_rank_zero_is_spin_orbit(name):
     assert dense(only) == pytest.approx(ratio * zeta, abs=1e-10)
 
 
+@pytest.mark.parametrize("name", ["Ti3+", "Ce3+"])
+def test_factor_to_unit_tensors(name):
+    """w^(1 kappa)K_Q of one electron has Frobenius norm 1, and W = N w (even K) or i N w (odd K)
+    with the N that the docstring lists: a published b_K(1 kappa) enters as b / N."""
+    ion = Ion(name)
+    listed = {2: {2: 0.7559, 4: 0.5634}, 3: {2: 0.8641, 4: 0.5318, 6: 0.5010}}[ion.l]
+    for text in (f"{n:.4f}" for n in listed.values()):
+        assert text in spin_dependent_operators.__doc__
+    listed[1] = listed[3] = listed[2]
+    for rank, factor in listed.items():
+        for key, w in spin_dependent_operators(ion, "C1", ranks=(rank,)).items():
+            kappa, q = int(key[1]), int(key[4])
+            unit, partner = (dense(ion.W(1, kappa, rank, s * q)) for s in (1, -1))
+            assert np.linalg.norm(unit) == pytest.approx(1)
+            if q == 0:
+                expected = unit
+            else:
+                sign = -1 if key.endswith("i") else 1
+                expected = (1j if key.endswith("i") else 1) * (unit + sign * (-1) ** q * partner)
+            assert dense(w) == pytest.approx((1j if rank % 2 else 1) * factor * expected, abs=1e-4)
+
+
+def test_docstring_statements():
+    """K = 0 is W10_0; the odd ranks vanish inside one J multiplet."""
+    assert list(spin_dependent_operators(Ion("Pr3+"), "D2d", ranks=(0,))) == ["W10_0"]
+    odd = spin_dependent_operators(Ion("Er3+", basis="multiplet"), "C1", ranks=(1, 3, 5, 7))
+    assert len(odd) > 20 and max(abs(w).max() for w in odd.values()) < 1e-12
+    assert "W10_0" in spin_dependent_operators.__doc__
+    assert "W11_0" not in spin_dependent_operators.__doc__
+
+
 def test_d2d_names_and_norm():
     """The eight D2d operators, each with the Frobenius norm of the ordinary one of that K, Q."""
     for ion in (Ion("Ce3+"), Ion("Pr3+")):

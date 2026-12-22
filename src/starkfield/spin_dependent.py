@@ -7,6 +7,9 @@ The ordinary crystal field acts on the orbital motion only. Relativistic correct
 spin rank 1 and orbital rank kappa coupled to rank K (B. G. Wybourne, J. Chem. Phys. 43, 4506
 (1965), 10.1063/1.1696724). Spin is odd under time reversal, so kappa must be odd.
 
+Two-electron terms such as the spin-correlated crystal field, sum_i s_i.S C^K_Q(i) (B. R. Judd,
+Phys. Rev. Lett. 39, 242 (1977), 10.1103/PhysRevLett.39.242), are not included.
+
 >>> from starkfield import Hamiltonian, Ion
 >>> yb = Ion("Yb3+")
 >>> operators = spin_dependent_operators(yb, "D2d")
@@ -60,13 +63,27 @@ def spin_dependent_operators(ion, group: PointGroup | str | None = None,
 
     the same form as the operators of B^K_Q. Where the group ties several Q (cubic groups) the
     operator is the invariant combination, named after its first component. T has the one-electron
-    Frobenius norm of C^K, so that the coefficients in cm^-1 compare with B^K_Q; the ratio of the
-    norms is the same in l^n.
+    Frobenius norm of C^K, so that the coefficients in cm^-1 compare with B^K_Q. For even K > 0 the
+    two norms are also equal in the full basis of l^n, but not in one term or multiplet.
+
+    In terms of ``ion.W(1, kappa, K, Q)``, the w^(1 kappa)K_Q in Judd's normalisation
+    (<s l||w^(1 kappa)||s l> = sqrt(3 (2 kappa + 1)), one-electron norm 1), T = N w for even K:
+
+        ======  =======  =======  =======
+        N       K = 2    K = 4    K = 6
+        ======  =======  =======  =======
+        d       0.7559   0.5634
+        f       0.8641   0.5318   0.5010
+        ======  =======  =======  =======
+
+    A term sum_Q b_Q w_Q of the literature in this normalisation, with b_-Q = (-1)^Q b_Q*,
+    therefore has the coefficients Re b_Q / N of W_Q and Im b_Q / N of W_Qi, Q >= 0. For odd K,
+    T = i N w with the N of K = 2.
 
     ranks : the values of K. The default leaves out K = 0, which is the spin-orbit operator
-        (W11_0 is proportional to ``zeta``), and odd K, for which no C^K exists in a shell (they are
-        scaled like C^2). Inside one J multiplet the operators of one K are all proportional to
-        C^K; they are independent of the ordinary field only if several multiplets are fitted.
+        (W10_0 is proportional to ``zeta``), and odd K, for which no C^K exists in a shell. Inside
+        one J multiplet the operators of one even K are all proportional to C^K and those of odd K
+        vanish; they are independent of the ordinary field only if several multiplets are fitted.
     """
     group = PointGroup(group or "C1") if group is None or isinstance(group, str) else group
     out = {}
