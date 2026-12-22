@@ -19,9 +19,9 @@ First version.
   has its own sigma, else `"ground"`. `result.offset` and the summary name the one used.
 - LiYF4 set: the ratios of the paper (M4/M0 = 0.38, P4/P2 = 0.75, P6/P2 = 0.5) and the full magnetic
   operators, so its names are `M0` ... `P6` and no longer `M0_soo` ...
-- Level fits list two solutions if only the signed third-order invariants of their fields differ, assign
-  a level that is alone with its fitted shift by its g values, and leave such levels out of the residual
-  bootstrap. A certificate reports the chi2 of the reported parameters.
+- Level fits count two solutions as one only if a rotation that turns one field into the other is found.
+  They assign a level that is alone with its fitted shift by its g values, and leave such levels out of
+  the residual bootstrap. A certificate reports the chi2 of the reported parameters.
 - No function replaces a file unless `overwrite=True`, and a failed write leaves the old file.
   `fit --json` writes a file that `load_result` reads; `levels --json` states the unit of the parameters.
 - Problem files refuse decimal commas, true or false, infinite numbers, wrong types and repeated keys;
