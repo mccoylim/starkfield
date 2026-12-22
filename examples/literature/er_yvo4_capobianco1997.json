@@ -1,0 +1,131 @@
+{
+ "title": "Er3+ in YVO4: levels and crystal-field fit",
+ "ion": "Er3+",
+ "host": "YVO4",
+ "site_symmetry": "D2d",
+ "symmetry_used": "D2d",
+ "citation": "J. A. Capobianco, P. Kabro, F. S. Ermeneux, R. Moncorge, M. Bettinelli, E. Cavalli, Chem. Phys. 214, 329-340 (1997)",
+ "doi": "10.1016/S0301-0104(96)00318-7",
+ "table": "Table 3 (pp. 336-337); parameters in Sec. 4.2 (p. 335)",
+ "units": "cm^-1",
+ "levels": {
+  "4I15/2": [
+   [0, null, "G7"], [38, null, "G6"], [41, null, "G7"], [64, null, "G7"], [143, null, "G6"],
+   [247, null, "G6"], [268, null, "G7"], [300, null, "G6"]
+  ],
+  "4I13/2": [
+   [6541, null, "G7"], [6544, null, "G6"], [6585, null, "G7"], [6590, null, "G6"],
+   [6636, null, "G7"], [6695, null, "G7"], [6712, null, "G6"]
+  ],
+  "4I11/2": [
+   [10184, null, "G6"], [10192, null, "G7"], [10201, null, "G6"], [10232, null, "G7"],
+   [10244, null, "G6"], [10272, null, "G7"]
+  ],
+  "4I9/2": [
+   [12347, null, "G6"], [null, null, "G7"], [null, null, "G6"], [null, null, "G7"],
+   [12574, null, "G7"]
+  ],
+  "4F9/2": [
+   [15206, null, "G7"], [15233, null, "G6"], [15279, null, "G7"], [15322, null, "G7"],
+   [15342, null, "G6"]
+  ],
+  "4S3/2": [[18355, null, "G6"], [18360, null, "G7"]],
+  "2H11/2": [
+   [19053, null, "G6"], [19080, null, "G7"], [19122, null, "G6"], [19150, null, "G7"],
+   [19158, null, "G6"], [19203, null, "G7"]
+  ],
+  "4F7/2": [[20439, null, "G6"], [20483, null, "G7"], [20521, null, "G6"], [20530, null, "G7"]],
+  "4F5/2": [[22121, null, "G6"], [22143, null, "G7"], [22180, null, "G6"]],
+  "4F3/2": [[22479, null, "G6"], [22523, null, "G7"]],
+  "2H9/2": [
+   [24453, null, "G6"], [24516, null, "G7"], [24537, null, "G6"], [24600, null, "G7"],
+   [24634, null, "G7"]
+  ],
+  "4G11/2": [
+   [null, null, "G6"], [26236, null, "G7"], [26292, null, "G6"], [26357, null, "G7"],
+   [26403, null, "G6"], [26424, null, "G7"]
+  ],
+  "4G9/2": [
+   [null, null, "G7"], [null, null, "G6"], [null, null, "G7"], [null, null, "G6"],
+   [null, null, "G7"]
+  ],
+  "2K15/2": [
+   [27647, null, "G7"], [27670, null, "G6"], [null, null, "G6"], [27739, null, "G7"],
+   [null, null, "G6"], [null, null, "G7"], [null, null, null], [null, null, null]
+  ]
+ },
+ "published_calculated": {
+  "4I15/2": [-7, 38, 39, 65, 139, 244, 277, 299],
+  "4I13/2": [6540, 6543, 6583, 6590, 6635, 6698, 6713],
+  "4I11/2": [10183, 10191, 10204, 10222, 10257, 10269],
+  "4I9/2": [12340, 12427, 12439, 12501, 12581],
+  "4F9/2": [15211, 15230, 15285, 15322, 15333],
+  "4S3/2": [18352, 18363],
+  "2H11/2": [19061, 19091, 19120, 19149, 19158, 19189],
+  "4F7/2": [20434, 20492, 20518, 20529],
+  "4F5/2": [22128, 22144, 22172],
+  "4F3/2": [22477, 22525],
+  "2H9/2": [24445, 24527, 24536, 24582, 24650],
+  "4G11/2": [26223, 26248, 26301, 26347, 26395, 26422],
+  "4G9/2": [27452, 27462, 27465, 27497, 27504],
+  "2K15/2": [27655, 27662, 27709, 27739, 27797, 27822, null, null]
+ },
+ "published_centroids": {
+  "4I15/2": 140,
+  "4I13/2": 6618,
+  "4I11/2": 10223,
+  "4I9/2": 12459,
+  "4F9/2": 15276,
+  "4S3/2": 18375,
+  "2H11/2": 19126,
+  "4F7/2": 20492,
+  "4F5/2": 22148,
+  "4F3/2": 22495,
+  "2H9/2": 24553,
+  "4G11/2": 26326,
+  "4G9/2": 27479,
+  "2K15/2": 27798
+ },
+ "parameters": {
+  "convention": "starkfield",
+  "values": {"B20": -216.05, "B40": 196.17, "B44": 907.75, "B60": -682.01, "B64": 37.11},
+  "errors": null
+ },
+ "free_ion": {
+  "description": "fixed to the aqueous-ion set of Carnall et al. as printed (p. 335)",
+  "values": {
+   "E1": 6769.9,
+   "E2": 32.388,
+   "E3": 646.62,
+   "zeta": 2380.7,
+   "alpha": 18.347,
+   "beta": -509.28,
+   "gamma": 649.71
+  }
+ },
+ "starkfield_labels": {"2H9/2": "2G(1)9/2"},
+ "g_values": [
+  {
+   "multiplet": "4I15/2",
+   "level": 0,
+   "g_par": 3.544,
+   "g_perp": 7.085,
+   "source": "not in this paper: U. Ranon, Phys. Lett. A 28, 228 (1968), 10.1016/0375-9601(68)90218-1, as quoted in Table II of T. Xie et al., Phys. Rev. B 104, 054111 (2021), 10.1103/PhysRevB.104.054111"
+  }
+ ],
+ "hyperfine": {},
+ "published_fit": {"rms": 6.71, "n_levels": 59, "n_parameters": 5},
+ "transcribed_from": "paper",
+ "checked": "2026-12-21: page images against the PDF text layer (70 rows, no difference); parameters read from the page image",
+ "notes": [
+  "Irreps G6/G7 are the Gamma_6/Gamma_7 printed in Table 3 for each row.",
+  "The text says 59 observed levels; Table 3 prints 58 experimental energies.",
+  "The text says 70 levels are predicted for the 14 multiplets; the Stark count in D2d is 72. Table 3 lists 6 of the 8 levels of 2K15/2; the other two are null rows placed last.",
+  "published_calculated follows centroids that the table lists per multiplet (published_centroids), so compare splittings within each multiplet.",
+  "The printed equation (8) writes only B20, B40, B44, B60, B64: the D2d field.",
+  "Finding: with the printed parameters our lowest doublet has g_par = 6.26, g_perp = 5.71, not the measured 3.544, 7.085 (see g_values).",
+  "Finding: the printed G6/G7 do not follow one consistent correspondence with the irreps of our wavefunctions (swapped in several multiplets, mixed in 4I15/2) although the energies agree; do not use them as fit constraints.",
+  "starkfield_labels: the paper's 2H9/2 (24553 cm^-1) is the level that starkfield names 2G(1)9/2.",
+  "The symbol alpha is missing in the printed parameter list; the value 18.347 stands in its place."
+ ]
+}

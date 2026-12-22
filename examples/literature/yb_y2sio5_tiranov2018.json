@@ -1,0 +1,95 @@
+{
+ "title": "Spectroscopic study of hyperfine properties in 171Yb3+:Y2SiO5",
+ "ion": "Yb3+",
+ "host": "Y2SiO5",
+ "site_symmetry": "C1",
+ "symmetry_used": "C1",
+ "citation": "A. Tiranov, A. Ortu, S. Welinski, A. Ferrier, P. Goldner, N. Gisin and M. Afzelius, Phys. Rev. B 98, 195110 (2018)",
+ "doi": "10.1103/PhysRevB.98.195110",
+ "table": "Table I (p. 5), appendix matrices (pp. 10-11), Fig. 1 (p. 3), ODMR lines (p. 4)",
+ "units": "GHz (hyperfine), MHz (odmr_lines_MHz), nm (optical)",
+ "levels": {},
+ "parameters": {},
+ "free_ion": {},
+ "g_values": {
+  "source": "Welinski et al., PRB 94, 155116 (2016), as quoted by Tiranov et al. in Table I and the appendix",
+  "site I": {
+   "ground": {
+    "principal_abs": [0.31, 1.6, 6.53],
+    "euler_deg": [72.8, 88.7, 66.2],
+    "matrix": [[6.072, -1.46, -0.271], [-1.46, 1.845, -0.415], [-0.271, -0.415, 0.523]]
+   },
+   "excited": {
+    "principal_abs": [0.8, 1.0, 3.4],
+    "euler_deg": [77.0, 84.0, -7.0],
+    "matrix": [[3.242, -0.566, 0.249], [-0.566, 0.934, -0.033], [0.249, -0.033, 1.023]]
+   }
+  },
+  "site II": {
+   "ground": {
+    "principal_abs": [0.13, 1.5, 6.06],
+    "euler_deg": [59.1, 11.8, -12.6],
+    "matrix": [[0.999, -0.766, 0.825], [-0.766, 0.825, -0.424], [0.825, -0.424, 5.867]]
+   },
+   "excited": {
+    "principal_abs": [1.0, 1.4, 3.3],
+    "euler_deg": [54.0, 23.0, -10.0],
+    "matrix": [[1.389, -0.337, 0.572], [-0.337, 1.308, -0.383], [0.572, -0.383, 3.008]]
+   }
+  }
+ },
+ "hyperfine": {
+  "isotope": "171Yb",
+  "hamiltonian": "I.A.S + mu_B B.g.S - mu_n B.g_n.I (eq. 1), S = I = 1/2",
+  "g_n": 0.987,
+  "frame": "(D1, D2, b)",
+  "euler": "zxz: R = Rz(alpha) Rx(beta) Rz(gamma), tensor = R diag R^T (eqs. A1-A4)",
+  "splittings": "between successive zero-field levels, from the lowest upwards (Fig. 1)",
+  "sites": {
+   "I": {
+    "ground": {
+     "A_principal": [0.481, 1.159, 5.251],
+     "A_euler_deg": [72.25, 92.11, 63.92],
+     "A_matrix": [[4.847, -1.232, -0.244], [-1.232, 1.425, -0.203], [-0.244, -0.203, 0.618]],
+     "zero_field_splittings": [0.823, 2.046, 0.339]
+    },
+    "excited": {
+     "A_principal": [1.44, 1.82, 7.2],
+     "A_euler_deg": [73.88, 84.76, 90.13],
+     "A_matrix": [[6.715, -1.413, 0.499], [-1.413, 2.233, -0.143], [0.499, -0.143, 1.513]],
+     "zero_field_splittings": [1.64, 2.67, 0.18]
+    }
+   },
+   "II": {
+    "ground": {
+     "A_principal": [-0.1259, 1.1835, 4.8668],
+     "A_euler_deg": [45.86, 11.13, 2.97],
+     "A_matrix": [[0.686, -0.718, 0.492], [-0.718, 0.509, -0.496], [0.492, -0.496, 4.729]],
+     "zero_field_splittings": [0.528, 1.842, 0.655]
+    },
+    "excited": {
+     "A_principal": [2.34, 2.9, 6.49],
+     "A_euler_deg": [51.07, 14.11, -0.67],
+     "A_matrix": [[2.802, -0.379, 0.661], [-0.379, 2.652, -0.532], [0.661, -0.532, 6.277]],
+     "zero_field_splittings": [2.62, 1.79, 0.28]
+    }
+   }
+  },
+  "odmr_lines_MHz": {"I": [2046, 2385, 2869, 3208], "II": [528, 655, 2370, 2496, 3025]}
+ },
+ "optical": {
+  "transition": "2F7/2(0) - 2F5/2(0)",
+  "vacuum_wavelength_nm": {"I": 981.463, "II": 978.854},
+  "source": "p. 3, quoted there from Welinski et al. (2016)"
+ },
+ "published_fit": {},
+ "transcribed_from": "paper",
+ "checked": "2026-12-21: page images against the text layer (case by case identical); eigenvalues and Euler angles against the appendix matrices",
+ "notes": [
+  "No crystal-field levels or parameters are given: the paper has only the two optical transition energies, so 'levels' and 'parameters' are empty.",
+  "Site II also has a second magnetic subsite, related by a pi rotation about b.",
+  "Table I, site I ground g: the printed beta_g = 88.7 does not give the printed matrix (one element off by 0.26); beta_g = 91.3 = 180 - 88.7 does, with the other two angles as printed. Numbers above are as printed.",
+  "Table I, site I excited A: 1.44, 1.82, 7.20 are not the eigenvalues of the printed matrix (1.465, 1.825, 7.171). The matrix gives the Fig. 1 splittings 1.64, 2.67, 0.18; the Table I values give 1.63, 2.69, 0.19.",
+  "Site I ground: the printed tensor gives ODMR lines 2865.6 and 3204.7 MHz against 2869 and 3208 measured (3.4 MHz; the quoted linewidths are 0.5 to 1.2 MHz)."
+ ]
+}

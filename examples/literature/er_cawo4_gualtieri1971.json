@@ -1,0 +1,62 @@
+{
+ "title": "Er3+ in CaWO4: 4F levels and crystal-field Set D",
+ "ion": "Er3+",
+ "table": "Tables I, III, IV (pp. 1542-1545)",
+ "levels": {
+  "4I15/2": [
+   [0, null, "G6"], [null, null, null], [null, null, null], [null, null, null], [null, null, null],
+   [null, null, null], [null, null, null], [null, null, null]
+  ],
+  "4F9/2": [
+   [15228, null, "G7"], [15251, null, "G7"], [15275, null, "G6"], [15343, null, "G7"],
+   [15376, null, "G6"]
+  ],
+  "4F7/2": [[20473, null, "G7"], [20490, null, "G6"], [20562, null, "G6"], [20591, null, "G7"]],
+  "4F5/2": [[22142, null, "G6"], [22167, null, "G6"], [22186, null, "G7"]],
+  "4F3/2": [[22491, null, "G6"], [22562, null, "G7"]]
+ },
+ "published_calculated": {
+  "4F3/2": [-35.62, 35.62],
+  "4F5/2": [-25.24, -0.66, 25.89],
+  "4F7/2": [-46.42, -43.1, 29.12, 60.41],
+  "4F9/2": [-78.99, -29.73, -15.34, 54.11, 69.96]
+ },
+ "published_calculated_is": "Set D, from each multiplet's centre, J mixing neglected",
+ "table_IV": {
+  "4F3/2": {"irrep": "76", "exp": [35.5, -35.5], "set_D": [35.62, -35.62]},
+  "4F5/2": {"irrep": "766", "exp": [23.66, 0.67, -24.33], "set_D": [25.89, -0.66, -25.24]},
+  "4F7/2": {
+   "irrep": "7667",
+   "exp": [62.0, 33.0, -39.0, -56.0],
+   "set_D": [60.41, 29.12, -43.1, -46.42]
+  },
+  "4F9/2": {
+   "irrep": "67677",
+   "exp": [81.4, 48.4, -19.6, -43.6, -66.6],
+   "set_D": [69.96, 54.11, -15.34, -29.73, -78.99]
+  }
+ },
+ "parameters": {
+  "convention": "starkfield",
+  "values": {"B20": 466, "B40": -1096, "B60": -96, "B44": -681, "B64": -334},
+  "errors": null
+ },
+ "g_values": [],
+ "published_fit": {"rms": 7.19, "n_levels": 14, "n_parameters": 5},
+ "notes": [
+  "levels: wavenumbers of Table I. Only the ground level of 4I15/2 is used there (G6).",
+  "4F5/2: Table IV (23.66, 0.67, -24.33) implies the top line at 22190, Table I prints 22186 cm^-1.",
+  "Finding: with intermediate-coupling multiplets of the LaF3 free-ion set and no J mixing, Set D gives the printed 4F5/2 within 0.9, 4F3/2 within 2.5 and 4F7/2 within 4.1 cm^-1, but 4F9/2 only within 13.7 cm^-1; the authors' free-ion wavefunctions are not given."
+ ],
+ "host": "CaWO4",
+ "site_symmetry": "S4",
+ "symmetry_used": "S4",
+ "citation": "J. G. Gualtieri, G. P. de Lhery, J. Chem. Phys. 55, 1541-1546 (1971)",
+ "doi": "10.1063/1.1676277",
+ "units": "cm^-1",
+ "temperature_K": "300 and 77",
+ "free_ion": {},
+ "hyperfine": {},
+ "transcribed_from": "paper",
+ "checked": "2026-12-21: page images against the numbers of the PDF text layer; the calculated values are reproduced by the printed parameters (see the tests)"
+}

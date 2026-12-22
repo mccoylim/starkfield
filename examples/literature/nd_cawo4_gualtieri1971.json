@@ -1,0 +1,118 @@
+{
+ "title": "Nd3+ in CaWO4: levels and three crystal-field sets",
+ "ion": "Nd3+",
+ "table": "Tables I-III (pp. 1542-1544)",
+ "levels": {
+  "4I9/2": [
+   [0, null, "G7"], [125, null, "G7"], [159, null, "G6"], [229, null, "G6"], [469, null, "G7"]
+  ],
+  "4I11/2": [
+   [1972, null, "G7"], [null, null, "G6"], [2015, null, "G7"], [2061, null, "G6"],
+   [2196, null, "G6"], [2230, null, "G7"]
+  ],
+  "4I13/2": [
+   [3928, null, "G6"], [3954, null, "G7"], [3972, null, "G6"], [4004, null, "G7"],
+   [4159, null, "G6"], [4198, null, "G6"], [4200, null, "G7"]
+  ],
+  "4I15/2": [
+   [5846, null, "G6"], [5895, null, "G6"], [5926, null, "G7"], [6004, null, "G7"],
+   [6264, null, "G7"], [6296, null, "G6"], [null, null, "G7"], [6372, null, "G6"]
+  ],
+  "4F3/2": [[11410, null, "G7"], [11481, null, "G6"]]
+ },
+ "published_calculated": {
+  "4I9/2": [-203.8, -74.6, -50.9, 51.4, 278.0],
+  "4I11/2": [-107.4, -76.1, -58.6, -0.9, 105.3, 137.7],
+  "4I13/2": [-129.7, -105.3, -97.7, -36.5, 84.4, 134.4, 150.3],
+  "4I15/2": [-256.7, -206.6, -205.9, -115.6, 157.7, 185.8, 189.6, 251.7]
+ },
+ "published_calculated_is": "Set C, from each multiplet's centre, J mixing neglected",
+ "table_II": {
+  "4I9/2": {
+   "irrep": "76677",
+   "exp1": [272.6, 32.6, -37.6, -71.4, -196.4],
+   "set_A": [274.4, 50.6, -57.9, -72.2, -196.1],
+   "exp2": [272.6, 32.6, -37.6, -71.4, -196.4],
+   "set_B": [278.9, 46.5, -45.9, -71.9, -207.6],
+   "set_C": [278.0, 51.4, -50.9, -74.6, -203.8]
+  },
+  "4I11/2": {
+   "irrep": "766677",
+   "exp1": [138.3, 104.3, null, -30.7, -76.7, -119.7],
+   "set_A": [132.0, 109.9, 0.7, -45.8, -76.7, -118.7],
+   "exp2": [150.2, 116.2, -18.8, null, -64.8, -107.8],
+   "set_B": [131.1, 106.0, -2.7, -65.5, -59.0, -109.9],
+   "set_C": [137.7, 105.3, -0.9, -76.1, -58.6, -107.4]
+  },
+  "4I13/2": {
+   "irrep": "7667676",
+   "exp1": [140.7, 138.7, 99.7, -55.3, -87.3, -105.3, -131.3],
+   "set_A": [140.4, 128.1, 90.8, -50.8, -55.1, -121.5, -132.0],
+   "exp2": [140.7, 135.7, 99.7, -55.3, -87.3, -105.3, -131.3],
+   "set_B": [142.6, 132.5, 90.2, -38.0, -85.0, -110.4, -131.9],
+   "set_C": [150.3, 134.4, 84.4, -36.5, -97.7, -105.3, -129.7]
+  },
+  "4I15/2": {
+   "irrep": "67677766",
+   "exp2": [258.1, null, 181.9, 150.3, -109.2, -187.5, -219.0, -267.2],
+   "set_B": [245.3, 188.9, 190.4, 165.0, -118.6, -189.6, -217.4, -264.0],
+   "set_C": [251.7, 185.8, 189.6, 157.7, -115.6, -205.9, -206.6, -256.7]
+  }
+ },
+ "parameters": {
+  "convention": "starkfield",
+  "values": {"B20": 811, "B40": -1049, "B60": 89, "B44": -1059, "B64": -921},
+  "errors": null
+ },
+ "parameter_sets": {
+  "A": {
+   "values": {"B20": 547, "B40": -1476, "B60": -76, "B44": -1072, "B64": -780},
+   "g_par": 2.575,
+   "g_perp": 2.488,
+   "rms": 12.1
+  },
+  "B": {
+   "values": {"B20": 643, "B40": -1093, "B60": 11, "B44": -1131, "B64": -930},
+   "g_par": 1.255,
+   "g_perp": 2.66,
+   "rms": 9.4
+  },
+  "C": {
+   "values": {"B20": 811, "B40": -1049, "B60": 89, "B44": -1059, "B64": -921},
+   "g_par": 2.024,
+   "g_perp": 2.558,
+   "rms": 10.7
+  }
+ },
+ "g_values": [
+  {
+   "multiplet": "4I9/2",
+   "level": 0,
+   "g_par": 2.034,
+   "g_perp": 2.535,
+   "source": "average of published EPR values quoted in footnote a of Table III"
+  }
+ ],
+ "published_fit": {"rms": 10.7, "n_levels": 24, "n_parameters": 5},
+ "notes": [
+  "levels: wavenumbers of Table I. Table II gives them from each multiplet's centre.",
+  "Set A fits 9/2, 11/2, 13/2 with the 'exp1' assignment; B adds 15/2 with 'exp2'; C is B refined to the measured g values. published_fit is Set C.",
+  "Unobserved: 4I11/2 at about 2005 and 4I15/2 at about 6306 (predicted, Table I).",
+  "Finding: sets B and C follow from intermediate-coupling multiplets without J mixing (within 0.5 cm^-1), Set A from pure Russell-Saunders multiplets (within 1.2 cm^-1). With J mixing the same sets differ from the printed levels by up to 34 cm^-1.",
+  "Finding: the printed g of Sets B and C are reproduced within 0.7 per cent; those of Set A (2.575, 2.488) are not (1.63, 2.30 with the same approximation as B and C).",
+  "4I9/2, 159 cm^-1: Table I gives -37.4 from the centre, Table II prints -37.6.",
+  "4I13/2, second row: 'exp2' 135.7 against 'exp1' 138.7 for the same centre; only 138.7 matches the 4198 cm^-1 of Table I.",
+  "The printed per-multiplet rms values do not all follow from the printed rows (Set A, 4I9/2: 12.2 from the rows against 11.9)."
+ ],
+ "host": "CaWO4",
+ "site_symmetry": "S4",
+ "symmetry_used": "S4",
+ "citation": "J. G. Gualtieri, G. P. de Lhery, J. Chem. Phys. 55, 1541-1546 (1971)",
+ "doi": "10.1063/1.1676277",
+ "units": "cm^-1",
+ "temperature_K": "300 and 77",
+ "free_ion": {},
+ "hyperfine": {},
+ "transcribed_from": "paper",
+ "checked": "2026-12-21: page images against the numbers of the PDF text layer; the calculated values are reproduced by the printed parameters (see the tests)"
+}

@@ -1,0 +1,150 @@
+{
+ "starkfield_labels": {"2H11/2": "2H(2)11/2"},
+ "title": "Spectroscopy, crystal-field, and transition intensity analyses of the C3v(O2-) centre in Er3+ doped CaF2 crystals",
+ "ion": "Er3+",
+ "host": "CaF2",
+ "site_symmetry": "C3v",
+ "symmetry_used": "C3v",
+ "citation": "M. D. Moull, J. B. L. Martin, T. G. M. Newman, A. L. Jeffery, J. G. Bartholomew, J.-P. R. Wells and M. F. Reid, arXiv:2409.15622v2 (2024)",
+ "doi": "10.48550/arXiv.2409.15622",
+ "table": "Tables 2-5 (pp. 10-13)",
+ "units": "cm^-1",
+ "levels": {
+  "4I15/2": [
+   [0.0, null, "E1/2"], [51, null, "1E3/2+2E3/2"], [100, null, "E1/2"], [200, null, "E1/2"],
+   [429, null, "E1/2"], [444, null, "1E3/2+2E3/2"], [460, null, "E1/2"], [750, null, "1E3/2+2E3/2"]
+  ],
+  "4I13/2": [
+   [6589.6, null, "E1/2"], [6615.5, null, "1E3/2+2E3/2"], [6685.8, null, "E1/2"],
+   [6802.7, null, "E1/2"], [6822.9, null, "1E3/2+2E3/2"], [null, null, "E1/2"],
+   [null, null, "E1/2"]
+  ],
+  "4I11/2": [
+   [10301.4, null, "E1/2"], [10331.6, null, "1E3/2+2E3/2"], [10387.7, null, "E1/2"],
+   [10402.8, null, "E1/2"], [10410.1, null, "1E3/2+2E3/2"], [10549.2, null, "E1/2"]
+  ],
+  "4I9/2": [
+   [12359.3, null, "E1/2"], [12593.3, null, "E1/2"], [12616.6, null, "1E3/2+2E3/2"],
+   [12769.5, null, "E1/2"], [12795.0, null, "1E3/2+2E3/2"]
+  ],
+  "4F9/2": [
+   [15322.0, null, "1E3/2+2E3/2"], [15323.8, null, "E1/2"], [15393.3, null, "E1/2"],
+   [15565.9, null, "1E3/2+2E3/2"], [15651.5, null, "E1/2"]
+  ],
+  "4S3/2": [[18414.2, null, "1E3/2+2E3/2"], [18564.6, null, "E1/2"]],
+  "2H11/2": [
+   [19142.3, null, "E1/2"], [19237.8, null, "E1/2"], [19240.4, null, "1E3/2+2E3/2"],
+   [19423.8, null, "E1/2"], [19445.1, null, "E1/2"], [null, null, "1E3/2+2E3/2"]
+  ],
+  "4F7/2": [
+   [20475.4, null, "E1/2"], [20623, null, "E1/2"], [20746, null, "1E3/2+2E3/2"],
+   [null, null, "E1/2"]
+  ]
+ },
+ "published_calculated": {
+  "4I15/2": [2.8, 50.9, 105.5, 198.2, 419.7, 441.0, 455.4, 754.4],
+  "4I13/2": [6587.2, 6615.3, 6691.0, 6801.6, 6827.2, 6844.7, 7086.5],
+  "4I11/2": [10290.4, 10323.3, 10384.7, 10410.9, 10420.3, 10587.4],
+  "4I9/2": [12348.0, 12605.1, 12622.0, 12767.0, 12789.6],
+  "4F9/2": [15331.2, 15336.1, 15393.2, 15564.4, 15645.6],
+  "4S3/2": [18426.6, 18553.5],
+  "2H11/2": [19251.2, 19259.6, 19264.1, 19440.4, 19447.1, 19466.9],
+  "4F7/2": [20462.8, 20619.5, 20752.3, 20758.1]
+ },
+ "excluded_from_fit": {
+  "energy": [["2H11/2", 0], ["2H11/2", 1], ["2H11/2", 2], ["2H11/2", 3], ["2H11/2", 4]],
+  "strength": [["4I13/2", 0], ["4I13/2", 4], ["4I11/2", 5], ["4I9/2", 4], ["4F9/2", 4]]
+ },
+ "parameters": {
+  "convention": "starkfield",
+  "values": {"B20": 1268, "B40": 1760, "B43": 1233, "B60": 792, "B63": -658, "B66": 418},
+  "errors": {"B20": 45, "B40": 99, "B43": 32, "B60": 79, "B63": 47, "B66": 46}
+ },
+ "free_ion": {
+  "values": {
+   "E_avg": 35728,
+   "F2": 96493,
+   "F4": 68015,
+   "F6": 53967,
+   "alpha": 17.8,
+   "beta": -582,
+   "gamma": 1800,
+   "T2": 400,
+   "T3": 43,
+   "T4": 73,
+   "T6": -271,
+   "T7": 308,
+   "T8": 299,
+   "M0": 3.86,
+   "P2": 594,
+   "zeta": 2362
+  },
+  "errors": {"E_avg": 14, "F2": 85, "F4": 89, "F6": 48, "zeta": 8},
+  "ratios": {"M2/M0": 0.558, "M4/M0": 0.377, "P4/P2": 0.75, "P6/P2": 0.5}
+ },
+ "g_values": {
+  "Z1_measured": {"par": 8.84, "perp": 2.21},
+  "calculated_par_perp": {
+   "Z1": [8.95, 2.34],
+   "Z2": [0.0, 6.86],
+   "Z3": [1.26, 11.46],
+   "Z4": [1.09, 14.95],
+   "Z5": [6.21, 3.73],
+   "Z6": [0.0, 6.78],
+   "Z7": [6.68, 3.93],
+   "Z8": [0.0, 17.69],
+   "Y1": [7.15, 2.28],
+   "Y2": [0.0, 7.08],
+   "Y3": [0.65, 9.76],
+   "Y4": [5.1, 0.48],
+   "Y5": [0.0, 5.7],
+   "Y6": [6.39, 1.04],
+   "Y7": [0.01, 14.31]
+  }
+ },
+ "hyperfine": {},
+ "intensity": {
+  "unit": "A^lambda_tp in 1e-12 cm",
+  "refractive_index": 1.43,
+  "A_tp": {"A210": 486, "A230": 110, "A430": -189, "A450": -133, "A650": 74, "A670": -197},
+  "A_tp_errors": {"A210": 61, "A230": 93, "A430": 33, "A450": 38, "A650": 44, "A670": 38},
+  "oscillator_strengths_from_Z1_1e-10": {
+   "4I13/2": [
+    [2407, 2522], [1551, 778], [293, 460], [1435, 409], [350, 766], [null, 1193], [null, 202]
+   ],
+   "4I11/2": [[574, 851], [123, 275], [426, 196], [1120, 1328], [509, 150], [25, 47]],
+   "4I9/2": [[57, 160], [69, 52], [null, 157], [677, 531], [440, 339]],
+   "4F9/2": [[943, 1320], [840, 1155], [360, 586], [1045, 634], [1400, 1021]],
+   "4S3/2": [[1992, 1901], [7011, 4071]],
+   "2H11/2": [
+    [7486, 8524], [10041, 17546], [5002, 7623], [23447, 8059], [11493, 15426], [null, 15409]
+   ],
+   "4F7/2": [[9720, 5153], [null, 1022], [null, 1213], [null, 5270]]
+  },
+  "columns": "[experiment, calculation], unpolarised",
+  "einstein_a_from_Y1_s-1": {
+   "Z1": 14.97,
+   "Z2": 9.66,
+   "Z3": 1.06,
+   "Z4": 0.78,
+   "Z5": 3.0,
+   "Z6": 1.68,
+   "Z7": 3.8,
+   "Z8": 0.26
+  },
+  "lifetime_ms": {"measured": 25.0, "calculated": 28, "magnetic_dipole_only": 41}
+ },
+ "published_fit": {"n_levels": 34, "n_parameters": 11, "n_g_values": 2},
+ "transcribed_from": "paper",
+ "checked": "2026-12-21: page images against the text layer, identical",
+ "notes": [
+  "arXiv preprint (v2): no journal version was found on arXiv or Crossref on 2026-12-21.",
+  "Experimental levels: +-1 cm^-1 (laser) or +-0.1 cm^-1 (FTIR), not marked per level.",
+  "The fit weights the two g values 3000 times more than a level; 2H11/2 is left out.",
+  "n_parameters counts the values printed with an uncertainty in Table 3; no rms printed.",
+  "Only the p = 0 intensity parameters are given (p = 3 and 6 are not fitted).",
+  "Table 4 (and Sec. 5.2) g columns are kept as printed, but they seem to be exchanged: g5,6 doublets have g_perp = 0 by symmetry and are printed with g_par = 0. With the printed parameters Z1 has g = 2.34 along C3 and 8.95 across it.",
+  "g4 is listed as E1/2 and g5,6 as 1E3/2+2E3/2; F1-F5 marked * in the energy column and f values marked * were left out of the fit (excluded_from_fit, 0-based).",
+  "The oscillator strengths are scaled so that Z1-Y1 equals the calculated magnetic dipole value."
+ ]
+}

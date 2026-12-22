@@ -1,0 +1,31 @@
+{
+ "title": "Yb3+ energy levels in Yb3Al5O12 (YbAlG)",
+ "ion": "Yb3+",
+ "host": "Yb3Al5O12",
+ "site_symmetry": "D2",
+ "symmetry_used": "D2",
+ "citation": "R. A. Buchanan, K. A. Wickersheim, J. J. Pearson, G. F. Herrmann, Phys. Rev. 159, 245-251 (1967)",
+ "doi": "10.1103/PhysRev.159.245",
+ "table": "Fig. 5 (energy level diagram, p. 249) and Table I (p. 248)",
+ "units": "cm^-1",
+ "temperature_K": 77,
+ "levels": {
+  "2F7/2": [[0, null, null], [618, 4, null], [701, 7, null], [766, 7, null]],
+  "2F5/2": [[10328, 1, null], [10640, 3, null], [10680, 3, null]]
+ },
+ "transition_lines": {"A": 10328, "B": 10640, "C": 10680, "D": 9710, "E": 9627, "F": 9562},
+ "parameters": {"convention": null, "values": {}, "errors": null},
+ "free_ion": {},
+ "g_values": [],
+ "hyperfine": {},
+ "published_fit": {"rms": null, "n_levels": null, "n_parameters": null},
+ "transcribed_from": "paper",
+ "checked": "2026-12-21: Fig. 5 read from the page image; the same levels follow from the line frequencies of Table I in the PDF text layer",
+ "notes": [
+  "Site symmetry D2 (dodecahedral site of the garnet; the paper says orthorhombic).",
+  "sigma is the 'approx error' column of Fig. 5; the ground level is the zero of energy.",
+  "Seven levels against nine crystal-field parameters plus spin-orbit: the energies alone cannot determine the field.",
+  "The fitted parameters are in the companion paper II (J. J. Pearson et al., Phys. Rev. 159, 251 (1967)), of which only the abstract page was at hand: none are given here.",
+  "This paper has no Lu garnet."
+ ]
+}

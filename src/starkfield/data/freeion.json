@@ -377,7 +377,7 @@
   },
   "magnetic_operators": "soo",
   "site_symmetry": "D2d (approximation to S4)",
-  "note": "The magnetic-operator convention is an assumption (M4/M0 = 0.31, no spin-spin part): the paper was not available when this file was made. Measured levels exclude the uncorrected Crosswhite tables (Er) but do not settle the rest: neither whether spin-spin was included nor M4/M0 = 0.31 against 0.38.",
+  "note": "The magnetic-operator convention is an assumption (M4/M0 = 0.31, no spin-spin part): the paper was not available when this file was made. Measured levels exclude the uncorrected Crosswhite tables (Er) but do not settle the rest: neither whether spin-spin was included nor M4/M0 = 0.31 against 0.38. The Er3+ set puts the first three levels of 4I15/2 at 0, 6.0 and 6.9 cm^-1 with g_par = 8.4 in the lowest one; S. M. Kulpa, J. Phys. Chem. Solids 36, 1317 (1975), lists 0, 17.25 and 28.97 cm^-1 and g_par = 3.137. Do not use this set for ground-state properties of Er3+:LiYF4.",
   "ions": {
    "Ce3+": {
     "free_ion": {

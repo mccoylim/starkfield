@@ -1,0 +1,46 @@
+{
+ "title": "Tm2+ in CaF2: cubic crystal-field levels of 4f13",
+ "ion": "Tm2+",
+ "host": "CaF2",
+ "site_symmetry": "Oh",
+ "symmetry_used": "Oh",
+ "citation": "Z. J. Kiss, Phys. Rev. 127, 718-724 (1962)",
+ "doi": "10.1103/PhysRev.127.718",
+ "table": "Fig. 2 (p. 719), text p. 720 and Table I (p. 719)",
+ "units": "cm^-1",
+ "temperature_K": 78,
+ "levels": {
+  "2F7/2": [[0, null, "E5/2"], [null, null, "E1/2"], [555.8, null, "G"]],
+  "2F5/2": [[8966.2, null, "E5/2"], [9376.6, null, "G"]]
+ },
+ "transition_lines": {
+  "E5/2(2F5/2) - E5/2(2F7/2)": 8966.2,
+  "E5/2(2F5/2) - G(2F7/2)": 8410.4,
+  "G(2F5/2) - E5/2(2F7/2)": 9376.6
+ },
+ "published_formulas": {
+  "description": "level = lambda * first + mu * second, from the centre of each multiplet (Fig. 2); multiplets treated separately (no J mixing)",
+  "2F7/2": {"E5/2": ["-18", "-72"], "E1/2": ["14", "-120"], "G": ["2", "96"]},
+  "2F5/2": {"E5/2": ["-44/3", "0"], "G": ["22/3", "0"]}
+ },
+ "parameters": {
+  "convention": "lambda-mu (Fig. 2)",
+  "values": {"lambda": 18.7, "mu": 1.08},
+  "errors": null,
+  "starkfield": {"B40": -1439.9, "B60": 555.984},
+  "conversion": "B40 = -77 lambda, B60 = +514.8 mu (= 13*3*6*11/5), B44 and B64 tied by Oh"
+ },
+ "free_ion": {},
+ "g_values": [],
+ "hyperfine": {},
+ "published_fit": {"rms": null, "n_levels": 2, "n_parameters": 2},
+ "transcribed_from": "paper",
+ "checked": "2026-12-21: page images of pp. 719-720, then enlarged crops of Fig. 2 and of the parameter paragraph; the OCR text layer confirms only 8966.2, 8410.4, 410.4",
+ "notes": [
+  "Irreps are Kiss's: E5/2 (ground), E1/2, G (fourfold), of the cubic double group.",
+  "The two parameters are fixed by the two splittings 555.8 = 8966.2 - 8410.4 and 410.4 = 9376.6 - 8966.2; the E1/2 level is predicted 9 cm^-1 below G and was not observed. n_levels counts the two splittings used.",
+  "The 8966.2 cm^-1 line is 8969.5 cm^-1 at 4.2 K (Table I); the analysis uses 8966.2.",
+  "The printed mu = 1.08 follows from the rounded lambda = 18.7; lambda = 410.4/22 unrounded gives mu = 1.09.",
+  "Finding: with J mixing (full 4f13 basis, zeta, B40, B60 fitted to the same three lines: zeta 2513.4, B40 -1510.7, B60 435.6 cm^-1) the unobserved E1/2 lies at 608.6 cm^-1, 53 cm^-1 above G, not 9 cm^-1 below it."
+ ]
+}
