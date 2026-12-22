@@ -157,7 +157,7 @@ arguments. Tests are in the folder `tests`.
 
 | Feature | PyCrystalField | qlanth | YouZhiSan | starkfield | Test |
 |---|---|---|---|---|---|
-| Command line | no | no | script with an input file | `cli.main` (`starkfield`, or `python -m starkfield.cli`) | `test_cli.py::test_levels`, `test_cli.py::test_as_a_program` |
+| Command line | no | no | script with an input file | `cli.main` (`starkfield`, or `python -m starkfield`) | `test_cli.py::test_levels`, `test_cli.py::test_as_a_program` |
 | Text file with ion, site symmetry, bounds and levels | no | no | yes | `io.load_problem`, `io.template` (own format; the files of YouZhiSan are not read) | `test_io.py::test_text_problem`, `test_cli.py::test_template` |
 | Measured spectra and maps from text files | `importfile`, `importGridfile` | no | no | `io.read_columns`, `io.read_map` | `test_io.py::test_read_columns`, `test_io.py::test_read_map` |
 | Background through given points | `backgroundfunction` | no | no | `io.background` | `test_io.py::test_background` |

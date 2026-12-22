@@ -9,7 +9,7 @@ print("noise  certified  chi2 best  truth  ", *(f"{name:>5}" for name in names))
 for seed in (1, 2, 3, 4):
     data = (levels + np.random.default_rng(seed).normal(0, 1, 7)).round(1)       # +-1 cm^-1
     fit = LevelFit("Yb3+", {"2F7/2": data[:4], "2F5/2": data[4:]}, "D2d", free=names,
-                   fixed={"F2": 1.0, "zeta": 2900.0}, offset="common")
+                   fixed={"zeta": 2900.0}, offset="common")
     best = fit.certify(fit.fit())
     chi2_truth = np.sum(fit(truth) ** 2)
     print(f"{seed:5}  {best.certified!s:9} {best.chi2:10.2f} {chi2_truth:6.2f}  ",

@@ -5,6 +5,9 @@ markdown pages have ```python blocks, run from top to bottom, each followed by a
 its output. Everything runs in a folder with copies of tests/data and examples/literature.
 
     python tests/test_docs.py [NAME ...]      # write the outputs anew, all or some; then read them
+
+A block that begins with ```python long takes minutes. It has a test of its own, and its output is
+written anew only with --long.
 """
 import contextlib
 import io
@@ -24,7 +27,7 @@ DOCS = ROOT / "docs"
 LISTINGS = {p.stem: p for p in sorted((DOCS / "listings").glob("*.*")) if p.suffix != ".txt"}
 PAGES = ["conventions", "tutorial_levels", "tutorial_fit"]
 SLOW = {"fit_nd", "fit_g", "fit_planted", "uncertainty", "tutorial_fit"}
-BLOCK = re.compile(r"```python\n(.*?)```\n(?:\n```text\n(.*?)```\n)?", re.S)
+BLOCK = re.compile(r"```python( long)?\n(.*?)```\n(?:\n```text\n(.*?)```\n)?", re.S)
 NUMBER = re.compile(r"(?<![\w.])[-+]?\d+(?:\.\d*)?(?:e[-+]\d+)?")
 
 
@@ -70,11 +73,11 @@ def run_listing(name):
     return printed(code, namespace, name)
 
 
-def run_page(name):
-    """[(shown, printed)] of the code blocks of a page."""
+def run_page(name, long=False):
+    """[(shown, printed)] of the code blocks of a page. Long blocks run only if asked for."""
     namespace = {"__name__": "page"}
-    return [(shown or "", printed(code, namespace, name))
-            for code, shown in BLOCK.findall(page(name))]
+    return [(shown, printed(code, namespace, name) if long or not slow else shown)
+            for slow, code, shown in BLOCK.findall(page(name))]
 
 
 def page(name):
@@ -108,6 +111,15 @@ def test_page(name):
             assert_same(shown, now)
 
 
+@pytest.mark.slow
+def test_long_blocks():
+    """The certificate of the S4 field of Er3+:LiYF4 (minutes)."""
+    assert [name for name in PAGES if "```python long" in page(name)] == ["tutorial_fit"]
+    with workplace():
+        for shown, now in run_page("tutorial_fit", long=True):
+            assert_same(shown, now)
+
+
 def test_manual_uses_every_listing_and_figure():
     text = (DOCS / "manual.tex").read_text(encoding="utf-8")
     assert sorted(re.findall(r"^\\listing\{(\w+)\}", text, re.M)) == sorted(LISTINGS)
@@ -136,7 +148,7 @@ def test_figures(tmp_path):
         p.name for p in (DOCS / "figures").glob("*.pdf")}
 
 
-def update(chosen):
+def update(chosen, long=False):
     """Write the outputs of the listings and pages into docs/."""
     for name in chosen or [*LISTINGS, *PAGES]:
         with workplace():
@@ -144,14 +156,15 @@ def update(chosen):
                 LISTINGS[name].with_suffix(".txt").write_text(run_listing(name), "utf-8",
                                                               newline="\n")
                 continue
-            now = iter([out for _, out in run_page(name)])
+            now = iter([out for _, out in run_page(name, long)])
 
             def block(match):
                 out = next(now)
-                return f"```python\n{match[1]}```\n" + (f"\n```text\n{out}```\n" if out else "")
+                code = f"```python{match[1] or ''}\n{match[2]}```\n"
+                return code + (f"\n```text\n{out}```\n" if out else "")
             text = BLOCK.sub(block, page(name))
         (DOCS / f"{name}.md").write_text(text, "utf-8", newline="\n")
 
 
 if __name__ == "__main__":
-    update(sys.argv[1:])
+    update([a for a in sys.argv[1:] if a != "--long"], "--long" in sys.argv)

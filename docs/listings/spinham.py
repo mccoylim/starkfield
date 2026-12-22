@@ -3,7 +3,7 @@ from starkfield.constants import GHZ, MU_B
 from starkfield.hyperfine import SpinSystem, find_zefoz
 
 # 171Yb3+ in YVO4, ground doublet: J. M. Kindem et al., Phys. Rev. B 98, 024404 (2018)
-g_par = 85 / (MU_B / GHZ)                                 # from the printed 85 GHz/T
+g_par = -85 / (MU_B / GHZ)                                # printed: 85 GHz/T, g < 0
 ground = SpinSystem.from_tensors(g=np.diag([0, 0, g_par]), A=np.diag([0.675, 0.675, -4.82]),
                                  I=0.5, g_n=0.987)        # g across c is not printed: left 0
 print("spacings (GHz):", np.diff(ground.levels()).round(3), " printed: 2.073, 0.675")

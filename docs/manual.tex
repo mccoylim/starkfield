@@ -387,7 +387,8 @@ Levels are differences. What they count from is part of the model.
 \end{tabular}
 
 The first two differ in the error bars. If the ground level has an error, all differences share it. With \code{"ground"} the program does not know this, and the error bars come out too small (Section~\ref{sec:crlb}).
-Every shift costs one degree of freedom. The example has 24 data, 5 parameters and 4 shifts, hence 15.
+Every shift costs one degree of freedom. With \code{"multiplet"} a level that is alone in its multiplet says nothing, because its shift always makes it fit. It is not counted as a datum, and a warning says so.
+The example has 24 data, 5 parameters and 4 shifts, hence 15.
 
 \subsection{Many minima}
 
@@ -395,8 +396,8 @@ The function $\chi^2$ has many local minima. A fit from one start finds the near
 minima in \code{result.minima}. The methods \code{"de"}, \code{"basinhopping"} and \code{"annealing"} are there as independent checks. \code{"lm"} refines one start.
 If free-ion parameters are fitted too, use \code{"stages"} with start values for them.
 
-One property of the list needs care. Minima with the same $\chi^2$ and the same calculated levels are counted as one, so that copies from other axes do not fill the list. If the data can be fitted \emph{exactly}, all exact solutions
-have the same observed levels. They then appear as one minimum, although their parameters differ. To see all of them use \code{certify(..., near=0.0)}, as described next.
+Solutions that differ only by a rotation of the axes are counted as one. Different parameter sets are listed separately, even if they give exactly the same levels; a warning then says how many fit equally well and that the data do not
+decide between them. A multistart need not find all of them: \code{certify(..., near=0.0)} shows every region that contains one.
 
 \subsection{Certified fits}
 \label{sec:certified}
@@ -409,7 +410,7 @@ The example is Tm$^{2+}$ in CaF$_2$. Kiss~\cite{kiss1962} measured three lines a
 \listing{fit_tm}
 
 The second line of the summary now says ``certified'', together with its conditions. The option \code{near=0.0} searches for \emph{all} regions with an equally good fit. There is one. So three numbers
-determine three parameters uniquely, within this model and this box. (With labels of the levels removed, six different exact fits exist, see \code{docs/literature.md}.)
+determine three parameters uniquely, within this model and this box. (With labels of the levels removed, at least seven different exact fits were found, see \code{docs/literature.md}.)
 
 What does ``certified'' mean? It means the best fit
 \begin{itemize}
@@ -702,12 +703,12 @@ and share their character, so an ``extra'' line can appear in a spectrum. Such a
 
 \subsection{The command line}
 
-Common tasks need no Python. \code{starkfield template} writes an example of a problem file, a text file with the ion, the group, the parameters and the levels.
+Common tasks need no Python code. If the command \code{starkfield} is not found, type \code{python -m starkfield}. \code{starkfield template} writes an example of a problem file, a text file with the ion, the group, the parameters and the levels.
 
 \listing{template}
 
 \code{starkfield fit yb.txt} fits the parameters marked \code{free}, and \code{-{}-certify} tries to prove the minimum. \code{spectrum} writes a neutron or magnetic-dipole spectrum, and \code{charges file.cif -{}-n 8} a point-charge
-estimate. \code{starkfield COMMAND -h} explains the options. Use \code{-{}-json} for output that other programs read. An existing file is never replaced unless you say \code{-{}-overwrite}.
+estimate. For long fits, \code{-{}-max-seconds} stops new starts after a time (with \code{-{}-certify} it also limits the search for the proof, 60~s by default), and \code{-{}-workers} shares the starts among processes. \code{starkfield COMMAND -h} explains the options. Use \code{-{}-json} for output that other programs read. An existing file is never replaced unless you say \code{-{}-overwrite}.
 
 \subsection{Files and export from Python}
 

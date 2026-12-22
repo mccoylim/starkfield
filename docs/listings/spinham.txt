@@ -1,4 +1,4 @@
 spacings (GHz): [0.    2.073 0.675]  printed: 2.073, 0.675
 0-2: 2.1123 GHz, slope 37.19 MHz/mT
 2-3: 0.6803 GHz, slope 10.62 MHz/mT
-zero slope at [0. 0. 0.] T: curvature along c 10.71 MHz/mT^2, shift for 0.01 mT below 0.54 kHz
+zero slope at [0. 0. 0.] T: curvature along c 10.7 MHz/mT^2, shift for 0.01 mT below 0.54 kHz
