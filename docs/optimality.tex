@@ -10,8 +10,8 @@ what we only measure.
 \label{sec:assign}
 
 Let $a_1\le\dots\le a_m$ be observed levels and $\lambda_1\le\dots\le\lambda_n$ calculated ones,
-$m\le n$, with cost $\sum_j w(a_j-\lambda_{\sigma(j)})^2$ for an injective assignment $\sigma$ and equal
-weights $w$.
+$m\le n$, with cost $\sum_j w(a_j-\lambda_{\sigma(j)})^2$ for an injective assignment $\sigma$, a common weight $w>0$,
+and a zero of energy that is already fixed.
 
 \textbf{Claim.} Some order-preserving assignment is optimal.
 
@@ -22,32 +22,46 @@ the second is $\ge 0$. A finite number of swaps removes all inversions. \hfill$\
 It is therefore enough to search order-preserving assignments. The recursion
 $D(j,k)=\min\{D(j,k-1),\;D(j-1,k-1)+w(a_j-\lambda_k)^2\}$ does this exactly in $O(mn)$ operations. With unequal
 weights the exchange argument fails, so the program then solves the general linear assignment problem
-instead. If every observed level has a known symmetry label, each label is a separate problem of the same kind; if only some do, the general assignment problem is solved with the forbidden pairs excluded.
+instead. If every observed level has a known symmetry label, each label is a separate problem of the same kind; if only some do, the general assignment problem is solved with the forbidden pairs excluded. A free
+common shift $c$ couples to the assignment: for $a=(0,2)$ and $\lambda=(0,10,12)$ the best choice at $c=0$ is $(0,10)$, while
+$c=10$ fits $(10,12)$ exactly. Alternating between $c$ and $\sigma$ is then only a local search, and the program says so.
 
 \subsection{The smallest possible matrices}
 \label{sec:schur}
 
 Let $G$ be the (double) site group acting on the many-electron space
 $V=\bigoplus_\Gamma \mathbb{C}^{m_\Gamma}\otimes V_\Gamma$, where $m_\Gamma$ is the number of times the
-irreducible representation $\Gamma$, of dimension $d_\Gamma$, occurs.
+irreducible representation $\Gamma$, of dimension $d_\Gamma$, occurs. By Schur's lemma every invariant Hamiltonian is
+$\bigoplus_\Gamma H_\Gamma\otimes 1_{d_\Gamma}$ in a symmetry-adapted basis, with $H_\Gamma$ of size $m_\Gamma$. Without a
+magnetic field $H$ also commutes with time reversal $\Theta$. Wigner's three cases describe what this adds:
+\begin{itemize}
+ \item[(a)] $\Theta$ maps $\Gamma$ to itself and the basis can be chosen so that $H_\Gamma$ is any \emph{real symmetric} matrix;
+ \item[(b)] $\Theta$ maps $\Gamma$ to itself but every level of $H_\Gamma$ is doubly degenerate; $m_\Gamma$ is even and $H_\Gamma$ is any
+  Hermitian matrix of quaternions, of size $m_\Gamma/2$;
+ \item[(c)] $\Theta$ maps $\Gamma$ to a different $\bar\Gamma$ with $H_{\bar\Gamma}=H_\Gamma^*$, so only one of the two needs to be solved.
+\end{itemize}
 
-\textbf{Claim.} In a symmetry-adapted basis every invariant Hamiltonian is
-$\bigoplus_\Gamma H_\Gamma\otimes 1_{d_\Gamma}$ with $H_\Gamma$ of size $m_\Gamma$, and no change of basis that is
-independent of the parameters splits a generic invariant Hamiltonian further.
+\textbf{Claim.} No change of basis that is independent of the parameters splits all matrices $H_\Gamma$ of a given case into
+smaller blocks, except in case (b) with $m_\Gamma=2$, where $H_\Gamma$ is a number times the unit matrix and there is
+nothing left to diagonalise.
 
-\textbf{Proof.} The first part is Schur's lemma. For the second, the invariant operators are exactly
-$\bigoplus_\Gamma M_{m_\Gamma}\otimes 1$. A parameter-independent splitting of $H_\Gamma$ would be a projector that
-commutes with every $M\in M_{m_\Gamma}$, and only multiples of the identity do. \hfill$\square$
+\textbf{Proof.} A common splitting is a projector that commutes with all $H_\Gamma$, and hence with the algebra they
+generate. It is enough to show that this algebra is the full matrix algebra $M_m(\mathbb{C})$, $m=m_\Gamma$, whose commutant
+contains only multiples of the unit matrix.
+In case (c) the $H_\Gamma$ are all Hermitian matrices, which span $M_m(\mathbb{C})$.
+In case (a) the symmetric matrices $e_{ii}$ and $e_{ij}+e_{ji}$ give $e_{ij}=e_{ii}(e_{ij}+e_{ji})$, hence every matrix unit.
+In case (b), with quaternion matrix units $E_{ij}$, $i,j\le m/2$ and $m\ge4$, both $E_{ii}$ and $qE_{ij}+\bar qE_{ji}$ are allowed for
+every quaternion $q$. Products give $qE_{ij}=E_{ii}(qE_{ij}+\bar qE_{ji})$, then $qE_{ii}=(qE_{ij})E_{ji}$, so all quaternion
+matrices, and their complex span is $M_m(\mathbb{C})$. \hfill$\square$
 
-The crystal-field terms in use span only part of the invariant operators, so the program also checks the
-statement for them: \code{adapted\_basis(...).is\_minimal()} computes the dimension of the commutant of the
-operators themselves and compares it with the number of blocks. One caution: in $C_6$, $C_{3h}$ and
-$C_{6h}$ a field of rank six or less has a single off-axis term, so turning the $x$ axis removes its imaginary part and
-the field has the higher symmetry $D_6$. Such a field can be split further, which is a property of the field
-and not of the group. The same happens for $d$ shells, where the field stops at rank four: many hexagonal
-and cubic groups then share one field of higher symmetry. Time reversal then removes one of each
-pair of conjugate blocks. One diagonalisation of each remaining block is needed to know all levels, and
-one is what the program does.
+The crystal-field terms in use span only part of the invariant operators, so the statement is also checked for
+them: \code{PointGroup.is\_minimal} computes the dimension of the commutant of the operators themselves and compares it
+with the number of blocks. A particular field can have more symmetry than its site, and can then be split
+further. In $C_6$, $C_{3h}$ and $C_{6h}$ a field of rank six or less has a single off-axis term; turning the $x$ axis makes
+it real, and the field has the symmetry $D_6$. For $d$ shells, where the field stops at rank four, and for multiplets of small $J$, where
+only ranks up to $2J$ act, this happens in more groups. It is a property of the field and not of the group.
+
+One diagonalisation of each block that remains is needed to know all levels, and one is what the program does.
 
 \subsection{Linear sub-problems}
 \label{sec:convex}
@@ -153,11 +167,17 @@ interval-arithmetic proof.
 \subsection{How good the uncertainties can be}
 \label{sec:crlb}
 
-For independent Gaussian errors, no unbiased estimator has a covariance below the Cram\'er--Rao bound
-$(J^TWJ)^{-1}$, with $J$ the Jacobian of the levels. The covariance reported by the fit is this matrix. The
-coverage test fits simulated data and compares the scatter with the bound: a ratio near one shows that, for that
-problem and noise level, the fit uses all the information in the data. A singular $J^TWJ$ means that the data do
-not determine the parameters. The program then names the undetermined combinations and refuses to give error bars for them.
+Take independent Gaussian errors with covariance $\Sigma$, weights $W=\Sigma^{-1}$, and a point where the fitted levels are not
+accidentally degenerate, so that the Jacobian $J$ exists. No unbiased estimator has a covariance below the Cram\'er--Rao
+bound $(J^TWJ)^{-1}$. A least-squares fit of a nonlinear model is unbiased, and reaches the bound, only in the limit
+of small errors. The covariance that the fit reports is this matrix, and the coverage test measures how good the
+approximation is for your problem: it fits simulated data and compares the scatter with the bound. A ratio near one
+shows that the fit uses all the information in the data.
+
+If $J^TWJ$ is singular, some combination of parameters has no effect on the levels \emph{to first order}. Usually the
+data then do not determine it. There are exceptions: for $H=\left(\begin{smallmatrix}1&x\\x&-1\end{smallmatrix}\right)$ the levels
+$\pm\sqrt{1+x^2}$ fix $x=0$ uniquely although $J(0)=0$. The program therefore names the combination, gives no error bar
+for it, and points to the profile likelihood, which does not rely on the linear approximation.
 
 \subsection{What is not proved}
 \label{sec:notproved}
