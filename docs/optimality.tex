@@ -19,15 +19,19 @@ and a zero of energy that is already fixed.
 $2w(a_i-a_j)(\lambda_{\sigma(i)}-\lambda_{\sigma(j)})\le 0$, because the first factor is $\le 0$ and
 the second is $\ge 0$. A finite number of swaps removes all inversions. \hfill$\square$
 
-It is therefore enough to search order-preserving assignments. The recursion
-$D(j,k)=\min\{D(j,k-1),\;D(j-1,k-1)+w(a_j-\lambda_k)^2\}$ with $D(0,k)=0$ and $D(j,k)=\infty$ for $j>k$, does this exactly in $O(mn)$ operations. With unequal
+It is therefore enough to search order-preserving assignments. If all levels are observed there is only one. Otherwise the recursion
+\begin{equation}
+ D(j,k)=\min\bigl\{D(j,k-1),\;D(j-1,k-1)+w(a_j-\lambda_k)^2\bigr\},\qquad D(0,k)=0,\quad D(j,k)=\infty\ \text{for } j>k,
+\end{equation}
+does this exactly in $O(mn)$ operations. With unequal
 weights the exchange argument fails, so the program then solves the general linear assignment problem
 instead. If every observed level has a known symmetry label, each label is a separate problem of the same kind; if only some do, the general assignment problem is solved with the forbidden pairs excluded. A free
 common shift $c$ couples to the assignment: for $a=(0,2)$ and $\lambda=(0,10,12)$ the best choice at $c=0$ is $(0,10)$, while
 $c=10$ fits $(10,12)$ exactly. Alternating between $c$ and $\sigma$ is then only a local search.
 The program solves the joint problem exactly: for a fixed $\sigma$ the cost is a parabola in $c$ with the same leading
 coefficient $mw$ for every $\sigma$, so after subtracting it the best $\sigma$ at each $c$ follows a lower envelope of straight lines.
-In the ordered case this envelope has at most $m(n-m)+1$ pieces, which are enumerated.
+In the ordered case this envelope has at most $m(n-m)+1$ pieces, which are enumerated. If you demand the energy order although the
+weights differ, observed levels of equal energy still have no order among themselves, and the program tries their orders.
 
 \subsection{The smallest possible matrices}
 \label{sec:schur}
@@ -76,7 +80,14 @@ sub-problem is
 \end{equation}
 with $\mathcal K$ a subspace or the cone of positive-semidefinite matrices. This is convex, so a
 Karush--Kuhn--Tucker point is a global minimum. A computed solution satisfies those conditions only approximately, so
-the program also bounds the remaining error. Let $f^*$ be the minimum.
+the program also bounds the remaining error. Let $f^*$ be the infimum of $f$ on $\mathcal K$.
+
+\emph{Is the infimum attained?} It is if the image $A(\mathcal K)$ is closed, because $f^*$ is half the squared distance of $b$ from that
+set. For a subspace this always holds. For the semidefinite cone it can fail: with $AW=(W_{11},W_{12})$ and $b=(0,1)$ the matrices
+$W=\left(\begin{smallmatrix}\epsilon&1\\1&1/\epsilon\end{smallmatrix}\right)$ give $f=\epsilon^2/2\to0$, but $W_{11}=0$ forces $W_{12}=0$, so
+$f=0$ is never reached. A sufficient condition is that some $Y$ has $A^TY\succ0$. Then $A^TY\succeq\delta1$ with $\delta>0$, so
+$\delta\operatorname{tr}W\le\langle Y,AW\rangle\le\lVert Y\rVert\,\lVert AW\rVert$: matrices with bounded $AW$ are bounded, and a minimising sequence
+has a limit point in $\mathcal K$. The program looks for this $Y$, which it also needs below. The dual bound itself holds in every case.
 
 \emph{Dual bound.} For any vector $y$ with $A^Ty\preceq0$ (that is, $\langle A^Ty,V\rangle\le0$ for all $V\succeq0$), and
 any $V\succeq0$, $f(V)=\max_z\,[\langle z,AV-b\rangle-\tfrac12\lVert z\rVert^2]\ge
@@ -85,11 +96,17 @@ any $V\succeq0$, $f(V)=\max_z\,[\langle z,AV-b\rangle-\tfrac12\lVert z\rVert^2]\
  f^*\;\ge\;\langle y,b\rangle-\tfrac12\lVert y\rVert^2\qquad\text{for every } y \text{ with } A^Ty\preceq0 .
  \label{eq:psddual}
 \end{equation}
-At the exact solution $y=b-AW$ is feasible and the bound is attained. At an approximate solution the program makes $y$
-feasible: if some $Y$ has $A^TY\succeq\delta1$ with $\delta>0$, and $\mu\ge0$ is the largest eigenvalue of $A^T(b-AW)$, then
+If the minimum is attained at $W$, then $y=b-AW$ is feasible and the bound is sharp. At an approximate solution the program makes $y$
+feasible: if some $Y$ has $A^TY\succeq\delta1$ with $\delta>0$, and $\mu=\max(0,\mu_{\max})$ with $\mu_{\max}$ the largest eigenvalue of $A^T(b-AW)$, then
 $y=b-AW-(\mu/\delta)Y$ satisfies the condition. Such a $Y$ exists whenever the data contain a signal that is strictly positive for every
-$V\ne0$, as total absorption does. If none is found, the gap is reported only under a stated bound
-$\operatorname{tr}V\le\tau$ given by the user, as $\langle g,W\rangle+\mu\tau$ with $g=A^T(AW-b)$.
+$V\ne0$, as total absorption does. If none is found, a gap is reported only if the user states a bound $\operatorname{tr}V\le\tau$. The
+fit is then made over the matrices that satisfy it. This set is compact, so the minimum is attained, and $f$ at a feasible $W$
+exceeds it by at most $\langle g,W\rangle+\mu\tau$ with $g=A^T(AW-b)$. This number is not negative, because
+$\langle g,W\rangle\ge-\mu\operatorname{tr}W\ge-\mu\tau$.
+
+For an unconstrained linear fit the gap is $\lVert U^T(b-AW)\rVert^2$ in units of $\chi^2$, where the columns of $U$ are the left singular vectors of
+$A$. Those with singular values too small to be told from zero are included. Such a direction may or may not be able to fit the data, and double
+precision cannot decide it, so the gap of a design with undetermined combinations can be larger than the true one, but not smaller.
 
 \subsection{A certificate for level fits}
 \label{sec:certificate}
@@ -132,16 +149,26 @@ for \emph{every} $u$. A poor $u$ only makes the bound weak, never wrong. The pro
 minimum-norm-point iteration.
 
 \paragraph{Step 3: branch and bound.} Cover the search region with simplices. Discard a simplex when its bound
-exceeds $\chi^2_{\text{best}}-\eta$, with $\eta=\max(\varepsilon\chi^2_{\text{best}},\eta_0)$; otherwise cut its longest edge in two. The
+exceeds $\chi^2_{\text{best}}-\eta$, with $\eta=\max(\varepsilon\chi^2_{\text{best}},\eta_0)$, $0\le\varepsilon<1$ and $\eta_0\ge0$; otherwise cut its longest edge in two. The
 absolute tolerance $\eta_0$ is needed for an exact fit, $\chi^2_{\text{best}}=0$. When none is left,
 \begin{equation}
  \chi^2_{\text{best}}-\eta\;\le\;\min_x\chi^2(x)\;\le\;\chi^2_{\text{best}} .
 \end{equation}
 Both bounds in Step 1 have an error of second order in the simplex size where the $S_m$ are smooth, so good fits are
-certified quickly. If the time limit is reached first, the
+certified quickly. If a limit on time, number of simplices or memory is reached first, the
 smallest bound among \emph{all} simplices, both those still open and those already discarded, is a valid lower bound, and the
 program reports the gap it has. (The open simplices alone are not enough: a discarded one may hold the minimum, up to
 the tolerance $\eta$.)
+
+To list all regions with nearly as good fits, the search is repeated with a target above $\chi^2_{\text{best}}$, in the region of
+Step 4 that belongs to this larger value. The threshold is fixed at the start. If the search meets a better point, that point becomes the best fit, but the threshold stays: otherwise regions
+discarded later would be judged by a stricter rule than the one stated.
+
+If a sign change $s$ of some parameters leaves all levels unchanged, only one of the copies is searched. The program finds such $s$ from
+diagonal sign matrices $D$ with $DH_iD=s_iH_i$ and $DH_0D=H_0$; only matrix elements at the level of rounding count as zero in
+this. Copies are skipped only if all copies of the region searched lie in the box that you gave. The program reports the
+copy that it searched, so the signs of the result do not depend on rounding. A symmetry that you state yourself is only tested at a few random
+points, and the certificate is then conditional on it.
 
 \paragraph{Step 4: a region that contains every possible solution.} Consider one complete $J$ multiplet,
 $H(x)=\sum_ix_iO_i$, with $O_i$ traceless and mutually orthogonal, \emph{all} levels observed with unit weights, and a free
@@ -176,17 +203,33 @@ The bound extends to three other cases that the program recognises:
 \end{itemize}
 In all other cases the certificate holds for the box that you give, and the program says so.
 
-\paragraph{Rounding.} Eigenvalues are computed in double precision, with an error $\delta\sim\epsilon_{\text{mach}}\lVert H\rVert$
-times a modest factor. The affine function $\ell_u$ then has an error of at most about $\delta\sum_mm\,|a_m|$. The program subtracts this
-margin from $\ell_u$ \emph{before} it is squared in~\eqref{eq:bound}, since a large residual would amplify an error added afterwards.
+\paragraph{Rounding.} Three errors are bounded, and their sum is subtracted from $\ell_u$ \emph{before} it is squared
+in~\eqref{eq:bound}, since a large residual would amplify an error added afterwards. Let $h$ be a bound of $\lVert H(x)\rVert$ in the
+region searched, so that $|S_m|\le mh$, and $\epsilon$ the machine precision.
+\begin{itemize}
+ \item \emph{Eigenvalues} have an error $\delta\sim\epsilon h$ times a modest factor, which grows with the matrix size. This changes
+  $\ell_u$ by at most $\delta\sum_mm\,|a_m|$.
+ \item \emph{The coefficients.} The weighted residual is $r=A S-e$, where the rows of $A$ are $\sqrt{w_j}$ times small integers, minus their
+  weighted mean if a shift is fitted. Sums over the levels cancel in $a=A^Tu$, but the rounding errors of $A$, of $e$ and of the products do
+  not. They are bounded by the sizes before the cancellation: with $C_{jm}=\sqrt{w_j}\,(|c_{jm}|+\overline{|c_m|})$, $c$ the integers and the
+  bar the weighted mean, $\ell_u$ changes by at most $\kappa\epsilon\,\bigl\lVert\,\sum_mC_{jm}mh+2|e_j|\,\bigr\rVert_j$, because
+  $\lVert u\rVert=1$. Here $\kappa=5n+M+5$ counts the operations for $n$ observed levels and $M$ sums. This term does not depend on $u$. It matters when the
+  weights are very different. No coefficient is set to zero because it is small; only those with equal $c_{jm}$ for all $j$, which vanish
+  exactly, are left out. A common offset of the $E_j$ is subtracted before the weights are applied.
+ \item \emph{Sign symmetries} are derived after neglecting the elements of each matrix below $64\epsilon$ of its largest. Write
+  $H_i=K_i+R_i$ with the neglected part $\lVert R_i\rVert\le\rho_i$ and $DK_iD=s_iK_i$. Then $H(x)-DH(sx)D=R(x)-DR(sx)D$, whose norm is at most
+  $2\,(\rho_0+\sum_i|x_i|\rho_i)$. By Weyl's inequality no level differs by more between a point and its copy, and $S_m$ by no more than $m$ times that.
+\end{itemize}
+With weights so different that these margins exceed the residuals, the lower bound falls to zero; it does not become wrong.
 This makes the certificate reliable in practice; it is not an interval-arithmetic proof.
 
 \subsection{How good the uncertainties can be}
 \label{sec:crlb}
 
 Take independent Gaussian errors with covariance $\Sigma$, weights $W=\Sigma^{-1}$, and a point where the fitted levels are not
-accidentally degenerate, so that the Jacobian $J$ exists. No unbiased estimator has a covariance below the Cram\'er--Rao
-bound $(J^TWJ)^{-1}$. If a common shift is fitted too, it takes part of the information: $J$ is then the Jacobian with the shift
+accidentally degenerate, so that the Jacobian $J$ exists. No estimator that is unbiased for all parameters in a neighbourhood of $x$
+has a covariance below the Cram\'er--Rao bound $(J^TWJ)^{-1}$. (Being unbiased at $x$ alone is not enough: the constant estimate $x$
+has no scatter at all.) If a common shift is fitted too, it takes part of the information: $J$ is then the Jacobian with the shift
 as an extra column, or equivalently with the weighted mean of each column removed. A least-squares fit of a nonlinear model is unbiased, and reaches the bound, only in the limit
 of small errors. The covariance that the fit reports is this matrix, and the coverage test measures how good the
 approximation is for your problem: it fits simulated data and compares the scatter with the bound. A ratio near one

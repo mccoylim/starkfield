@@ -5,7 +5,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from starkfield.cif import CIFError, parse_symop, read_cif
+from starkfield.cif import CIFError, Crystal, Site, parse_symop, read_cif
 
 DATA = Path(__file__).parent / "data"
 
@@ -162,3 +162,111 @@ def test_short_reprs():
     assert "\n" not in repr(crystal.neighbours("Yb1", n=1)[0])
     crystal.sites = crystal.sites * 10                   # a long site list is cut
     assert repr(crystal).endswith("and 32 more") and len(repr(crystal).splitlines()) == 3
+
+
+# ---------------------------------------------------------------- cases that once gave a wrong result
+
+
+def cell_of(lattice):
+    """(a, b, c, alpha, beta, gamma) of three row vectors."""
+    a, b, c = lattice
+
+    def angle(u, v):
+        return np.degrees(np.arccos(u @ v / np.linalg.norm(u) / np.linalg.norm(v)))
+    return (*np.linalg.norm(lattice, axis=1), angle(b, c), angle(a, c), angle(a, b))
+
+
+def crystal_of(lattice, fractions):
+    sites = [Site(f"O{i}", "O", np.array(f), np.zeros(3), oxidation=-2)
+             for i, f in enumerate(fractions)]
+    return Crystal(cell_of(lattice), sites, [parse_symop("x,y,z")])
+
+
+def direct_distances(lattice, fractions, rmax, cells=6):
+    """Distances from atom 0, summed over all cells; the coordinates are first moved to one cell."""
+    shifts = np.array(list(itertools.product(range(-cells, cells + 1), repeat=3)))
+    f = np.array(fractions) % 1
+    d = np.linalg.norm((f[:, None] - f[0] + shifts) @ lattice, axis=2).ravel()
+    return np.sort(d[(d > 0.05) & (d <= rmax)])
+
+
+def test_neighbours_for_coordinates_outside_the_cell():
+    rng = np.random.default_rng(1)
+    for _ in range(20):
+        lattice = np.diag(rng.uniform(4, 6, 3)) + rng.uniform(-1, 1, (3, 3))
+        fractions = rng.uniform(-3, 3, (4, 3))
+        found = [a.distance for a in crystal_of(lattice, fractions).neighbours(0, rmax=8.0)]
+        np.testing.assert_allclose(found, direct_distances(lattice, fractions, 8.0), atol=1e-9)
+
+
+@pytest.mark.parametrize("k", [3, 70, -70])
+def test_very_skewed_cells(k):
+    """The same crystal in the cell (a, b + k a, c + a - b): gamma is 1 or 179 degrees for |k| = 70."""
+    lattice = np.array([[4.0, 0, 0], [0.7, 4.9, 0], [0.3, 0.9, 6.0]])
+    U = np.array([[1, 0, 0], [k, 1, 0], [1, -1, 1]])
+    fractions = np.random.default_rng(2).uniform(-1, 1, (3, 3))
+    skewed = crystal_of(U @ lattice, fractions @ np.linalg.inv(U))
+    assert abs(k) < 70 or min(skewed.cell[5], 180 - skewed.cell[5]) < 1.1
+    expected = direct_distances(lattice, fractions, 9.0)
+    for found, reference in ((skewed.neighbours(0, rmax=9.0), expected),
+                             (skewed.neighbours(0, n=12), expected[:12])):
+        np.testing.assert_allclose([a.distance for a in found], reference, atol=1e-8)
+    for f1, f2 in itertools.combinations(fractions, 2):     # shortest distance over all images
+        shifts = np.array(list(itertools.product(range(-3, 4), repeat=3)))
+        exact = np.linalg.norm((f1 - f2 + shifts) @ lattice, axis=1).min()
+        assert skewed._distance(f1 @ np.linalg.inv(U), f2 @ np.linalg.inv(U)) == pytest.approx(exact)
+
+
+def test_repeated_operations_and_tabs(tmp_path):
+    ops = "loop_\n_symmetry_equiv_pos_as_xyz\n'x,y,z'\n'-y,x-y,z'\n'-x+y,\t-x, z'\n"
+    once = read_cif(write(tmp_path, HEADER + ops + ATOMS))
+    twice = read_cif(write(tmp_path, HEADER + ops + "'x,y,z+1'\n'-y,x-y,z'\n" + ATOMS))
+    for crystal in (once, twice):
+        assert len(crystal.operations) == 3 and crystal.site_symmetry("Y1") == "C3"
+        assert crystal.multiplicity("O1") == 3
+    with pytest.raises(CIFError, match="do not form a group"):       # x + 0.02 is missing
+        read_cif(write(tmp_path, HEADER + "loop_\n_symmetry_equiv_pos_as_xyz\n'x,y,z'\n'x+0.01,y,z'\n"
+                       + ATOMS))
+
+
+@pytest.mark.parametrize("tags", [
+    "_space_group_IT_number ?\n_space_group_name_H-M_alt 'P -1'\n", "_space_group_name_Hall '-P 1'\n",
+    "_space_group_name_H-M_alt 'P 1'\n_space_group_name_H-M_full 'P 2/m 2/m 2/m'\n",
+    "_symmetry_space_group_name_Hall '-P 1'\n", "_symmetry_Int_Tables_number 2\n"])
+def test_declared_group_without_operations(tmp_path, tags):
+    with pytest.raises(CIFError, match="symmetry operation loop"):
+        read_cif(write(tmp_path, HEADER + tags + ATOMS))
+    p1 = "_space_group_IT_number 1\n_space_group_name_H-M_alt 'P 1'\n_space_group_name_Hall 'P 1'\n"
+    assert len(read_cif(write(tmp_path, HEADER + p1 + ATOMS)).operations) == 1
+
+
+CUBE = "data_c\n" + "".join(f"_cell_length_{x} 10\n" for x in "abc") + "loop_\n"
+
+
+def test_sites_without_or_with_repeated_labels(tmp_path):
+    tags = "".join(f"_atom_site_{t}\n" for t in ("type_symbol", "fract_x", "fract_y", "fract_z"))
+    crystal = read_cif(write(tmp_path, CUBE + tags + "Er3+ 0 0 0\nO2- 0.2 0 0\nO2- 0.3 0 0\n"))
+    assert [a.distance for a in crystal.neighbours("Er3+", rmax=3.5)] == pytest.approx([2, 3])
+    assert [s.label for s in crystal.sites] == ["Er3+", "O2-_1", "O2-_2"]
+    crystal = read_cif(write(tmp_path, CUBE + tags.replace("type_symbol", "label")
+                             + "Er1 0 0 0\nO1 0.2 0 0\nO1 0.3 0 0\n"))
+    assert [a.distance for a in crystal.neighbours("Er1", rmax=3.5)] == pytest.approx([2, 3])
+
+
+@pytest.mark.parametrize("rows, match", [
+    ("Er1 0 0 0 1\nO1 0.2 0 0 -1\n", "O1 has occupancy -1"),
+    ("Er1 0 0 0 1\nO1 0.2 0 0 1.2\n", "O1 has occupancy 1.2"),
+    ("Er1 0 0 0 1\nO1 0.2 0 0 0.7\nF1 1.2 0 0 0.6\n", "share a position")])
+def test_impossible_occupancies(tmp_path, rows, match):
+    tags = "".join(f"_atom_site_{t}\n" for t in ("label", "fract_x", "fract_y", "fract_z", "occupancy"))
+    with pytest.raises(CIFError, match=match):
+        read_cif(write(tmp_path, CUBE + tags + rows))
+    thirds = "Er1 0 0 0 1\nO1 0.2 0 0 0.334\nF1 0.2 0 0 0.334\nN1 0.2 0 0 0.334\n"     # rounded
+    assert len(read_cif(write(tmp_path, CUBE + tags + thirds)).sites) == 4
+
+
+def test_neighbour_arguments():
+    crystal = read_cif(DATA / "naerse2.cif")
+    for bad in (dict(n=0), dict(n=-1), dict(rmax=0.0), dict(rmax=-2.0), dict(rmax=np.inf)):
+        with pytest.raises(ValueError, match="n must be"):
+            crystal.neighbours("Er1", **bad)

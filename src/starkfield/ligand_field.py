@@ -97,6 +97,8 @@ def point_charge_matrix(env: Environment, ion: str | None = None,
     groups = np.arange(len(env.vectors)) if groups is None else np.asarray(groups, dtype=int)
     if len(groups) != len(env.vectors):
         raise ValueError("groups needs one entry per ligand")
+    if groups.min() < 0:
+        raise ValueError("group numbers start at 0")
     collect = np.eye(groups.max() + 1)[groups]           # (ligand, group)
     # addition theorem: -e sum_j e q_j / |r - R_j| with r < R_j
     return _linear_system(k, env.vectors,
@@ -104,6 +106,8 @@ def point_charge_matrix(env: Environment, ion: str | None = None,
 
 
 def _as_dict(names: list[str], values: np.ndarray) -> dict[str, float]:
+    if not np.all(np.isfinite(values)):
+        raise ValueError("charges, radial integrals, exponents and intrinsic parameters must be finite")
     floor = 1e-10 * max(np.abs(values).max(), 1.0)       # round-off of symmetry-forbidden terms
     return {n: float(v) if abs(v) > floor else 0.0 for n, v in zip(names, values)}
 

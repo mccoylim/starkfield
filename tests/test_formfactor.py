@@ -1,6 +1,9 @@
 """Magnetic form factors: normalisation, radial-integral limits and PyCrystalField values."""
+import logging
+
 import numpy as np
 import pytest
+from scipy.special import spherical_jn
 
 from starkfield.formfactor import (available, coefficients, form_factor, hund_lande_g,
                                    radial_bessel)
@@ -51,6 +54,50 @@ PCF = {"Yb3+": [0.9585228591432055, 0.6993043042760114, 0.28982094059055935, 0.0
 def test_dipole_approximation_against_pycrystalfield(ion):
     q = np.array([1.0, 3.0, 6.0, 10.0])
     np.testing.assert_allclose(form_factor(ion, q) ** 2, PCF[ion], rtol=1e-12)
+
+
+@pytest.mark.parametrize("ion", ["Er3+", "Nd3+"])
+def test_higher_orders_against_a_slater_orbital(ion):
+    """r R ~ r^4 exp(-z r) with <r^2> = 22.5 / z^2 gives <j4> and <j6> to better than a factor 1.7.
+
+    The published fits have the prefactor s^2 in all orders; s^n would be wrong by 4 to 100 here."""
+    r = np.linspace(0, 12, 6001)
+    density = r**8 * np.exp(-2 * np.sqrt(22.5 / radial_integrals(ion)[2]) * r)
+    density /= density.sum()
+    for n in (4, 6):
+        for q in (6.0, 9.0, 12.0):
+            ratio = radial_bessel(ion, q, n) / (density @ spherical_jn(n, q * r))
+            assert 1 / 1.7 < ratio < 1.7, (n, q)
+
+
+def test_orbital_coefficient_of_multiplet_and_quenched_spin():
+    """f = [L (j0 + j2) + 2 S j0] / (L + 2 S) with L and S along the moment."""
+    q = np.array([1.0, 3.0, 6.0])
+    j0, j2 = radial_bessel("Ni2+", q), radial_bessel("Ni2+", q, 2)
+
+    def from_moments(L, S):
+        return (L * (j0 + j2) + 2 * S * j0) / (L + 2 * S)
+    # 3F4: S = 1, L = 3, J = 4 give g = 5/4 and projections S = (g - 1) J, L = (2 - g) J
+    np.testing.assert_allclose(form_factor("Ni2+", q, moment="multiplet"), from_moments(3.0, 1.0))
+    # quenched S = 1 with an orbital moment of 0.25 muB: g = 2.25
+    np.testing.assert_allclose(form_factor("Ni2+", q, g=2.25, moment="spin"), from_moments(0.25, 1.0))
+    assert form_factor("Ni2+", 3.0, g=2.25, moment="spin") > radial_bessel("Ni2+", 3.0)
+    with pytest.raises(ValueError, match="moment="):
+        form_factor("Ni2+", 3.0, g=2.25)
+    with pytest.raises(ValueError, match="give g"):
+        form_factor("Ni2+", 3.0, moment="spin")
+    with pytest.raises(ValueError, match="moment must"):
+        form_factor("Ni2+", 3.0, g=2.0, moment="quenched")
+
+
+def test_warning_beyond_the_range_of_the_fits(caplog):
+    with caplog.at_level(logging.WARNING, "starkfield"):
+        radial_bessel("Mn2+", 4 * np.pi * 1.5)
+        radial_bessel("Er3+", 4 * np.pi * 1.2)
+        assert not caplog.records
+        radial_bessel("Mn2+", [1.0, 4 * np.pi * 1.6])
+        radial_bessel("Er3+", 4 * np.pi * 1.3)
+    assert len(caplog.records) == 2 and "beyond the range" in caplog.text
 
 
 def test_lande_factors_and_d_ions():

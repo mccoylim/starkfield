@@ -202,3 +202,67 @@ def test_short_repr():
     env.charges[0] = -1.0                                # the stored name is now stale
     assert repr(env) == head
     assert "point group" not in repr(env.rotated(np.eye(3)))
+
+
+# ---------------------------------------------------------------- cases that once gave a wrong result
+
+
+def test_unnamed_ion_and_ligands_survive_export(tmp_path):
+    env = Environment([[0, 0, 2.0], [2.1, 0, 0], [0, 2.2, 0]], [-2, -2, -1])
+    env.to_cif(tmp_path / "env.cif")
+    again = read_cif(tmp_path / "env.cif").environment("M0", n=3)
+    assert again.ion is None and again.elements == ["X"] * 3
+    np.testing.assert_allclose(again.vectors, env.vectors, atol=1e-8)
+    np.testing.assert_allclose(again.charges, env.charges)
+
+
+def test_shape_measure_with_the_ion_off_the_centre_of_the_vertices():
+    """The ion of a square pyramid is at the centre of its base, not at the mean of the vertices."""
+    pyramid = np.array([[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1.0]])
+    R = Rotation.from_euler("zyz", [0.3, 1.1, -0.7]).as_matrix()
+    turned = 2.3 * pyramid[[3, 1, 4, 0, 2]] @ R.T
+    assert continuous_shape_measure(turned, pyramid) < 1e-9
+    assert continuous_shape_measure(turned, pyramid, include_center=False) < 1e-9
+    assert continuous_shape_measure(pyramid - [0, 0, 0.2], pyramid) > 0.1      # the ion counts
+    assert continuous_shape_measure([[0, 0, 2.0]], np.array([[1.0, 0, 0]])) < 1e-9
+
+
+def test_shape_measure_distinguishes_hands():
+    chiral = np.array([[1, 0, 0], [0, 1.4, 0], [0, 0, 1.9], [-0.8, -0.9, 0.3]])
+    assert continuous_shape_measure(chiral, chiral) < 1e-9
+    assert continuous_shape_measure(-chiral, chiral) > 1
+    assert continuous_shape_measure(-chiral, -chiral) < 1e-9
+
+
+@pytest.mark.parametrize("points", [np.zeros((4, 3)), np.full((4, 3), np.nan)])
+def test_points_without_a_shape(points):
+    with pytest.raises(ValueError, match="no shape"):
+        continuous_shape_measure(points, "tetrahedron")
+
+
+def test_edges_of_the_reference_shapes():
+    """Shortest edges in units of the centre-vertex distance, from elementary geometry."""
+    edges = {"tetrahedron": [np.sqrt(8 / 3)] * 6, "square": [np.sqrt(2)] * 4,
+             "octahedron": [np.sqrt(2)] * 12, "cube": [2 / np.sqrt(3)] * 12,
+             "trigonal_prism": [np.sqrt(12 / 7)] * 9,
+             "square_antiprism": [1 / np.sqrt(0.5 + 2**-2.5)] * 16,
+             "pentagonal_bipyramid": [2 * np.sin(np.pi / 5)] * 5 + [np.sqrt(2)] * 10}
+    for name, expected in edges.items():
+        v = reference_shape(name)
+        radius = np.linalg.norm(v, axis=1)
+        np.testing.assert_allclose(radius, radius[0], rtol=1e-12)
+        i, j = np.triu_indices(len(v), 1)
+        found = np.sort(np.linalg.norm(v[i] - v[j], axis=1))[:len(expected)] / radius[0]
+        np.testing.assert_allclose(found, expected, rtol=1e-12, err_msg=name)
+
+
+@pytest.mark.parametrize("name", ["Td", "Th", "O", "Oh"])
+def test_cubic_group_along_the_threefold_axis(name):
+    """With z along [111] and y along a mirror normal or two-fold axis, all B^k_q are real."""
+    B = bare(orbit_environment(name).choose_axes(z=[1, 1, 1]))
+    scale = max(abs(v) for v in B.values())
+    for key, value in B.items():
+        if int(key[2]) % 3 or (key.endswith("i") and name != "Th"):
+            assert abs(value) < 1e-8 * scale, key
+    if name != "Th":
+        assert abs(B["B43"]) == pytest.approx(np.sqrt(10 / 7) * abs(B["B40"]))

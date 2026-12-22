@@ -94,10 +94,15 @@ def assign_levels(observed: Sequence[float], calculated: Sequence[float], weight
         raise ValueError("calculated levels must be finite and weights positive")
     if offset not in (None, "common", "multiplet"):
         raise ValueError(f"offset must be None, 'common' or 'multiplet', not {offset!r}")
+    if (labels is multiplets is None and offset != "multiplet" and len(a) == len(lam) > 0
+            and np.all(np.isfinite(a)) and np.ptp(w) <= 1e-12 * w.max()):
+        return _complete(a, lam, w, offset == "common")     # the common case in a fit, made fast
     tags = [_pair(labels, calculated_labels, len(a), len(lam), "labels"),
             _pair(multiplets, calculated_multiplets, len(a), len(lam), "multiplets")]
     seen = np.flatnonzero(np.isfinite(a))
     index, shift = np.full(len(a), -1), np.zeros(len(a))
+    if len(seen) > len(lam):
+        raise ValueError(f"{len(seen)} observed levels but only {len(lam)} calculated ones")
 
     if offset == "multiplet":
         own = tags[1][0]
@@ -118,6 +123,16 @@ def assign_levels(observed: Sequence[float], calculated: Sequence[float], weight
     residual = np.full(len(a), np.nan)
     residual[seen] = lam[index[seen]] - shift[seen] - a[seen]
     return Assignment(index, shift, residual, float(w[seen] @ residual[seen] ** 2))
+
+
+def _complete(a, lam, w, free: bool) -> Assignment:
+    """All levels observed with equal weights: the k-th belongs to the k-th, whatever the shift."""
+    index = np.empty(len(a), int)
+    index[a.argsort(kind="stable")] = lam.argsort(kind="stable")
+    residual = lam[index] - a
+    shift = residual.mean() if free else 0.0
+    residual = residual - shift
+    return Assignment(index, np.full(len(a), shift), residual, float(w @ residual**2))
 
 
 def _pair(own, other, m, n, what):
@@ -162,12 +177,15 @@ class _Matcher:
                 if len(j) > len(k):
                     raise ValueError(f"{len(j)} observed levels but only {len(k)} calculated ones "
                                      "with the same label")
-                self.parts.append((j[np.argsort(a[j], kind="stable")],
-                                   k[np.argsort(lam[k], kind="stable")]))
+                self.parts.append((_energy_orders(a, w, j), k[np.argsort(lam[k], kind="stable")]))
         self.allowed = allowed
 
     def __call__(self, c: float) -> np.ndarray:
-        cost = self.w[:, None] * (self.lam - c - self.a[:, None]) ** 2
+        x = self.lam - c - self.a[:, None]
+        # cost above that of the nearest allowed level: a large weight then hides no small one
+        nearest = np.where(self.allowed, np.abs(x), np.inf).argmin(1)
+        x0 = np.take_along_axis(x, nearest[:, None], 1)
+        cost = self.w[:, None] * (x - x0) * (x + x0)
         if not self.dynamic:
             cost = np.where(self.allowed, cost, np.inf)
             try:
@@ -175,40 +193,64 @@ class _Matcher:
             except ValueError as error:
                 raise ValueError("too few calculated levels with matching labels") from error
         index = np.empty(len(self.a), int)
-        for j, k in self.parts:
-            index[j] = k[ordered_assignment(cost[np.ix_(j, k)])[0]]
+        for orders, k in self.parts:
+            column, total = ordered_assignment(cost[orders][..., k])
+            best = total.argmin()
+            index[orders[best]] = k[column[best]]
         return index
+
+
+def _energy_orders(a, w, j) -> np.ndarray:
+    """(orders, len(j)): the ascending orders of the observed levels j worth trying.
+
+    Equal energies have no order. On their levels |lambda - c - a| first falls and then rises, and
+    the larger weight belongs to the smaller distance, so the weights rise and then fall: each level,
+    from the heaviest to the lightest, goes to the left or to the right of the heavier ones.
+    """
+    out = [()]
+    for energy in np.unique(a[j]):
+        tied = [()]
+        for i in sorted(j[a[j] == energy], key=lambda i: -w[i]):
+            tied = [t for old in tied for t in ((*old, i), (i, *old))]
+            tied = list({tuple(w[list(t)]): t for t in tied}.values())   # equal weights: one order
+        out = [(*o, *t) for o in out for t in tied]
+    return np.array(out)
 
 
 def _with_shift(match: _Matcher) -> tuple[np.ndarray, float]:
     """Exact joint minimum over assignment and common shift, by enumerating the lower envelope."""
-    a, lam, w = match.a, match.lam, match.w
-    total = w.sum()
+    w = match.w
+    share = w / w.sum()
+    # a common offset, however large, takes no part in the arithmetic
+    zero_a, zero_lam = share @ match.a, match.lam.mean()
+    match.a, match.lam = match.a - zero_a, match.lam - zero_lam
+    a, lam = match.a, match.lam
 
-    def line(s):                                            # cost = total c^2 + slope c + intercept
+    def fit(s):                                             # best shift of s and its cost
         r = lam[s] - a
-        return -2 * w @ r, w @ r**2
-
-    def best(s):
-        slope, intercept = line(s)
-        return intercept - slope**2 / (4 * total)
+        c = share @ r
+        c += share @ (r - c)
+        return w @ (r - c) ** 2, c
 
     # the best c is a weighted mean of lambda - a, so it lies in this interval
-    lo, hi = lam.min() - a.max() - 1.0, lam.max() - a.min() + 1.0
-    s_lo, s_hi = match(lo), match(hi)
-    winner = min((s_lo, s_hi), key=best)
+    s_lo = match(lam.min() - a.max() - 1.0)
+    s_hi = match(lam.max() - a.min() + 1.0)
+    winner = min((s_lo, s_hi), key=lambda s: fit(s)[0])
     stack = [(s_lo, s_hi)]
     while stack:
         left, right = stack.pop()
-        (p, q), (p2, q2) = line(left), line(right)
-        if p - p2 <= 1e-12 * (abs(p) + abs(p2)):            # same line: nothing in between
+        # cost(right) - cost(left) = w @ [step (r_left + r_right - 2c)]; levels with the same partner
+        # cancel exactly, so that small weights count next to large ones
+        step, both = lam[right] - lam[left], lam[right] + lam[left] - 2 * a
+        slope = w @ step
+        if slope <= 1e-14 * (w @ np.abs(step)):             # parallel lines: nothing in between
             continue
-        c = (q2 - q) / (p - p2)
+        c = w @ (step * both) / (2 * slope)
         middle = match(c)
-        slope, intercept = line(middle)
-        # total c^2 sets the size of the rounding error of the comparison
-        if slope * c + intercept < p * c + q - 1e-11 * (total * c * c + abs(p * c) + abs(q)):
-            winner = min((winner, middle), key=best)
+        step, both = lam[middle] - lam[left], lam[middle] + lam[left] - 2 * a
+        change = w @ (step * (both - 2 * c))
+        rounding = 1e-14 * (w @ (np.abs(step) * (np.abs(both) + 2 * abs(c))))
+        if change < -rounding:                              # below both lines where they cross
+            winner = min((winner, middle), key=lambda s: fit(s)[0])
             stack += [(left, middle), (middle, right)]
-    r = lam[winner] - a
-    return winner, float(w @ r / total)
+    return winner, float(fit(winner)[1] + zero_lam - zero_a)

@@ -57,7 +57,7 @@ class Block:
     repeat: int = 1
 
     def __post_init__(self):
-        h0, h = np.asarray(self.h0), np.asarray(self.h)
+        h0, h = (np.asarray(m, complex if np.iscomplexobj(m) else float) for m in (self.h0, self.h))
         if h.ndim != 3 or h0.shape != h.shape[1:] or h0.shape[0] != h0.shape[1]:
             raise ValueError(f"block needs shapes (n, n) and (d, n, n), got {h0.shape}, {h.shape}")
         for m in (h0, *h):
@@ -189,30 +189,37 @@ class _Model:
         for ladder, count in self.ladders:
             start[ladder] = n
             n += count
-        a = np.zeros((len(rows), n))
-        for j, (sw, terms, _, _) in enumerate(rows):
+        a = np.zeros((len(rows), n))                        # small integers so far, hence exact
+        for j, (_, terms, _, _) in enumerate(rows):
             for (ladder, k), coeff in terms.items():        # lambda_k = S_k - S_{k-1}
-                a[j, start[ladder] + k] += sw * coeff
+                a[j, start[ladder] + k] += coeff
                 if k:
-                    a[j, start[ladder] + k - 1] -= sw * coeff
+                    a[j, start[ladder] + k - 1] -= coeff
         sw = np.array([r[0] for r in rows])
-        e = sw * np.array([r[2] for r in rows])
+        e = np.array([r[2] for r in rows])
         group = np.array([r[3] for r in rows])
+        size_a = np.abs(a)                                  # sizes before cancellation, for set_margin
         for g, p in enumerate(problems):
             if p.offset == "free":                          # project the shift out of r
-                o = np.where(group == g, sw, 0.0)
-                o /= np.linalg.norm(o)
-                a -= np.outer(o, o @ a)
-                e -= o * (o @ e)
-        a[np.abs(a) < 1e-14 * np.abs(a).max()] = 0.0
+                i = np.flatnonzero(group == g)
+                share = p.weights / p.weights.sum()
+                constant = np.ptp(a[i], axis=0) == 0        # columns that are a pure shift: exactly 0
+                size_a[i] += share @ size_a[i]
+                a[i] -= share @ a[i]
+                a[np.ix_(i, constant)] = size_a[np.ix_(i, constant)] = 0.0
+                e[i] -= share @ e[i]                        # a constant: only its rounding matters,
+                e[i] -= share @ e[i]                        # and that is removed here
+        a, e = sw[:, None] * a, sw * e
         self.used = np.flatnonzero(np.any(a, axis=0))
         self.order = np.concatenate([np.arange(1, c + 1) for _, c in self.ladders])[self.used]
         self.a, self.e = a[:, self.used], e
+        self.size_a = sw[:, None] * size_a[:, self.used]
         self.need = [0] * len(self.blocks)                  # levels wanted from each block
         for ladder, count in self.ladders:
             for b in ladder:
                 self.need[b] = max(self.need[b], min(count, self.blocks[b].nlevels))
         self.ndiag = 0
+        self.memory = 6e7                                   # bytes for one call of ``sums``
         self.size = max(b.h0.shape[0] for b in self.blocks)
         # complex numbers per point in the largest intermediate arrays, for the memory limit
         self.work = sum(b.h0.size * (4 + (2 if np.iscomplexobj(b.h0) or np.iscomplexobj(b.h) else 0))
@@ -240,7 +247,7 @@ class _Model:
 
     def sums(self, x: np.ndarray, grad: bool = True):
         """S(x) (k, nS) and, if wanted, its gradient (k, nS, d), in memory-bounded chunks."""
-        chunk = max(1, int(6e7 / (8 * self.work)))
+        chunk = max(1, int(self.memory / (8 * self.work)))
         if len(x) > chunk:
             parts = [self.sums(x[i:i + chunk], grad) for i in range(0, len(x), chunk)]
             return (np.concatenate([p[0] for p in parts]),
@@ -269,19 +276,25 @@ class _Model:
         """Rounding margin of S_m for |x_i| <= xmax_i (paragraph "Rounding" of the manual).
 
         Computed eigenvalues, and traces tr[P H] with computed eigenvectors, are those of a matrix
-        within a few n eps ||H|| of H, so S_m is good to m times that. ``extra`` bounds the norm of
-        matrix elements that were set to zero to derive a symmetry.
+        within a few n eps ||H|| of H, so S_m is good to m times that. ``extra`` bounds the change of a
+        level under an approximate symmetry.
+
+        ``margin_e`` covers the arithmetic with A and e, whose errors do not cancel when u.A does. With
+        n levels, M sums and |S_m| <= m ||H||, the errors in units of eps (size_a.|S| + 2|e|) are:
+        weighted means and their subtraction 2n + 3; A S - e: M + 2; its product with u: n; the sign
+        of u.A, which picks chord or tangent, 2n. As |u| = 1, the norm over the levels bounds the sum.
         """
         norm = max(np.linalg.norm(b.h0, 2)
                    + sum(m * np.linalg.norm(h, 2) for m, h in zip(xmax, b.h)) for b in self.blocks)
         self.margin = self.order * (16 * _EPS * (self.size + self.d) * norm + extra)
-        self.margin_e = 4 * _EPS * len(self.e) * np.abs(self.e).max(initial=0.0)
+        size = self.size_a @ (self.order * norm) + 2 * np.abs(self.e)
+        self.margin_e = _EPS * (5 * len(self.e) + len(self.used) + 5) * np.linalg.norm(size)
 
 
 # ---------------------------------------------------------------------------- Step 2: the bound
 
 
-def _min_norm(atoms: np.ndarray, iterations: int = 6) -> np.ndarray:
+def _min_norm(atoms: np.ndarray, iterations: int) -> np.ndarray:
     """Approximate point of smallest norm in conv(atoms[k]) for every k (pairwise Frank-Wolfe)."""
     k, p, _ = atoms.shape
     gram = atoms @ atoms.transpose(0, 2, 1)
@@ -303,18 +316,19 @@ def _min_norm(atoms: np.ndarray, iterations: int = 6) -> np.ndarray:
     return np.einsum("kp,kpl->kl", t, atoms)
 
 
-def _lower_bound(model: _Model, lo: np.ndarray, up: np.ndarray, target: float, rounds: int
-                 ) -> np.ndarray:
+def _lower_bound(model: _Model, lo: np.ndarray, up: np.ndarray, target: float, rounds: int,
+                 steps: int = 3) -> np.ndarray:
     """Lower bound of chi2 on each simplex (boxed equation of Step 2).
 
     lo, up : (k, d+1, nS), values at the vertices of affine functions below and above every S_m on the
     simplex. The residual vectors compatible with them form a polytope; for a direction u the smallest
     u.r on it is at a vertex of the simplex with S = lo or up according to the sign of the coefficient.
     Any u gives a valid bound. u is improved by moving to the minimum-norm point of the polytope points
-    found so far. A simplex is left as soon as it reaches ``target``, or when a polytope point below
-    target shows that no u can reach it.
+    found so far, with ``steps`` iterations in each of the ``rounds``. A simplex is left as soon as it
+    reaches ``target``, or when a polytope point below target shows that no u can reach it.
     """
     best = np.zeros(len(lo))
+    shrink = 1 - 8 * _EPS * len(model.e)                    # |u| and sqrt(w) are rounded as well
     x = model.residual(lo.mean(1))
     todo = np.arange(len(lo))
     for step in range(rounds):
@@ -324,7 +338,7 @@ def _lower_bound(model: _Model, lo: np.ndarray, up: np.ndarray, target: float, r
         s = np.where(y[:, None, :] >= 0, lo[todo], up[todo])
         atoms = model.residual(s)
         value = np.einsum("kpl,kl->kp", atoms, u).min(1) - np.abs(y) @ model.margin - model.margin_e
-        value = np.maximum(value, 0.0) ** 2
+        value = (np.maximum(value, 0.0) * shrink) ** 2
         best[todo] = np.maximum(best[todo], value)
         if step == rounds - 1:
             break
@@ -332,7 +346,7 @@ def _lower_bound(model: _Model, lo: np.ndarray, up: np.ndarray, target: float, r
         todo, x, atoms = todo[go], x[go], atoms[go]
         if step:
             atoms = np.concatenate([x[:, None], atoms], 1)  # x is itself a point of the polytope
-        x = _min_norm(atoms)
+        x = _min_norm(atoms, steps)
         size = np.einsum("kl,kl->k", x, x)
         go = (size >= target) & (size > best[todo] * (1 + 1e-3))
         todo, x = todo[go], x[go]
@@ -428,6 +442,11 @@ def _all_parameter_box(model: _Model, problems: Sequence[LevelProblem], chi: flo
             shifted = [m - mean * np.eye(len(m)) for m in matrices]
             row = np.concatenate([math.sqrt(gi / b.repeat) * m.ravel()
                                   for gi, b, m in zip(g, p.blocks, shifted)])
+            # a multiple of the unit matrix leaves only rounding: it does not act on the differences
+            size = math.sqrt(sum(gi / b.repeat * np.linalg.norm(m) ** 2
+                                 for gi, b, m in zip(g, p.blocks, matrices)))
+            if np.linalg.norm(row) <= 1e-10 * size:
+                row, shifted = 0 * row, [0 * m for m in shifted]
             return np.concatenate([row.real, row.imag]), shifted
         v0, _ = flat([b.h0 for b in p.blocks])
         rows, shifted = zip(*(flat([b.h[i] for b in p.blocks]) for i in range(d)))
@@ -480,20 +499,22 @@ def _ellipsoid(v0: np.ndarray, rows: np.ndarray, q2: float):
 # ---------------------------------------------------------------------------- symmetry copies
 
 
-def _sign_symmetries(model: _Model) -> tuple[list[np.ndarray], float]:
+def _sign_symmetries(model: _Model) -> tuple[list[np.ndarray], np.ndarray]:
     """Sign changes of parameters that leave all levels unchanged, with the size of neglected elements.
 
     s is found if a diagonal matrix D of signs gives D H_i D = s_i H_i and D H0 D = H0 in every block:
     a two-colouring of the graph of non-zero matrix elements. (Example: B44, B64 -> -B44, -B64.)
+    Only elements as small as the rounding of the largest one count as zero. The second result is the
+    largest norm of what was neglected in H0, H_1, ...
     """
     d = model.d
-    found, dropped = [], 0.0
+    found, dropped = [], np.zeros(d + 1)
     graphs = []
     for b in model.blocks:
         for i, m in enumerate((b.h0, *b.h)):
             size = np.abs(m)
-            zero = size <= 1e-12 * size.max(initial=0.0)
-            dropped = max(dropped, float(np.linalg.norm(np.where(zero, m, 0))))
+            zero = size <= 64 * _EPS * size.max(initial=0.0)
+            dropped[i] = max(dropped[i], np.linalg.norm(np.where(zero, m, 0)))
             graphs.append((len(m), i - 1, np.argwhere(~zero)))
     per_block = [graphs[k:k + d + 1] for k in range(0, len(graphs), d + 1)]
     for s in itertools.product((1, -1), repeat=d):
@@ -536,15 +557,15 @@ def _pivots(signs: Sequence[np.ndarray]) -> list[int]:
 
 
 class _Pool:
-    """Open simplices in growing arrays; removal moves the tail into the holes."""
+    """Open simplices in growing arrays, at most ``capacity``; removal moves the tail into the holes."""
 
-    def __init__(self, arrays):
-        self.arrays, self.n = list(arrays), len(arrays[0])
+    def __init__(self, arrays, capacity: int):
+        self.arrays, self.n, self.capacity = list(arrays), len(arrays[0]), capacity
 
     def add(self, arrays) -> None:
         k = len(arrays[0])
         if self.n + k > len(self.arrays[0]):
-            size = max(self.n + k, int(1.5 * self.n))
+            size = min(max(self.n + k, int(1.5 * self.n)), self.capacity)
             for i, a in enumerate(self.arrays):
                 grown = np.empty((size, *a.shape[1:]), a.dtype)
                 grown[:self.n] = a[:self.n]
@@ -576,46 +597,52 @@ class _Search:
     x: np.ndarray
 
 
-def _search(model: _Model, lo, hi, metric, x, chi2, *, rel, atol, min_size, max_cells, deadline,
-            memory) -> _Search:
+def _search(model: _Model, lo, hi, metric, x, chi2, *, rel=0.0, atol=0.0, threshold=None, min_size,
+            max_cells, deadline, memory) -> _Search:
     """Branch and bound on the box: discard a simplex when its bound reaches the target.
 
-    target = chi2 - max(rel * chi2, atol) for rel >= 0, chi2 + max(-rel * chi2, atol) otherwise.
-    With ``min_size`` > 0 simplices no longer than that are kept
-    instead of being cut. ``metric``: (d, d) matrix M; the length of an edge v is |M v|.
+    target = ``threshold`` if given, fixed even if a better point turns up; otherwise
+    chi2 - max(rel * chi2, atol) with the best chi2 so far. With ``min_size`` > 0 simplices no longer
+    than that are kept instead of being cut. ``metric``: (d, d) matrix M; the length of an edge v is
+    |M v|. ``memory`` (bytes): half for the store of open simplices, half for the working arrays. The
+    search stops unfinished, with a valid bound, when a limit is reached or the store is full.
     """
     d = model.d
     path = np.array([np.vstack([np.zeros(d), np.cumsum(np.eye(d)[list(p)], 0)])
                      for p in itertools.permutations(range(d))])
-    vx = lo + path * (hi - lo)                              # Kuhn triangulation, d! simplices
+    vx = np.where(path > 0, hi, lo)                         # Kuhn triangulation, d! simplices
     lower = _values_at_vertices(model, vx)
     centre = (lo + hi)[None] / 2
     s, g = model.sums(centre)
     upper = s + np.einsum("kpi,mi->kpm", vx - centre, g[0])
-    pool = _Pool([vx, lower, upper, np.zeros(len(vx))])
     per_cell = 8 * (vx[0].size + 2 * lower[0].size + 1)
-    limit = memory / (3 * per_cell)                         # factor 3: growing, and working copies
-    batch = int(min(16384, max(limit / 8, 64), max(64, 4e8 / (model.work * 8 + 40 * per_cell))))
+    capacity = max(int(memory / 2 / (1.5 * per_cell)), 2 * len(vx))      # 1.5: copies while it grows
+    pool = _Pool([vx, lower, upper, np.zeros(len(vx))], capacity)
+    max_kept = min(_MAX_KEPT, capacity)
+    # small enough for the processor cache, large enough that neighbours share their cut points
+    batch = int(np.clip(memory / 2 / (40 * per_cell), 16, 1024))
     first, second = np.triu_indices(d + 1, 1)
-    rounds = 6 if model.work < 2000 else 20                 # large matrices: work harder on the bound
+    rounds, steps = (6, 3) if model.work < 2000 else (20, 6)      # large matrices: work harder here
     floor, cells, kept = np.inf, 0, []
 
     def target():
-        return chi2 - math.copysign(max(abs(rel) * chi2, atol), rel)
+        return chi2 - max(rel * chi2, atol) if threshold is None else threshold
 
     share = batch                                           # simplices per step, about 2 s of work
     n_kept = 0
-    while pool.n and cells < max_cells and n_kept <= _MAX_KEPT:
+    while pool.n and cells < max_cells and n_kept <= max_kept and pool.n < capacity:
         begin = time.perf_counter()
         if begin > deadline:
             break
-        open_bounds = pool.arrays[3][:pool.n]
-        if pool.n <= share:
+        # a step adds at most one simplex for each one that it cuts
+        count = min(share, max_cells - cells, capacity - pool.n)
+        if pool.n <= count:
             pick = np.arange(pool.n)
-        elif pool.n < limit:                                # lowest bound first
-            pick = np.argpartition(open_bounds, share)[:share]
-        else:                                               # newest first: the store stops growing
-            pick = np.arange(pool.n - share, pool.n)
+        elif pool.n < capacity / 2:                         # lowest bound first
+            pick = np.argpartition(pool.arrays[3][:pool.n], count)[:count]
+        else:                                               # newest first: the store grows slowly
+            count = min(count, max((capacity - pool.n) // 8, 1))
+            pick = np.arange(pool.n - count, pool.n)
         vx, lower, upper, bound = pool.take(pick)
         cells += len(vx)
 
@@ -637,7 +664,7 @@ def _search(model: _Model, lo, hi, metric, x, chi2, *, rel, atol, min_size, max_
         # Step 1: S_m <= tangent at the middle; keep the better of it and the inherited one
         tangent = s[:, None] + np.einsum("kpi,kmi->kpm", vx - middle[:, None], g)
         upper = np.where((tangent.sum(1) < upper.sum(1))[:, None], tangent, upper)
-        bound = np.maximum(bound, _lower_bound(model, lower, upper, target(), rounds))
+        bound = np.maximum(bound, _lower_bound(model, lower, upper, target(), rounds, steps))
         out = bound >= target()
         small = ~out & (length[r, longest] <= min_size**2)
         if small.any():
@@ -651,7 +678,8 @@ def _search(model: _Model, lo, hi, metric, x, chi2, *, rel, atol, min_size, max_
             cx, cl, cu = vx[go], lower[go], upper[go]
             mean = (cu[k, a[go]] + cu[k, b[go]]) / 2        # affine, so exact on the middle
             cx[k, old], cl[k, old], cu[k, old] = middle[go], s[go], mean
-            cb = np.maximum(bound[go], _lower_bound(model, cl, cu, target(), (rounds + 1) // 2))
+            cb = np.maximum(bound[go],
+                            _lower_bound(model, cl, cu, target(), (rounds + 1) // 2, steps))
             out = cb >= target()
             floor = min(floor, cb[out].min(initial=np.inf))
             pool.add([v[~out] for v in (cx, cl, cu, cb)])
@@ -661,7 +689,7 @@ def _search(model: _Model, lo, hi, metric, x, chi2, *, rel, atol, min_size, max_
     # discarded simplices count too: some were discarded with a bound below the final chi2
     lowest = min(floor, pool.arrays[3][:pool.n].min(initial=np.inf), chi2)
     kept = np.concatenate(kept) if kept else np.empty((0, d + 1, d))
-    return _Search(float(max(lowest, 0.0)), pool.n == 0 and n_kept <= _MAX_KEPT, cells, kept, chi2, x)
+    return _Search(float(max(lowest, 0.0)), pool.n == 0 and n_kept <= max_kept, cells, kept, chi2, x)
 
 
 def _unique_rows(x: np.ndarray):
@@ -700,8 +728,11 @@ class Certificate:
     """Result of :func:`certify`. chi2 >= ``lower_bound`` holds for every x between ``lo`` and ``hi``.
 
     ``covers_all``: the box provably contains every x with chi2(x) <= ``chi2``, so the bound holds for all
-    parameter values. ``symmetries``: sign changes of the parameters used to skip equivalent copies.
-    ``regions``: see ``near`` in :func:`certify`; None if not asked for or not finished.
+    parameter values. ``symmetries``: sign changes of the parameters used to skip equivalent copies;
+    ``x`` is the copy whose first sign-changing parameters are not negative.
+    If ``symmetry_source`` is "stated by the caller", the bound is conditional on them.
+    ``regions``: see ``near`` in :func:`certify`; None if not asked for or not finished. They contain
+    every x between ``lo`` and ``hi`` (up to ``symmetries``) with chi2(x) <= ``threshold``.
     """
 
     x: np.ndarray
@@ -721,6 +752,7 @@ class Certificate:
     symmetry_source: str = ""
     near: float | None = None
     regions: list[Region] | None = None
+    threshold: float | None = None
 
     @property
     def gap(self) -> float:
@@ -757,11 +789,13 @@ class Certificate:
             flips = "; ".join(", ".join(n for n, v in zip(self.names, s) if v < 0) for s in self.symmetries)
             lines.append(f"Changing the sign of all of ({flips}) gives the same levels "
                          f"({self.symmetry_source}); one of each set of copies was searched.")
+            if self.symmetry_source == "stated by the caller":
+                lines.append("This symmetry was only tested at a few random points: the bound is "
+                             "conditional on it.")
         if self.regions is not None:
             n = len(self.regions)
-            threshold = (1 + self.near) * self.chi2
             lines.append(
-                f"Every fit with chi2 <= {threshold:.6g} in the region searched lies in "
+                f"Every fit with chi2 <= {self.threshold:.6g} in the region searched lies in "
                 + ("one connected region." if n == 1 else f"one of {n} separate regions; the best points "
                    "found in them have chi2 = " + ", ".join(f"{r.chi2:.6g}" for r in self.regions) + "."))
         elif self.near is not None:
@@ -793,20 +827,28 @@ def certify(problems: LevelProblem | Sequence[LevelProblem], box=None, *, x0=Non
         computed region where there is one.
     x0 : optional starting point(s) for the local fits, inside the region.
     symmetries : ``"auto"`` derives sign changes of the parameters that leave the levels unchanged;
-        a list of vectors of +-1 states them (checked at random points, not proved); ``None`` uses none.
+        a list of vectors of +-1 states them; ``None`` uses none. Stated symmetries are only tested, at
+        five random points and to 1e-6 cm^-1, so the certificate is then conditional on them.
     rel_tol, abs_tol : a simplex is discarded when its bound is above
         chi2_best - max(rel_tol chi2_best, abs_tol). abs_tol (units of chi2) matters only for almost
         perfect fits.
-    near : also find all regions with chi2 <= (1 + near) chi2_best, with simplices of size
-        ``resolution`` times the size of the box. Regions are merged when they might touch, so
-        two regions in the list are proved separate at this threshold. More than one region means that
-        the levels do not determine the parameters uniquely. This second search has the same limits.
+    near : also find all regions with chi2 <= chi2_best + max(near chi2_best, abs_tol), with
+        simplices of size ``resolution`` times the size of the box. This threshold is fixed when the
+        second search starts, and stored; a better fit found later replaces the best one but does not
+        lower the threshold. Regions are merged when they might touch, so two regions in the list are
+        proved separate at this threshold. More than one region means that the levels do not
+        determine the parameters uniquely. This second search has the same limits.
     starts : number of random local fits for the first incumbent. The certificate does not depend on it.
     max_cells, max_seconds : limits; the bound returned is valid also when a limit stops the search.
     max_memory : bytes for the store of open simplices and the working arrays (approximate). When
-        the store is two-thirds full or more the newest simplices are treated first, which stops its growth.
+        the store is half full the newest simplices are treated first, which slows its growth; when it
+        is full the search stops, with a bound that is valid but not final.
     """
     clock = time.perf_counter()
+    if not (0 <= rel_tol < 1 and 0 <= abs_tol < math.inf):
+        raise ValueError("certify needs 0 <= rel_tol < 1 and a finite abs_tol >= 0")
+    if not (near is None or 0 <= near < math.inf) or not 0 < resolution < math.inf:
+        raise ValueError("certify needs near >= 0 and resolution > 0")
     problems = [problems] if isinstance(problems, LevelProblem) else list(problems)
     model = _Model(problems)
     d = model.d
@@ -820,6 +862,7 @@ def certify(problems: LevelProblem | Sequence[LevelProblem], box=None, *, x0=Non
         lo, hi = (np.array(np.broadcast_to(v, (d,)), float) for v in box)
         if not (np.all(np.isfinite([lo, hi])) and np.all(lo < hi)):
             raise ValueError("box needs finite lo < hi for every parameter")
+        box = lo, hi
 
     # first incumbent
     seeds = np.empty((0, d)) if x0 is None else np.atleast_2d(np.asarray(x0, float))
@@ -837,61 +880,107 @@ def certify(problems: LevelProblem | Sequence[LevelProblem], box=None, *, x0=Non
     trial, costs = _local_fits(model, trial, lo, hi)
     x, chi2 = trial[costs.argmin()], float(costs.min())
 
-    # region: contract with the levels, keeping everything below the largest chi2 of interest
-    region = _all_parameter_box(model, problems, math.sqrt(chi2 + max((near or 0.0) * chi2, abs_tol)))
-    covers_all = False
-    stated = (lo.copy(), hi.copy())
-    if region is not None:
-        covers_all = box is None or bool(np.all(region[0] >= lo) and np.all(region[1] <= hi))
-        lo, hi = np.minimum(np.maximum(lo, region[0]), x), np.maximum(np.minimum(hi, region[1]), x)
-
-    signs, source, dropped = [], "", 0.0
+    signs, source, dropped = [], "", np.zeros(d + 1)
     if isinstance(symmetries, str):
         if symmetries != "auto":
             raise ValueError("symmetries must be 'auto', None or a list of sign vectors")
         signs, dropped = _sign_symmetries(model)
         source = "derived from the matrices"
     elif symmetries is not None:
-        signs, source = [np.asarray(s, int) for s in symmetries], "stated by the caller"
-        test = rng.uniform(lo, hi, (5, d))
-        levels = model.sums(test, False)[0]
-        for s in signs:
-            if s.shape != (d,) or not np.all(np.abs(s) == 1):
-                raise ValueError("a symmetry is a vector of +1 and -1, one per parameter")
-            if not np.allclose(levels, model.sums(test * s, False)[0], rtol=1e-9, atol=1e-6):
-                raise ValueError(f"{s} is not a symmetry of the levels")
-    search_lo, search_hi = lo.copy(), hi.copy()
-    flipped = np.any([s < 0 for s in signs], axis=0) if signs else np.zeros(d, bool)
-    if signs and np.allclose(lo[flipped], -hi[flipped], rtol=1e-6):
-        hi = np.where(flipped, np.maximum(hi, -lo), hi)
-        lo = np.where(flipped, -hi, lo)
-        search_lo, search_hi = lo.copy(), hi.copy()
-        search_lo[_pivots(signs)] = 0.0
-        pivots = _pivots(signs)                             # report the copy in the half searched
+        signs = _stated_symmetries(model, symmetries, rng.uniform(lo, hi, (5, d)))
+        source = "stated by the caller"
+
+    metric = _edge_metric(model)
+    model.memory = min(model.memory, 0.2 * max_memory)
+    limits = dict(max_cells=max_cells, memory=0.6 * max_memory)
+    domain = _domain(model, problems, box, chi2 + abs_tol, x, signs, dropped)
+    if domain.folded:                                       # report the copy in the half searched
+        pivots = _pivots(signs)
         x = next((x * s for s in (1, *signs) if np.all((x * s)[pivots] >= 0)), x)
     else:
         signs, source = [], ""
-
-    xmax = np.maximum(np.abs(lo), np.abs(hi))
-    model.set_margin(xmax, extra=dropped * (1 + xmax.sum()) if signs else 0.0)
-    metric = _edge_metric(model)
-    limits = dict(max_cells=max_cells, memory=0.6 * max_memory)
-    result = _search(model, search_lo, search_hi, metric, x, chi2, rel=rel_tol, atol=abs_tol,
+    result = _search(model, domain.start, domain.hi, metric, x, chi2, rel=rel_tol, atol=abs_tol,
                      min_size=0.0, deadline=clock + max_seconds, **limits)
     log.info("certify: %d cells, chi2 %.6g, bound %.6g", result.cells, result.chi2, result.lower)
-    cert = Certificate(result.x, result.chi2, result.lower, result.finished, covers_all,
-                       *(stated if box is not None else (lo, hi)), rel_tol,
-                       abs_tol, result.cells, 0, 0.0, names, signs, source, near)
+    cert = Certificate(result.x, result.chi2, result.lower, result.finished, domain.covers_all,
+                       *((domain.lo, domain.hi) if box is None else box), rel_tol, abs_tol,
+                       result.cells, 0, 0.0, names, signs, source, near)
     if near is not None and result.finished:
-        size = resolution * float(np.linalg.norm(metric @ (search_hi - search_lo)))
-        second = _search(model, search_lo, search_hi, metric, result.x, result.chi2, rel=-near,
-                         atol=abs_tol, min_size=size, deadline=time.perf_counter() + max_seconds, **limits)
+        cert.threshold = result.chi2 + max(near * result.chi2, abs_tol)
+        # the region of all fits up to the threshold is larger than that of the best fit
+        domain = _domain(model, problems, box, cert.threshold, result.x, signs, dropped)
+        if box is None:
+            cert.lo, cert.hi = domain.lo, domain.hi
+        size = resolution * float(np.linalg.norm(metric @ (domain.hi - domain.start)))
+        second = _search(model, domain.start, domain.hi, metric, result.x, result.chi2,
+                         threshold=np.nextafter(cert.threshold, np.inf), min_size=size,  # includes it
+                         deadline=time.perf_counter() + max_seconds, **limits)
         cert.cells += second.cells
+        found = [second]
         if second.finished:
-            cert.regions = _regions(model, second.kept, metric, search_lo, search_hi)
+            cert.regions = _regions(model, second.kept, metric, domain.start, domain.hi)
+            found += cert.regions
+        best = min(found, key=lambda f: f.chi2)
+        if best.chi2 < cert.chi2:
+            cert.x, cert.chi2 = best.x, best.chi2
+            cert.lower_bound = min(cert.lower_bound, cert.chi2)
     cert.diagonalisations = model.ndiag
     cert.seconds = time.perf_counter() - clock
     return cert
+
+
+def _stated_symmetries(model: _Model, symmetries, test: np.ndarray) -> list[np.ndarray]:
+    """The symmetries given by the caller and their products, tested at the points ``test``."""
+    signs = [np.asarray(s, int) for s in symmetries]
+    levels = model.sums(test, False)[0]
+    group = {(1,) * model.d}
+    for s in signs:
+        if s.shape != (model.d,) or not np.all(np.abs(s) == 1):
+            raise ValueError("a symmetry is a vector of +1 and -1, one per parameter")
+        if not np.allclose(levels, model.sums(test * s, False)[0], rtol=1e-9, atol=1e-6):
+            raise ValueError(f"{s} is not a symmetry of the levels")
+        group |= {tuple(int(v) for v in s * g) for g in group}
+    return [np.array(g) for g in sorted(group) if min(g) < 0]
+
+
+@dataclass
+class _Domain:
+    """Box ``lo`` to ``hi``; the search runs from ``start`` to ``hi`` and skips copies if ``folded``."""
+
+    lo: np.ndarray
+    hi: np.ndarray
+    start: np.ndarray
+    folded: bool
+    covers_all: bool
+
+
+def _domain(model: _Model, problems, box, level: float, x, signs, dropped) -> _Domain:
+    """Every x with chi2(x) <= ``level``, inside ``box`` if there is one. Sets the rounding margin.
+
+    ``x`` : a point with chi2 <= level, to keep in the domain in spite of rounding.
+    """
+    region = _all_parameter_box(model, problems, math.sqrt(level))
+    covers_all = region is not None and (box is None or bool(np.all(region[0] >= box[0])
+                                                             and np.all(region[1] <= box[1])))
+    lo, hi = region if box is None else box
+    if box is not None and region is not None:
+        lo, hi = np.maximum(lo, region[0]), np.minimum(hi, region[1])
+    lo, hi = np.minimum(lo, x), np.maximum(hi, x)
+    start, folded = lo, False
+    if signs:
+        # one copy is enough if all copies of the domain lie in the box
+        reach = np.where(np.any([s < 0 for s in signs], axis=0), np.maximum(-lo, hi), np.nan)
+        low, high = np.fmin(lo, -reach), np.fmax(hi, reach)
+        folded = box is None or bool(np.all(low >= box[0]) and np.all(high <= box[1]))
+        if folded:
+            lo, hi, start = low, high, low.copy()
+            start[_pivots(signs)] = 0.0
+    xmax = np.maximum(np.abs(lo), np.abs(hi))
+    # H_i = K_i + R_i with |R_i| <= dropped_i and D K_i D = s_i K_i, so for the copy s.x of x
+    # H(x) - D H(s.x) D = R(x) - D R(s.x) D, of norm <= 2 (dropped_0 + sum |x_i| dropped_i), and no
+    # level differs by more
+    model.set_margin(xmax, extra=2 * float(dropped[0] + xmax @ dropped[1:]) if folded else 0.0)
+    return _Domain(lo, hi, start, folded, covers_all)
 
 
 def _edge_metric(model: _Model) -> np.ndarray:

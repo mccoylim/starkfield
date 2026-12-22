@@ -5,10 +5,10 @@
 # the PyCrystalField author with NIST data (https://data.nist.gov/od/id/6CF509047B474AC9E05324570681DE731930).
 # PyCrystalField does not mark which row has which of the two origins.
 # <r^2> in angstrom^2, <r^4> in angstrom^4. No shielding factors are given.
-# Caution: the Zr+ row is far larger than those of Zr2+ and Zr3+, and its <r^2> is 2.7 times what
-# the small-Q limit of the Zr+ <j2> form factor implies. It is kept as published by
-# PyCrystalField; do not rely on it.
-# ion,r2,r4
+# Rows marked "doubtful" are kept as published by PyCrystalField, but do not rely on them. They
+# break the contraction of <r^2> with charge and along the series or the smooth trend of
+# <r^4>/<r^2>^2; starkfield logs a warning when they are used.
+# ion,r2,r4[,doubtful: reason]
 Ti2+,0.699,1.075
 Ti3+,0.538,0.587
 V2+,0.595,0.793
@@ -32,7 +32,7 @@ Ni2+,0.325,0.256
 Ni3+,0.275,0.168
 Cu2+,0.295,0.210
 Y2+,1.535,4.173
-Zr+,4.102,25.077
+Zr+,4.102,25.077,doubtful: <r^2> is 3.2 times that of Zr2+ and 2.7 times what the small-Q limit of the Zr+ <j2> form factor implies
 Zr2+,1.282,2.940
 Zr3+,1.072,1.932
 Nb3+,0.935,1.482
@@ -50,10 +50,10 @@ Rh3+,0.610,0.649
 Rh4+,0.546,0.497
 Pd2+,0.617,0.705
 Pd3+,0.555,0.540
-Pd4+,0.545,0.519
+Pd4+,0.545,0.519,doubtful: hardly smaller than Pd3+ and equal to Rh4+; <r^4>/<r^2>^2 is that of the 3+ ions
 Ag2+,0.550,0.559
 Ag3+,0.499,0.437
-Cd3+,0.732,1.739
+Cd3+,0.732,1.739,doubtful: <r^2> rises from Ag3+ where the series contracts; <r^4>/<r^2>^2 is 3.3 against 1.7 to 1.8 for all other 4d 3+ ions
 Hf2+,1.372,3.284
 Hf3+,1.162,2.212
 Ta2+,1.209,2.545
@@ -63,7 +63,7 @@ W2+,1.080,2.025
 W3+,0.950,1.482
 W4+,0.857,1.160
 W5+,0.785,0.946
-W6+,0.113,0.027
+W6+,0.113,0.027,doubtful: 5d0 has no open 5d shell; the value is six times smaller than for W5+
 Re3+,0.868,1.237
 Re4+,0.789,0.986
 Re6+,0.678,0.692

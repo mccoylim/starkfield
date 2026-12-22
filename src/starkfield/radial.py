@@ -8,11 +8,14 @@ the original literature source.
 """
 from __future__ import annotations
 
+import logging
 import re
 from functools import lru_cache
 from pathlib import Path
 
 from .constants import A0_ANGSTROM
+
+log = logging.getLogger(__name__)
 
 _DATA = Path(__file__).parent / "data" / "radial"
 
@@ -65,11 +68,23 @@ def shell_of(name: str) -> tuple[int, int]:
 
 
 def _read(filename: str) -> dict[str, list[float]]:
+    return {ion: [float(v) for v in values] for ion, (values, _) in _rows(filename).items()}
+
+
+def _doubts(filename: str) -> dict[str, str]:
+    """ion -> the reason why the file marks its row as doubtful."""
+    return {ion: doubt for ion, (_, doubt) in _rows(filename).items() if doubt}
+
+
+@lru_cache(maxsize=None)
+def _rows(filename: str) -> dict[str, tuple[list[str], str]]:
+    """ion -> (numbers, remark); the remark is an optional last column "doubtful: reason"."""
     out = {}
     for line in (_DATA / filename).read_text(encoding="utf-8").splitlines():
         if line and not line.startswith(("#", "ion,")):
+            line, _, doubt = line.partition(",doubtful: ")
             ion, *values = line.split(",")
-            out[ion_name(ion)] = [float(v) for v in values]       # "Zr+" -> "Zr1+"
+            out[ion_name(ion)] = values, doubt                    # "Zr+" -> "Zr1+"
     return out
 
 
@@ -104,11 +119,15 @@ def radial_integrals(ion: str, units: str = "angstrom", shielded: bool = False) 
 
     ``shielded=True`` multiplies by (1 - sigma_k), Sternheimer's correction for the screening of
     the external field by the closed shells. It is available for the lanthanides only; for other
-    ions the bare values are returned.
+    ions the bare values are returned. A warning is logged for rows that the data file marks as
+    doubtful.
     """
     if units not in ("angstrom", "au"):
         raise ValueError("units must be 'angstrom' or 'au'")
     e = _entry(ion)
+    doubt = _doubts("transition_metal_r.csv").get(ion_name(ion))
+    if doubt:
+        log.warning("the tabulated <r^k> of %s are doubtful: %s", ion, doubt)
     scale = {k: 1.0 if units == "angstrom" else A0_ANGSTROM**-k for k in e["r"]}
     screen = e["sigma"] if shielded else {}
     return {k: v * scale[k] * (1.0 - screen.get(k, 0.0)) for k, v in e["r"].items()}
@@ -125,8 +144,14 @@ def _soc() -> dict[str, float]:
 
 
 def spin_orbit(ion: str) -> float:
-    """One-electron spin-orbit constant zeta (cm^-1, positive) of a transition-metal ion."""
+    """One-electron spin-orbit constant zeta (cm^-1, positive) of a transition-metal ion.
+
+    A warning is logged for rows that the data file marks as doubtful.
+    """
     key = ion_name(ion)
     if key not in _soc():
         raise KeyError(f"no spin-orbit constant for {ion!r}")
+    doubt = _doubts("transition_metal_soc.csv").get(key)
+    if doubt:
+        log.warning("the tabulated spin-orbit constant of %s is doubtful: %s", ion, doubt)
     return _soc()[key]

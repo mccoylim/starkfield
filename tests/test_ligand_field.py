@@ -221,3 +221,14 @@ def test_superposition_fit():
     np.testing.assert_allclose(
         list(lf.fit_superposition(turned, B_turned, power, 2.4).values()),
         list(lf.fit_superposition(env, B, power, 2.4).values()), rtol=1e-9)
+
+
+def test_input_that_is_not_finite_or_has_negative_groups():
+    env = Environment([[0, 0, 2.3]], [np.nan], ion="Er3+")
+    with pytest.raises(ValueError, match="finite"):
+        point_charge_field(env)
+    env = Environment([[0, 0, 2.3]], [-2.0], ion="Er3+")
+    with pytest.raises(ValueError, match="finite"):
+        point_charge_field(env, rk={4: np.nan})
+    with pytest.raises(ValueError, match="start at 0"):
+        point_charge_matrix(env, groups=[-1])

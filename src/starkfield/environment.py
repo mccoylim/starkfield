@@ -175,7 +175,11 @@ def _ring(n: int, radius: float, z: float, phase: float = 0.0) -> list[list[floa
 
 
 def reference_shape(name: str) -> np.ndarray:
-    """Vertices of an ideal polyhedron (equal edges where the solid allows it)."""
+    """Vertices of an ideal polyhedron, centred at the origin.
+
+    All edges are equal except in the pentagonal bipyramid. Its vertices are all at distance 1 from the
+    centre, so the edges are 1.176 in the pentagon and 1.414 to the apices.
+    """
     octahedron = np.vstack([np.eye(3), -np.eye(3)])
     cube = np.array(list(itertools.product([-1.0, 1.0], repeat=3)))
     shapes = {
@@ -199,9 +203,15 @@ def continuous_shape_measure(points: np.ndarray, reference: str | np.ndarray,
     """S = 100 min sum |q_i - p_i|^2 / sum |q_i - <q>|^2 over size, rotation, translation and
     labelling of the ideal shape p (0 = the ideal shape). Pinsky & Avnir (1998).
 
-    ``include_center`` counts the central ion (at the origin of ``points``) as an extra vertex, as
-    the SHAPE program does. The labelling is found by multistart assignment/rotation alternation,
-    which is not a proof of the global minimum.
+    ``include_center`` counts the central ion as an extra vertex, as the SHAPE program does. It is at the
+    origin of ``points`` and at the origin of a ``reference`` given as an array. The labelling is found by
+    multistart assignment/rotation alternation, which is not a proof of the global minimum.
+
+    Only proper rotations are used. For a reference with a mirror plane, an inversion centre or
+    another improper operation, as all the named ones have, this makes no difference. A chiral reference
+    is not the same shape as its mirror image: S of a left-handed environment to a right-handed
+    reference is not 0. The SHAPE program does not distinguish the two (user's guide of version 2.1);
+    take the smaller of S(points, p) and S(points, -p) to compare with it.
     """
     q = np.asarray(points, dtype=float)
     p = reference_shape(reference) if isinstance(reference, str) else np.asarray(reference, float)
@@ -209,8 +219,10 @@ def continuous_shape_measure(points: np.ndarray, reference: str | np.ndarray,
         raise ValueError(f"the reference has {len(p)} vertices, the environment {len(q)}")
     n = len(q)
     if include_center:
-        q, p = np.vstack([q, np.zeros(3)]), np.vstack([p, p.mean(axis=0)])
+        q, p = np.vstack([q, np.zeros(3)]), np.vstack([p, np.zeros(3)])
     q, p = q - q.mean(axis=0), p - p.mean(axis=0)
+    if not (np.linalg.norm(q) > 1e-9 and np.linalg.norm(p) > 1e-9):          # also if nan
+        raise ValueError("points that all coincide (or are not finite) have no shape")
     best = 0.0
     for R in Rotation.random(starts, random_state=0).as_matrix():
         order = None
@@ -412,7 +424,8 @@ class Environment:
             cube = [(max(p, s), a) for a, p, s in axes if abs(a @ z) < 0.05 and max(p, s) in (2, 4)]
             candidates = [a for n, a in cube if n == max(m for m, _ in cube)]
         else:
-            candidates = normals or twofold
+            candidates = []
+        candidates = candidates or normals or twofold     # cubic with z off the cube axes as well
         if candidates:
             y = max((_oriented(c) for c in candidates), key=lambda c: tuple(np.round(c[::-1], 3)))
         else:
@@ -498,7 +511,10 @@ class Environment:
         return _save("\n".join(lines) + "\n", path)
 
     def to_cif(self, path: str | Path | None = None) -> str:
-        """P1 CIF of the cluster in a cubic box much larger than it, ion at the centre."""
+        """P1 CIF of the cluster in a cubic box much larger than it, ion at the centre (label M0).
+
+        An unnamed ion or ligand is written as element X, which :func:`starkfield.cif.read_cif` accepts.
+        """
         box = 2 * float(self.distances.max()) + 10.0
         centre, charge = self._centre()
         kinds: dict[tuple[str, float], str] = {}

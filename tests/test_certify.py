@@ -132,6 +132,73 @@ def test_bound_never_exceeds_the_minimum(kind):
     assert np.median(tight) > 0.8                           # not trivially valid
 
 
+def small_problem(rng, d):
+    """Random problem with weights over ten decades, any offset, missing levels, degenerate blocks."""
+    n = int(rng.integers(2, 5))
+    blocks = [random_block(rng, n, d, rng.random() < 0.5, rng.random() < 0.3)]
+    kind = rng.integers(3)
+    if kind == 0:                                           # the same block twice: double levels
+        blocks.append((blocks[0][0].copy(), blocks[0][1].copy()))
+    elif kind == 1:
+        blocks.append(random_block(rng, 2, d))
+    total = sum(len(b[0]) for b in blocks)
+    m = int(rng.integers(1, min(total, 5) + 1))
+    positions = np.sort(rng.choice(total, m, replace=False))
+    offset = ["free", "fixed", "ground"][rng.integers(3)]
+    x = rng.uniform(-1, 1, d)
+    e = np.sort(np.concatenate(direct_levels(blocks, x)))
+    e = (e - e[0] if offset == "ground" else e)[positions]
+    if rng.random() < 0.7:                                  # otherwise an exact fit exists
+        e = e + rng.normal(size=m) * 10 ** rng.uniform(-3, 0)
+    if offset == "free":
+        e = e + 10 ** rng.uniform(0, 5)
+    return LevelProblem(blocks, e, 10 ** rng.uniform(-5, 5, m), positions, offset=offset)
+
+
+def grid_chi2(problem, grid):
+    """chi2 of a merged spectrum on many points; numpy only, shift by the weighted mean."""
+    lam = np.concatenate([np.linalg.eigvalsh(b.h0 + np.tensordot(grid, b.h, 1))
+                          for b in problem.blocks], 1)
+    lam.sort(axis=1)
+    e = problem.energies - (problem.energies.mean() if problem.offset == "free" else 0)
+    r, w = lam[:, problem.positions] - e, problem.weights
+    if problem.offset == "free":
+        r = r - (r @ w / w.sum())[:, None]
+        r = r - (r @ w / w.sum())[:, None]
+    if problem.offset == "ground":
+        r = r - lam[:, :1]
+    return r**2 @ w
+
+
+@pytest.mark.parametrize("seed", range(4))
+def test_certificate_and_regions_against_a_grid(seed):
+    rng = np.random.default_rng(100 + seed)
+    count = np.zeros(3, int)
+    for k in range(20):
+        d = 1 + k % 2
+        problem = small_problem(rng, d)
+        half = rng.uniform(1, 2, d)
+        cert = certify(problem, box=(-half, half), near=float(rng.choice([0.0, 0.1, 1.0])), starts=2,
+                       max_cells=3000, resolution=0.1)
+        axes = [np.linspace(-h, h, 4001 if d == 1 else 101) for h in half]
+        grid = np.stack(np.meshgrid(*axes, indexing="ij"), -1).reshape(-1, d)
+        chi2 = grid_chi2(problem, grid)
+        rounding = 1e-9 * np.max(problem.weights * (problem.energies - (
+            problem.energies.mean() if problem.offset == "free" else 0)) ** 2)
+        assert cert.lower_bound <= chi2.min() + rounding
+        assert np.all((cert.lo <= cert.x) & (cert.x <= cert.hi))
+        count += cert.finished, cert.lower_bound > 0, cert.regions is not None
+        if cert.regions is None:
+            continue
+        good = grid[chi2 < cert.threshold - rounding]
+        inside = np.zeros(len(good), bool)
+        for s in (np.ones(d), *cert.symmetries):
+            for r in cert.regions:
+                inside |= np.all((r.lo <= good * s) & (good * s <= r.hi), axis=1)
+        assert inside.all()
+    assert count[0] >= 15 and count[1] >= 4 and count[2] >= 15
+
+
 def er_problem(names, noise, seed):
     """Er3+ 4I15/2 in D2d (or D4h...) with random parameters and noise in cm^-1; blocks from the package."""
     rng = np.random.default_rng(seed)
@@ -479,3 +546,185 @@ def test_bad_input():
         Block(np.zeros((2, 2)), np.array([[[0.0, 1.0], [2.0, 0.0]]]))
     with pytest.raises(ValueError):
         certify(LevelProblem([b], [0.0, 1.0]), box=([1.0], [0.0]))
+
+
+# ---------------------------------------------------------------- cases that once gave a wrong result
+
+
+SX = np.array([[0.0, 1.0], [1.0, 0.0]])
+
+
+@pytest.mark.parametrize("ratio", [1e4, 1e7, 1e8])
+def test_small_weights_are_not_dropped(ratio):
+    """diag(-1, 0, 1e6) x fits exactly at x = 1, whatever the weights."""
+    block = (np.zeros((3, 3)), np.diag([-1.0, 0, 1e6])[None])
+    cert = certify(LevelProblem([block], [-1.0, 0, 1e6], [ratio**2, ratio**2, 1.0]), ([0.0], [2.0]))
+    assert cert.lower_bound == 0 and cert.chi2 < 1e-6
+    fixed = certify(LevelProblem([(np.zeros((2, 2)), np.diag([0.0, 1.0])[None])], [0.0, 1.0],
+                                 [ratio**4, 1.0], offset="fixed"), ([0.0], [2.0]))
+    assert fixed.lower_bound == 0 and fixed.chi2 < 1e-6
+
+
+def test_single_level_with_a_free_shift():
+    """One level and a free shift: chi2 = 0 everywhere, and no sum of eigenvalues is needed."""
+    cert = certify(LevelProblem([(0 * SX, SX[None])], [5.0]), ([-1.0], [1.0]), near=0.1)
+    assert cert.finished and cert.chi2 == 0 and len(cert.regions) == 1
+
+
+def test_margins_absorb_errors_of_their_size():
+    """Errors of the sums S_m as large as ``margin``, and of u.r as large as ``margin_e``."""
+    rng = np.random.default_rng(14)
+    problem = LevelProblem([random_block(rng, 4, 2)], [30.0, 32.0, 35.0, 41.0], offset="fixed")
+    model = module._Model([problem])
+    model.set_margin(np.array([1.0, 1.0]))
+    b = problem.blocks[0]
+    norm = max(np.linalg.norm(b.h0 + p * b.h[0] + q * b.h[1], 2) for p in (-1, 1) for q in (-1, 1))
+    assert np.all(model.margin >= np.arange(1, 5) * 4 * np.finfo(float).eps * norm)
+    x = rng.uniform(-1, 1, (200, 1, 2))
+    exact = np.array([direct_chi2(problem, p) for p in x[:, 0]])
+    s = model.sums(x[:, 0], False)[0][:, None].repeat(3, 1)
+    model.margin, model.margin_e = 0.01 * np.arange(1, 5), 0.0
+    wrong = s + rng.choice([-1, 1], (200, 1, 4)) * model.margin
+    assert np.all(module._lower_bound(model, wrong, wrong, np.inf, 4) <= exact)
+    model.margin, model.margin_e = 0 * model.margin, 0.5
+    bound = module._lower_bound(model, s, s, np.inf, 4)
+    np.testing.assert_allclose(np.sqrt(bound), np.sqrt(exact) - 0.5, rtol=1e-9)
+
+
+def test_threshold_of_the_regions_is_fixed():
+    """Two basins of similar depth; the better one is found only by the search for regions."""
+    blocks = [(np.zeros((1, 1)), np.array([[[0.01]]])), (SX, np.diag([1.0, -1.0])[None])]
+    problem = LevelProblem(blocks, [1.0, 2.0], positions=[0, 1], irreps=[0, 1], offset="fixed")
+    cert = certify(problem, ([-3.0], [3.0]), x0=[[-1.732]], starts=0, rel_tol=0.1, near=0.05)
+    x = np.linspace(-3, 3, 8001)
+    chi2 = (0.01 * x - 1) ** 2 + (np.sqrt(1 + x * x) - 2) ** 2
+    assert cert.x[0] > 0 and cert.chi2 == pytest.approx(chi2.min(), abs=1e-6)
+    assert cert.threshold > 1.05 * cert.chi2 and f"{cert.threshold:.6g}" in cert.summary()
+    good = x[chi2 <= cert.threshold]
+    assert good.min() < 0 < good.max()
+    assert all(any(r.lo[0] <= p <= r.hi[0] for r in cert.regions) for p in good)
+
+
+def test_regions_are_not_limited_by_the_region_of_the_best_fit():
+    """diag(-1, x, 1) against three levels at 0: chi2 = 2 + x^2 up to |x| = 1."""
+    problem = LevelProblem([(np.diag([-1.0, 0, 1]), np.diag([0, 1.0, 0])[None])], [0.0, 0, 0],
+                           offset="fixed")
+    for box in (None, ([-2.0], [2.0])):
+        cert = certify(problem, box, near=0.5)
+        assert cert.covers_all and cert.chi2 == pytest.approx(2)
+        (region,) = cert.regions
+        assert region.lo[0] <= -1 + 1e-9 and region.hi[0] >= 1 - 1e-9
+
+
+def test_regions_reach_the_edge_of_the_box():
+    """lo + (hi - lo) can round to a number below hi; the edge belongs to the region all the same."""
+    problem = LevelProblem([(0 * SX, SX[None])], [5.0])     # free shift: every x fits
+    rng = np.random.default_rng(15)
+    boxes = [b for b in rng.uniform([-2, 0.5], [-1, 2], (100, 2)) if b[0] + (b[1] - b[0]) < b[1]]
+    assert len(boxes) > 5
+    for lo, hi in boxes:
+        (region,) = certify(problem, ([lo], [hi]), near=0.1, starts=1, symmetries=None).regions
+        assert region.lo[0] <= lo and region.hi[0] >= hi
+
+
+def test_near_zero_is_a_number():
+    problem = LevelProblem([(SX, np.diag([1.0, -1.0])[None])], [-2.0, 2.0], offset="fixed")
+    for near in (0, 0.0):                                   # +-sqrt(x^2 + 1) = +-2 at x = +-sqrt(3)
+        for abs_tol in (1e-6, 0.0):
+            cert = certify(problem, ([-3.0], [3.0]), near=near, abs_tol=abs_tol, symmetries=None,
+                           max_cells=20000)
+            assert not cert.finished or len(cert.regions) == 2
+        exact = LevelProblem([(np.zeros((1, 1)), np.ones((1, 1, 1)))], [0.0], offset="fixed")
+        assert len(certify(exact, ([-3.0], [3.0]), near=near, abs_tol=0.0, starts=1).regions) == 1
+
+
+def test_nearly_symmetric_is_not_symmetric():
+    """H = 1e4 + (x - 9e-9) sigma_x: the element 9e-9 is small beside 1e4, but not beside 1/sigma."""
+    e = 9999.899969991
+    problem = LevelProblem([(1e4 * np.eye(2) - 9e-9 * SX, SX[None])], [e], [1e8], [0], offset="fixed")
+    cert = certify(problem, ([-0.1], [0.1]), x0=[[0.1]], starts=0)
+    assert cert.finished and cert.symmetries == []
+    assert cert.lower_bound <= 1e8 * (1e4 - 0.1 - 9e-9 - e) ** 2 <= cert.chi2 * (1 + 1e-6)
+    # rounding noise is neglected, and |H(x) - D H(-x) D| = 2 |R| is in the margin
+    noisy = LevelProblem([(1e4 * np.eye(2) + 1e-12 * SX, SX[None])], [e], [1e8], [0], offset="fixed")
+    model = module._Model([noisy])
+    signs, dropped = module._sign_symmetries(model)
+    assert [s.tolist() for s in signs] == [[-1]]
+    module._domain(model, [noisy], ([-0.1], [0.1]), 1.0, np.zeros(1), signs, dropped)
+    folded = model.margin.copy()
+    module._domain(model, [noisy], ([-0.1], [0.1]), 1.0, np.zeros(1), [], dropped)
+    move = np.linalg.norm(2e-12 * SX, 2)                    # H(x) - D H(-x) D with D = diag(1, -1)
+    assert folded[0] - model.margin[0] >= move * (1 - 1e-3)
+
+
+def test_result_is_inside_the_box():
+    problem = LevelProblem([(0 * SX, SX[None])], [1.0], [1e14], [1], offset="fixed")
+    cert = certify(problem, ([-1.0], [0.9999995]), x0=[[0.9]], starts=0)
+    assert -1 <= cert.x[0] <= 0.9999995 and cert.symmetries == []
+
+
+def test_same_copy_is_reported_with_noisy_matrices():
+    """Rounding noise in the matrices must not choose between equivalent parameter sets."""
+    names = ["B40", "B44", "B60", "B64"]
+    problem, _ = er_problem(names, 3.0, 9)
+    best = certify(problem).x
+    signs = set()
+    for seed in range(6):
+        rng = np.random.default_rng(seed)
+        blocks = []
+        for b in problem.blocks:
+            noise = 1e-15 * rng.normal(size=b.h.shape) * np.abs(b.h).max((1, 2), keepdims=True)
+            blocks.append((b.h0, b.h + noise + noise.transpose(0, 2, 1), b.degeneracy, b.repeat))
+        for x0 in (best, best * [1, -1, 1, -1]):
+            cert = certify(LevelProblem(blocks, problem.energies), x0=x0, near=0.1, starts=0)
+            assert len(cert.symmetries) == 1 and cert.x[1] >= 0
+            assert all(r.x[1] >= 0 for r in cert.regions)
+            signs.add(tuple(np.sign(cert.x)))
+    assert len(signs) == 1
+
+
+def test_products_of_stated_symmetries():
+    """Levels +-sqrt(x^2 + y^2 + 1): the signs of x and of y are free, one by one and together."""
+    h = np.zeros((2, 4, 4))
+    h[0, :2, 2:] = h[0, 2:, :2] = np.diag([1.0, -1.0])
+    h[1, :2, 2:] = h[1, 2:, :2] = SX
+    problem = LevelProblem([(np.diag([1.0, 1, -1, -1]), h, 1, 2)], [-3.0, 3.0], offset="fixed")
+    cert = certify(problem, ([-4.0, -4.0], [4.0, 4.0]), x0=[[-2.0, -2.0]], starts=0,
+                   symmetries=[[-1, 1], [1, -1]])
+    assert len(cert.symmetries) == 3 and np.all(cert.x >= 0)
+    assert np.hypot(*cert.x) == pytest.approx(np.sqrt(8), abs=1e-3)
+    assert "conditional" in cert.summary()
+
+
+def test_integer_matrices_do_not_overflow():
+    block = (np.zeros((1, 1), np.int8), np.array([[[100]]], np.int8))
+    cert = certify(LevelProblem([block], [100.0], offset="fixed"), ([0.0], [2.0]))
+    assert cert.x[0] == pytest.approx(1) and cert.chi2 < 1e-6
+
+
+def test_multiple_of_the_unit_matrix_is_not_determined():
+    """0.1 x 1 only shifts the levels: the free offset absorbs it and every x fits."""
+    problem = LevelProblem([(np.diag([-1.0, 0, 1]), 0.1 * np.eye(3)[None])], [-1.0, 0, 1])
+    with pytest.raises(ValueError, match="box"):
+        certify(problem)
+    assert not certify(problem, ([-1.0], [1.0])).covers_all
+
+
+def test_limits_are_kept():
+    problem, _ = er_problem(D2D, 3.0, 8)
+    assert certify(problem, max_cells=1).cells == 1
+    tracemalloc.start()
+    try:
+        cert = certify(problem, max_memory=2e6, rel_tol=1e-16, abs_tol=1e-16, max_seconds=2)
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    assert not cert.finished and cert.lower_bound <= 4.3420829 and peak < 3e6
+
+
+@pytest.mark.parametrize("bad", [dict(rel_tol=-0.1), dict(rel_tol=1.0), dict(rel_tol=np.nan),
+                                 dict(abs_tol=-1.0), dict(near=-0.1), dict(near=np.nan),
+                                 dict(resolution=0.0)])
+def test_tolerances_are_checked(bad):
+    with pytest.raises(ValueError, match="needs"):
+        certify(LevelProblem([(0 * SX, SX[None])], [-1.0, 1.0]), **bad)

@@ -1,9 +1,11 @@
 """Radial tables: unit conversions, shielding and trends."""
+import logging
+
 import numpy as np
 import pytest
 
 from starkfield.constants import A0_ANGSTROM
-from starkfield.radial import (ions, parse_ion, radial_integrals, shell_of,
+from starkfield.radial import (_doubts, _soc, ions, parse_ion, radial_integrals, shell_of,
                                shielding_factors, spin_orbit)
 
 
@@ -25,6 +27,7 @@ def test_published_values_and_units():
     assert radial_integrals("Er3+", units="au")[2] == pytest.approx(0.773)
     assert radial_integrals("Er3+")[2] == pytest.approx(0.773 * 0.529177210903**2)
     assert radial_integrals("Er3+", units="au", shielded=True)[2] == pytest.approx(0.773 * 0.456)
+    assert shielding_factors("Er3+") == {2: 0.544, 4: -0.0427, 6: -0.0310}
     # Freeman et al. (1976), U4+
     assert radial_integrals("U4+", units="au")[6] == pytest.approx(47.774)
     assert shielding_factors("U4+") == {}
@@ -46,3 +49,43 @@ def test_lanthanide_contraction(k):
 def test_higher_charge_is_more_compact():
     for low, high in (("Ti2+", "Ti3+"), ("Fe2+", "Fe3+"), ("Mn2+", "Mn4+"), ("U3+", "U4+")):
         assert radial_integrals(high)[2] < radial_integrals(low)[2]
+
+
+def test_moment_inequality():
+    """<r^2>^2 <= <r^4> and <r^4>^2 <= <r^2> <r^6> for any density (Cauchy-Schwarz)."""
+    for ion in ions():
+        r = radial_integrals(ion)
+        assert r[2] ** 2 < r[4] and (6 not in r or r[4] ** 2 < r[2] * r[6]), ion
+
+
+D_SERIES = ("Ti V Cr Mn Fe Co Ni Cu", "Y Zr Nb Mo Tc Ru Rh Pd Ag Cd", "Hf Ta W Re Os Ir Pt Au")
+
+
+def pairs(table):
+    """(ion, more compact ion): next element with the same charge, next charge of an element."""
+    for row in D_SERIES:
+        lines = [[f"{e}{q}+" for e in row.split()] for q in range(1, 8)]
+        lines += [[f"{e}{q}+" for q in range(1, 8)] for e in row.split()]
+        for line in lines:
+            known = [ion for ion in line if ion in table]
+            yield from zip(known, known[1:])
+
+
+def test_trends_of_the_transition_metals():
+    """Without the doubtful rows, d shells contract and zeta grows along a series and with charge."""
+    doubt_r, doubt_soc = (_doubts(f"transition_metal_{x}.csv") for x in ("r", "soc"))
+    assert set(doubt_r) == {"Zr1+", "Pd4+", "Cd3+", "W6+"}
+    assert set(doubt_soc) == {"Rh4+", "Pd3+", "W6+", "Re3+", "Os2+", "Ir3+", "Pt4+"}
+    r2 = {ion: radial_integrals(ion)[2] for ion in ions()
+          if shell_of(ion)[0] == 2 and ion not in doubt_r}
+    zeta = {ion: z for ion, z in _soc().items() if ion not in doubt_soc}
+    assert all(r2[b] < r2[a] for a, b in pairs(r2))
+    assert all(zeta[b] >= zeta[a] for a, b in pairs(zeta))
+
+
+def test_doubtful_rows_are_reported(caplog):
+    with caplog.at_level(logging.WARNING, "starkfield"):
+        radial_integrals("Zr2+"), spin_orbit("Zr+")
+        assert not caplog.records
+        radial_integrals("Zr+"), spin_orbit("Re3+")
+    assert ["Zr+" in caplog.messages[0], "Re3+" in caplog.messages[1]] == [True, True]

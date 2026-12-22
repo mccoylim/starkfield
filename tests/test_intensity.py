@@ -126,3 +126,56 @@ def test_undetermined_combination_is_reported():
     fit = linear_fit(a, [1.0, 2.0, 3.0])
     assert np.isinf(fit.errors[:2]).all() and fit.errors[2] == pytest.approx(1)
     np.testing.assert_allclose(np.abs(fit.undetermined), [[np.sqrt(0.5), np.sqrt(0.5), 0]], atol=1e-12)
+
+
+def test_trace_bound_constrains_the_fit():
+    """W_11 = 0 and W_12 = 1 is only approached for W_22 -> infinity: tr W <= tau makes it a problem
+    with a solution. With W = [[p, q], [q, tau - p]], q^2 = p (tau - p), a scan over p gives it."""
+    a = np.array([[[1.0, 0], [0, 0]], [[0, 0.5], [0.5, 0]]])
+    free = psd_fit([a], [0.0, 1.0], max_iterations=300)
+    assert free.gap == np.inf and not free.converged
+    for tau in (0.5, 10.0):
+        fit = psd_fit([a], [0.0, 1.0], trace_bound=tau)
+        p = np.linspace(0, tau, 2_000_001)
+        q = np.minimum(np.sqrt(p * (tau - p)), 1.0)
+        assert fit.converged and fit.gap >= 0 and fit.conditional == tau
+        assert np.trace(fit.matrices[0]) <= tau * (1 + 1e-12)
+        assert fit.cost == pytest.approx(np.min(p**2 + (q - 1) ** 2) / 2, abs=2e-8)
+    with pytest.raises(ValueError, match="trace_bound"):
+        psd_fit([a], [0.0, 1.0], trace_bound=0.0)
+
+
+@pytest.mark.parametrize("scales", [(1.0, 1.0), (1.0, 30.0), (30.0, 1.0)])
+def test_trace_bound_with_unequal_blocks(scales):
+    """The bound is on tr W_1 + tr W_2 in the units of W, whatever the size of the operators."""
+    rng = np.random.default_rng(12)
+    for _ in range(3):
+        ops = [s * hermitian(rng, 4, 2, True) for s in scales]
+        ops = [o - np.trace(o, axis1=1, axis2=2)[:, None, None] * np.eye(2) / 2 for o in ops]
+        b, tau = 20 * rng.normal(size=4), 0.7               # traceless: no positive combination
+        fit = psd_fit(ops, b, trace_bound=tau, tol=1e-9)
+
+        # W_b = F_b F_b^T with sum |F_b|^2 = tau: adding a multiple of 1 changes no signal, so the
+        # best W can be given the full trace
+        def residual(v):
+            f = (v * np.sqrt(tau) / np.linalg.norm(v)).reshape(2, 2, 2)
+            return sum(np.einsum("iab,bc,ac->i", o, m, m) for o, m in zip(ops, f)) - b
+        reference = min(least_squares(residual, rng.normal(size=8), xtol=1e-15, ftol=1e-15,
+                                      gtol=1e-12).cost for _ in range(6))
+        assert fit.converged and sum(np.trace(w) for w in fit.matrices) <= tau * (1 + 1e-12)
+        assert 0 <= fit.gap and fit.cost - fit.gap <= reference * (1 + 1e-9)
+        assert fit.cost == pytest.approx(reference, rel=1e-6)
+
+
+def test_integer_operators_do_not_overflow():
+    fit = psd_fit([np.array([[[100]]], np.int8)], [100.0])
+    assert fit.converged and fit.matrices[0][0, 0] == pytest.approx(1)
+    assert linear_fit(np.array([[100], [100]], np.int8), [100, 100]).x[0] == pytest.approx(1)
+
+
+def test_gap_of_a_nearly_singular_design():
+    """A = [[1, 1], [0, 1e-16]] reaches b = (0, 1) exactly, but only with x = 1e16 (-1, 1)."""
+    fit = linear_fit([[1.0, 1.0], [0.0, 1e-16]], [0.0, 1.0])
+    assert fit.chi2 - fit.gap <= 1e-12
+    wide = linear_fit(np.ones((1, 3)), [2.0])
+    assert wide.chi2 < 1e-20 and len(wide.undetermined) == 2 and np.isinf(wide.errors).all()

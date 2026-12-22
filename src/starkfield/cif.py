@@ -10,6 +10,7 @@ from __future__ import annotations
 import itertools
 import logging
 import re
+from collections import Counter
 from dataclasses import dataclass, replace
 from math import sqrt
 from pathlib import Path
@@ -126,7 +127,7 @@ def _number(text: str) -> tuple[float | None, float]:
 
 def parse_symop(text: str) -> tuple[np.ndarray, np.ndarray]:
     """(W, t) of an operation written like "-y+1/2, x-y, z+0.25": f' = W f + t."""
-    parts = text.replace(" ", "").lower().split(",")
+    parts = "".join(text.split()).lower().split(",")
     if len(parts) != 3:
         raise CIFError(f"symmetry operation needs three components: {text!r}")
     W, t = np.zeros((3, 3), dtype=int), np.zeros(3)
@@ -150,13 +151,31 @@ def parse_symop(text: str) -> tuple[np.ndarray, np.ndarray]:
     return W, np.where(np.abs(rounded - t) < 1e-3, rounded, t)
 
 
-def _check_group(ops: list[tuple[np.ndarray, np.ndarray]]) -> None:
-    def key(W, t):
-        return W.astype(int).tobytes() + (np.round(t * 24).astype(int) % 24).tobytes()
+class _Operations:
+    """Set of symmetry operations modulo lattice translations; translations agree to 1e-3."""
 
-    known = {key(W, t) for W, t in ops}
+    def __init__(self):
+        self.translations: dict[bytes, list[np.ndarray]] = {}
+
+    def add(self, W: np.ndarray, t: np.ndarray) -> bool:
+        """Add an operation; False if it is already there."""
+        if (W, t) in self:
+            return False
+        self.translations.setdefault(W.astype(int).tobytes(), []).append(t)
+        return True
+
+    def __contains__(self, operation) -> bool:
+        W, t = operation
+        return any(max(abs(x - round(x)) for x in (t - known).tolist()) < 1e-3
+                   for known in self.translations.get(W.astype(int).tobytes(), ()))
+
+
+def _check_group(ops: list[tuple[np.ndarray, np.ndarray]]) -> None:
+    known = _Operations()
+    for W, t in ops:
+        known.add(W, t)
     for (W1, t1), (W2, t2) in itertools.product(ops, ops):
-        if key(W1 @ W2, W1 @ t2 + t1) not in known:
+        if (W1 @ W2, W1 @ t2 + t1) not in known:
             raise CIFError("the symmetry operations do not form a group (incomplete loop?)")
 
 
@@ -217,6 +236,36 @@ def _by_position(atoms: list[Neighbour], tol: float) -> list[list[Neighbour]]:
     return out
 
 
+_AROUND = np.array(list(itertools.product((-1, 0, 1), repeat=3)))
+
+
+def _reduced(lattice: np.ndarray) -> np.ndarray:
+    """Integer U such that the rows of U @ lattice are a Minkowski-reduced (shortest) basis.
+
+    The longest vector is replaced by its shortest difference from the plane lattice of the other two
+    until it no longer shrinks. The nearest lattice point is then found among the neighbours of the
+    rounded one, which fails for a skewed cell.
+    """
+    U = np.eye(3, dtype=int)
+    while True:
+        U = U[np.argsort(np.linalg.norm(U @ lattice, axis=1), kind="stable")]
+        while True:                                         # Gauss reduction of the two shorter ones
+            a, b = U[:2] @ lattice
+            b_new = U[1] - round(a @ b / (a @ a)) * U[0]
+            if np.linalg.norm(b_new @ lattice) >= np.linalg.norm(b) * (1 - 1e-12):
+                break
+            U[1] = b_new
+            if np.linalg.norm(U[1] @ lattice) < np.linalg.norm(a):
+                U[[0, 1]] = U[[1, 0]]
+        plane, c = U[:2] @ lattice, U[2] @ lattice
+        near = np.round(np.linalg.lstsq(plane.T, c, rcond=None)[0]).astype(int)
+        options = U[2] - (near + _AROUND[:, :2]) @ U[:2]
+        length = np.linalg.norm(options @ lattice, axis=1)
+        if length.min() >= np.linalg.norm(c) * (1 - 1e-12):
+            return U
+        U[2] = options[length.argmin()]
+
+
 @dataclass
 class Crystal:
     """A periodic structure. The Cartesian frame has x along a and b in the xy plane."""
@@ -228,10 +277,14 @@ class Crystal:
     name: str = ""
 
     def __post_init__(self) -> None:
+        known = _Operations()                               # a file may repeat operations
+        self.operations = [(W, t) for W, t in self.operations if known.add(W, t)]
+        self._short = _reduced(self.lattice)                # basis change to a compact cell
         for W in self.rotations():
             if not np.allclose(W @ W.T, np.eye(3), atol=1e-2):
                 raise CIFError("a symmetry operation does not preserve the unit cell")
         self.sites = [self._snap(s) for s in self.sites]
+        self._check_occupancies()
 
     def __repr__(self) -> str:
         a, b, c, alpha, beta, gamma = self.cell
@@ -270,17 +323,41 @@ class Crystal:
                 return s
         raise KeyError(f"no site {key!r}; labels are {[s.label for s in self.sites]}")
 
+    def _nearest_image(self, d: np.ndarray) -> np.ndarray:
+        """The shortest vector that differs from ``d`` by a lattice translation (fractional)."""
+        rounded = np.round(d @ np.linalg.inv(self._short))
+        images = d - (rounded + _AROUND) @ self._short
+        return images[((images @ self.lattice) ** 2).sum(axis=1).argmin()]
+
     def _distance(self, f1: np.ndarray, f2: np.ndarray) -> float:
-        d = f1 - f2
-        return float(np.linalg.norm((d - np.round(d)) @ self.lattice))
+        return float(np.linalg.norm(self._nearest_image(f1 - f2) @ self.lattice))
 
     def _stabiliser(self, frac: np.ndarray) -> list[tuple[np.ndarray, np.ndarray]]:
         return [(W, t) for W, t in self.operations if self._distance(W @ frac + t, frac) < self.tol]
 
+    def _check_occupancies(self, tol: float = 0.01) -> None:
+        """No position may hold less than nothing or more than one atom (``tol``: rounded numbers)."""
+        for s in self.sites:
+            if not -1e-9 <= s.occupancy <= 1 + tol:
+                raise CIFError(f"site {s.label} has occupancy {s.occupancy:g}")
+        if not self.sites:
+            return
+        W, t = (np.array(x) for x in zip(*self.operations))
+        images = np.einsum("oij,sj->osi", W, [s.frac for s in self.sites]) + t[:, None]
+        occupancy = np.array([s.occupancy for s in self.sites])
+        for s in self.sites:
+            d = (images - s.frac) @ np.linalg.inv(self._short)
+            d = (d - np.round(d)) @ self._short @ self.lattice
+            here = (np.linalg.norm(d, axis=2) < self.tol).any(axis=0)
+            if occupancy[here].sum() > 1 + tol:
+                names = ", ".join(a.label for a, h in zip(self.sites, here) if h)
+                raise CIFError(f"sites {names} share a position with a total occupancy of "
+                               f"{occupancy[here].sum():g}")
+
     def _snap(self, s: Site) -> Site:
         """Put a site that is within ``tol`` of a special position exactly on it."""
         images = [W @ s.frac + t for W, t in self._stabiliser(s.frac)]
-        frac = np.mean([p - np.round(p - s.frac) for p in images], axis=0)
+        frac = s.frac + np.mean([self._nearest_image(p - s.frac) for p in images], axis=0)
         if self._distance(frac, s.frac) > 0.01:
             log.warning("site %s moved by %.3f angstrom onto a special position", s.label,
                         self._distance(frac, s.frac))
@@ -305,9 +382,7 @@ class Crystal:
 
     def site_symmetry(self, key: str | int) -> str:
         """Schoenflies name of the site group, from the space-group operations."""
-        stabiliser = self._stabiliser(self.site(key).frac)
-        unique = {W.tobytes(): (W, t) for W, t in stabiliser}        # a file may repeat operations
-        return _classify(self.rotations(unique.values()))
+        return _classify(self.rotations(self._stabiliser(self.site(key).frac)))
 
     def neighbours(self, site: str | int, n: int | None = None, rmax: float | None = None,
                    elements: tuple[str, ...] | None = None,
@@ -320,20 +395,25 @@ class Crystal:
         """
         if (n is None) == (rmax is None):
             raise ValueError("give exactly one of n and rmax")
+        if (n is not None and n < 1) or (rmax is not None and not 0 < rmax < np.inf):
+            raise ValueError("n must be at least 1 and rmax positive and finite")
         centre = self.site(site).frac
-        atoms = [(s, p) for s in self.sites
+        atoms = [(s, p) for i, s in enumerate(self.sites)
                  if (elements is None or s.element in elements)
                  and (not anions or (s.oxidation or 0) < 0)
-                 for p in self.orbit(s.label)]
+                 for p in self.orbit(i)]
         if not atoms:
             raise ValueError("no atoms of the requested kind")
-        inverse_norm = np.linalg.norm(np.linalg.inv(self.lattice), axis=0)
-        positions = np.array([p for _, p in atoms])
+        cell = self._short @ self.lattice
+        inverse_norm = np.linalg.norm(np.linalg.inv(cell), axis=0)
+        # differences to the site in the compact cell, moved to within half a cell
+        offsets = (np.array([p for _, p in atoms]) - centre) @ np.linalg.inv(self._short)
+        offsets -= np.round(offsets)
         radius = rmax if rmax is not None else 4.0
         while True:
             span = np.ceil(radius * inverse_norm).astype(int) + 1
             shifts = np.array(list(itertools.product(*[range(-m, m + 1) for m in span])))
-            vectors = (positions[:, None, :] - centre + shifts[None]) @ self.lattice
+            vectors = (offsets[:, None, :] + shifts[None]) @ cell
             dist = np.linalg.norm(vectors, axis=2)
             hits = np.argwhere((dist > self.tol) & (dist <= radius + 1e-9))
             out = [Neighbour(vectors[i, j], float(dist[i, j]), a.label, a.element, a.oxidation,
@@ -401,14 +481,29 @@ def _element(symbol: str) -> str:
     for name in (letters[:2].capitalize(), letters[:1].upper()):
         if name in _ELEMENTS:
             return name
+    if letters == "X":                                      # unknown species, see Environment.to_cif
+        return "X"
     raise CIFError(f"no element in atom symbol {symbol!r}")
+
+
+def _unique(labels: list[str]) -> list[str]:
+    """Labels that occur more than once (or symbols used as labels) get the suffix _1, _2, ..."""
+    count, out = Counter(labels), []
+    seen: Counter = Counter()
+    for label in labels:
+        seen[label] += 1
+        out.append(f"{label}_{seen[label]}" if count[label] > 1 else label)
+    if len(set(out)) < len(out):
+        raise CIFError("the atom site labels are not unique")
+    return out
 
 
 def read_cif(path: str | Path, block: str | None = None, tol: float = 0.05) -> Crystal:
     """Read cell, symmetry operations and atom sites from a CIF file.
 
     ``block`` selects a data block (default: the first with atomic coordinates). ``tol`` in
-    angstrom decides when two positions are the same atom.
+    angstrom decides when two positions are the same atom. Repeated labels, or repeated symbols in a
+    file without labels, are numbered: O2-_1, O2-_2.
     """
     blocks = _blocks(Path(path).read_text(encoding="utf-8", errors="replace"))
     with_atoms = [k for k, v in blocks.items() if "_atom_site_fract_x" in v]
@@ -433,13 +528,15 @@ def read_cif(path: str | Path, block: str | None = None, tol: float = 0.05) -> C
     strings = next((data[t] for t in ("_space_group_symop_operation_xyz",
                                       "_symmetry_equiv_pos_as_xyz") if t in data), None)
     if strings is None:
-        group = next((data[t][0] for t in ("_space_group_it_number", "_symmetry_int_tables_number",
-                                           "_space_group_name_h-m_alt",
-                                           "_symmetry_space_group_name_h-m") if t in data), None)
-        if group is not None and group.replace(" ", "").upper() not in ("1", "P1", "?", "."):
-            raise CIFError(f"space group {group!r} is declared but there is no symmetry operation "
-                           "loop (_space_group_symop_operation_xyz); add it to the file")
-        if group is None:
+        # number, Hermann-Mauguin names (short, full, ...) and Hall name, in the old and new spelling
+        declared = [v[0] for tag, v in data.items() if v[0] not in ("?", ".") and tag.startswith((
+            "_space_group_it_number", "_symmetry_int_tables_number", "_space_group_name_",
+            "_symmetry_space_group_name_"))]
+        for group in declared:
+            if "".join(group.split()).upper() not in ("1", "P1"):
+                raise CIFError(f"space group {group!r} is declared but there is no symmetry operation "
+                               "loop (_space_group_symop_operation_xyz); add it to the file")
+        if not declared:
             log.warning("no symmetry information: assuming P1")
         strings = ["x,y,z"]
     ops = [parse_symop(s) for s in strings]
@@ -464,6 +561,7 @@ def read_cif(path: str | Path, block: str | None = None, tol: float = 0.05) -> C
     labels = data.get("_atom_site_label", symbols)
     if labels[0] is None:
         raise CIFError("atom sites need _atom_site_label or _atom_site_type_symbol")
+    labels = _unique(labels)
     sites = []
     for i in range(count):
         if column("_atom_site_calc_flag")[i].lower() == "dum":
@@ -471,7 +569,7 @@ def read_cif(path: str | Path, block: str | None = None, tol: float = 0.05) -> C
         numbers = [_number(data[f"_atom_site_fract_{x}"][i]) for x in "xyz"]
         if any(v is None for v, _ in numbers):
             raise CIFError(f"site {labels[i]} has no coordinates")
-        symbol = symbols[i] or labels[i]
+        symbol = symbols[i] or data["_atom_site_label"][i]
         occupancy = _number(column("_atom_site_occupancy")[i])[0]
         group = column("_atom_site_disorder_group")[i]
         sites.append(Site(

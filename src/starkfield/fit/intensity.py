@@ -21,7 +21,8 @@ _EPS = np.finfo(float).eps
 
 
 def _weighted(a, b, sigma):
-    a, b = np.asarray(a), np.asarray(b, float)
+    a = np.asarray(a, complex if np.iscomplexobj(a) else float)      # small integers would overflow
+    b = np.asarray(b, float)
     if b.ndim != 1 or a.shape[0] != len(b):
         raise ValueError("the first axis of the design must match the data")
     if not np.all(np.isfinite(a)) or not np.all(np.isfinite(b)):
@@ -48,8 +49,10 @@ class LinearFit:
     For a non-negative fit it is the covariance with the components at zero held there (their rows are
     0). Components that the data do not determine have infinite variance and nan covariances;
     ``undetermined`` holds an orthonormal basis (rows) of the free combinations. ``gap``: chi2 is
-    at most this much above the global minimum (0 up to rounding for the unconstrained fit; inf if
-    no bound was found).
+    at most this much above the global minimum. For the unconstrained fit it is 0 up to rounding, unless
+    singular values of the design are too small to be told from 0. Whether such a direction can fit the
+    data cannot be decided in double precision, so the part of the residual that it could remove is
+    counted in the gap. For the non-negative fit it is inf if no bound was found.
     """
 
     x: np.ndarray
@@ -96,12 +99,13 @@ def linear_fit(design, data, sigma=None, nonnegative: bool = False) -> LinearFit
             y = residual - excess * lift
         gap = chi2 - 2 * _dual_value(y, b) if excess == 0 or lift is not None else np.inf
         gap = max(gap, 0.0)
-    else:
-        projection = np.linalg.lstsq(scaled, residual, rcond=None)[0]
-        gap = float(np.sum((scaled @ projection) ** 2))
 
     free = np.flatnonzero(~active)
-    u, s, vt = np.linalg.svd(scaled[:, free], full_matrices=True)
+    # the full matrices are needed only for the null space of a design with fewer rows than columns
+    u, s, vt = np.linalg.svd(scaled[:, free], full_matrices=len(b) < len(free))
+    if not nonnegative:                                     # u spans all A x, also where s is tiny
+        directions = min(len(b), np.count_nonzero(scaled.any(axis=0)))
+        gap = float(np.sum((u[:, :directions].T @ residual) ** 2))
     rank = int(np.sum(s > max(a.shape) * _EPS * s.max(initial=0.0)))
     null = vt[rank:]
     cov = (vt[:rank].T / s[:rank] ** 2) @ vt[:rank]
@@ -125,9 +129,9 @@ def linear_fit(design, data, sigma=None, nonnegative: bool = False) -> LinearFit
 class PSDFit:
     """Result of :func:`psd_fit`. ``cost`` = chi2 / 2 = f(W); the global minimum is >= cost - gap.
 
-    ``conditional`` is None if the gap is unconditional; otherwise the bound tau on the total trace that the
-    caller gave: the gap then only covers matrices with sum_b tr W_b <= tau. Without a bound of either
-    kind ``gap`` is inf. ``converged``: gap <= tol |b|^2 / 2.
+    ``conditional`` is None if the fit is over all W >= 0; otherwise it is the bound tau that the caller
+    gave, and solution, gap and convergence are those of the fit with sum_b tr W_b <= tau. If neither
+    kind of bound is available ``gap`` is inf. ``converged``: gap <= tol |b|^2 / 2.
     """
 
     matrices: list[np.ndarray]
@@ -154,7 +158,9 @@ def psd_fit(operators: Sequence, data, sigma=None, *, trace_bound: float | None 
         outer product of the coefficient vectors. If all A_b are real, W_b is real symmetric: the real
         part of any solution is a solution.
     data, sigma : m numbers and their standard deviations (default 1).
-    trace_bound : used only if no unconditional bound exists (see :class:`PSDFit`), in the units of W.
+    trace_bound : largest total trace sum_b tr W_b, in the units of W. It constrains the fit if no
+        combination of the data is positive for every W, because the minimum may then not exist and has
+        no other bound. If there is such a combination it is not needed, and is ignored.
     tol : stop when gap <= tol |b/sigma|^2 / 2.
 
     The solver is the alternating direction method of multipliers with an exact quadratic step (one
@@ -166,6 +172,8 @@ def psd_fit(operators: Sequence, data, sigma=None, *, trace_bound: float | None 
     ([[2.0, 0.0], [0.0, 0.0]], 0.5, True)
     """
     blocks = [np.asarray(o) for o in operators]
+    if trace_bound is not None and not 0 < trace_bound < np.inf:
+        raise ValueError("trace_bound must be positive and finite")
     if any(o.ndim != 3 or o.shape[1] != o.shape[2] for o in blocks):
         raise ValueError("each operator array must have shape (m, n, n)")
     weighted = [_weighted(o, data, sigma) for o in blocks]
@@ -173,8 +181,13 @@ def psd_fit(operators: Sequence, data, sigma=None, *, trace_bound: float | None 
     ops = [(o + o.conj().transpose(0, 2, 1)) / 2 for o, _ in weighted]
     # one scale per block makes the blocks comparable
     scales = [max(np.linalg.norm(o) / np.sqrt(o.shape[1]), 1e-300) for o in ops]
+    lift = _strictly_positive([o / s for o, s in zip(ops, scales)])
+    tau = None
+    if lift is None and trace_bound is not None:            # one common scale keeps the trace a trace
+        scales = [max(scales)] * len(ops)
+        tau = trace_bound * scales[0]
     ops = [o / s for o, s in zip(ops, scales)]
-    cone = _Cone(ops)
+    cone = _Cone(ops, tau)
     a = np.concatenate([cone.vector(i, o) for i, o in enumerate(ops)], axis=1)
 
     half = float(b @ b) / 2
@@ -184,9 +197,6 @@ def psd_fit(operators: Sequence, data, sigma=None, *, trace_bound: float | None 
     if e[-1] == 0 or half == 0:                             # W = 0 is exact
         zero = np.zeros(a.shape[1])
         return PSDFit(cone.matrices(zero, scales), a @ zero, half, 0.0, True, None, 0)
-    lift = _strictly_positive(ops)
-    tau = None if trace_bound is None or lift is not None else trace_bound * max(scales)
-    conditional = None if tau is None else trace_bound
 
     qh = q.T @ h
     rho = float(np.sqrt(e[-1] * e[e > 1e-12 * e[-1]].min()))
@@ -203,7 +213,7 @@ def psd_fit(operators: Sequence, data, sigma=None, *, trace_bound: float | None 
         lower = max(lower, f - g)
         if f < cost:
             best, cost = w, f
-        gap = cost - lower
+        gap = max(cost - lower, 0.0)
         if gap <= tol * half:
             break
         r, s = np.linalg.norm(x - z), rho * np.linalg.norm(z - old)
@@ -217,7 +227,7 @@ def psd_fit(operators: Sequence, data, sigma=None, *, trace_bound: float | None 
     if sigma is not None:
         predicted = predicted * np.asarray(sigma, float)
     return PSDFit(cone.matrices(best, scales), predicted, cost, gap, bool(gap <= tol * half),
-                  conditional if np.isfinite(gap) else None, iteration)
+                  None if tau is None else trace_bound, iteration)
 
 
 def _gap(cone, a, b, z, lift, tau):
@@ -225,6 +235,8 @@ def _gap(cone, a, b, z, lift, tau):
     p = a @ z
     size = p @ p
     factor = max(p @ b / size, 0.0) if size > 0 else 0.0
+    if tau is not None and factor * cone.trace(z) > tau:
+        factor = tau / cone.trace(z)
     z, y = factor * z, b - factor * p
     cost = float(y @ y) / 2
     mu = cone.largest(a.T @ y) + 4 * _EPS * np.linalg.norm(a) * np.linalg.norm(b)
@@ -237,9 +249,13 @@ def _gap(cone, a, b, z, lift, tau):
 
 
 class _Cone:
-    """Hermitian blocks as real vectors with the Frobenius inner product."""
+    """Hermitian blocks as real vectors with the Frobenius inner product.
 
-    def __init__(self, ops):
+    ``tau``: optional bound on the total trace of the positive-semidefinite matrices.
+    """
+
+    def __init__(self, ops, tau=None):
+        self.tau = tau
         self.sizes = [o.shape[1] for o in ops]
         self.real = [not np.iscomplexobj(o) or not np.any(o.imag) for o in ops]
         self.upper = [np.triu_indices(n, 1) for n in self.sizes]
@@ -266,12 +282,20 @@ class _Cone:
         return m
 
     def project(self, v):
-        """Nearest vector with every block positive semidefinite."""
+        """Nearest vector with every block positive semidefinite and a total trace of at most tau."""
         out = np.empty_like(v)
-        for i, sl in enumerate(self.slices):
-            e, q = np.linalg.eigh(self.matrix(i, v[sl]))
-            out[sl] = self.vector(i, (q * np.maximum(e, 0.0)) @ q.conj().T)
+        systems = [np.linalg.eigh(self.matrix(i, v[sl])) for i, sl in enumerate(self.slices)]
+        shift = 0.0
+        if self.tau is not None:                            # sum max(e - shift, 0) = tau
+            e = np.sort(np.concatenate([e for e, _ in systems]))[::-1]
+            shift = max(np.max((np.cumsum(e) - self.tau) / np.arange(1, len(e) + 1)), 0.0)
+        for i, (sl, (e, q)) in enumerate(zip(self.slices, systems)):
+            out[sl] = self.vector(i, (q * np.maximum(e - shift, 0.0)) @ q.conj().T)
         return out
+
+    def trace(self, v) -> float:
+        """Sum of the traces of all blocks."""
+        return float(sum(v[sl][:n].sum() for sl, n in zip(self.slices, self.sizes)))
 
     def largest(self, v) -> float:
         """Largest eigenvalue over all blocks."""

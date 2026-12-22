@@ -7,7 +7,9 @@
 # doi:10.1016/0166-1280(95)04297-0.
 # One-electron spin-orbit constant in cm^-1. The sign is PyCrystalField's (negative for
 # ions it treats as more than half filled); starkfield uses the magnitude.
-# ion,zeta_signed
+# zeta should grow with charge and along a series. Rows that break this, compared with their
+# neighbours, are marked "doubtful"; starkfield logs a warning when they are used.
+# ion,zeta_signed[,doubtful: reason]
 Ti2+,121
 Ti3+,154
 V2+,168
@@ -46,9 +48,9 @@ Ru4+,1350
 Ru6+,1700
 Rh2+,-1194
 Rh3+,-1360
-Rh4+,1350
+Rh4+,1350,doubtful: smaller than Rh3+ and equal to Ru4+
 Pd2+,-1293
-Pd3+,-1211
+Pd3+,-1211,doubtful: smaller than Pd2+ and Rh3+
 Pd4+,-1830
 Ag2+,-1843
 Ag3+,-1930
@@ -62,19 +64,19 @@ W2+,2500
 W3+,2686
 W4+,3108
 W5+,3483
-W6+,5070
-Re3+,5800
+W6+,5070,doubtful: 5d0 has no open 5d shell; larger than Re6+
+Re3+,5800,doubtful: 1.8 times Re4+ and larger than every other 5d 3+ ion
 Re4+,3300
 Re6+,4398
-Os2+,-2200
+Os2+,-2200,doubtful: smaller than W2+
 Os4+,4000
 Os5+,4500
 Os6+,5200
 Os7+,5200
 Ir2+,-3900
-Ir3+,-3050
+Ir3+,-3050,doubtful: smaller than Ir2+
 Ir5+,5500
 Ir6+,6000
 Pt2+,-4500
-Pt4+,-3700
+Pt4+,-3700,doubtful: smaller than Pt2+ and Os4+
 Au3+,-5200
