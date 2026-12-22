@@ -168,7 +168,7 @@ def test_units_and_tables(erbium, tmp_path):
     assert erbium.energies_in("cm^-1", zero="absolute")[0] == erbium.energies[0]
     assert erbium.states.size == 364 and erbium.states_of(-1).shape == (364, 2)
     lines = erbium.to_table().splitlines()
-    assert len(lines) == len(erbium) + 1 and "4I15/2" in lines[1] and "E3/2" in lines[1]
+    assert len(lines) == len(erbium) + 1 and "4I15/2" in lines[1] and "E1/2" in lines[1]
     path = tmp_path / "levels.csv"
     text = erbium.to_csv(path, unit="K")
     assert path.read_text(encoding="utf-8") == text

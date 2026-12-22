@@ -138,8 +138,9 @@ class Hamiltonian:
 
     def _as_dict(self, params) -> dict:
         if isinstance(params, CrystalField):
-            if params.convention != "wybourne":      # operator conventions need one multiplet
-                params = params.to("wybourne", self.ion if self.ion.basis == "multiplet" else None)
+            if params.convention != "starkfield":    # operator conventions need one multiplet
+                params = params.to("starkfield",
+                                   self.ion if self.ion.basis == "multiplet" else None)
             return dict(params.params)
         if isinstance(params, Mapping):
             return dict(params)

@@ -19,8 +19,16 @@ D3h                "y"      two-fold axis along y instead of x
 T, Th, O, Td, Oh   "111"    z along [111], x along [1 1 -2], y along [-1 1 0]
 =================  =======  ====================================================
 
-Improper operations act on the states of one l^n configuration through their rotation part
-only (the states share one parity), and on a rank-k field with an extra factor (-1)^k.
+The Hermann-Mauguin symbols "-4m2" and "-6m2" select the "mirror" and "y" settings of D2d and
+D3h, since their second position is the x direction; "-42m" and "-62m" are the default.
+
+States of an l^n configuration all have the parity p = (-1)^(n l), so an improper operation acts
+on them as its rotation part times p, and on a rank-k field as the rotation part times (-1)^k.
+The blocks, their sizes and the level counts do not depend on p, but the irrep labels do: for
+p = -1 (odd n of p or f electrons) O_h gives u labels, and labels are exchanged in groups with
+improper operations but no inversion, e.g. E1/2 and E3/2 in D2d, E1/2 and E5/2 in Td (det(g) times
+the irrep). ``adapted_basis`` takes p from the ion; elsewhere give ``parity=-1`` for odd shells
+(default +1). Some papers label the levels by the rotation part alone, which is ``parity=+1``.
 Time reversal: Theta|J M> = (-1)^(J-M) |J -M>.
 
 Reference for the double-group labels: S. L. Altmann and P. Herzig, *Point-Group Theory
@@ -50,26 +58,46 @@ HERMANN_MAUGUIN = {
     "D2h": "mmm", "C4": "4", "S4": "-4", "C4h": "4/m", "D4": "422", "C4v": "4mm",
     "D2d": "-42m", "D4h": "4/mmm", "C3": "3", "C3i": "-3", "D3": "32", "C3v": "3m",
     "D3d": "-3m", "C6": "6", "C3h": "-6", "C6h": "6/m", "D6": "622", "C6v": "6mm",
-    "D3h": "-6m2", "D6h": "6/mmm", "T": "23", "Th": "m-3", "O": "432", "Td": "-43m",
+    "D3h": "-62m", "D6h": "6/mmm", "T": "23", "Th": "m-3", "O": "432", "Td": "-43m",
     "Oh": "m-3m",
 }
 _ALIASES = {
     "s2": "Ci", "c1h": "Cs", "c1v": "Cs", "s6": "C3i", "v": "D2", "vh": "D2h", "vd": "D2d",
-    "2mm": "C2v", "-4m2": "D2d", "-62m": "D3h", "m3": "Th", "m3m": "Oh",
+    "-4m2": "D2d", "-6m2": "D3h", "m3": "Th", "m3m": "Oh",
 }
+# Hermann-Mauguin symbols that fix the direction of x: symbol -> setting
+_ORIENTED = {"-42m": None, "-4m2": "mirror", "-62m": None, "-6m2": "y"}
 _CUBIC = ("T", "Th", "O", "Td", "Oh")
+_MAX_DENSE = 2000                    # largest dimension for which dense matrices are built
 _BETHE = {"A1": 1, "A2": 2, "E": 3, "T1": 4, "T2": 5, "E1/2": 6, "E5/2": 7, "F3/2": 8}
 
 
 def canonical_name(name: str) -> str:
     """Schoenflies name from a Schoenflies (any case) or Hermann-Mauguin name."""
-    key = name.strip().replace(" ", "").lower()
+    key = _name_key(name)
     for schoenflies, hm in HERMANN_MAUGUIN.items():
         if key in (schoenflies.lower(), hm):
             return schoenflies
     if key in _ALIASES:
         return _ALIASES[key]
+    if key in ("2mm", "m2m"):
+        raise ValueError(f"{name!r} has its two-fold axis along x or y; C2v is available as 'mm2' "
+                         "(axis along z), so rotate the axes")
     raise ValueError(f"unknown point group {name!r}")
+
+
+def _name_key(name: str) -> str:
+    return name.strip().replace(" ", "").lower()
+
+
+def _setting(name: str, setting: str | None) -> str | None:
+    """The axis setting, taking the orientation in symbols such as "-4m2" into account."""
+    key = _name_key(name)
+    if key not in _ORIENTED or setting == _ORIENTED[key]:
+        return setting
+    if setting is not None:
+        raise ValueError(f"the orientation of {name!r} contradicts setting={setting!r}")
+    return _ORIENTED[key]
 
 
 def _generators(name: str, setting: str | None):
@@ -106,7 +134,7 @@ def _generators(name: str, setting: str | None):
         "C4h": ([rot(4), inv], 0, None),
         "D4": ([rot(4), rot(2, x)], 0, 1),
         "C4v": ([rot(4), mirror(y)], 0, 1),
-        "D2d": ([s4, mirror(y) if setting == "mirror" else rot(2, x)], 0, 1),
+        "D2d": ([s4, rot(2, x + y if setting == "mirror" else x)], 0, 1),
         "D4h": ([rot(4), rot(2, x), inv], 0, 1),
         "C3": ([rot(3)], 0, None),
         "C3i": ([rot(3), inv], 0, None),
@@ -296,8 +324,9 @@ class PointGroup:
 
     def __init__(self, name: str, setting: str | None = None):
         self.name = canonical_name(name)
-        self.hm = HERMANN_MAUGUIN[self.name]
-        self.setting = setting
+        self.setting = setting = _setting(name, setting)
+        self.hm = {("D2d", "mirror"): "-4m2", ("D3h", "y"): "-6m2"}.get(
+            (self.name, setting), HERMANN_MAUGUIN[self.name])
         gens, self._principal, self._secondary = _generators(self.name, setting)
         self.generators = gens
         self.operations = np.array(
@@ -305,6 +334,7 @@ class PointGroup:
         )
         self.order = len(self.operations)
         self._build_double_group()
+        self._row_cache: dict[tuple[float, int], dict] = {}
 
     def __repr__(self) -> str:
         setting = f", setting={self.setting!r}" if self.setting else ""
@@ -565,19 +595,30 @@ class PointGroup:
 
     # ------------------------------------------------------------ Stark levels
 
-    def multiplicities(self, j: float) -> dict[str, int]:
-        """How often each irrep occurs in the multiplet J (rotation parts only)."""
-        chi = self._multiplet_character(j)
+    def multiplicities(self, j: float, parity: int = 1) -> dict[str, int]:
+        """How often each irrep occurs in the multiplet J of the given parity (+1 or -1)."""
+        chi = self._multiplet_character(_half_integer(j)) * self._parity_factor(parity)
         counts = {i.label: int(round(np.vdot(i.characters, chi).real / len(chi)))
                   for i in self.irreps}
         return {label: n for label, n in counts.items() if n}
 
-    def level_irreps(self, j: float) -> list[tuple[str, int, int]]:
+    def _parity_factor(self, parity: int) -> np.ndarray:
+        """Factor of every double-group element on states of this parity: det(g) if it is odd."""
+        if parity not in (1, -1):
+            raise ValueError(f"parity must be +1 or -1, not {parity!r}")
+        return self._det if parity == -1 else np.ones_like(self._det)
+
+    def level_irreps(self, j: float, parity: int = 1) -> list[tuple[str, int, int]]:
         """(irrep, number of Stark levels, degeneracy of each) for the multiplet J.
 
-        Conjugate pairs joined by time reversal are written "1E+2E" and counted once.
+        ``parity`` is (-1)^(n l) of the shell, -1 for odd n of f electrons (see the module
+        docstring); it changes only the labels. Conjugate pairs joined by time reversal
+        are written "1E+2E" and counted once.
+
+        >>> PointGroup("Oh").level_irreps(3.5, parity=-1)        # Yb3+, 4f13
+        [('E1/2u', 1, 2), ('F3/2u', 1, 4), ('E5/2u', 1, 2)]
         """
-        counts = self.multiplicities(j)
+        counts = self.multiplicities(j, parity)
         out, done = [], set()
         for i, irrep in enumerate(self.irreps):
             n = counts.get(irrep.label, 0)
@@ -676,71 +717,85 @@ class PointGroup:
         s = np.einsum("gij,jk,glk->il", matrices, x, matrices)
         return s / np.sqrt(np.trace(s.conj().T @ s).real / d)
 
-    def adapted_basis(self, j_list) -> AdaptedBasis:
+    def _projected(self, j: float, parity: int) -> dict[int, list[np.ndarray]]:
+        """{irrep index: isometries of the multiplet J onto each row of the irrep}, cached."""
+        key = (j, parity)
+        if key not in self._row_cache:
+            rows: dict[int, list[np.ndarray]] = {}
+            states = np.array([wigner_d_su2(j, u) for u in self._su2])
+            states = states * self._parity_factor(parity)[:, None, None]
+            for i, irrep in enumerate(self.irreps):
+                if i in rows or int(round(2 * j)) % 2 != irrep.spinor:
+                    continue
+                projected = self._irrep_rows(i, states)
+                if projected is None:
+                    continue
+                rows[i] = projected
+                if irrep.kind == "c":           # time reversal gives the conjugate irrep
+                    theta = time_reversal_matrix(j)
+                    rows[self._partner(i)] = [theta @ v.conj() for v in projected]
+            self._row_cache[key] = rows
+        return self._row_cache[key]
+
+    def _irrep_rows(self, i: int, states: np.ndarray) -> list[np.ndarray] | None:
+        """Bases of the rows of irrep i in the representation ``states`` (None if it is absent)."""
+        matrices, d = self._irrep_matrices[i], self.irreps[i].dim
+        # Wigner projectors P_{r1} = (d/|G|) sum_g conj(D_{r1}(g)) U(g)
+        p = d / len(states) * np.einsum("gr,gab->rab", matrices[:, :, 0].conj(), states)
+        first = _range_basis(p[0])
+        if not first.shape[1]:
+            return None
+        if self.irreps[i].kind == "a":
+            first = self._time_even_basis(first, p, matrices)
+        return [first] + [p[r] @ first for r in range(1, d)]
+
+    def _time_even_basis(self, first, p, matrices) -> np.ndarray:
+        """Basis of the first row in which time-even invariant operators are real (case "a")."""
+        s = self._real_form(matrices)
+        theta = time_reversal_matrix((p.shape[1] - 1) / 2)
+        antilinear = sum(s[0, r].conj() * theta @ p[r].conj() for r in range(len(p)))
+        return _fixed_basis(first, antilinear)
+
+    @np.errstate(under="ignore")
+    def adapted_basis(self, j_list, parity: int | None = None) -> AdaptedBasis:
         """Symmetry-adapted basis for states ordered as levels J (M = -J..J ascending).
 
-        ``j_list`` is a sequence of J, or an object with ``.levels`` having ``.J``. Any
-        Hamiltonian invariant under the group is block diagonal in ``unitary()``, with
+        ``j_list`` is a sequence of J, or an object with ``.levels`` having ``.J`` (an ``Ion``).
+        Any Hamiltonian invariant under the group is block diagonal in ``unitary()``, with
         identical blocks for the rows of one irrep. For Wigner case "a" the first-row basis
         is chosen such that time-even invariant operators give real blocks.
-        """
-        js = [float(level.J) for level in j_list.levels] if hasattr(j_list, "levels") else [
-            float(j) for j in j_list]
-        offsets = np.concatenate([[0], np.cumsum([int(round(2 * j)) + 1 for j in js])])
-        dim = int(offsets[-1])
-        distinct = sorted(set(js))
-        states = {j: np.array([wigner_d_su2(j, u) for u in self._su2]) for j in distinct}
-        order = len(self._su2)
 
-        blocks: list[Block] = []
-        done: set[int] = set()
-        for i, irrep in enumerate(self.irreps):
-            if i in done:
-                continue
-            d_mu = self._irrep_matrices[i]
-            d, kind = irrep.dim, irrep.kind
-            s = self._real_form(d_mu) if kind == "a" else None
-            local = {}
-            for j in distinct:
-                if int(round(2 * j)) % 2 != irrep.spinor:
-                    continue
-                # Wigner projectors P_{r1} = (d/|G|) sum_g conj(D_{r1}(g)) U(g)
-                p = d / order * np.einsum("gr,gab->rab", d_mu[:, :, 0].conj(), states[j])
-                w = _range_basis(p[0])
-                if not w.shape[1]:
-                    continue
-                if kind == "a":
-                    theta = time_reversal_matrix(j)
-                    antilinear = sum(s[0, r].conj() * theta @ p[r].conj() for r in range(d))
-                    w = _fixed_basis(w, antilinear)
-                local[j] = [w] + [p[r] @ w for r in range(1, d)]
-            if not local:
-                continue
-            index = len(blocks)
-            degeneracy = d * (1 if kind == "a" else 2)
-            partner = index + 1 if kind == "c" else index
-            blocks.append(Block(irrep.label, _assemble(local, js, offsets, d), degeneracy,
-                                kind, partner))
-            if kind == "c":
-                p_index = self._partner(i)
-                done.add(p_index)
-                image = {j: [time_reversal_matrix(j) @ v.conj() for v in rows]
-                         for j, rows in local.items()}
-                blocks.append(Block(self.irreps[p_index].label,
-                                    _assemble(image, js, offsets, d), degeneracy, kind, index))
-        total = sum(b.size * b.dim for b in blocks)
+        ``parity`` of the states, +1 or -1, only affects the labels (see the module docstring).
+        Default: (-1)^(n l) of the ion, +1 for a plain sequence of J.
+        """
+        js = _j_values(j_list)
+        if parity is None:
+            parity = -1 if getattr(j_list, "n", 0) * getattr(j_list, "l", 0) % 2 else 1
+        local = {j: self._projected(j, parity) for j in set(js)}
+        present = [i for i in range(len(self.irreps)) if any(i in rows for rows in local.values())]
+        offsets = np.concatenate([[0], np.cumsum([int(round(2 * j)) + 1 for j in js])])
+        blocks = []
+        for i in present:
+            irrep = self.irreps[i]
+            partner = self._partner(i) if irrep.kind == "c" else i
+            rows = {j: found[i] for j, found in local.items() if i in found}
+            blocks.append(Block(irrep.label, _assemble(rows, js, offsets, irrep.dim),
+                                irrep.dim * (1 if irrep.kind == "a" else 2), irrep.kind,
+                                present.index(partner)))
+        dim, total = int(offsets[-1]), sum(b.size * b.dim for b in blocks)
         if total != dim:
             raise RuntimeError(f"adapted basis spans {total} of {dim} states")
         return AdaptedBasis(blocks, dim)
 
+    @np.errstate(under="ignore")
     def invariant_matrices(self, j_list, count: int = 5, seed: int = 0) -> list[np.ndarray]:
-        """Generic Hermitian, time-even matrices invariant under the group (dense; dim <~ 1000).
+        """Generic Hermitian, time-even matrices invariant under the group (dense).
 
         Group averages of random matrices; they do not use the adapted basis.
         """
-        js = [float(level.J) for level in j_list.levels] if hasattr(j_list, "levels") else [
-            float(j) for j in j_list]
+        js = _j_values(j_list)
         dim = sum(int(round(2 * j)) + 1 for j in js)
+        _check_dense(dim)
         unitaries = [
             sparse.block_diag([wigner_d_su2(j, u) for j in js], format="csr") for u in self._su2
         ]
@@ -760,7 +815,8 @@ class PointGroup:
 
         ``matrices`` are invariant, time-even Hermitian operators in the |J M> basis (default:
         five generic ones). Of two blocks that are time-reversal partners (complex conjugates,
-        same levels) only one is taken.
+        same levels) only one is taken. Raises RuntimeError if rounding makes the dimension
+        ambiguous, ValueError if the matrices leave too many unknowns.
         """
         basis = self.adapted_basis(j_list)
         if matrices is None:
@@ -774,9 +830,12 @@ class PointGroup:
 
         This holds when the commutant contains only one scalar per block, so that every block
         is irreducible and no two are equivalent. The one exception allowed: a Kramers block
-        (case "b") of size 2 is a multiple of the identity (commutant dimension 4). Give at
-        least four independent matrices; two quaternion-Hermitian matrices can share an
-        accidental real form.
+        (case "b") of size 2 is a multiple of the identity (commutant dimension 4).
+
+        Give at least four generic matrices. A Kramers block of size 4 is a 2 x 2 matrix of
+        quaternions with one off-diagonal element. With the first matrix diagonal, the basis
+        can be chosen so that this element is real in the second and complex in the third; only
+        the fourth needs all quaternions. The commutant dimension is then 4, 2 and 1.
 
         The statement is about the family of matrices. A C6, C3h or C6h crystal field of
         rank <= 6 has one off-axial parameter, B^6_6; turning the axes to make it real gives
@@ -839,30 +898,79 @@ def _assemble(local: dict, js: list, offsets: np.ndarray, d: int) -> list:
     return out
 
 
+def _half_integer(j) -> float:
+    if not (np.isfinite(j) and j >= 0 and abs(2 * j - round(2 * j)) < 1e-9):
+        raise ValueError(f"J must be a non-negative integer or half-integer, not {j!r}")
+    return round(2 * j) / 2
+
+
+def _j_values(j_list) -> list[float]:
+    """J of every level, from a sequence of J or an object with ``.levels``."""
+    js = [_half_integer(getattr(x, "J", x)) for x in getattr(j_list, "levels", j_list)]
+    if not js:
+        raise ValueError("the list of J values is empty")
+    return js
+
+
+def _check_dense(dim: int) -> None:
+    if dim > _MAX_DENSE:
+        raise ValueError(f"{dim} states are too large for dense matrices (limit {_MAX_DENSE})")
+
+
 def _commutant(matrices: list[np.ndarray]) -> int:
-    """dim {T : [T, H] = 0 for all H}. T is block diagonal in the eigenspaces of the first H."""
-    scaled = [h / max(np.abs(h).max(), 1e-300) for h in matrices]
-    values, vectors = np.linalg.eigh(scaled[0])
-    n = len(values)
-    breaks = np.flatnonzero(np.diff(values) > 1e-9) + 1
-    clusters = np.split(np.arange(n), breaks)
-    pairs = [(p, q) for c in clusters for p in c for q in c]
-    index = np.array(pairs)
-    p, q = index[:, 0], index[:, 1]
+    """dim {T : [T, H] = 0 for all H}, for Hermitian H.
+
+    T commutes with a generic combination G of the H, so it is block diagonal in the
+    eigenspaces of G. The dimension is the number of zero singular values of T -> [T, H].
+    """
+    n = len(matrices[0])
+    _check_dense(n)
+    size = max(np.linalg.norm(h, 2) for h in matrices) or 1.0
+    scaled = [h / size for h in matrices]     # one scale: the noise of a vanishing H stays small
+    if any(np.abs(h - h.conj().T).max() > 1e-10 for h in scaled):
+        raise ValueError("the matrices must be Hermitian")
+    weights = np.random.default_rng(4).standard_normal(len(scaled))
+    values, vectors = np.linalg.eigh(sum(w * h for w, h in zip(weights, scaled)))
+    # a loose cluster only adds unknowns; a tight one could lose a solution to rounding
+    clusters = np.split(np.arange(n), np.flatnonzero(np.diff(values) > 1e-4) + 1)
+    unknowns = sum(len(c) ** 2 for c in clusters)
+    if unknowns > 3000 or 2 * n * unknowns * len(scaled) > 1e7:
+        raise ValueError(f"commutant problem too large: {unknowns} unknowns for {n} states; "
+                         "the matrices have (nearly) degenerate eigenvalues in common")
+    pairs = np.array([(p, q) for c in clusters for p in c for q in c])
+    a = sparse.vstack([_commutator_equations(vectors.conj().T @ h @ vectors, pairs)
+                       for h in scaled], format="csr")
+    return _nullity(a)
+
+
+def _commutator_equations(k: np.ndarray, pairs: np.ndarray) -> sparse.csr_matrix:
+    """Matrix of T -> T k - k T for T = sum_u t_u |p_u><q_u|, (p_u, q_u) = pairs[u]."""
+    n, (p, q) = len(k), pairs.T
     unknown = np.repeat(np.arange(len(pairs)), n)
     j = np.tile(np.arange(n), len(pairs))
-    equations = []
-    for h in scaled:
-        k = vectors.conj().T @ h @ vectors
-        # (T k - k T)[i, j] for T the unit matrix at (p, q): +k[q, j] in row p, -k[i, p] in col q
-        rows = np.concatenate([np.repeat(p, n) * n + j, j * n + np.repeat(q, n)])
-        data = np.concatenate([k[q].ravel(), -k[:, p].T.ravel()])
-        cols = np.concatenate([unknown, unknown])
-        equations.append(sparse.csr_matrix((data, (rows, cols)), shape=(n * n, len(pairs))))
-    a = sparse.vstack(equations)
-    gram = (a.conj().T @ a).toarray()
-    eigenvalues = np.linalg.eigvalsh(gram)
-    return int(np.sum(eigenvalues < 1e-12 * max(eigenvalues.max(), 1.0)))
+    # the unit matrix at (p, q) gives +k[q, j] in row p and -k[i, p] in column q
+    rows = np.concatenate([np.repeat(p, n) * n + j, j * n + np.repeat(q, n)])
+    data = np.concatenate([k[q].ravel(), -k[:, p].T.ravel()])
+    return sparse.csr_matrix((data, (rows, np.concatenate([unknown, unknown]))),
+                             shape=(n * n, len(pairs)))
+
+
+def _nullity(a: sparse.csr_matrix) -> int:
+    """Number of zero singular values of a matrix with entries of order one.
+
+    The eigenvalues of A^+ A are squares, so rounding hides singular values below about 1e-8.
+    They only select candidates V; the singular values of A V then resolve about 1e-13.
+    """
+    values, vectors = np.linalg.eigh((a.conj().T @ a).toarray())
+    candidates = vectors[:, values < 1e-8]
+    if a.shape[0] * candidates.shape[1] > 2e7:
+        raise ValueError(f"commutant problem too large: dimension up to {candidates.shape[1]}")
+    singular = np.linalg.svd(a @ candidates, compute_uv=False)
+    unclear = singular[(singular > 1e-11) & (singular < 1e-9)]
+    if unclear.size:
+        raise RuntimeError(f"the commutant dimension is ambiguous: relative singular value "
+                           f"{unclear[0]:.1e} is neither zero nor clearly different from it")
+    return int(np.sum(singular <= 1e-11))
 
 
 __all__ = ["PointGroup", "Irrep", "Block", "AdaptedBasis", "HERMANN_MAUGUIN", "canonical_name",

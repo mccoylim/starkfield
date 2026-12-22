@@ -61,6 +61,7 @@ def su2_from_rotation(r: np.ndarray) -> np.ndarray:
     return q[0] * np.eye(2) - 1j * sum(c * s for c, s in zip(q[1:], PAULI))
 
 
+@np.errstate(under="ignore")         # some packages (dieke) make numpy raise on underflow
 def wigner_d_su2(j: float, u: np.ndarray) -> np.ndarray:
     """D^j(u) = exp(-i theta n.J) for u = exp(-i theta n.sigma/2), theta in [0, 2 pi]."""
     w = np.trace(u).real / 2

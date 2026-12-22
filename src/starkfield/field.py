@@ -5,23 +5,25 @@ Parameters are ``dict[str, float]``, in cm^-1 unless a unit is given. The packag
     H = sum_k sum_{q=-k..k} B^k_q C^k_q,      B^k_{-q} = (-1)^q conj(B^k_q),
 
 with Racah-normalised C^k_q (B. G. Wybourne, *Spectroscopic Properties of Rare Earths*, 1965)
-and names "B44" (real part), "B44i" (imaginary part). Other conventions accepted by ``convert``:
+and names "B44" (real part), "B44i" (imaginary part). Conventions accepted by ``convert``:
 
-``"wybourne"`` (also "reid", "dieke")
-    the package convention.
-``"qlanth"``
-    H = B_qk (C_q + (-1)^q C_-q) + i S_qk (C_q - (-1)^q C_-q), as in the qlanth manual and code;
-    names "B44", "S44" (rank first). Numerically B = Re B^k_q and S = Im B^k_q.
-``"carnall"``
+``"starkfield"`` (also "qlanth", "dieke", "reid")
+    the package convention. For q > 0 it reads B (C_q + (-1)^q C_-q) + i S (C_q - (-1)^q C_-q)
+    with B = Re B^k_q and S = Im B^k_q, as in the qlanth manual and code (S44 there is "B44i").
+``"carnall"`` (also "wybourne-carnall")
     H = B (C_-q + (-1)^q C_q) + i S (C_-q - (-1)^q C_q) for q > 0 (C. Gorller-Walrand and
-    K. Binnemans, Handbook Phys. Chem. Rare Earths 23, 121 (1996)); names "B44", "S44".
+    K. Binnemans, Handbook Phys. Chem. Rare Earths 23, 121 (1996),
+    10.1016/S0168-1273(96)23006-5); names "B44", "S44".
     Differs from the package convention by B^k_q = (-1)^q (B - i S).
+    The name "wybourne" is refused: papers use it for both of these forms.
 ``"stevens"``
     B_n^m O_n^m on one J multiplet; names "B44", "B4-4". B_n^m = theta_n A_n^m<r^n>.
 ``"ar"`` (also "hutchings")
-    A_n^m <r^n> (M. T. Hutchings, Solid State Phys. 16, 227 (1964)); names "A44", "A4-4".
+    A_n^m <r^n> (M. T. Hutchings, Solid State Phys. 16, 227 (1964),
+    10.1016/S0081-1947(08)60517-2); names "A44", "A4-4".
 ``"a"``
-    bare A_n^m (the point-charge lattice sums); needs ``rk`` = <r^2>, <r^4>, <r^6>.
+    bare A_n^m (the point-charge lattice sums); needs ``rk`` = <r^2>, <r^4>, <r^6>. The unit is
+    energy / length^n with the length of ``rk``: <r^n> in angstrom^n gives cm^-1/angstrom^n.
 
 theta_n (n = 2, 4, 6) are the Stevens factors alpha, beta, gamma of the multiplet.
 """
@@ -47,8 +49,8 @@ from ._rotations import (
 from .symmetry import PointGroup, param_name, parse_param
 
 _CONVENTIONS = {
-    "wybourne": "wybourne", "reid": "wybourne", "dieke": "wybourne", "starkfield": "wybourne",
-    "qlanth": "qlanth", "carnall": "carnall", "wybourne-carnall": "carnall",
+    "starkfield": "starkfield", "qlanth": "starkfield", "dieke": "starkfield",
+    "reid": "starkfield", "carnall": "carnall", "wybourne-carnall": "carnall",
     "stevens": "stevens", "ar": "ar", "hutchings": "ar", "a": "a",
 }
 # size of one unit in cm^-1
@@ -67,6 +69,12 @@ def unit_factor(unit_from: str, unit_to: str) -> float:
 
 
 def _convention(name: str) -> str:
+    if name.lower() == "wybourne":
+        raise ValueError(
+            "convention 'wybourne' is ambiguous, papers use it for two forms that differ in signs:\n"
+            "'starkfield': B^k_q C_q + (-1)^q conj(B^k_q) C_-q, with B^k_q = B + iS;\n"
+            "'carnall': B (C_-q + (-1)^q C_q) + iS (C_-q - (-1)^q C_q), as printed by Carnall et al.\n"
+            "They agree for real parameters with even q.")
     try:
         return _CONVENTIONS[name.lower()]
     except KeyError:
@@ -100,6 +108,7 @@ def _legendre_derivative(n: int, m: int) -> dict[int, Fraction]:
     return out
 
 
+@lru_cache(maxsize=None)
 def stevens_lambda(n: int, m: int) -> float:
     """lambda_nm with A_n^{+-m}<r^n> = lambda_nm |B^n_m part|, i.e. B_n^m = lambda_nm theta_n B.
 
@@ -167,7 +176,15 @@ def _by_rank(values, what: str) -> dict[int, float]:
     """{2: x, 4: y, 6: z} from a mapping or a sequence of three."""
     if values is None:
         raise ValueError(f"this convention needs {what} for n = 2, 4, 6")
-    return dict(values) if isinstance(values, dict) else dict(zip((2, 4, 6), values))
+    out = dict(values) if isinstance(values, dict) else dict(zip((2, 4, 6), values))
+    _check_finite(out, what)
+    return out
+
+
+def _check_finite(values: dict, what: str = "parameters") -> None:
+    bad = [str(name) for name, value in values.items() if not np.isfinite(value)]
+    if bad:
+        raise ValueError(f"{what} must be finite: {', '.join(bad)}")
 
 
 def _stevens_factors(ion, theta, level) -> dict[int, float]:
@@ -177,54 +194,60 @@ def _stevens_factors(ion, theta, level) -> dict[int, float]:
 
 
 def _parse_nm(name: str, prefix: str) -> tuple[int, int]:
-    match = re.fullmatch(f"{prefix}([1-9])(-?[0-9])", name)
+    match = re.fullmatch(f"{prefix}([1-9])(0|-?[1-9])", name)
     if not match or abs(int(match[2])) > int(match[1]):
         raise ValueError(f"not a {prefix}_n^m parameter name: {name!r}")
     return int(match[1]), int(match[2])
+
+
+def _parse(name: str, convention: str) -> tuple[int, int, bool]:
+    """(k, q >= 0, imaginary part?) of a parameter name of any convention."""
+    if convention == "starkfield":
+        return parse_param(name)
+    if convention == "carnall":
+        prefix = "S" if name.startswith("S") else "B"
+        k, q, imag = parse_param(name, prefix)
+        if imag or (prefix == "S" and q == 0):
+            raise ValueError(f"no parameter {name!r} in the carnall convention")
+        return k, q, prefix == "S"
+    n, m = _parse_nm(name, "B" if convention == "stevens" else "A")
+    return n, abs(m), m < 0
+
+
+def _of_rank(table: dict, n: int, what: str) -> float:
+    if n not in table:
+        raise ValueError(f"no {what} for rank {n}")
+    return table[n]
 
 
 def _scale(convention: str, n: int, theta, rk) -> float:
     """Factor from A_n^m<r^n> to the parameter of an operator-equivalent convention."""
     if convention == "ar":
         return 1.0
-    table = theta if convention == "stevens" else rk
-    if n not in table:
-        raise ValueError(f"no {'theta' if convention == 'stevens' else '<r^n>'} for rank {n}")
     if convention == "stevens":
-        return table[n]
-    return 1.0 / table[n]
+        return _of_rank(theta, n, "theta")
+    moment = _of_rank(rk, n, "<r^n>")
+    if moment == 0:
+        raise ValueError(f"<r^{n}> = 0")
+    return 1.0 / moment
 
 
 def _to_complex(params: Params, convention: str, theta=None, rk=None) -> dict:
     """{(k, q >= 0): B^k_q} in the package convention."""
+    _check_finite(params)
     out: dict[tuple[int, int], complex] = {}
-
-    def add(k, q, value):
-        out[k, q] = out.get((k, q), 0) + value
-
     for name, value in params.items():
-        if convention == "wybourne":
-            k, q, imag = parse_param(name)
-            add(k, q, 1j * value if imag else value)
-        elif convention in ("qlanth", "carnall"):
-            prefix = "S" if name.startswith("S") else "B"
-            k, q, imag = parse_param(name, prefix)
-            if imag or (prefix == "S" and q == 0):
-                raise ValueError(f"no parameter {name!r} in the {convention} convention")
-            part = 1j * value if prefix == "S" else value
-            if convention == "carnall" and q:
-                part = (-1) ** q * np.conj(part)
-            add(k, q, part)
-        else:
-            prefix = "B" if convention == "stevens" else "A"
-            n, m = _parse_nm(name, prefix)
-            factor = _scale(convention, n, theta, rk) * stevens_lambda(n, m)
+        k, q, imag = _parse(name, convention)
+        if convention != "starkfield":                    # B^k_q = (-1)^q (B - i S) / factor
+            factor = 1.0
+            if convention != "carnall":
+                factor = _scale(convention, k, theta, rk) * stevens_lambda(k, q)
             if factor == 0:
                 if value != 0:
-                    raise ValueError(f"theta_{n} = 0, so {name} cannot be non-zero")
+                    raise ValueError(f"theta_{k} = 0, so {name} cannot be non-zero")
                 continue
-            part = (-1) ** m * value / factor
-            add(n, abs(m), part if m >= 0 else -1j * part)
+            value = (-1) ** q * (-value if imag else value) / factor
+        out[k, q] = out.get((k, q), 0) + (1j * value if imag else value)
     return out
 
 
@@ -232,15 +255,14 @@ def _from_complex(field: dict, convention: str, theta=None, rk=None) -> Params:
     out: Params = {}
     for (k, q), value in sorted(field.items()):
         re_, im = float(np.real(value)), float(np.imag(value))
-        if convention == "wybourne":
+        if convention == "starkfield":
             out[param_name(k, q)] = re_
             if im:
                 out[param_name(k, q, True)] = im
-        elif convention in ("qlanth", "carnall"):
-            sign = (-1) ** q if convention == "carnall" else 1
-            out[f"B{k}{q}"] = sign * re_
+        elif convention == "carnall":
+            out[f"B{k}{q}"] = (-1) ** q * re_
             if im:
-                out[f"S{k}{q}"] = -sign * im if convention == "carnall" else im
+                out[f"S{k}{q}"] = -((-1) ** q) * im
         else:
             prefix = "B" if convention == "stevens" else "A"
             factor = _scale(convention, k, theta, rk) * stevens_lambda(k, q) * (-1) ** q
@@ -257,7 +279,7 @@ def convert(params: Params, from_: str, to: str, ion=None, *, theta=None, rk=Non
     ``theta`` = (alpha, beta, gamma), or ``ion`` with ``ion.stevens_factors(level)``, is needed
     for "stevens"; ``rk`` = (<r^2>, <r^4>, <r^6>) for "a".
 
-    >>> convert({"A20": 1.0}, "ar", "wybourne")
+    >>> convert({"A20": 1.0}, "ar", "starkfield")
     {'B20': 2.0}
     """
     source, target = _convention(from_), _convention(to)
@@ -291,6 +313,7 @@ def _clean(field: dict) -> Params:
     return out
 
 
+@np.errstate(under="ignore")
 def rotate(params: Params, rotation) -> Params:
     """Parameters of the field rotated actively, V'(r) = V(R^-1 r); levels are unchanged.
 
@@ -304,7 +327,7 @@ def rotate(params: Params, rotation) -> Params:
     if not np.allclose(r @ r.T, np.eye(3), atol=1e-8):
         raise ValueError("rotation must be an orthogonal 3x3 matrix or three Euler angles")
     det = round(np.linalg.det(r))
-    field = _to_complex(params, "wybourne")
+    field = _to_complex(params, "starkfield")
     out = {}
     for k in sorted({k for k, _ in field}):
         full = det**k * wigner_d_rotation(k, det * r) @ _full_vector(field, k)
@@ -312,15 +335,16 @@ def rotate(params: Params, rotation) -> Params:
     return _clean(out)
 
 
+@np.errstate(under="ignore")
 def strength(params: Params) -> dict[str, float]:
     """Rotation-invariant strengths (cm^-1) of the ranks present.
 
     S_k = [sum_q |B^k_q|^2 / (2k+1)]^(1/2) and S = [sum_k S_k^2 / 3]^(1/2) (N. C. Chang,
-    J. B. Gruber, R. P. Leavitt, C. A. Morrison, J. Chem. Phys. 76, 3877 (1982)).
-    Nv = [4 pi sum_kq |B^k_q|^2 / (2k+1)]^(1/2) (F. Auzel, O. L. Malta, J. Physique 44, 201
-    (1983)). The sums run over q = -k..k.
+    J. B. Gruber, R. P. Leavitt, C. A. Morrison, J. Chem. Phys. 76, 3877 (1982),
+    10.1063/1.443530). Nv = [4 pi sum_kq |B^k_q|^2 / (2k+1)]^(1/2) (F. Auzel, O. L. Malta,
+    J. Physique 44, 201 (1983), 10.1051/jphys:01983004402020100). The sums run over q = -k..k.
     """
-    field = _to_complex(params, "wybourne")
+    field = _to_complex(params, "starkfield")
     squares = {k: float(np.sum(np.abs(_full_vector(field, k)) ** 2)) / (2 * k + 1)
                for k in sorted({k for k, _ in field})}
     total = sum(squares.values())
@@ -330,29 +354,34 @@ def strength(params: Params) -> dict[str, float]:
 
 
 def rescale(params: Params, ion_from=None, ion_to=None, *, rk_from, rk_to,
-            theta_from=None, theta_to=None, convention: str = "wybourne") -> Params:
+            theta_from=None, theta_to=None, convention: str = "starkfield") -> Params:
     """Point-charge estimate of the parameters of a second ion on the same site.
 
     B^k_q scales as <r^k>, and Stevens parameters as theta_k <r^k>; bare A_n^m ("a") do not
     change. ``rk_from``, ``rk_to``: (<r^2>, <r^4>, <r^6>) in the same unit. The ions are only
     used for ``stevens_factors()`` when theta is not given. Lattice relaxation and shielding
-    differences are not included.
+    differences are not included. Only the ranks present in ``params`` are used; a Stevens
+    parameter of an ion whose theta_k is zero (k > 2J) does not determine the field.
     """
     convention = _convention(convention)
+    _check_finite(params)
+    ranks = {name: _parse(name, convention)[0] for name in params}
     if convention == "a":
         return dict(params)
-    old, new = _by_rank(rk_from, "rk_from"), _by_rank(rk_to, "rk_to")
-    ratio = {k: new[k] / old[k] for k in old}
+    tables = [(_by_rank(rk_from, "rk_from"), _by_rank(rk_to, "rk_to"), "<r^{}>")]
     if convention == "stevens":
-        t_old = _stevens_factors(ion_from, theta_from, None)
-        t_new = _stevens_factors(ion_to, theta_to, None)
-        ratio = {k: ratio[k] * t_new[k] / t_old[k] for k in ratio}
+        tables.append((_stevens_factors(ion_from, theta_from, None),
+                       _stevens_factors(ion_to, theta_to, None), "theta_{}"))
     out = {}
     for name, value in params.items():
-        k = int(name[1])
-        if k not in ratio:
-            raise ValueError(f"no <r^{k}> ratio for {name!r}")
-        out[name] = value * ratio[k]
+        k = ranks[name]
+        for old, new, what in tables:
+            symbol = what.format(k)
+            before, after = _of_rank(old, k, symbol), _of_rank(new, k, symbol)
+            if value and before == 0:
+                raise ValueError(f"{symbol} = 0 for the first ion, so {name} cannot be rescaled")
+            value = value * after / before if value else 0.0
+        out[name] = value
     return out
 
 
@@ -389,17 +418,19 @@ def _rank2_tensor(field: dict) -> np.ndarray:
                      [xz, yz, b0]])
 
 
+@np.errstate(under="ignore")
 def standardise(params: Params) -> tuple[Params, np.ndarray]:
     """Standard choice of axes; returns (new parameters, rotation R) with the same levels.
 
     The rank-2 tensor is diagonalised (B21 = 0, B22 real) and the axes are ordered so that
-    0 <= B22/B20 <= 1/sqrt(6) (C. Rudowicz and R. Bramley, J. Chem. Phys. 83, 5192 (1985)).
+    0 <= B22/B20 <= 1/sqrt(6) (C. Rudowicz and R. Bramley, J. Chem. Phys. 83, 5192 (1985),
+    10.1063/1.449731).
     This removes up to three parameters for triclinic sites. Remaining sign choices, and the
     rotation about z when rank 2 is axial or zero, are fixed by a rule that depends only on the
     field, so two rotated copies give the same result. For a monoclinic site the unique axis
     may move away from z. A field with no rank-2 part keeps its z axis.
     """
-    field = _to_complex(params, "wybourne")
+    field = _to_complex(params, "starkfield")
     q_tensor = _rank2_tensor(field)
     size = max((abs(v) for v in field.values()), default=0)
     tol = 1e-9 * max(size, 1e-300)
@@ -422,12 +453,12 @@ def standardise(params: Params) -> tuple[Params, np.ndarray]:
         if not axial:
             candidates.append((turned, frame))
             continue
-        first = next(((k, q) for (k, q), v in sorted(_to_complex(turned, "wybourne").items())
+        first = next(((k, q) for (k, q), v in sorted(_to_complex(turned, "starkfield").items())
                       if q and abs(v) > 1e-8 * size), None)
         if first is None:
             candidates.append((turned, frame))
             continue
-        value, q = _to_complex(turned, "wybourne")[first], first[1]
+        value, q = _to_complex(turned, "starkfield")[first], first[1]
         for m in range(q):                  # all rotations about z making that B^k_q positive
             z = rotation_matrix((0, 0, 1), (np.angle(value) + 2 * pi * m) / q)
             candidates.append((rotate(params, z @ frame), z @ frame))
@@ -435,33 +466,60 @@ def standardise(params: Params) -> tuple[Params, np.ndarray]:
     return {name: v for name, v in best.items() if abs(v) > 1e-12 * size}, frame
 
 
+@np.errstate(under="ignore")
 def equivalent_solutions(params: Params, group=None) -> list[tuple[Params, np.ndarray]]:
     """Other parameter sets with exactly the same levels, from re-labelling the axes.
 
     Without ``group``: the 24 proper permutations of x, y, z. With a ``PointGroup`` (or name):
     also turns by multiples of 30 and 45 degrees about z, keeping only the sets that have the
-    form the group allows in its setting. Returns [(params, R)], the input first.
+    form the group allows in its setting, ties included. Returns [(params, R)], the input first
+    (with a group: checked, and with its tied parameters filled in, as in ``CrystalField``).
     """
     rotations = _cube_rotations()
-    allowed = None
     if group is not None:
         group = PointGroup(group) if isinstance(group, str) else group
+        params = CrystalField(params, group).params
         flip = rotation_matrix((1, 0, 0), pi)
         for step in (pi / 6, pi / 4):
             for i in range(1, int(round(2 * pi / step))):
                 z = rotation_matrix((0, 0, 1), i * step)
                 rotations += [z, z @ flip]
-        allowed = set(group.allowed_parameters(kmax=7, odd=True))
+        form = _GroupForm(group, kmax=max((parse_param(n)[0] for n in params), default=2))
     size = max((abs(v) for v in params.values()), default=0)
     out: list[tuple[Params, np.ndarray]] = []
     for r in rotations:
         turned = {n: v for n, v in rotate(params, r).items() if abs(v) > 1e-10 * size}
-        if allowed is not None and not set(turned) <= allowed:
+        if group is not None and form.problem(turned):
             continue
         if not any(all(abs(turned.get(n, 0) - other.get(n, 0)) <= 1e-8 * size
                        for n in set(turned) | set(other)) for other, _ in out):
             out.append((turned, r))
     return out
+
+
+class _GroupForm:
+    """The parameters a group allows and ties, up to rank ``kmax`` (package convention)."""
+
+    def __init__(self, group: PointGroup, kmax: int):
+        self.name = group.name
+        self.allowed = set(group.allowed_parameters(kmax, odd=True))
+        self.ties = group.constraints(kmax, odd=True)
+
+    def tied_values(self, values: Params) -> Params:
+        return {name: sum(c * values.get(free, 0.0) for free, c in tie.items())
+                for name, tie in self.ties.items()}
+
+    def problem(self, values: Params) -> str:
+        """Why ``values`` is not invariant under the group ("" if it is, to 0.5 % in the ties)."""
+        noise = 1e-9 * max((abs(v) for v in values.values()), default=0)
+        forbidden = sorted(n for n, v in values.items() if n not in self.allowed and abs(v) > noise)
+        if forbidden:
+            return f"not allowed in {self.name}: {', '.join(forbidden)}"
+        for name, expected in self.tied_values(values).items():
+            given = values.get(name, 0.0)
+            if abs(given - expected) > 5e-3 * max(abs(given), abs(expected)) + noise:
+                return f"{self.name} requires {name} = {expected:.6g}"
+        return ""
 
 
 # ---------------------------------------------------------------- parameter set with context
@@ -471,7 +529,9 @@ class CrystalField:
     """A parameter set with its site group, convention and literature source (cm^-1).
 
     With a ``group``, parameters that the symmetry forbids raise ``ValueError``; tied ones
-    (e.g. B44 in O_h) are filled in, or checked to 0.5 % (published values are rounded).
+    (e.g. B44 in O_h) are filled in if missing, or checked to 0.5 % (published values are
+    rounded). ``length`` is the length unit of bare A_n^m (convention "a"), "angstrom" or "a0";
+    their unit is cm^-1/length^n. It has no meaning in the other conventions.
 
     >>> round(CrystalField({"B40": 100.0}, group="Oh").params["B44"], 4)
     59.7614
@@ -479,11 +539,14 @@ class CrystalField:
 
     params: Params
     group: PointGroup | str | None = None
-    convention: str = "wybourne"
+    convention: str = "starkfield"
     source: str = ""
+    length: str = "angstrom"
 
     def __post_init__(self):
         self.convention = _convention(self.convention)
+        if self.length not in ("angstrom", "a0"):
+            raise ValueError(f"length must be 'angstrom' or 'a0', not {self.length!r}")
         self.params = {name: float(v) for name, v in self.params.items()}
         if isinstance(self.group, str):
             self.group = PointGroup(self.group)
@@ -492,31 +555,27 @@ class CrystalField:
         field = _to_complex(self.params, self.convention, ones, ones)
         if self.group is None:
             return
-        kmax = max((k for k, _ in field), default=2)
-        odd = any(k % 2 for k, _ in field)
-        ours = _from_complex(field, "wybourne")
-        allowed = set(self.group.allowed_parameters(kmax, odd))
-        size = max((abs(v) for v in ours.values()), default=0)
-        forbidden = sorted(n for n, v in ours.items() if n not in allowed and abs(v) > 1e-9 * size)
-        if forbidden:
-            raise ValueError(f"not allowed in {self.group.name}: {', '.join(forbidden)}")
-        filled = {}
-        for name, tie in self.group.constraints(kmax, odd).items():
-            expected = sum(c * ours.get(free, 0.0) for free, c in tie.items())
-            given = ours.get(name)
-            if given is None:
-                if expected:
-                    filled[name] = expected
-            elif abs(given - expected) > 5e-3 * max(abs(given), abs(expected)):
-                raise ValueError(f"{self.group.name} requires {name} = {expected:.6g}")
-        if filled:
-            extra = _to_complex(filled, "wybourne")
-            self.params.update(_from_complex(extra, self.convention, ones, ones))
+        form = _GroupForm(self.group, max((k for k, _ in field), default=2))
+        ours = _from_complex(field, "starkfield")
+        given = {param_name(*_parse(name, self.convention)) for name in self.params}
+        filled = {n: v for n, v in form.tied_values(ours).items() if v and n not in given}
+        problem = form.problem(ours | filled)
+        if problem:
+            raise ValueError(problem)
+        extra = _from_complex(_to_complex(filled, "starkfield"), self.convention, ones, ones)
+        for name, value in extra.items():          # real and imaginary parts are filled separately
+            if value and name not in self.params:
+                self.params[name] = value
 
-    def to(self, convention: str, ion=None, *, theta=None, rk=None) -> CrystalField:
-        """The same field in another convention."""
+    def to(self, convention: str, ion=None, *, theta=None, rk=None,
+           length: str | None = None) -> CrystalField:
+        """The same field in another convention; for "a", ``rk`` is in ``length``^n."""
+        length = length or self.length
+        if self.convention == "a" and length != self.length:
+            raise ValueError(f"these A_n^m are per {self.length}^n and rk must be in the same "
+                             "length unit; convert to 'ar' first")
         params = convert(self.params, self.convention, convention, ion, theta=theta, rk=rk)
-        return replace(self, params=params, convention=convention)
+        return replace(self, params=params, convention=convention, length=length)
 
     def rotate(self, rotation) -> CrystalField:
         """Rotated copy (package convention only; the group is dropped, its axes moved)."""
@@ -528,24 +587,27 @@ class CrystalField:
 
     def _package_params(self) -> Params:
         if self.convention in ("stevens", "a"):
-            raise ValueError("convert to 'wybourne' first (needs theta or <r^n>)")
-        return convert(self.params, self.convention, "wybourne")
+            raise ValueError("convert to 'starkfield' first (needs theta or <r^n>)")
+        return convert(self.params, self.convention, "starkfield")
 
     def _rows(self, unit: str):
         factor = unit_factor("cm^-1", unit)
         return [(name, value * factor) for name, value in self.params.items()]
 
     def to_text(self, unit: str = "cm^-1") -> str:
-        """Plain-text table."""
+        """Plain-text table. Bare A_n^m ("a") are given per length^n, n being the rank."""
+        per_length = f"/{self.length}^n" if self.convention == "a" else ""
         head = [f"# point group: {self.group.name if self.group else 'not given'}",
-                f"# convention: {self.convention}; unit: {unit}"]
+                f"# convention: {self.convention}; unit: {unit}{per_length}"]
         if self.source:
             head.append(f"# source: {self.source}")
         return "\n".join(head + [f"{name:<6s}{value:>16.8g}" for name, value in self._rows(unit)])
 
     def to_latex(self, unit: str = "cm^-1") -> str:
-        """LaTeX tabular."""
+        """LaTeX tabular, units as in ``to_text``."""
         unit_tex = {"cm^-1": r"cm$^{-1}$", "cm-1": r"cm$^{-1}$"}.get(unit, unit)
+        if self.convention == "a":
+            unit_tex += {"angstrom": r"/\AA$^n$", "a0": "/$a_0^n$"}[self.length]
         lines = [r"\begin{tabular}{lr}", r"\hline", rf"Parameter & Value ({unit_tex}) \\",
                  r"\hline"]
         for name, value in self._rows(unit):

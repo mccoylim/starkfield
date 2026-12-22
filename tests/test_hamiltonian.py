@@ -134,7 +134,7 @@ def test_degeneracies_and_irreps():
     scheme = Hamiltonian(Ion("Yb3+"), "Oh").solve({"zeta": 2900.0, "B40": 300.0})
     # J = 7/2 = Gamma6 + Gamma7 + Gamma8, J = 5/2 = Gamma7 + Gamma8
     assert sorted(scheme.degeneracy[:3]) == [2, 2, 4] and sorted(scheme.degeneracy[3:]) == [2, 4]
-    assert sorted(x.rstrip("g") for x in scheme.irreps) == ["E1/2", "E5/2", "E5/2", "F3/2", "F3/2"]
+    assert sorted(x.rstrip("gu") for x in scheme.irreps) == ["E1/2", "E5/2", "E5/2", "F3/2", "F3/2"]
     c4 = Hamiltonian(Ion("Ce3+"), "C4").solve({"zeta": 650.0, "B20": 100.0, "B44": 200.0})
     assert set(c4.degeneracy) == {2} and all("+" in x for x in c4.irreps)
 
@@ -174,7 +174,7 @@ def test_stevens_field_in_multiplet_basis():
     """A Stevens-convention CrystalField gives the same levels as its Wybourne form."""
     ion = Ion("Er3+", basis="multiplet")
     wybourne = {"B20": 200.0, "B44": -300.0, "B60": 50.0}
-    stevens = convert(wybourne, "wybourne", "stevens", ion)
+    stevens = convert(wybourne, "starkfield", "stevens", ion)
     h = Hamiltonian(ion, "D2d")
     assert np.allclose(h.energies(CrystalField(stevens, convention="stevens")),
                        h.energies(wybourne))
@@ -199,7 +199,7 @@ PCF_M = [(2.0, [2.0, -3.0, 4.0], [-1.22751719, -3.90837293, 7.18218147]),
 
 def test_multiplet_basis_against_pycrystalfield():
     ion = Ion("Er3+", basis="multiplet")
-    params = convert({n: v * MEV for n, v in STEVENS.items()}, "stevens", "wybourne", ion)
+    params = convert({n: v * MEV for n, v in STEVENS.items()}, "stevens", "starkfield", ion)
     h = Hamiltonian(ion)
     scheme = h.solve(params)
     assert np.abs(scheme.relative / MEV - PCF_LEVELS).max() < 2e-8

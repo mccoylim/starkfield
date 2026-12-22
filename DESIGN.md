@@ -34,10 +34,14 @@ uncertainties and, where the mathematics allows it, a certificate of optimality.
 
 - Energies in cm^-1, field in tesla, temperature in kelvin, angles in radians, lengths in angstrom.
 - Constants from `starkfield.constants` (CODATA via scipy.constants), g_s = 2.00231930436.
-- Racah/Wybourne normalised tensors C^k_q = sqrt(4 pi/(2k+1)) Y_kq, Condon-Shortley phases.
+- Racah normalised tensors C^k_q = sqrt(4 pi/(2k+1)) Y_kq, Condon-Shortley phases.
 - H_CF = sum_k sum_{q=-k}^{k} B^k_q C^k_q with B^k_{-q} = (-1)^q conj(B^k_q). That is
-  B^k_q C^k_q + (-1)^q conj(B^k_q) C^k_{-q} for each q > 0 (as in dieke and qlanth). Other conventions
-  (Carnall's printed form, Stevens B_n^m, Stevens A_n^m<r^n>) only appear in `field.py` converters.
+  B^k_q C^k_q + (-1)^q conj(B^k_q) C^k_{-q} for each q > 0 (as in dieke and qlanth). This convention is
+  called `"starkfield"`. Other conventions (Carnall's printed form `"carnall"`, Stevens B_n^m, Stevens
+  A_n^m<r^n>, bare A_n^m) only appear in `field.py` converters. The name `"wybourne"` is refused, because
+  papers use it both for this form and for Carnall's B (C_-q + (-1)^q C_q).
+- Irrep labels are those of the full operations, including the parity (-1)^(n l) of the shell: Er3+ in O_h
+  has E1/2u levels. Blocks and level counts do not depend on it.
 - Parameter names are strings: `B20`, `B44` (real part), `B44i` (imaginary part); free ion `F2 F4 F6
   zeta alpha beta gamma T2 T3 T4 T6 T7 T8 M0 M2 M4 P2 P4 P6`, `E0` (barycentre shift).
   Parameters travel as plain `dict[str, float]` in cm^-1. d shells: `F2 F4 zeta alpha beta`.
@@ -81,7 +85,7 @@ Attributes: `terms`, `levels` (dataclasses with S, L, J, label), `dim`,
 irreps, `allowed_parameters(kmax=6)`, `constraints()` (ties, e.g. B44 = sqrt(5/14) B40 in O_h),
 `stark_count(J)`, `adapted_basis(ion)`. All computed from the generators, not typed in.
 
-`field.py` : `CrystalField(params, convention="wybourne", ...)`; `convert(params, ion, from_, to)`,
+`field.py` : `CrystalField(params, convention="starkfield", ...)`; `convert(params, from_, to, ion)`,
 `rotate(params, R)`, `strength(params)` (N_v and S_k), `rescale(params, ion_from, ion_to)`,
 `standardise(params)` (rhombic standardisation), text/LaTeX tables, units cm^-1/meV/K.
 

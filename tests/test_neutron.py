@@ -40,7 +40,7 @@ YB_TURNED_PCF = [0.059781385615, 0.88929262391, 0.015932522667, 0.0035058124053,
 def solve(name, stevens, B=(0, 0, 0)):
     """Ground multiplet in a Stevens field given in meV."""
     ion = Ion(name, basis="multiplet")
-    wybourne = convert(stevens, "stevens", "wybourne", ion, unit_from="meV", unit_to="cm^-1")
+    wybourne = convert(stevens, "stevens", "starkfield", ion, unit_from="meV", unit_to="cm^-1")
     h = sum(MU_B * b * (ion.operator("L" + a) + 2.00231930436 * ion.operator("S" + a))
             for a, b in zip("xyz", B)) + 0 * ion.operator("E0")
     for key, value in wybourne.items():

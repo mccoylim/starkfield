@@ -1,10 +1,11 @@
 """Point groups against standard group theory and independent diagonalisation.
 
-Stark-level counts: W. A. Runciman, Philos. Mag. 1, 1075 (1956); C. Gorller-Walrand and
-K. Binnemans, Handbook Phys. Chem. Rare Earths 23, 121 (1996).
+Stark-level counts: W. A. Runciman, Philos. Mag. 1, 1075 (1956), 10.1080/14786435608238189;
+C. Gorller-Walrand and K. Binnemans, Handbook Phys. Chem. Rare Earths 23, 121 (1996),
+10.1016/S0168-1273(96)23006-5.
 The table ``QLANTH`` is transcribed from qlanth (MIT licence),
 data/crystalFieldFunctionalForms.m, after Benelli and Gatteschi, *Introduction to Molecular
-Magnetism* (2015), table 3.3.
+Magnetism* (Wiley, 2015), table 3.3, 10.1002/9783527690541.
 """
 
 import itertools
@@ -12,10 +13,19 @@ from collections import Counter
 
 import numpy as np
 import pytest
+from scipy import sparse
 
+from starkfield._rotations import su2_from_rotation, wigner_d_su2
 from starkfield.angular import wigner3j
 from starkfield.field import convert, rotate
-from starkfield.symmetry import HERMANN_MAUGUIN, PointGroup, canonical_name, parse_param
+from starkfield.symmetry import (
+    HERMANN_MAUGUIN,
+    PointGroup,
+    _commutant,
+    _key,
+    canonical_name,
+    parse_param,
+)
 
 SYSTEMS = {
     "cubic": "T Th O Td Oh",
@@ -61,6 +71,28 @@ def test_all_32_groups_and_names():
         PointGroup("D2d", setting="y")
 
 
+def test_hermann_mauguin_symbols_keep_the_orientation():
+    """The second position of the symbol is the x direction (International Tables A): "2" for a
+    two-fold axis along x, "m" for a mirror normal to x. xyz-type functions tell them apart."""
+    x = np.array([1.0, 0, 0])
+    for symbol, two_fold, odd in [("-42m", True, "B32i"), ("-4m2", False, "B32"),
+                                  ("-62m", True, "B33"), ("-6m2", False, "B33i")]:
+        g = PointGroup(symbol)
+        assert g.hm == symbol
+        has_axis = any(np.allclose(op @ x, x) and np.linalg.det(op) > 0
+                       for op in g.operations[1:])
+        has_mirror = any(np.allclose(op, np.diag([-1, 1, 1])) for op in g.operations)
+        assert (has_axis, has_mirror) == (two_fold, not two_fold), symbol
+        assert [n for n in g.allowed_parameters(3, odd=True) if n[1] == "3"] == [odd]
+    assert PointGroup("D2d", "mirror").hm == "-4m2" and PointGroup("D3h").hm == "-62m"
+    assert PointGroup("-4m2", "mirror").setting == "mirror"
+    for symbol, setting in [("-42m", "mirror"), ("-62m", "y")]:
+        with pytest.raises(ValueError, match="orientation"):
+            PointGroup(symbol, setting)
+    with pytest.raises(ValueError, match="mm2"):             # its two-fold axis is along x
+        PointGroup("2mm")
+
+
 @pytest.mark.parametrize("name", GROUPS)
 def test_group_structure(name):
     orders = dict(zip(HERMANN_MAUGUIN, [1, 2, 2, 2, 4, 4, 4, 8, 4, 4, 8, 8, 8, 8, 16, 3, 6, 6, 6,
@@ -81,6 +113,83 @@ def test_labels():
     bethe = {i.label: i.bethe for i in PointGroup("O").irreps}
     assert bethe == {"A1": "Gamma1", "A2": "Gamma2", "E": "Gamma3", "T1": "Gamma4",
                      "T2": "Gamma5", "E1/2": "Gamma6", "E5/2": "Gamma7", "F3/2": "Gamma8"}
+
+
+def spinor_counts(g, orbital):
+    """How often each spinor irrep occurs in orbital x spin 1/2; ``orbital(op)`` is the character
+    of the orbital functions under the full operation, reflections included. The two double-group
+    elements over one operation contribute equally, so one of them is enough."""
+    counts = {}
+    for irrep in (i for i in g.irreps if i.spinor):
+        overlap = sum(np.conj(irrep.characters[g._element(op)]) * orbital(op)
+                      * np.trace(su2_from_rotation(np.linalg.det(op) * op)) for op in g.operations)
+        counts[irrep.label] = int(round((overlap / g.order).real))
+    return {label: n for label, n in counts.items() if n}
+
+
+@pytest.mark.parametrize("name", GROUPS)
+def test_labels_of_odd_states(name):
+    """One p electron: (x, y, z) transform with the matrix of the operation itself, so p x spin
+    contains J = 1/2 and 3/2 of an odd shell; J = 1/2 alone is (sigma.r)|s>, i.e. spin 1/2 times
+    the pseudoscalar det(g). An s electron gives the even J = 1/2."""
+    g = PointGroup(name)
+    p = Counter(g.multiplicities(0.5, parity=-1)) + Counter(g.multiplicities(1.5, parity=-1))
+    assert p == spinor_counts(g, np.trace)
+    assert g.multiplicities(0.5, parity=-1) == spinor_counts(g, np.linalg.det)
+    assert g.multiplicities(0.5) == spinor_counts(g, lambda op: 1.0)
+    for j in (2, 3.5):                       # parity changes labels, not the number of levels
+        assert Counter((n, d) for _, n, d in g.level_irreps(j)) == Counter(
+            (n, d) for _, n, d in g.level_irreps(j, parity=-1))
+
+
+def test_published_labels_of_odd_shells():
+    """Zinc blende (T_d): the s-like conduction band is Gamma6 (E1/2), the p-like valence band
+    splits into Gamma8 (F3/2, J = 3/2) and Gamma7 (E5/2, J = 1/2): G. Dresselhaus, Phys. Rev. 100,
+    580 (1955), 10.1103/PhysRev.100.580. In D2d z is B2 and det(g) is B1; E1/2 x B1 = E3/2, so
+    the p-like J = 1/2 is E3/2. In O_h every state of an odd shell is u."""
+    td, d2d = PointGroup("Td"), PointGroup("D2d")
+    assert td.multiplicities(0.5) == {"E1/2": 1}
+    assert td.multiplicities(0.5, parity=-1) == {"E5/2": 1}
+    assert td.multiplicities(1.5, parity=-1) == {"F3/2": 1}
+    assert d2d.multiplicities(0.5, parity=-1) == {"E3/2": 1}
+    assert d2d.multiplicities(0, parity=-1) == {"B1": 1}
+    with pytest.raises(ValueError, match="parity"):
+        d2d.multiplicities(0.5, parity=0)
+
+
+def test_shell_parity_comes_from_the_ion():
+    from starkfield import Ion
+
+    def sizes(group, ion, **kw):
+        return {b.irrep: b.size for b in PointGroup(group).adapted_basis(ion, **kw).blocks}
+
+    p1 = Ion.shell(1, 1)                                                 # J = 1/2 and 3/2
+    assert sizes("Td", p1) == {"E5/2": 1, "F3/2": 1}
+    assert sizes("Td", p1, parity=1) == {"E1/2": 1, "F3/2": 1}
+    assert sizes("Oh", Ion("Yb3+")) == {"E1/2u": 1, "E5/2u": 2, "F3/2u": 2}
+    assert all("g" in label for ion in ("Pr3+", "Cr3+") for label in sizes("Oh", Ion(ion)))
+    # Yb3+ in D2d: 7/2 and 5/2 give 4 + 3 doublets; the even labels are exchanged
+    odd, even = sizes("D2d", Ion("Yb3+")), sizes("D2d", [3.5, 2.5])
+    assert (odd["E1/2"], odd["E3/2"]) == (even["E3/2"], even["E1/2"]) == (4, 3)
+
+
+@pytest.mark.parametrize("parity", [1, -1])
+@pytest.mark.parametrize("name", GROUPS)
+def test_blocks_transform_as_their_label(name, parity):
+    """Character of every block under the full operations, det(g)^p D^J(g)."""
+    g = PointGroup(name)
+    js = [2.5, 3, 4, 7.5]
+    blocks = g.adapted_basis(js, parity=parity).blocks
+    characters = {i.label: i.characters for i in g.irreps}
+    for op in g.operations:
+        det = round(np.linalg.det(op))
+        u = su2_from_rotation(det * op)
+        full = sparse.block_diag([(det if parity < 0 else 1) * wigner_d_su2(j, u) for j in js])
+        for b in blocks:
+            trace = sum((v.conj().T @ full @ v).trace() for v in b.rows)
+            assert trace == pytest.approx(b.size * characters[b.irrep][g._element(op)], abs=1e-9)
+    firsts = [b.irrep[0] for i, b in enumerate(blocks) if b.partner > i]
+    assert set(firsts) <= {"1"}
 
 
 @pytest.mark.parametrize("name", GROUPS)
@@ -156,8 +265,10 @@ def test_odd_ranks():
 
 
 def test_cubic_ties_match_lea_leask_wolf_and_takegahara():
-    """LLW (1962): B4 (O40 + 5 O44) + B6 (O60 - 21 O64). Takegahara et al. (J. Phys. Soc. Jpn.
-    70, 1190 (2001)): T_h adds B6t (O62 - O66)."""
+    """K. R. Lea, M. J. M. Leask, W. P. Wolf, J. Phys. Chem. Solids 23, 1381 (1962),
+    10.1016/0022-3697(62)90192-0: B4 (O40 + 5 O44) + B6 (O60 - 21 O64). K. Takegahara,
+    H. Harima, A. Yanase, J. Phys. Soc. Jpn. 70, 1190 (2001), 10.1143/JPSJ.70.1190: T_h adds
+    B6t (O62 - O66)."""
     for name in ("O", "Td", "Oh", "T", "Th"):
         ties = PointGroup(name).constraints()
         assert ties["B44"]["B40"] == pytest.approx(np.sqrt(5 / 14), abs=1e-13)
@@ -166,7 +277,7 @@ def test_cubic_ties_match_lea_leask_wolf_and_takegahara():
         if name in ("T", "Th"):
             assert ties["B66"] == {"B62": pytest.approx(-np.sqrt(5 / 11), abs=1e-13)}
             field.update({"B62": 1.0, "B66": ties["B66"]["B62"]})
-        s = convert(field, "wybourne", "stevens", theta=(1, 1, 1))
+        s = convert(field, "starkfield", "stevens", theta=(1, 1, 1))
         assert s["B44"] / s["B40"] == pytest.approx(5)
         assert s["B64"] / s["B60"] == pytest.approx(-21)
         if name in ("T", "Th"):
@@ -190,14 +301,46 @@ def _about(axis, angle):
     return np.array([[c, -s, 0], [s, c, 0], [0, 0, 1]])
 
 
-@pytest.mark.parametrize("name,setting,rotation", [
+SETTINGS = [
     ("C2", "y", _about("x", -np.pi / 2)), ("Cs", "y", _about("x", -np.pi / 2)),
     ("C2h", "y", _about("x", -np.pi / 2)), ("D2d", "mirror", _about("z", np.pi / 4)),
-    ("D3", "x", _about("z", np.pi / 2)), ("C3v", "x", _about("z", np.pi / 2)),
-    ("D3d", "x", _about("z", np.pi / 2)), ("D3h", "y", _about("z", np.pi / 2)),
+    # -90 degrees takes +y to +x; +90 (+y to -x) would exchange the conjugate pair 1E3/2, 2E3/2
+    ("D3", "x", _about("z", -np.pi / 2)), ("C3v", "x", _about("z", -np.pi / 2)),
+    ("D3d", "x", _about("z", -np.pi / 2)), ("D3h", "y", _about("z", np.pi / 2)),
     ("T", "111", _FRAME_111), ("Th", "111", _FRAME_111), ("O", "111", _FRAME_111),
     ("Td", "111", _FRAME_111), ("Oh", "111", _FRAME_111),
-])
+]
+
+
+@pytest.mark.parametrize("name,setting,rotation", SETTINGS)
+def test_character_table_does_not_depend_on_the_setting(name, setting, rotation):
+    """chi(g) in the default setting = chi(R g R^+) in the other, label by label, spinor irreps
+    included, so products and selection rules agree as well."""
+    default, other = PointGroup(name), PointGroup(name, setting)
+    lift = su2_from_rotation(rotation)
+    image = [other._index[_key(lift @ u @ lift.conj().T, [det])]
+             for u, det in zip(default._su2, default._det)]
+    theirs = {i.label: i.characters for i in other.irreps}
+    assert theirs.keys() == {i.label for i in default.irreps}
+    for irrep in default.irreps:
+        np.testing.assert_allclose(theirs[irrep.label][image], irrep.characters, atol=1e-10,
+                                   err_msg=irrep.label)
+
+
+@pytest.mark.parametrize("setting", [None, "mirror"])
+def test_z_is_b2_in_d2d(setting):
+    """Standard D2d table: z transforms as B2, the rotation R_z as A2, x^2 - y^2 or xy (whichever
+    is even under the two-fold axes C2') as B1."""
+    g = PointGroup("D2d", setting)
+    table = {i.label: i.characters for i in g.irreps}
+    for op in g.operations:
+        e = g._element(op)
+        assert table["B2"][e] == pytest.approx(op[2, 2])
+        assert table["A2"][e] == pytest.approx(op[2, 2] * np.linalg.det(op))
+        assert table["B1"][e] == pytest.approx(np.linalg.det(op))
+
+
+@pytest.mark.parametrize("name,setting,rotation", SETTINGS)
 def test_settings_are_rotations_of_the_default(name, setting, rotation):
     """A rotated default-setting field has the form the other setting allows."""
     default, other = PointGroup(name), PointGroup(name, setting)
@@ -274,6 +417,13 @@ def test_crystal_field_hamiltonian_f11(name, erbium):
 def test_block_bookkeeping():
     """Kramers ions: C1 gives one quaternionic block; D2d two inequivalent real doublets."""
     js = shell_j_values(3, 11)
+    with pytest.raises(ValueError, match="empty"):
+        PointGroup("D2d").adapted_basis([])
+    for bad in (0.3, -1, float("nan")):
+        with pytest.raises(ValueError, match="half-integer"):
+            PointGroup("D2d").adapted_basis([1.5, bad])
+        with pytest.raises(ValueError, match="half-integer"):
+            PointGroup("D2d").stark_count(bad)
     (c1,) = PointGroup("C1").adapted_basis(js).blocks
     d2d = PointGroup("D2d").adapted_basis(js).blocks
     assert (c1.kind, c1.size, c1.degeneracy) == ("b", 364, 2)
@@ -295,6 +445,54 @@ def test_blocks_are_minimal(name):
 def test_blocks_are_minimal_f11(name):
     g = PointGroup(name)
     assert g.is_minimal(shell_j_values(3, 11))
+
+
+def test_commutant_of_nearly_degenerate_matrices():
+    """D and D + eps E with D = diag(1, 2, 3) and E fully off-diagonal: any eps != 0 leaves only
+    the scalars. Rounding noise and a real but tiny coupling cannot be told apart near 1e-10."""
+    d, e = np.diag([1.0, 2.0, 3.0]), np.ones((3, 3)) - np.eye(3)
+    assert _commutant([d, d + 1e-8 * e]) == 1
+    assert _commutant([d, d + 1e-3 * e]) == 1
+    assert _commutant([d, d]) == 3
+    assert _commutant([d, 1e-13 * e]) == 3           # noise of an operator that vanishes
+    assert _commutant([np.eye(3), d + e]) == 3       # non-degenerate: its own commutant
+    assert _commutant([np.eye(3), d, e]) == 1        # an uninformative first matrix is harmless
+    with pytest.raises(RuntimeError, match="ambiguous"):
+        _commutant([d, d + 3e-10 * e])
+    with pytest.raises(ValueError, match="Hermitian"):
+        _commutant([d, d + np.triu(e)])
+
+
+def test_commutant_refuses_impossible_sizes():
+    with pytest.raises(ValueError, match="too large"):
+        _commutant([np.eye(364), np.eye(364)])
+    with pytest.raises(ValueError, match="too large"):
+        PointGroup("C1").invariant_matrices(shell_j_values(3, 7))
+    basis_c1 = PointGroup("C1")
+    with pytest.raises(ValueError, match="too large"):
+        basis_c1.commutant_dimension(shell_j_values(3, 7))
+
+
+def test_number_of_matrices_for_quaternion_blocks():
+    """H_1 can be made diagonal and the off-diagonal quaternions of H_2 real along a chain of
+    states. J = 3/2 (2 x 2 quaternions) has one off-diagonal element, so H_2, H_3, H_4 are needed
+    for real, complex, quaternion: the commutants of R, C and H in M_4(C) have dimension 4, 2, 1.
+    J = 5/2 has two more elements that stay generic, one step sooner."""
+    g = PointGroup("C1")
+    for j, expected in [(1.5, {2: 4, 3: 2, 4: 1, 5: 1}), (2.5, {2: 2, 3: 1, 4: 1})]:
+        for count, dimension in expected.items():
+            found = {g.commutant_dimension([j], g.invariant_matrices([j], count, seed))
+                     for seed in range(10)}
+            assert found == {dimension}, (j, count)
+
+
+def test_works_when_numpy_raises_on_underflow():
+    """Importing dieke leaves numpy in this state."""
+    with np.errstate(all="raise"):
+        for name in GROUPS:
+            basis = PointGroup(name).adapted_basis([0, 4, 7.5, 12.5])
+            assert basis.dim == 52
+        assert PointGroup("Oh").is_minimal([2, 3, 4])
 
 
 def tensor(j, k, q):
