@@ -1,6 +1,7 @@
 Best fit found: chi2 = 22.2327, 24 data, dof = 15, rms = 3.85, sigma = 4.87; method 'multistart', reached from 1 of 20 starts, 19 distinct minima.
 Global minimum: not certified. This is the best of the minima found, which proves nothing about others.
 Parameters: all determined to first order by the data.
+Zero of energy: offset='multiplet' (one fitted shift per multiplet).
 
 parameter         value      error     scaled                  bounds
 B20            523.5699    33.4111    40.6763       [-4086.3, 4086.3]

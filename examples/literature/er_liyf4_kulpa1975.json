@@ -84,6 +84,6 @@
   "g_par is signed: positive means a field along +c lowers the G6 (G8) partner.",
   "Levels of 4F9/2, 4S3/2 and 4I11/2 are the emitting ones, taken as the lowest of their multiplet; the others are null.",
   "karayianis_1971_calculated and the g 'calc' values are N. Karayianis's parametrised fit to the Brown-Roots-Shand data (ref. 7); its parameters are not in this paper.",
-  "Cross-check with starkfield's LiYF4 set (Cheng 2016): all 18 irreps agree; the Z2 and Z3 levels come out at 6.0 and 6.9 cm^-1 (observed 17.25, 28.97) and the ground g_par at 8.44 (observed 3.137)."
+  "Cross-check with starkfield's LiYF4 set (Cheng 2016): all 18 irreps agree; the Z2 and Z3 levels come out at 6.0 and 6.9 cm^-1 (observed 17.25, 28.97) and the ground g_par at 8.45 (observed 3.137)."
  ]
 }

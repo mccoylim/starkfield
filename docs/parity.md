@@ -173,7 +173,7 @@ arguments. Tests are in the folder `tests`.
 | Feature | PyCrystalField | qlanth | YouZhiSan | starkfield | Test |
 |---|---|---|---|---|---|
 | Parameters of lanthanides in LaF3 | no | `LoadLaF3Parameters`, `LoadCarnall` | no | `freeion.free_ion`, `freeion.crystal_field` | `test_freeion.py::test_carnall_levels` |
-| Parameters of lanthanides in LiYF4 | no | `paramsChengLiYF4` | no | `freeion.literature_set` | `test_freeion.py::test_liyf4_parameters`, `test_freeion.py::test_liyf4_set_against_qlanth` |
+| Parameters of lanthanides in LiYF4 | no | `paramsChengLiYF4` | no | `freeion.literature_set` | `test_freeion.py::test_liyf4_parameters`, `test_freeion.py::test_liyf4_ratios_and_operators`, `test_freeion.py::test_liyf4_printed_g`, `test_freeion.py::test_liyf4_set_against_qlanth` |
 | Measured levels from the literature | in the examples | LaF3 and LiYF4 | 14 publications | 15 files in `examples/literature`, plain JSON for the scripts in `examples` (no loader; they are data sheets, not problem files for `io.load_problem`). The LaF3 levels are not among them | `test_literature_data.py::test_format`, `test_literature_data.py::test_capobianco_calculated_levels` |
 | Worked examples | notebooks and scripts | notebooks | input files | 9 scripts in `examples`, each repeating a published analysis; results in `docs/literature.md` | `test_examples.py::test_tm_caf2` |
 
@@ -196,6 +196,10 @@ later versions may differ.
 - **PyCrystalField, phonons.** The phonon space has two states, 0 and 1 quantum, which suits weak
   coupling. The operator Jy enters through its real part, which is zero, so the y polarisation is
   missing (`test_phonon.py::test_levels_and_spectrum_against_pycrystalfield`).
+- **qlanth, ratios of the LiYF4 set.** The data file `chengLiYF4.m` holds M0 and P2 only. The LiYF4 fit
+  in `qalculations.m` (`FitLiYF4`) ties M2 = 0.56 M0, M4 = 0.38 M0, P4 = 0.75 P2 and P6 = 0.5 P2, as
+  the paper does (p. 1049); `ClassicalFit` by default takes M4 = 0.31 M0, P4 = 0.5 P2 and P6 = 0.1 P2.
+  starkfield uses the paper's ratios for this set.
 - **qlanth, orthogonal operators.** The option `OperatorBasis -> "Orthogonal"` is documented as not
   implemented. The mostly orthogonal set is available and is the one that starkfield converts to and
   from.

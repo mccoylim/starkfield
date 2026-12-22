@@ -239,7 +239,12 @@ def test_zero_level_is_not_a_datum(yb):
                         ).fit("lm", start=start)
     listed = run(data)
     omitted = run({"2F7/2": data["2F7/2"][1:], "2F5/2": data["2F5/2"]})
-    precise = run({"2F7/2": [Level(0, sigma=1e-6), *data["2F7/2"][1:]], "2F5/2": data["2F5/2"]})
+    measured = {"2F7/2": [Level(0, sigma=1e-6), *data["2F7/2"][1:]], "2F5/2": data["2F5/2"]}
+    precise = run(measured, offset="ground")
+    # by default ("auto") such a zero is a datum; one this precise pins the shift
+    pinned = run(measured)
+    assert (pinned.offset, pinned.n_data, pinned.dof) == ("common", 7, 3)
+    assert pinned.chi2 == pytest.approx(listed.chi2)
     for other in (omitted, precise):
         assert (other.n_data, other.dof) == (listed.n_data, listed.dof) == (6, 3)
         assert other.chi2 == pytest.approx(listed.chi2) and other.bic == pytest.approx(listed.bic)
@@ -404,12 +409,12 @@ def test_ties_to_free_and_fixed_parameters():
     ion = Ion("Pr3+")
     data = simulate(Hamiltonian(ion, "D2d"), {**free, **cf}, ["3H4", "3H5", "3F2"])
     fixed = {n: v for n, v in {**free, **cf}.items()
-             if n not in ("M0_soo", "M2_soo", "M4_soo", "P2", "P4", "P6", "B20", "B44")}
-    fit = LevelFit(ion, data, "D2d", free=["B20", "M0_soo"], fixed=fixed | {"P2": free["P2"]},
-                   ties={"M2_soo": {"M0_soo": 0.56}, "M4_soo": {"M0_soo": 0.31},
-                         "P4": {"P2": 0.5}, "P6": {"P4": 0.2},
+             if n not in ("M0", "M2", "M4", "P2", "P4", "P6", "B20", "B44")}
+    fit = LevelFit(ion, data, "D2d", free=["B20", "M0"], fixed=fixed | {"P2": free["P2"]},
+                   ties={"M2": {"M0": 0.56}, "M4": {"M0": 0.38},
+                         "P4": {"P2": 0.75}, "P6": {"P4": 0.5 / 0.75},
                          "B44": {"B20": cf["B44"] / cf["B20"]}})
-    result = fit.fit("lm", start={"B20": 480.0, "M0_soo": 1.0})
+    result = fit.fit("lm", start={"B20": 480.0, "M0": 1.0})
     expected = {**free, **cf}
     assert result.chi2 < 1e-10
     assert result.params == pytest.approx(expected, abs=1e-5)
@@ -616,6 +621,43 @@ def test_zero_with_a_sigma_is_pointed_out():
         return [w for w in fit.fit(n_starts=4).warnings if "offset='common'" in w]
     assert len(notes(Level(0.0, sigma=1.0))) == 1
     assert not notes(0.0) and not notes(Level(0.0, sigma=1.0), "common")
+
+
+@pytest.mark.parametrize("zero, others, used", [
+    (0.0, [], "ground"),
+    (Level(0.0), [], "ground"),
+    (Level(0.0, sigma=0.5), [], "common"),
+    (0.0, [Level(231.0, sigma=0.5)], "ground"),          # only the sigma of the zero decides
+    (None, [], "ground"),                                # nothing observed at 0
+])
+def test_auto_offset(zero, others, used):
+    levels = [zero, *(others or [231.0]), 396.0, 491.0]
+    options = dict(free=["B20", "B40"], fixed=YB_FIXED)
+    for chosen in ({}, {"offset": "auto"}):
+        result = LevelFit(YB, levels, "D2d", **options, **chosen).fit(n_starts=4)
+        explicit = LevelFit(YB, levels, "D2d", offset=used, **options).fit(n_starts=4)
+        assert result.offset == used == result.to_dict()["offset"]
+        assert f"Zero of energy: offset='{used}'" in result.summary()
+        assert (result.n_data, result.n_offsets, result.dof) == (
+            explicit.n_data, explicit.n_offsets, explicit.dof)
+        assert result.chi2 == pytest.approx(explicit.chi2, rel=1e-9, abs=1e-12)
+
+
+@pytest.mark.parametrize("offset", ["ground", "common", "multiplet", None])
+def test_explicit_offset_is_kept(offset):
+    for zero in (0.0, Level(0.0, sigma=1.0)):
+        levels = {"2F7/2": [zero, 231.0, 396.0, 491.0]}
+        result = LevelFit("Yb3+", levels, "D2d", free=["B20", "B40"],
+                          fixed={**YB_FIXED, "zeta": 2900.0}, offset=offset).fit(n_starts=4)
+        assert result.offset == offset
+        assert f"Zero of energy: offset={offset!r}" in result.summary()
+
+
+def test_auto_offset_with_a_zero_in_two_multiplets():
+    """Energies within each multiplet: one common shift would be wrong, so they are refused."""
+    levels = {"2F7/2": [Level(0.0, sigma=1.0), 231.0], "2F5/2": [Level(0.0, sigma=1.0), 100.0]}
+    with pytest.raises(ValueError, match="offset='multiplet'"):
+        LevelFit("Yb3+", levels, "D2d", free=["B20"], fixed={"zeta": 2900.0})
 
 
 def test_shared_error_of_the_ground_level():

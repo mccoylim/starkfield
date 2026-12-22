@@ -20,11 +20,8 @@ def literature(name, source):
 
 def crosswhite(params):
     """The same numbers applied to the Crosswhite operators, which are those of dieke."""
-    out = {}
-    for name, value in params.items():
-        name = name.replace("_soo", "_cw")
-        out[name + "_cw" if name in ("P2", "P4", "P6") else name] = value
-    return out
+    return {name + "_cw" if name in ("M0", "M2", "M4", "P2", "P4", "P6") else name: value
+            for name, value in params.items()}
 
 
 def random_field(group, seed=0, scale=300.0, l=3):
@@ -41,12 +38,13 @@ def dense_levels(h, params, B=None):
 # ---------------------------------------------------------------- reference numbers
 
 @pytest.mark.parametrize("name, reference", [
-    ("Er3+", [0, 5.8, 6.7, 45.6, 250.0, 287.2, 319.4, 339.2, 6558.1]),
+    ("Er3+", [0, 5.8, 6.7, 45.6, 250.0, 287.3, 319.4, 339.2, 6546.0]),
     ("Yb3+", [0, 231.3, 395.7, 491.4, 10321.2, 10439.5, 10710.5]),
 ])
 def test_liyf4_levels_equal_dieke(name, reference):
     """Levels computed with dieke 0.5 for the LiYF4 parameters of Cheng et al. (2016),
-    J. Rare Earths 34, 1048, 10.1016/S1002-0721(16)60133-3 (printed to 0.1 cm^-1)."""
+    J. Rare Earths 34, 1048, 10.1016/S1002-0721(16)60133-3, with the ratios of p. 1049 (printed to
+    0.1 cm^-1)."""
     e = Hamiltonian(Ion(name), "D2d").energies(crosswhite(literature(name, "LiYF4")))
     assert np.abs(e[:len(reference)] - e[0] - reference).max() < 0.06
 
@@ -231,7 +229,7 @@ def central_difference(h, params, names, step=2e-3, B=None):
 
 @pytest.mark.parametrize("name, group, params, names, field", [
     ("Er3+", "D2d", literature("Er3+", "LiYF4"),
-     ["B20", "B40", "B44", "B64", "zeta", "F2", "M0_soo", "E0"], None),
+     ["B20", "B40", "B44", "B64", "zeta", "F2", "M0", "E0"], None),
     ("Nd3+", None, {**free_ion("Nd3+"), **random_field("C1", 2)},
      ["B21", "B21i", "B43i", "B66", "alpha"], None),
     ("Pr3+", "C3", {**free_ion("Pr3+"), **random_field("C3", 4)}, ["B20", "B63i", "B66"], None),

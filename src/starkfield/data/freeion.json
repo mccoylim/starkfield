@@ -1,5 +1,5 @@
 {
- "_about": "Free-ion and crystal-field parameters in cm^-1, crystal field in the starkfield (Wybourne) convention. Transcribed through qlanth data/carnall.py and data/chengLiYF4.m (MIT License, Copyright (c) 2026 Juan David Lizarazo Ferro).",
+ "_about": "Free-ion and crystal-field parameters in cm^-1, crystal field in the starkfield (Wybourne) convention. Transcribed through qlanth data/carnall.py and data/chengLiYF4.m (MIT License, Copyright (c) 2026 Juan David Lizarazo Ferro). The LiYF4 numbers were compared with Table 1 of the paper; its ratios are those of p. 1049.",
  "LaF3": {
   "citation": "W. T. Carnall, G. L. Goodman, K. Rajnak, R. S. Rana, J. Chem. Phys. 90, 3443 (1989)",
   "doi": "10.1063/1.455853",
@@ -371,13 +371,13 @@
   "doi": "10.1016/S1002-0721(16)60133-3",
   "ratios": {
    "M2/M0": 0.56,
-   "M4/M0": 0.31,
-   "P4/P2": 0.5,
-   "P6/P2": 0.1
+   "M4/M0": 0.38,
+   "P4/P2": 0.75,
+   "P6/P2": 0.5
   },
-  "magnetic_operators": "soo",
+  "magnetic_operators": "full",
   "site_symmetry": "D2d (approximation to S4)",
-  "note": "The magnetic-operator convention is an assumption (M4/M0 = 0.31, no spin-spin part): the paper was not available when this file was made. Measured levels exclude the uncorrected Crosswhite tables (Er) but do not settle the rest: neither whether spin-spin was included nor M4/M0 = 0.31 against 0.38. The Er3+ set puts the first three levels of 4I15/2 at 0, 6.0 and 6.9 cm^-1 with g_par = 8.4 in the lowest one; S. M. Kulpa, J. Phys. Chem. Solids 36, 1317 (1975), lists 0, 17.25 and 28.97 cm^-1 and g_par = 3.137. Do not use this set for ground-state properties of Er3+:LiYF4.",
+  "note": "Table 1 of the paper with its ratios M2/M0 = 0.56, M4/M0 = 0.38, P4/P2 = 0.75, P6/P2 = 0.5 (p. 1049). The paper says that M^s describe the spin-spin and spin-other-orbit interactions, so the set uses the correct operators (plain names); it does not name its operator tables. With the measured Er3+ levels as listed in qlanth and one shift the rms is 10.1 cm^-1, 10.6 without spin-spin and 19.7 with the uncorrected Crosswhite tables. Table 3 prints the ground-state g_z, g_x from these parameters. Ours agree within 0.004 for Ce, Nd, Sm and Dy, and for g_x of Yb. For Er we get 8.446, 4.456 against 8.452, 4.376, within what rounding of the printed B^k_q allows. For Yb we get g_z = 1.076 against 1.338: the printed value needs B20 near 325 cm^-1, Table 1 prints 446, and the trend values of Table 2 do give their printed g. The large g_z of Er3+ is the paper's own result: its set puts the first three levels of 4I15/2 at 0, 6.0 and 6.9 cm^-1 with g_par = 8.4 in the lowest, while S. M. Kulpa, J. Phys. Chem. Solids 36, 1317 (1975), lists 0, 17.25 and 28.97 cm^-1 and g_par = 3.137. The paper itself proposes B64 = -580 cm^-1 (with B20 = 344) to repair the g values. Do not use this set as printed for ground-state properties of Er3+:LiYF4.",
   "ions": {
    "Ce3+": {
     "free_ion": {

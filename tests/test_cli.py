@@ -107,6 +107,7 @@ def test_fit_options_reach_the_search(problem):
     assert one.returncode == two.returncode == 0, two.stderr
     a, b = (json.loads(done.stdout)["result"] for done in (one, two))
     assert a["chi2"] == pytest.approx(b["chi2"]) and a["values"] == pytest.approx(b["values"])
+    assert a["offset"] == "ground"                  # "auto" resolved: the zero has no sigma
     short = program("--starts", "50", "--max-seconds", "1e-9")
     assert "time limit" in short.stdout and "1 of" in short.stdout
     refused = program("--method", "lm", "--workers", "2")

@@ -96,8 +96,9 @@ tests.
   Check g values, intensities or other data, and read the warnings in `result.summary()`.
 - Error bars are linearised. `starkfield.fit.uncertainty` has profile likelihood, bootstrap and
   MCMC. With as many data as parameters, a fit does not test the model.
-- With `offset="ground"` (the default) the level at zero is exact. If it was measured like the
-  others, use `offset="common"`, or the errors come out too small.
+- With `offset="ground"` the level at zero is exact. If it was measured like the others, give it
+  its own `sigma`: the default `offset="auto"` then uses `"common"`. Without that
+  `sigma` it uses `"ground"`, and the errors of a measured zero come out too small.
 - `basis="multiplet"` and `basis="term"` leave out mixing with other states.
 - Parameter names mean B^k_q of the operators C^k_q. Printed values in another convention must be
   converted first (`starkfield.field.convert`). Free-ion sets fitted with older operator tables keep

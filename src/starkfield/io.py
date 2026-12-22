@@ -23,7 +23,8 @@ levels          {multiplet: [levels]} or [levels], observed. A level is an energ
                 observed) or {"energy": 17.1, "sigma": 0.5, "irrep": "E1/2", "g": ..., "g_sigma":
                 ...} as in ``starkfield.fit.levels.Level``
 sigma           standard deviation of levels without their own (default 1 cm^-1)
-offset          zero of the observed energies: "ground" (default), "common", "multiplet", null
+offset          zero of the observed energies: "auto" (default), "ground", "common",
+                "multiplet", null; see ``starkfield.fit.levels.LevelFit``
 truncate        null, or the energy above which free-ion states are dropped
 field           [Bx, By, Bz] in tesla; ``k``: orbital reduction factor (1); ``temperature`` in K
 citation        where the numbers come from
@@ -101,7 +102,7 @@ class Problem:
     bounds: dict[str, list[float]] = field(default_factory=dict)
     levels: dict | list = field(default_factory=dict)
     sigma: float = 1.0
-    offset: str | None = "ground"
+    offset: str | None = "auto"
     truncate: float | None = None
     field: list[float] | None = None
     k: float = 1.0
@@ -456,7 +457,7 @@ ion       Yb3+
 group     D2d             # point group of the site; remove the line if there is none
 unit      cm^-1           # or meV, K, GHz, THz
 sigma     1.0             # standard deviation of the levels
-offset    ground          # energies are measured from the lowest level
+offset    auto            # "common" if the level at 0 has its own +- error, else "ground"
 citation  levels calculated from the LiYF4 parameters of Cheng et al., 10.1016/S1002-0721(16)60133-3
 
 [parameters]            # name value | name value free | name value free low high | name = 0.5 other

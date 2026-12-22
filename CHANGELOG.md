@@ -12,3 +12,19 @@ First version.
 - CIF files, ligand environments, point-charge and superposition models.
 - Command line, problem files, matrix export and plots.
 - Published analyses repeated as scripts in `examples/`.
+
+### Changes during review, before the first release
+
+- The default of `offset` (`LevelFit`, problem files) is `"auto"`: `"common"` if the level observed at 0
+  has its own sigma, else `"ground"`. `result.offset` and the summary name the one used.
+- LiYF4 set: the ratios of the paper (M4/M0 = 0.38, P4/P2 = 0.75, P6/P2 = 0.5) and the full magnetic
+  operators, so its names are `M0` ... `P6` and no longer `M0_soo` ...
+- Level fits list two solutions if only the signed third-order invariants of their fields differ, assign
+  a level that is alone with its fitted shift by its g values, and leave such levels out of the residual
+  bootstrap. A certificate reports the chi2 of the reported parameters.
+- No function replaces a file unless `overwrite=True`, and a failed write leaves the old file.
+  `fit --json` writes a file that `load_result` reads; `levels --json` states the unit of the parameters.
+- Problem files refuse decimal commas, true or false, infinite numbers, wrong types and repeated keys;
+  the level fit refuses a problem with a magnetic field; extra operators cannot be named `Lx` ... `Jz`.
+- Vibronic models keep a copy of their couplings and check their size before using memory; phonons must
+  be finite and orthogonal at each q-point; diffraction refuses inconsistent input; plot layout fixes.

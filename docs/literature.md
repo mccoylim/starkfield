@@ -14,7 +14,7 @@ multiplet centre reproduces exactly; "dof" is informative levels minus centres a
 |---|---|---|---|---|---|
 | 1 Tm2+:CaF2 | Kiss 1962 | two cubic parameters | lambda 18.7, mu 1.08 cm^-1 | 18.65, 1.09; certified in +-4000 cm^-1 | same |
 | 2 Yb3+:YAG | Buchanan 1967 | seven levels, then three g | no parameters compared | 4 open combinations; with g, 2 | levels do not fix the field |
-| 3 Er3+:LiYF4 | Kulpa 1975 data | rms of 15 informative levels; rms of 11 g_par | 2016 set: 5.38; 2.25 | S4 fit to these levels: 0.44; 0.62 | closer, and g predicted; the 2016 set was not fitted to these data |
+| 3 Er3+:LiYF4 | Kulpa 1975 data | rms of 15 informative levels; rms of 11 g_par | 2016 set: 5.38; 2.25 | S4 fit to these levels: 0.45; 0.62 | closer, and g predicted; the 2016 set was not fitted to these data |
 | 4 Er3+:YVO4 | Capobianco 1997 | rms, 58 levels | 7.05 (printed set, our code) | 6.88 best found | too close to prefer |
 | 5 Nd3+:CaWO4 | Gualtieri 1971 | rms, 24 levels | 9.51 (their set, our code; they print 9.4) | 9.44 certified in +-2500 cm^-1; 3.85 with J mixing | their set is nearly the best of their model; J mixing matters |
 | 5 Er3+:CaWO4 | Gualtieri 1971 | rms, 14 levels | 10.32 (rebuilt model; they print 7.19) | 4.64 rebuilt, certified in +-2500 cm^-1; 6.33 with J mixing | data do not fix the field |
@@ -55,25 +55,31 @@ spreads. The ten-parameter fits of the 1967 companion paper were not read and ar
 
 | | rms, 18 levels | rms, 15 informative | g rms (11 g_par) | Z1 g_par (3.137) | Z1 g_perp (8.10) |
 |---|---|---|---|---|---|
-| 2016 set, not fitted to these data | 4.91 | 5.38 | 2.25 | 8.44 | 4.47 |
+| 2016 set, not fitted to these data | 4.91 | 5.38 | 2.25 | 8.45 | 4.46 |
 | D2d (5 parameters), levels only | 2.69 | 2.95 | 1.11 | 3.90 | 7.99 |
-| S4 (6 parameters), levels only | 0.40 | 0.44 | 0.62 | 2.57 | 8.31 |
-| D2d, levels and g | 4.08 | 4.47 | 0.24 | 3.34 | 8.09 |
-| S4, levels and g | 1.43 | 1.57 | 0.12 | 3.24 | 8.14 |
+| S4 (6 parameters), levels only | 0.41 | 0.45 | 0.62 | 2.57 | 8.31 |
+| D2d, levels and g | 4.07 | 4.46 | 0.24 | 3.34 | 8.09 |
+| S4, levels and g | 1.44 | 1.57 | 0.12 | 3.24 | 8.14 |
 
 4I11/2, 4F9/2 and 4S3/2 have one level each, which their free centre reproduces exactly. So 15
 levels inform, and the level fits have 8 (D2d) and 7 (S4) degrees of freedom. In the two "levels
 only" rows the g values were in neither the fit nor a prior, so they are predictions; the
 representation labels of the levels, which the paper assigns, are used. Each multiplet's centre is
 free in all rows and the free-ion part is taken from the 2016 set. The extra S4 parameter (|B64i| =
-141 cm^-1; its sign depends on the choice of axes) lowers the level rms from 2.95 to 0.44. It does
+141 cm^-1; its sign depends on the choice of axes) lowers the level rms from 2.95 to 0.45. It does
 not show that S4 always predicts g better: the second-best D2d minimum of the levels (rms 4.08) has
-g rms 0.55. The best D2d fit of levels and g puts a level other than the observed one lowest. On the
+g rms 0.54. The best D2d fit of levels and g puts a level other than the observed one lowest. On the
 9 doublets for which the paper lists N. Karayianis's calculated g, his rms is 1.31 and ours (S4,
 levels only) 0.68; he fitted spin-orbit and crystal-field parameters to another group's 4I levels
-(p. 1317). Signs of g were not compared. The 2016 paper (Cheng et al.) was not read: its numbers
-come from qlanth, and we do not know which data it was fitted to. Its Z2 and Z3 are at 6.0 and 6.9
-cm^-1 (observed 17.25, 28.97).
+(p. 1317). Signs of g were not compared.
+
+The 2016 set is that of Cheng et al., J. Rare Earths 34, 1048 (2016), with the ratios of its p. 1049.
+Its Er3+ parameters were fitted to 108 levels taken from other works (Table 1; sigma 12.0 cm^-1);
+Kulpa's paper is not among its references. It puts Z2 and Z3 at 6.0 and 6.9 cm^-1 (observed 17.25,
+28.97). Its large g_par of Z1 is the paper's own result: Table 3 prints g_z, g_x = 8.452, 4.376
+(measured 3.137, 8.105); ours are 8.446, 4.456, within what rounding of the printed parameters allows.
+The paper itself proposes B64 = -580 (with B20 = 344) to repair this: printed 3.062, 8.037, ours
+3.065, 8.148.
 
 ## 4. Er3+ in YVO4 (`04_er_yvo4.py`, `--full`)
 

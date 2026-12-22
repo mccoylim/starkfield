@@ -35,7 +35,7 @@ from .result import MORE_STARTS, FitResult, analyse, is_better
 
 __all__ = ["Level", "LevelFit", "FitResult"]
 
-OFFSETS = ("ground", "common", "multiplet", None)
+OFFSETS = ("auto", "ground", "common", "multiplet", None)
 _NO_ZERO = ("With offset='ground' the energies are measured from the lowest calculated level, so "
             "no datum can be that level. If they have another zero, use offset='common' or "
             "'multiplet' (only differences count), or None (absolute energies).")
@@ -118,6 +118,15 @@ def _read_levels(data) -> list[Level]:
     if not out:
         raise ValueError("no observed level")
     return out
+
+
+def _auto_offset(levels: list[Level]) -> str:
+    """offset="auto": "common" if the level observed at 0 has its own sigma, so it was measured
+    like the others, else "ground". With a level at 0 in several multiplets the energies are within
+    each multiplet; "ground" then refuses them and names "multiplet"."""
+    zeros = [lev for lev in levels if lev.energy == 0]
+    measured = any(lev.sigma is not None for lev in zeros)
+    return "common" if measured and len({lev.multiplet for lev in zeros}) == 1 else "ground"
 
 
 def _read_g(level: Level) -> list[_GValue]:
@@ -753,6 +762,8 @@ class LevelFit:
     bounds : name -> (lo, hi) for free parameters.
     sigma : standard deviation (cm^-1) of levels without one of their own.
     offset : what the energies are measured from.
+        ``"auto"`` (default): ``"common"`` if the level observed at 0 has its own sigma, else
+        ``"ground"``. ``result.offset`` and ``result.summary()`` say which one was used.
         ``"ground"``: the lowest level. An observed level at exactly 0 defines the zero and is not
         a datum; its labels still say which calculated level is the zero. The zero is taken as
         exact. That is right for transitions that start from the ground level. If the ground level
@@ -783,16 +794,18 @@ class LevelFit:
                  free: Sequence[str], fixed=None,
                  ties: Mapping[str, Mapping[str, float]] | None = None,
                  bounds: Mapping[str, tuple[float, float]] | None = None, sigma: float = 1.0,
-                 offset: str | None = "ground", truncate: float | None = None,
+                 offset: str | None = "auto", truncate: float | None = None,
                  extra: Mapping | None = None):
         if offset not in OFFSETS:
-            raise ValueError(f"offset must be 'ground', 'common', 'multiplet' or None, "
+            raise ValueError(f"offset must be 'auto', 'ground', 'common', 'multiplet' or None, "
                              f"not {offset!r}")
         ion = Ion(ion) if isinstance(ion, str) else ion
         self.hamiltonian = h = Hamiltonian(ion, group, truncate=truncate, extra=extra)
         if not (np.isfinite(sigma) and sigma > 0):
             raise ValueError("sigma must be positive and finite")
         observed = _read_levels(levels)
+        if offset == "auto":
+            offset = _auto_offset(observed)
         names, constant = list(free), h.resolve(fixed or {})
         tied = self._check(names, fixed, constant, ties or {})
         self._user_bounds = dict(bounds or {})

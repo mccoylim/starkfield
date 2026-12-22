@@ -8,7 +8,7 @@ import numpy as np
 import pytest
 
 import starkfield
-from starkfield import Ion, free_ion
+from starkfield import Hamiltonian, Ion, free_ion
 from starkfield.freeion import (apply_ratios, crystal_field, from_orthogonal, hole_conjugate,
                                 hosts, ions, literature_set, racah_to_slater, slater_to_racah,
                                 to_orthogonal)
@@ -156,8 +156,8 @@ def test_every_set_builds_a_hamiltonian():
         free_ion("Er3+", "water")
 
 
-# Cheng et al., J. Rare Earths 34, 1048 (2016), as listed in qlanth data/chengLiYF4.m (MIT):
-# zeta, B20, B40, B44, B60, B64
+# Cheng et al., J. Rare Earths 34, 1048 (2016), Table 1, as listed in qlanth data/chengLiYF4.m
+# (MIT) and compared with the paper: zeta, B20, B40, B44, B60, B64
 CHENG = {
     "Ce3+": (630, 354, -1043, -1249, -65, -1069), "Pr3+": (748, 512, -1127, -1239, -85, -1205),
     "Nd3+": (877, 391, -1031, -1271, -28, -1046), "Sm3+": (1168, 370, -757, -941, -67, -895),
@@ -175,6 +175,54 @@ def test_liyf4_parameters():
         field = crystal_field(name, "LiYF4")
         assert (free_ion(name, "LiYF4")["zeta"], *field.values()) == row
         assert list(field) == ["B20", "B40", "B44", "B60", "B64"]
+
+
+def test_liyf4_ratios_and_operators():
+    """p. 1049: M2 = 0.56 M0, M4 = 0.38 M0, P4 = 0.75 P2, P6 = 0.5 P2; M^s are the spin-spin and
+    spin-other-orbit interactions, so the operators are the full ones, under the plain names."""
+    record = literature_set("LiYF4")
+    assert record["magnetic_operators"] == "full"
+    for name in ions("LiYF4"):
+        p, table = free_ion(name, "LiYF4"), record["ions"][name]["free_ion"]
+        assert not any("_" in key for key in p)
+        if "M0" in table:
+            m0, p2 = table["M0"], table["P2"]
+            assert [p[k] for k in ("M0", "M2", "M4", "P2", "P4", "P6")] == pytest.approx(
+                [m0, 0.56 * m0, 0.38 * m0, p2, 0.75 * p2, 0.5 * p2])
+        else:
+            assert name in ("Ce3+", "Yb3+") and p == table
+
+
+def ground_g(name, **change):
+    """(g_z, g_x) of the lowest doublet of the LiYF4 set."""
+    params = {**free_ion(name, "LiYF4"), **crystal_field(name, "LiYF4"), **change}
+    t = Hamiltonian(Ion(name), "D2d").solve(params).g_tensor(0)
+    return [t.along([0, 0, 1]), t.along([1, 0, 0])]
+
+
+@pytest.mark.parametrize("name, printed", [
+    ("Ce3+", (2.761, 1.576)), ("Nd3+", (1.550, 2.674)), ("Sm3+", (0.455, 0.739)),
+    ("Dy3+", (0.899, 9.168))])
+def test_liyf4_printed_g(name, printed):
+    """Table 3, "Calc." from the fitted parameters; ours differ by up to 0.004."""
+    assert ground_g(name) == pytest.approx(printed, abs=0.004)
+
+
+def test_liyf4_printed_g_of_er_and_yb():
+    """The two that do not follow from the printed integers as closely.
+
+    Er3+: Table 3 prints 8.452, 4.376 and we get 8.446, 4.456. Half a unit in the printed B^k_q
+    moves them by up to 0.08 and 0.13 (B44 and B64 the most). The values proposed on p. 1051,
+    B64 = -580 and B20 = 344, are printed to give 3.062, 8.037; we get 3.065, 8.148.
+    Yb3+: g_z is printed as 1.338; Table 1's B20 = 446 gives 1.076, and 1.338 needs B20 near 325,
+    so the paper is not consistent with itself. The trend values of Table 2 give their printed pair.
+    """
+    assert ground_g("Er3+") == pytest.approx((8.446, 4.456), abs=0.001)
+    assert ground_g("Er3+", B64=-580.0, B20=344.0) == pytest.approx((3.065, 8.148), abs=0.001)
+    assert ground_g("Yb3+") == pytest.approx((1.076, 3.980), abs=0.001)
+    assert ground_g("Yb3+", B20=325.0)[0] == pytest.approx(1.338, abs=0.001)
+    trend = dict(B20=328.0, B40=-544.0, B44=-798.0, B60=-23.0, B64=-516.0)
+    assert ground_g("Yb3+", **trend) == pytest.approx((1.310, 3.980), abs=0.002)
 
 
 @pytest.mark.crosscheck
@@ -205,7 +253,7 @@ def test_liyf4_levels():
     The lowest 8 or 9 measured levels of three ions must agree to 15 cm^-1 rms. That checks
     normalisation and the large parameters only: a reversed B60 (all three ions), B40 (Er) or B20
     (Ho), M4/M0 = 0.31 or 0.38 and the spin-spin part of M^k all stay within that error. The signs
-    are checked in test_liyf4_parameters.
+    are checked in test_liyf4_parameters, the ratios in test_liyf4_ratios_and_operators.
     """
     for name, step, measured in (("Er3+", 2, [0, 17, 28, 57, 255, 290, 320, 355]),
                                  ("Nd3+", 2, [0, 136, 179, 244, 524, 1997, 2040, 2042, 2077]),
@@ -219,13 +267,14 @@ def test_names_and_operator_choice(caplog):
     assert crystal_field("Er+3") == crystal_field("Er3+")
     published = free_ion("Er3+")
     assert not caplog.records
-    for source in ("LaF3", "LiYF4"):
-        caplog.clear()
-        correct = free_ion("Er3+", source, operators="correct")
-        assert set(correct) >= {"M0", "M2", "M4", "P2", "P4", "P6"}
-        assert not any("_" in name for name in correct)
-        assert "not fitted" in caplog.text
-    assert free_ion("Er3+", operators="correct")["M0"] == published["M0_cw"]
+    correct = free_ion("Er3+", operators="correct")
+    assert set(correct) >= {"M0", "M2", "M4", "P2", "P4", "P6"}
+    assert not any("_" in name for name in correct)
+    assert "not fitted" in caplog.text
+    assert correct["M0"] == published["M0_cw"]
+    caplog.clear()                                  # fitted with the correct operators: the same
+    assert free_ion("Er3+", "LiYF4", operators="correct") == free_ion("Er3+", "LiYF4")
+    assert not caplog.records
     caplog.clear()
     free_ion("Yb3+", operators="correct")                  # no M^k or P^k: nothing to warn about
     assert not caplog.records

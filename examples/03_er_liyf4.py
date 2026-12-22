@@ -3,7 +3,7 @@
 Paper: S. M. Kulpa, J. Phys. Chem. Solids 36, 1317 (1975), 10.1016/0022-3697(75)90210-3, Table 2:
 18 levels at 2 K with S4 representations, g along c of 11 doublets, g_perp of the ground doublet,
 and N. Karayianis's calculated g, fitted to another group's levels. The widely copied LiYF4 set
-(J. Cheng et al., J. Rare Earths 34, 1048 (2016); read here only through qlanth) is compared too.
+(J. Cheng et al., J. Rare Earths 34, 1048 (2016)) is compared too.
 
 We fit the levels only, each multiplet's centre free and the free-ion part of the 2016 set, and
 predict |g|; then levels and g together (assumed errors 1 cm^-1 and 0.1). D2d (five B^k_q) is the

@@ -3,8 +3,8 @@
 Parameters are plain ``dict[str, float]`` in cm^-1 with the names of ``Ion.operator``. The sets live
 in ``data/freeion.json`` with their citations. Published M^k and P^k depend on the operator tables
 of the original fit, so a set returns them under the name of the operator that was used: ``M0_cw``
-(Crosswhite tables with their known errors) for LaF3, ``M0_soo`` (no spin-spin part) for LiYF4. See
-:func:`free_ion` and :meth:`starkfield.shell.Shell.scalar`.
+(Crosswhite tables with their known errors) for LaF3, the plain ``M0`` (correct operators) for
+LiYF4. See :func:`free_ion` and :meth:`starkfield.shell.Shell.scalar`.
 """
 from __future__ import annotations
 
@@ -23,7 +23,8 @@ __all__ = ["free_ion", "crystal_field", "literature_set", "hosts", "ions", "appl
            "from_orthogonal"]
 
 #: Usual ratios (hydrogenic or Hartree-Fock estimates), as in Table I of Carnall et al. (1989),
-#: 10.1063/1.455853. Some works take M4/M0 = 0.38, among them the LaF3 set itself (see its note).
+#: 10.1063/1.455853. A set may have its own: M4/M0 = 0.38 in the LaF3 set (see its note), and
+#: M4/M0 = 0.38, P4/P2 = 0.75, P6/P2 = 0.5 in the LiYF4 set.
 RATIOS = {"M2/M0": 0.56, "M4/M0": 0.31, "P4/P2": 0.5, "P6/P2": 0.1}
 
 # t2 = t2' + (n - 2) e3 / (70 sqrt2): Judd and Suskin (1984), 10.1364/JOSAB.1.000261
@@ -61,7 +62,7 @@ def ions(source: str = "LaF3") -> list[str]:
 def literature_set(source: str = "LaF3") -> dict:
     """Copy of the whole record: citation, doi, ratios, magnetic_operators, site_symmetry, note, ions.
 
-    The ratios and the operator choice of the LiYF4 set are assumptions; see its ``note``.
+    ``magnetic_operators``: "cw" (Crosswhite tables, names ``M0_cw``) or "full" (plain names).
     """
     if source not in _data():
         raise ValueError(f"unknown source {source!r}; available: {', '.join(hosts())}")
@@ -82,11 +83,12 @@ def free_ion(ion: str, source: str = "LaF3", *,
     Sources: ``"LaF3"``, Carnall, Goodman, Rajnak, Rana, J. Chem. Phys. 90, 3443 (1989);
     ``"LiYF4"``, Cheng et al., J. Rare Earths 34, 1048 (2016).
 
-    A value of M^k or P^k belongs to the operator that was used in its fit, which is why the names
-    carry a suffix: ``M0_cw`` ... ``P6_cw`` are the old Crosswhite tables with their errors (LaF3),
-    ``M0_soo`` ... have no spin-spin part (LiYF4). Keep these names to reproduce the published
-    levels. ``operators="correct"`` returns the same numbers under the plain names ``M0`` ... ``P6``
-    of the correct operators and logs a warning, because they were not fitted with those.
+    A value of M^k or P^k belongs to the operator that was used in its fit. The LaF3 set was
+    fitted with the old Crosswhite tables and their errors, so its names carry a suffix:
+    ``M0_cw`` ... ``P6_cw``. Keep these names to reproduce the published levels.
+    ``operators="correct"`` returns the same numbers under the plain names ``M0`` ... ``P6`` of the
+    correct operators and logs a warning, because they were not fitted with those. The LiYF4 set
+    uses the correct operators (spin-spin and spin-other-orbit) and has the plain names either way.
 
     >>> p = free_ion("Er3+")
     >>> p["zeta"], p["M0_cw"], round(p["M2_cw"], 4)
@@ -97,6 +99,8 @@ def free_ion(ion: str, source: str = "LaF3", *,
     record, entry = _entry(ion, source)
     full = apply_ratios(entry["free_ion"], record["ratios"])
     suffix = record["magnetic_operators"]
+    if suffix == "full":                        # fitted with the correct operators: plain names
+        return full
     if operators == "correct":
         if any(name[0] in "MP" for name in full):
             log.warning("%s %s: M^k and P^k were not fitted with the correct operators (the set "

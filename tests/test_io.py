@@ -196,6 +196,20 @@ def test_circular_ties():
         p.params()
 
 
+@pytest.mark.parametrize("zero, used", [("0", "ground"), ("0+-0.5", "common")])
+def test_offset_of_a_problem_file(zero, used):
+    """The file says "auto" unless it says otherwise; LevelFit decides."""
+    text = (f"ion Yb3+\nbasis multiplet\ngroup D2d\n[parameters]\nB20 400 free\n"
+            f"[levels]\n2F7/2: {zero} 231 396 491\n")
+    p = parse_problem(text)
+    assert p.offset == "auto" == p.to_dict()["offset"]
+    assert p.level_fit().problem.offset == used
+    again = parse_problem(json.dumps(p.to_dict()))
+    assert again.level_fit().problem.offset == used
+    given = parse_problem("offset multiplet\n" + text)
+    assert given.offset == "multiplet" == given.level_fit().problem.offset
+
+
 def test_level_fit_gets_the_problem(monkeypatch):
     """The arguments of LevelFit, seen by a stand-in."""
     stub = ModuleType("starkfield.fit.levels")
@@ -207,7 +221,7 @@ def test_level_fit_gets_the_problem(monkeypatch):
     assert (ion, group, levels) == ("Yb3+", "D2d", p.levels)
     assert options["fixed"] == {"zeta": pytest.approx(360 * MEV)}
     assert options["free"] == ["B20", "B40"] and options["ties"] == p.ties
-    assert options["bounds"]["B40"] == tuple(p.bounds["B40"]) and options["offset"] == "ground"
+    assert options["bounds"]["B40"] == tuple(p.bounds["B40"]) and options["offset"] == "auto"
     with pytest.raises(ValueError, match="needs free parameters"):
         parse_problem("ion Yb3+").level_fit()
 

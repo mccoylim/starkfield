@@ -1047,8 +1047,9 @@ class InFieldFit:
     ties : linear relations to other parameters, ``{"M2": {"M0": 0.56}, "b.T": {"a.T": 1}}``.
     bounds : name -> (lo, hi) for free parameters. Default: none, except for quantities that cannot
         be negative. Global searches need them for every free parameter.
-    levels, sigma, offset : zero-field levels as for :class:`~starkfield.fit.levels.LevelFit`. Their
-        g values go into ``g_values``, which know k_par and k_perp.
+    levels, sigma, offset : zero-field levels as for :class:`~starkfield.fit.levels.LevelFit`, but
+        ``offset`` is "ground" by default here. Their g values go into ``g_values``, which know
+        k_par and k_perp.
     g_values, gaps : lists of :class:`GValue` and :class:`Gap`.
     isotopes : names or :class:`~starkfield.hyperfine.Isotope`. Default: one species without nuclear
         spin. Even isotopes with the same spectrum can be joined in one ``Isotope("even", 0, 0)``.

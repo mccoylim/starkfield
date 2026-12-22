@@ -22,6 +22,8 @@ __all__ = ["FitResult", "Identifiability", "Optimality"]
 #: Relative singular value of the column-scaled Jacobian below which a direction is undetermined.
 RANK_TOL = 1e-6
 MORE_STARTS = "more starts (n_starts) may find a better one."
+_ZERO = {"ground": "from the lowest calculated level", "common": "one fitted shift",
+         "multiplet": "one fitted shift per multiplet", None: "absolute energies"}
 
 
 @dataclass
@@ -102,6 +104,8 @@ class FitResult:
     equivalents : other parameter sets with the same levels (re-labelled axes).
     sets : chi2 and number of data of each data set. bounds : the box used, name -> (lo, hi).
     certificate : set by ``LevelFit.certify``. warnings : plain sentences.
+    offset : the zero of energy that a level fit used, "auto" resolved (see ``LevelFit``); None for
+        absolute energies and for other fits.
     """
 
     problem: Problem = field(repr=False)
@@ -156,6 +160,10 @@ class FitResult:
     def correlations(self) -> np.ndarray:
         s = np.sqrt(np.diag(self.covariance))
         return self.covariance / np.outer(s, s)
+
+    @property
+    def offset(self) -> str | None:
+        return getattr(self.problem, "offset", None)
 
     @property
     def dof(self) -> int:
@@ -269,9 +277,11 @@ class FitResult:
         """Plain-text report: three separate statements, parameters, data and warnings."""
         said = self.statements()
         lines = [f"Best fit found: {said['best_fit']}", f"Global minimum: {said['global_minimum']}",
-                 f"Parameters: {said['parameters']}", "",
-                 f"{'parameter':<10s} {'value':>12s} {'error':>10s} {'scaled':>10s}"
-                 f"  {'bounds':>22s}"]
+                 f"Parameters: {said['parameters']}"]
+        if hasattr(self.problem, "offset"):                 # level fits
+            lines.append(f"Zero of energy: offset={self.offset!r} ({_ZERO[self.offset]}).")
+        lines += ["", f"{'parameter':<10s} {'value':>12s} {'error':>10s} {'scaled':>10s}"
+                      f"  {'bounds':>22s}"]
         errors, scaled = self.errors, self.scaled_errors
         for name, value in self.values.items():
             lo, hi = self.bounds[name]
@@ -321,6 +331,7 @@ class FitResult:
             "optimality": vars(self.optimality), "identifiability": vars(self.identifiability),
             "minima": [vars(m) for m in self.minima], "equivalents": self.equivalents,
             "sets": {n: {"chi2": c, "n": k} for n, (c, k) in self.sets.items()},
+            **({"offset": self.offset} if hasattr(self.problem, "offset") else {}),
             "certificate": None if cert is None else {
                 "lower_bound": cert.lower_bound, "chi2": cert.chi2, "finished": cert.finished,
                 "covers_all": cert.covers_all},

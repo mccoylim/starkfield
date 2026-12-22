@@ -152,7 +152,8 @@ for holes are inside the operators, so published parameters can be used as print
 
 \listing{freeion}
 
-The package holds two sets of lanthanide parameters: LaF$_3$~\cite{carnall1989} and LiYF$_4$~\cite{cheng2016}. Call
+The package holds two sets of lanthanide parameters: LaF$_3$~\cite{carnall1989} and LiYF$_4$~\cite{cheng2016}. The first was fitted with the old operator tables
+(below), the second with the ratios of its paper and the correct operators. Call
 \code{freeion.literature\_set(name)} for the citation and the notes of a set. For another crystal the free-ion parameters of LaF$_3$ are
 a reasonable start, but multiplets can then lie tens of \wn\ away from the measured ones. A fit should give them freedom, either
 through \code{zeta} and $F^k$ or through a free shift of each multiplet (Section~\ref{sec:zero}).
@@ -382,12 +383,16 @@ Levels are differences. What they count from is part of the model.
 \toprule
 \code{offset} & Meaning & Use \\
 \midrule
-\code{"ground"} & Energies count from the lowest calculated level. An observed level at 0 is exact and is not a datum. & Absorption lines that all start from the ground level. The default. \\
+\code{"ground"} & Energies count from the lowest calculated level. An observed level at 0 is exact and is not a datum. & Absorption lines that all start from the ground level. \\
 \code{"common"} & One shift is fitted. A level at 0 is a datum with its error. & The ground level was measured like the others, for example in emission. \\
 \code{"multiplet"} & One shift for each multiplet. & Only splittings are trusted, or the free-ion parameters are fixed. \\
 \code{None} & Absolute calculated energies. & Rare. \\
+\midrule
+\code{"auto"} & \code{"common"} if the level observed at 0 has its own \code{sigma}, else \code{"ground"}. & The default. \\
 \bottomrule
 \end{tabular}
+
+The summary and \code{result.offset} say which one was used.
 
 The first two differ in the error bars. If the ground level has an error, all differences share it. With \code{"ground"} the program does not know this, and the error bars come out too small (Section~\ref{sec:crlb}).
 Every shift costs one degree of freedom. With \code{"multiplet"} a level that is alone in its multiplet says nothing, because its shift always makes it fit. It is not counted as a datum, and a warning says so. If such a level has $g$ values, they are data, and they alone choose which calculated level it is.
@@ -753,8 +758,9 @@ This list collects what is approximate, assumed or not checked.
 
 \textbf{Data in the package}
 \begin{itemize}
- \item \emph{The LiYF$_4$ set rests on two assumptions.} The ratio $M^4/M^0=0.31$ and the version of the magnetic operators (no spin-spin part) were not taken from the paper, which was not available. For Er$^{3+}$ this set gives 6.0 and 6.9\cm\ for
-  the lowest two excited levels, where 17.25 and 28.97\cm\ are measured, and $g_\parallel=8.4$, where 3.137 is measured. Do not use it for ground-state properties of Er$^{3+}$:LiYF$_4$.
+ \item \emph{The LiYF$_4$ set and Er$^{3+}$.} As printed, this set gives 6.0 and 6.9\cm\ for the lowest two excited levels of Er$^{3+}$, where 17.25 and 28.97\cm\ are
+  measured, and $g_\parallel=8.4$, where 3.137 is measured. The large $g_\parallel$ is in the paper itself, which proposes $B^6_4=-580$\cm\ to repair it. Do not use the set as printed for ground-state properties of Er$^{3+}$:LiYF$_4$. For Yb$^{3+}$ the printed
+  $g_\parallel=1.338$ does not follow from the printed parameters, which give 1.076.
  \item \emph{The LaF$_3$ set.} The paper prints two values of $M^4/M^0$. The program uses 0.38, which reproduces the printed levels better. The printed levels of Yb$^{3+}$ follow only with all $\Bkq$ reversed. Several values were fixed or interpolated in the paper.
  \item \emph{Radial integrals.} Those for transition metals have a mixed origin that the source does not mark row by row. Doubtful rows log a warning. Shielding factors exist for the lanthanides only.
  \item \emph{Form factors} are fits, reported to hold up to $Q=15.1$\,\AA$^{-1}$ for 4f ions and 18.8\,\AA$^{-1}$ for others. We know these limits from quotations and have not seen them in the book~\cite{brown2004}. Beyond them the fits mean nothing. The coefficients of Ni$^{3+}$ come from PyCrystalField, which gives no source.
@@ -798,7 +804,7 @@ quoted value. This is no claim that they were read. Remarks say where a value wa
 \bibitem{carnall1989} * W. T. Carnall, G. L. Goodman, K. Rajnak and R. S. Rana, J. Chem. Phys. 90, 3443 (1989). \doi{10.1063/1.455853}
 \bibitem{chang1982} N. C. Chang, J. B. Gruber, R. P. Leavitt and C. A. Morrison, J. Chem. Phys. 76, 3877 (1982). \doi{10.1063/1.443530}
 \bibitem{chen2008} X. Y. Chen, G. K. Liu, J. Margerie and M. F. Reid, J. Lumin. 128, 421 (2008). \doi{10.1016/j.jlumin.2007.09.011}
-\bibitem{cheng2016} J. Cheng, J. Wen, Y. Chen, M. Yin and C.-K. Duan, J. Rare Earths 34, 1048 (2016). \doi{10.1016/S1002-0721(16)60133-3}. Not read. The values come from the data files of the program qlanth.
+\bibitem{cheng2016} * J. Cheng, J. Wen, Y. Chen, M. Yin and C.-K. Duan, J. Rare Earths 34, 1048 (2016). \doi{10.1016/S1002-0721(16)60133-3}.
 \bibitem{chibotaru2012} L. F. Chibotaru and L. Ungur, J. Chem. Phys. 137, 064112 (2012). \doi{10.1063/1.4739763}
 \bibitem{gaudet2015} * J. Gaudet et al., Phys. Rev. B 92, 134420 (2015). \doi{10.1103/PhysRevB.92.134420}. Values from the preprint arXiv:1507.08200v1.
 \bibitem{goodman2010} J. Goodman and J. Weare, Commun. Appl. Math. Comput. Sci. 5, 65 (2010). \doi{10.2140/camcos.2010.5.65}

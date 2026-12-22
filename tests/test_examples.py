@@ -70,9 +70,9 @@ def test_yb_garnet_full():
 
 
 def check_liyf4(r):
-    table = {"cheng": (4.91, 2.25, 8.44, 4.47), "D2d": (2.69, 1.11, 3.90, 7.99),
-             "S4": (0.40, 0.62, 2.57, 8.31), "D2d with g": (4.08, 0.24, 3.34, 8.09),
-             "S4 with g": (1.43, 0.12, 3.24, 8.14)}
+    table = {"cheng": (4.91, 2.25, 8.45, 4.46), "D2d": (2.69, 1.11, 3.90, 7.99),
+             "S4": (0.41, 0.62, 2.57, 8.31), "D2d with g": (4.07, 0.24, 3.34, 8.09),
+             "S4 with g": (1.44, 0.12, 3.24, 8.14)}
     for key, (level, g, z1, perp) in table.items():
         row = r[key]
         close([row["level_rms"], row["g_rms"], row["g_z1"], row["g_perp"]], [level, g, z1, perp])
@@ -80,10 +80,10 @@ def check_liyf4(r):
     # three multiplets with one level each and a free centre say nothing: 15 informative levels
     assert (r["n_levels"], r["informative"]) == (18, 15)
     assert (r["D2d"]["dof"], r["S4"]["dof"]) == (8, 7)    # 15 - 2 centres - 5 or 6 parameters
-    close([r[key]["informative_rms"] for key in table], [5.38, 2.95, 0.44, 4.47, 1.57])
+    close([r[key]["informative_rms"] for key in table], [5.38, 2.95, 0.45, 4.46, 1.57])
     close(r["karayianis_g_rms"], 1.31)
     close(r["s4_g_rms_same"], 0.68)
-    close(r["D2d"]["minima"], [(2.95, 1.11), (4.08, 0.55)])   # rms over 15 levels
+    close(r["D2d"]["minima"], [(2.95, 1.11), (4.08, 0.54)])   # rms over 15 levels
     close(abs(r["S4"]["values"]["B64i"]), 141, 0)            # its sign depends on the axes
 
 
