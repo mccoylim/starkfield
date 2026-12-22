@@ -467,6 +467,30 @@ class Hamiltonian:
             out.append(np.vstack(levels))
         return np.sort(np.hstack(out), axis=1)
 
+    def export(self, path, params=None) -> None:
+        """Write the matrix of every parameter to ``path``, as ``.npz`` or ``.json`` (by suffix).
+
+        The file holds dH/dp for each independent parameter p (cm^-1), L and S for the Zeeman term,
+        the basis states and the conventions; see :mod:`starkfield.export` for the layout. With
+        ``params`` only the matrices of its non-zero parameters are written, and their values too.
+        """
+        from .export import write_matrices
+        write_matrices(self, path, params)
+
+    def symbolic(self, i: int, j: int):
+        """<i|H|j> at zero field as a formula, ``(text, latex)``, linear in the parameters.
+
+        Coefficients are written as exact square roots of rational numbers where one fits to 1e-12
+        (:func:`starkfield.export.exact_root`), else as decimals. Alternative versions of an
+        operator (``M0_soo``, ``M0_cw``, ``T2p``, ...) are left out.
+
+        >>> from starkfield import Ion
+        >>> Hamiltonian(Ion.shell(1, 1), "C2v").symbolic(0, 0).text
+        'E0 - zeta + 2*alpha'
+        """
+        from .export import matrix_element
+        return matrix_element(self, i, j)
+
 
 def _eigh(h: np.ndarray, split: bool = False, vectors: bool = True):
     """eigh of a Hermitian matrix; with ``split`` each connected component on its own."""

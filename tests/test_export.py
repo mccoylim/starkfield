@@ -1,0 +1,145 @@
+"""Export of the Hamiltonian: files are read back without starkfield, formulas are evaluated."""
+import json
+import re
+from math import sqrt
+
+import numpy as np
+import pytest
+from scipy import sparse
+
+from starkfield import CrystalField, Hamiltonian, Ion
+from starkfield.export import exact_root
+
+CASES = [("Pr3+", "C2", {}), ("Ce3+", "Oh", {}), ("Cr3+", None, {}), ("Er3+", "D2d", {}),
+         ("Er3+", "C3v", {"basis": "multiplet"})]
+
+
+def read(path):
+    """(info, basis, {name: matrix}) with numpy and json only."""
+    if path.suffix == ".json":
+        info = json.loads(path.read_text())
+        basis, parts = info["basis"], info["matrices"]
+        parts = {n: (m["row"], m["col"], np.array(m["re"]) + 1j * np.array(m.get("im", 0)))
+                 for n, m in parts.items()}
+    else:
+        with np.load(path) as data:                          # allow_pickle is off by default
+            info = json.loads(str(data["info"]))
+            basis = {k[6:]: data[k].tolist() for k in data.files if k.startswith("basis.")}
+            parts = {n: tuple(data[f"{n}.{x}"] for x in ("row", "col", "value"))
+                     for n in info["names"]}
+    shape = (info["dim"],) * 2
+    return info, basis, {n: sparse.csr_matrix((v, (r, c)), shape=shape)
+                         for n, (r, c, v) in parts.items()}
+
+
+def random_parameters(h, seed=0):
+    rng = np.random.default_rng(seed)
+    names = h.ion.configuration.scalar_names + tuple(n for n in h._allowed if n not in h._ties)
+    return {n: float(x) for n, x in zip(names, rng.uniform(-500, 500, len(names)))}
+
+
+@pytest.mark.parametrize("suffix", [".npz", ".json"])
+@pytest.mark.parametrize("name, group, options", CASES)
+def test_round_trip(tmp_path, name, group, options, suffix):
+    h = Hamiltonian(Ion(name, **options), group)
+    path = tmp_path / f"h{suffix}"
+    h.export(path)
+    info, basis, matrices = read(path)
+    params, B, k = random_parameters(h), np.array([0.3, -1.2, 4.0]), 0.9
+    rebuilt = sum(value * matrices[n] for n, value in params.items())
+    np.testing.assert_allclose(rebuilt.toarray(), h.matrix(params), atol=1e-9)
+    for i, axis in enumerate("xyz"):
+        rebuilt = rebuilt + info["mu_B"] * B[i] * (k * matrices["L" + axis]
+                                                   + info["g_s"] * matrices["S" + axis])
+    np.testing.assert_allclose(rebuilt.toarray(), h.matrix(params, B, k), atol=1e-9)
+    assert set(matrices) == set(params) | {v + x for v in "LS" for x in "xyz"}
+    assert basis["level"] == h.ion.labels and len(basis["S"]) == info["dim"] == h.ion.dim
+    np.testing.assert_array_equal(basis["M"], h.ion.M)
+    jz = (matrices["Lz"] + matrices["Sz"]).toarray()
+    np.testing.assert_allclose(jz, np.diag(basis["M"]), atol=1e-12)
+
+
+def test_export_of_one_parameter_set(tmp_path):
+    h = Hamiltonian(Ion("Ce3+"), "Oh")
+    params = ({"zeta": 640.0, "F2": 0.0}, CrystalField({"B40": 2000.0}, group="Oh"))
+    h.export(tmp_path / "h.json", params)
+    info, _, matrices = read(tmp_path / "h.json")
+    assert info["values"] == {"zeta": 640.0, "B40": 2000.0}
+    assert set(info["values"]) == set(matrices) - {v + x for v in "LS" for x in "xyz"}
+    assert info["ties"]["B44"]["B40"] == pytest.approx(sqrt(5 / 14))
+    np.testing.assert_allclose(sum(v * matrices[n] for n, v in info["values"].items()).toarray(),
+                               h.matrix(params), atol=1e-10)
+
+
+def test_unknown_suffix(tmp_path):
+    with pytest.raises(ValueError, match="npz or .json"):
+        Hamiltonian(Ion("Ce3+")).export(tmp_path / "h.h5")
+    assert not list(tmp_path.iterdir())
+
+
+def test_cubic_field_of_j_five_halves():
+    """Operator equivalents (M. T. Hutchings, Solid State Phys. 16, 227 (1964)) for J = 5/2.
+
+    H = beta_J B40 / 8 (O_4^0 + 5 O_4^4) with beta_J = 2/315, <5/2|O_4^0|5/2> = 60 and
+    <5/2|O_4^4|-3/2> = 12 sqrt5, so <5/2|H|5/2> = B40 / 21 and <5/2|H|-3/2> = sqrt5 B40 / 21.
+    """
+    h = Hamiltonian(Ion("Ce3+"), "Oh")
+    states = {(x, m): i for i, (x, m) in enumerate(zip(h.ion.labels, h.ion.M))}
+    top, low = states["2F5/2", 2.5], states["2F5/2", -1.5]
+    diagonal, mixing = h.symbolic(top, top), h.symbolic(top, low)
+    assert diagonal.text == "E0 - 2*zeta + 12*alpha + 1/2*beta + 3/5*gamma + 1/21*B40"
+    assert diagonal.latex.startswith(r"E_{0} - 2\,\zeta") and diagonal.latex.endswith(
+        r" + \frac{1}{21}\,B^{4}_{0}")
+    assert mixing == ("1/21*sqrt(5)*B40", r"\frac{1}{21}\sqrt{5}\,B^{4}_{0}")
+    assert h.symbolic(top, states["2F5/2", 0.5]) == ("0", "0")
+
+
+@pytest.mark.parametrize("name, group, options", CASES)
+def test_formulas_evaluate_to_the_matrix(name, group, options):
+    h = Hamiltonian(Ion(name, **options), group)
+    params = {n: v for n, v in random_parameters(h, 1).items() if "_" not in n and n != "T2p"}
+    full, rng = h.matrix(params), np.random.default_rng(2)
+    rows, cols = np.nonzero(np.abs(full) > 1e-9)
+    for i, j in rng.permutation(np.transpose([rows, cols]))[:40]:
+        text, latex = h.symbolic(i, j)
+        scope = params | {"sqrt": sqrt, "i": 1j}
+        assert eval(text, {"__builtins__": {}}, scope) == pytest.approx(full[i, j], rel=1e-9)
+        plain = re.sub(r"\\frac\{(\d+)\}\{(\d+)\}", r"(\1/\2)", latex)
+        plain = re.sub(r"\\sqrt\{([^{}]*)\}", r"*sqrt(\1)", plain)
+        plain = re.sub(r"\\times 10\^\{(-?\d+)\}", r"*1e\1", plain)
+        plain = re.sub(r"\\mathrm\{(Re|Im)\}\\,B\^\{(\d)\}_\{(\d)\}",
+                       lambda m: f"B{m[2]}{m[3]}{'i' if m[1] == 'Im' else ''}", plain)
+        plain = re.sub(r"B\^\{(\d)\}_\{0\}", r"B\g<1>0", plain).replace("E_{0}", "E0")
+        plain = re.sub(r"([FTMP])\^\{(\d+)\}", r"\1\2", plain)
+        plain = re.sub(r"\\(zeta|alpha|beta|gamma)", r"\1", plain).replace(r"\,", "*")
+        plain = re.sub(r"(?<=[-+ ])\*|^\*", "", plain).replace("i(", "i*(")
+        plain = re.sub(r"\bi(?=[\d.])", "i*", plain)
+        value = eval(plain, {"__builtins__": {}}, scope)
+        assert value == pytest.approx(full[i, j], rel=1e-9), latex
+
+
+@pytest.mark.parametrize("x, a, r", [(2, "2", "1"), (-1 / 3, "1/3", "1"),
+                                     (sqrt(5 / 14), "1", "5/14"),
+                                     (12 * sqrt(5) / 7, "12/7", "5"), (sqrt(8 / 27), "2/3", "2/3")])
+def test_exact_roots(x, a, r):
+    assert tuple(map(str, exact_root(x))) == (a, r)
+
+
+def test_exact_roots_are_not_found_by_chance():
+    """Random numbers get no fraction: at most 1 in 1000 is expected."""
+    x = np.random.default_rng(3).uniform(0, 3, 3000)
+    assert sum(exact_root(v) is not None for v in x) <= 9
+
+
+@pytest.mark.parametrize("suffix", [".npz", ".json"])
+def test_extra_operators_are_exported(tmp_path, suffix):
+    ion = Ion("Yb3+", basis="multiplet")
+    h = Hamiltonian(ion, "D2d", extra={"Jz_2": np.diag(ion.M ** 2)})
+    params = {"B20": 120.0, "Jz_2": -3.5}
+    h.export(tmp_path / f"h{suffix}", params)
+    info, _, matrices = read(tmp_path / f"h{suffix}")
+    assert info["values"] == params
+    rebuilt = sum(value * matrices[n] for n, value in params.items())
+    np.testing.assert_allclose(rebuilt.toarray(), h.matrix(params), atol=1e-10)
+    text, latex = h.symbolic(0, 0)
+    assert text.endswith("49/4*Jz_2") and latex.endswith(r"\,\mathrm{Jz\_2}")

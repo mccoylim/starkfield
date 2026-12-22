@@ -1,0 +1,150 @@
+"""Nuclear neutron diffraction from a crystal structure: structure factors and multiple scattering.
+
+    F(G) = sum_j occ_j b_j exp(-G^2 U_j / 2) exp(2 pi i (h x_j + k y_j + l z_j))
+
+summed over the atoms of one unit cell (G. L. Squires, Introduction to the Theory of Thermal Neutron
+Scattering, 1978, ch. 2 and 3). A Bragg intensity is proportional to |F|^2. Bound coherent
+scattering lengths b are given by the user, for example in fm; F has the same unit.
+"""
+from __future__ import annotations
+
+from collections.abc import Mapping
+from math import pi, sqrt
+from typing import NamedTuple
+
+import numpy as np
+from scipy import constants as sc
+
+from .cif import Crystal, Site
+
+__all__ = ["reciprocal_lattice", "structure_factor", "multiple_scattering", "TwoStep"]
+
+#: Neutron wavevector in 1/angstrom at 1 meV: k = K_1MEV sqrt(E).
+K_1MEV = sqrt(2 * sc.m_n * 1e-3 * sc.e) / sc.hbar * 1e-10
+
+
+def reciprocal_lattice(crystal: Crystal) -> np.ndarray:
+    """Rows a*, b*, c* in 1/angstrom, with a.a* = 2 pi, in the Cartesian frame of the crystal."""
+    return 2 * pi * np.linalg.inv(crystal.lattice).T
+
+
+def _of_site(values: Mapping[str, complex], site: Site, what: str):
+    """Value given for the label of a site or, failing that, for its element."""
+    for key in (site.label, site.element):
+        if key in values:
+            return values[key]
+    raise ValueError(f"no {what} for {site.label} ({site.element})")
+
+
+def structure_factor(crystal: Crystal, hkl, lengths: Mapping[str, complex],
+                     u_iso: Mapping[str, float] | None = None) -> np.ndarray:
+    """Nuclear structure factor F per unit cell, complex, in the unit of ``lengths``.
+
+    Parameters
+    ----------
+    crystal : :class:`~starkfield.cif.Crystal`; its occupancies are used.
+    hkl : integers, shape (3,) or (..., 3).
+    lengths : {site label or element: bound coherent scattering length}; a label takes precedence.
+        Absorbing nuclei may have complex lengths.
+    u_iso : {site label or element: mean-square displacement along G, angstrom^2} (B = 8 pi^2 U).
+        None: atoms at rest.
+
+    >>> from starkfield.cif import Crystal, Site, parse_symop
+    >>> sites = [Site(x, x, np.full(3, at), np.zeros(3)) for x, at in (("Cs", 0.0), ("Cl", 0.5))]
+    >>> cscl = Crystal((4.12, 4.12, 4.12, 90, 90, 90), sites, [parse_symop("x,y,z")])
+    >>> f = structure_factor(cscl, [[1, 0, 0], [1, 1, 0]], {"Cs": 5.0, "Cl": 9.0})
+    >>> f.real.round(6).tolist()
+    [-4.0, 14.0]
+    """
+    hkl = np.asarray(hkl)
+    if hkl.shape[-1:] != (3,) or not np.array_equal(hkl, np.rint(hkl)):
+        raise ValueError("hkl must be integers, shape (3,) or (..., 3)")
+    g2 = np.sum((hkl @ reciprocal_lattice(crystal)) ** 2, axis=-1)
+    total = np.zeros(hkl.shape[:-1], complex)
+    for site in crystal.sites:
+        b = site.occupancy * _of_site(lengths, site, "scattering length")
+        if u_iso is not None:
+            b = b * np.exp(-g2 * _of_site(u_iso, site, "displacement") / 2)
+        total += b * np.exp(2j * pi * (hkl @ crystal.orbit(site.label).T)).sum(axis=-1)
+    return total
+
+
+class TwoStep(NamedTuple):
+    """Scattering by ``first`` and then by ``second``, with first + second = the observed hkl."""
+
+    first: tuple[int, int, int]
+    second: tuple[int, int, int]
+    mismatch: float            #: |ki + G1| - k in 1/angstrom, 0 on the Ewald sphere
+    strength: float            #: |F1|^2 |F2|^2, in the fourth power of the unit of the lengths
+
+
+def multiple_scattering(crystal: Crystal, hkl, energy: float, plane, lengths: Mapping[str, complex],
+                        tolerance: float = 0.05,
+                        u_iso: Mapping[str, float] | None = None) -> list[TwoStep]:
+    """Two-step Bragg processes that put intensity at ``hkl`` (Renninger effect).
+
+    The crystal is set to reflect G = (hkl) with ki and kf = ki + G in the scattering plane:
+    ki = -G/2 + sqrt(k^2 - G^2/4) e, where e is the unit vector of the plane normal to G. Every
+    other reciprocal-lattice point G1 with |ki + G1| = k then reflects too, and G2 = G - G1 brings
+    the beam to kf. The opposite choice -e gives the same processes with the two steps exchanged.
+    M. Renninger, Z. Phys. 106, 141 (1937), 10.1007/BF01340315.
+
+    Parameters
+    ----------
+    hkl : the observed reflection, for instance a forbidden one.
+    energy : neutron energy, meV.
+    plane : two reciprocal vectors (hkl) that span the scattering plane; it must contain ``hkl``.
+    lengths, u_iso : as in :func:`structure_factor`.
+    tolerance : largest | |ki + G1| - k |, 1/angstrom. It stands for the divergence of the beam, its
+        energy width and the mosaic spread.
+
+    Returns the processes with non-zero strength, the smallest mismatch first. The strength does not
+    include the Lorentz factors, the resolution or extinction, so it ranks processes roughly.
+    """
+    target = np.asarray(hkl)
+    if target.shape != (3,) or not np.array_equal(target, np.rint(target)) or not target.any():
+        raise ValueError("hkl must be three integers, not all zero")
+    target = target.astype(int)
+    basis, k = reciprocal_lattice(crystal), K_1MEV * sqrt(energy)
+    ki = _incident(target @ basis, np.asarray(plane, float) @ basis, k)
+    first = _near_sphere(crystal, basis, ki, k, tolerance)
+    first = first[first.any(axis=1) & (first != target).any(axis=1)]
+    second = target - first
+    strength = np.prod([np.abs(structure_factor(crystal, g, lengths, u_iso)) ** 2
+                        for g in (first, second)], axis=0)
+    mismatch = np.linalg.norm(ki + first @ basis, axis=1) - k
+    largest = abs(structure_factor(crystal, np.zeros(3), {
+        s.label: abs(_of_site(lengths, s, "scattering length")) for s in crystal.sites}))
+    keep = np.flatnonzero(strength > 1e-20 * largest ** 4)
+    order = keep[np.lexsort((-strength[keep], np.round(np.abs(mismatch[keep]), 9)))]
+    return [TwoStep(tuple(first[i].tolist()), tuple(second[i].tolist()), float(mismatch[i]),
+                    float(strength[i])) for i in order]
+
+
+def _incident(g: np.ndarray, plane: np.ndarray, k: float) -> np.ndarray:
+    """ki in the scattering plane with |ki| = |ki + g| = k."""
+    normal = np.cross(*plane)
+    size = np.linalg.norm(normal)
+    if size < 1e-9 * np.prod(np.linalg.norm(plane, axis=1)) or size == 0:
+        raise ValueError("the two vectors of the scattering plane are parallel")
+    length = np.linalg.norm(g)
+    if abs(g @ normal) > 1e-6 * length * size:
+        raise ValueError("the reflection does not lie in the scattering plane")
+    if length > 2 * k:
+        lowest = (length / 2 / K_1MEV) ** 2
+        raise ValueError(f"the reflection needs k >= G/2: energy >= {lowest:.4g} meV")
+    return -g / 2 + sqrt(k * k - length ** 2 / 4) * np.cross(normal, g) / (size * length)
+
+
+def _near_sphere(crystal: Crystal, basis: np.ndarray, ki: np.ndarray, k: float,
+                 tolerance: float) -> np.ndarray:
+    """All hkl with | |ki + G| - k | <= tolerance."""
+    # |h| = |G.a| / 2 pi <= |G| |a| / 2 pi, and |G| <= 2 k + tolerance
+    limit = np.floor((2 * k + tolerance) * np.array(crystal.cell[:3]) / (2 * pi)).astype(int)
+    ranges = [np.arange(-n, n + 1) for n in limit]
+    found = []
+    for h in ranges[0]:                                      # one layer at a time saves memory
+        layer = np.stack(np.meshgrid([h], *ranges[1:], indexing="ij"), axis=-1).reshape(-1, 3)
+        mismatch = np.linalg.norm(ki + layer @ basis, axis=1) - k
+        found.append(layer[np.abs(mismatch) <= tolerance])
+    return np.concatenate(found)

@@ -17,6 +17,12 @@ Method
 3. Sign of each term: the first non-zero determinant amplitude is positive.
 4. m-body operators are lifted from l^m to l^n by second quantisation, O_n = A^T (O_m x 1) A, where
    A strips m electrons from an n-electron determinant.
+5. Coefficients of fractional parentage: overlap of a term of l^n with (a term of l^(n-1)) x (the
+   last electron), read off at one (M_S, M_L) and checked at a second one.
+
+A rebuild repeats the values only to rounding (about 1e-12), which depends on the linear-algebra
+library and its number of threads. Arrays of an existing file that agree with the new ones to 1e-11
+are therefore kept as they are, so the published tables do not change from machine to machine.
 
 Literature input (everything else is computed)
 ----------------------------------------------
@@ -48,7 +54,7 @@ import scipy.sparse as sp
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
-from starkfield.angular import wigner3j  # noqa: E402
+from starkfield.angular import clebsch_gordan, wigner3j  # noqa: E402
 
 LETTERS = "SPDFGHIKLMNOQRTUV"
 TOL = 1e-9
@@ -526,9 +532,51 @@ def slater(terms: Terms, k: int) -> np.ndarray:
     return np.where(same, total - self_energy * np.eye(len(same)), 0.0) / 2
 
 
+def fractional_parentage(terms: Terms, parents: Terms) -> np.ndarray:
+    """(l^n alpha S L {| l^(n-1) alpha' S' L'), rows: terms of l^n, columns: terms of l^(n-1).
+
+    |alpha S L> = sum (..{|..) |(alpha' S' L', electron n) S L>, with S' s -> S and L' l -> L.
+    """
+    l, n, det = terms.l, terms.n, terms.det
+    two_ds = terms.two_s[:, None] - parents.two_s
+    dl = terms.big_l[:, None] - parents.big_l
+    lowered = -terms.raise_l.T @ terms.vectors       # M_L = L - 1, since L^1_1 = -L_+ / sqrt2
+    norm = np.linalg.norm(lowered, axis=0)
+    lowered = lowered / np.where(norm > 1e-9, norm, 1)
+    out, check = np.zeros(two_ds.shape), []
+    for p in range(det.norb):
+        two_ms, m = 1 - 2 * (p % 2), p // 2 - l
+        block = det.strip(1)[p * parents.det.dim:(p + 1) * parents.det.dim]
+        # strip() moves the electron to the front; as electron n it passes the n - 1 others
+        project = (-1) ** (n - 1) / sqrt(n) * (parents.vectors.T @ block)
+        for shift, states in ((0, terms.vectors), (1, lowered)):
+            overlap = (project @ states).T
+            for i, j in np.argwhere((two_ds == two_ms) & (dl == m + shift)):
+                s, a = terms.two_s[i] / 2, terms.big_l[i]
+                s_p, b = parents.two_s[j] / 2, parents.big_l[j]
+                if a < shift or abs(a - b) > l or a + b < l:
+                    continue
+                coupling = (clebsch_gordan(s_p, s_p, 0.5, two_ms / 2, s, s)
+                            * clebsch_gordan(b, b, l, m, a, a - shift))
+                if shift:
+                    check.append((i, j, overlap[i, j], coupling))
+                else:
+                    out[i, j] = overlap[i, j] / coupling
+    if any(abs(x - out[i, j] * coupling) > 1e-10 for i, j, x, coupling in check):
+        raise RuntimeError(f"fractional parentage of l={l}, n={n} depends on M_L")
+    if np.abs(np.sum(out ** 2, axis=1) - 1).max() > 1e-10:
+        raise RuntimeError(f"fractional parentage of l={l}, n={n} is not normalised")
+    out[np.abs(out) < 1e-12] = 0.0
+    return out
+
+
+def all_terms(l: int, n: int) -> Terms:
+    return f_terms(n) if l == 3 else Terms(l, n)
+
+
 def build(l: int, n: int) -> dict[str, np.ndarray]:
     """Term-level matrices of l^n: 'W<kappa><k>', 'F<k>', 'T<i>', 'M<k>:<rank>', 'P<k>:1'."""
-    terms = f_terms(n) if l == 3 else Terms(l, n)
+    terms = all_terms(l, n)
     det = terms.det
     ops = {}
     for kappa in (0, 1):
@@ -596,23 +644,42 @@ def crosswhite_corrections(terms: Terms, ops: dict[str, np.ndarray]) -> dict[str
 
 
 def save(l: int, n: int, folder: Path) -> Path:
-    """Write one npz: term quantum numbers and the upper triangles of all operators."""
+    """Write one npz: term quantum numbers, upper triangles of the operators, parentage."""
     result = build(l, n)
     terms, ops = result["terms"], result["ops"]
     rows, cols, values, counts = [], [], [], []
     for matrix in ops.values():
         i, j = np.nonzero(np.triu(matrix))
         rows.append(i), cols.append(j), values.append(matrix[i, j]), counts.append(len(i))
-    path = folder / f"shell_{LETTERS.lower()[l]}{n}.npz"
-    np.savez_compressed(
-        path, two_s=terms.two_s.astype(np.uint8), big_l=terms.big_l.astype(np.uint8),
+    arrays = dict(
+        two_s=terms.two_s.astype(np.uint8), big_l=terms.big_l.astype(np.uint8),
         seniority=np.array([key[2] for key in terms.keys], np.uint8),
         w=np.array([key[3] for key in terms.keys], np.uint8),
         u=np.array([key[4] for key in terms.keys], np.uint8).reshape(len(terms.keys), -1),
         names=np.array(list(ops)), counts=np.array(counts, np.int32),
         rows=np.concatenate(rows).astype(np.uint8), cols=np.concatenate(cols).astype(np.uint8),
         values=np.concatenate(values))
+    if n:
+        cfp = fractional_parentage(terms, all_terms(l, n - 1))
+        i, j = np.nonzero(cfp)
+        arrays |= dict(cfp_rows=i.astype(np.uint8), cfp_cols=j.astype(np.uint8),
+                       cfp_values=cfp[i, j])
+    path = folder / f"shell_{LETTERS.lower()[l]}{n}.npz"
+    if path.exists():
+        keep_unchanged(arrays, path)
+    np.savez_compressed(path, **arrays)
     return path
+
+
+def keep_unchanged(arrays: dict[str, np.ndarray], path: Path) -> None:
+    """Put back the stored arrays of ``path`` where the new ones differ only by rounding."""
+    with np.load(path) as stored:
+        for key in arrays.keys() & set(stored.files):
+            old, new = stored[key], arrays[key]
+            if old.shape != new.shape or old.dtype != new.dtype:
+                continue
+            if np.array_equal(old, new) or (old.dtype == float and np.allclose(old, new, 0, 1e-11)):
+                arrays[key] = old
 
 
 def main(shells: list[str]) -> None:

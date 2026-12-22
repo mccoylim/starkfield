@@ -100,6 +100,14 @@ def _load(l: int, n: int) -> dict:
     return raw
 
 
+def _stored_cfp(l: int, n: int) -> np.ndarray:
+    """Fractional parentage matrix of l^n, 1 <= n <= 2l + 1, from the table."""
+    raw = _load(l, n)
+    out = np.zeros((len(raw["two_s"]), len(_load(l, n - 1)["two_s"])))
+    out[raw["cfp_rows"], raw["cfp_cols"]] = raw["cfp_values"]
+    return out
+
+
 def _published(cache: dict, key: tuple, array: np.ndarray) -> np.ndarray:
     """Freeze, then share: no thread can ever see a cached array that is still writeable."""
     array.flags.writeable = False
@@ -293,6 +301,55 @@ class Shell:
         if kind == "L":
             return sqrt(l * (l + 1) * (2 * l + 1)) * self.reduced("U", 1)
         return sqrt((2 * l + 1) / 2) * self._w(1, 0, 1)
+
+    # ------------------------------------------------------------ fractional parentage
+    def cfp(self) -> np.ndarray:
+        """Coefficients of fractional parentage (l^n alpha S L {| l^(n-1) alpha' S' L'), read-only.
+
+        Rows are ``self.terms``, columns ``Shell(l, n - 1).terms``. They expand a term in products
+        of a parent and the last electron, coupled in the order S' s -> S, L' l -> L:
+
+            |l^n alpha S L> = sum_{alpha' S' L'} (l^n alpha S L {| l^(n-1) alpha' S' L')
+                              |(l^(n-1) alpha' S' L', l) S L>,
+
+        so the squares in a row add up to 1. In terms of the creation operator (Edmonds reduction)
+        <l^n S L||a^+||l^(n-1) S' L'> = (-1)^n sqrt(n (2S+1)(2L+1)) cfp. The signs follow the term
+        states of this package, those of Nielson and Koster (1963) follow other choices.
+
+        For n > 2l + 1 (G. Racah, Phys. Rev. 63, 367 (1943), 10.1103/PhysRev.63.367)
+
+            cfp = (-1)^(S+S'+L+L'-l-1/2) sqrt(m (2S'+1)(2L'+1) / (n (2S+1)(2L+1)))
+                  (l^m alpha' S' L' {| l^(m-1) alpha S L),   m = 4l + 3 - n.
+
+        A half-filled parent of seniority v is its own conjugate up to the phase
+        (-1)^((2l+1-v)/2), which is included. The sign common to all coefficients of one n is a
+        convention.
+
+        >>> s = Shell(3, 3)
+        >>> row = s.cfp()[s.find_term("4I").index]
+        >>> {t.label: round(x * x * 9, 9) for t, x in zip(Shell(3, 2).terms, row.tolist()) if x}
+        {'3F': 2.0, '3H': 7.0}
+        """
+        if self.n == 0:
+            raise ValueError("l^0 has no parent configuration")
+        key = ("cfp",)
+        if key in self._cache:
+            return self._cache[key]
+        return _published(self._cache, key, self._cfp())
+
+    def _cfp(self) -> np.ndarray:
+        l, n = self.l, self.n
+        if not self.conjugate:
+            return _stored_cfp(l, n)
+        m = 4 * l + 3 - n                                 # electrons in the conjugate of the parent
+        parent = _load(l, m)
+        s_p, l_p = parent["two_s"] / 2, parent["big_l"].astype(int)
+        s, big_l = np.array([(t.S, t.L) for t in self.terms]).T[:, :, None]
+        exponent = np.rint(s + s_p + big_l + l_p - l - 0.5).astype(int)
+        if m == 2 * l + 1:
+            exponent = exponent + (2 * l + 1 - parent["seniority"].astype(int)) // 2
+        weight = m * (2 * s_p + 1) * (2 * l_p + 1) / (n * (2 * s + 1) * (2 * big_l + 1))
+        return (1 - 2 * (exponent % 2)) * np.sqrt(weight) * _stored_cfp(l, m).T
 
     # ------------------------------------------------------------ scalar operators
     @property
