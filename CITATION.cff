@@ -1,0 +1,22 @@
+cff-version: 1.2.0
+message: >-
+  If you use starkfield in published work, please cite it as below, together with the sources of the
+  data and parameter sets that you use.
+title: "starkfield: crystal-field levels, spectra and fits for open-shell ions"
+type: software
+authors:
+  - family-names: Lim
+    given-names: McCoy
+version: 0.1.0
+license: GPL-3.0-only
+abstract: >-
+  Python package for the crystal-field theory of open-shell (4f, 5f, 3d, 4d, 5d) ions: levels,
+  spectra, magnetic properties, and fits with uncertainties and, for few parameters, certificates of
+  the global minimum.
+keywords:
+  - crystal field
+  - rare earth
+  - lanthanide
+  - Stark levels
+  - spectroscopy
+  - hyperfine

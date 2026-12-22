@@ -1,0 +1,100 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+  schedule:
+    - cron: "17 3 * * 1"      # Mondays; runs the slow tests too
+
+permissions:
+  contents: read
+
+env:
+  OMP_NUM_THREADS: "1"
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2022]
+        python: ["3.10", "3.13"]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683  # v4.2.2
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5.6.0
+        with:
+          python-version: ${{ matrix.python }}
+      - run: python -m pip install -e ".[test,hdf5]" pyyaml
+      - run: python -m pytest
+      - run: python -m pytest --doctest-modules src/starkfield
+
+  lint:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683  # v4.2.2
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5.6.0
+        with:
+          python-version: "3.13"
+      - run: python -m pip install ruff==0.14.4
+      # E741: l is the orbital quantum number; E731: short named lambdas are used on purpose
+      - run: ruff check --ignore E741,E731 .
+
+  wheel:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2022]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683  # v4.2.2
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5.6.0
+        with:
+          python-version: "3.13"
+      - run: python -m pip install build==1.6.1
+      - run: python -m build --outdir "$RUNNER_TEMP/dist"    # the wheel is built from the sdist
+      - run: python .github/workflows/release_check.py dist . "$RUNNER_TEMP/dist"
+      - name: install into a clean environment and run outside the checkout
+        run: |
+          python -m venv "$RUNNER_TEMP/clean"
+          bin="$RUNNER_TEMP/clean/bin"
+          [ -d "$bin" ] || bin="$RUNNER_TEMP/clean/Scripts"
+          "$bin/python" -m pip install "$RUNNER_TEMP"/dist/*.whl
+          cd "$RUNNER_TEMP"
+          "$bin/python" "$GITHUB_WORKSPACE/.github/workflows/release_check.py" \
+            smoke "$GITHUB_WORKSPACE"
+
+  slow:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683  # v4.2.2
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5.6.0
+        with:
+          python-version: "3.13"
+      - run: python -m pip install -e ".[test,hdf5]" pyyaml
+      - run: python -m pytest -m "slow and not crosscheck" --durations=15
+
+  crosscheck:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683  # v4.2.2
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5.6.0
+        with:
+          python-version: "3.12"
+      # PyCrystalField at the commit that docs/parity.md compares with (2.4.1; not on PyPI,
+      # and older releases lack PhononCEFlib); it imports PyYAML without declaring it
+      - run: >
+          python -m pip install -e ".[test]" pyyaml "numpy==2.0.2" "numba==0.61.2" "dieke==0.5.0"
+          "PyCrystalField @ git+https://github.com/asche1/PyCrystalField.git@de5abbfbb70e53c60dd758c4ee1a3246663c8460"
+      - run: python -m pytest -m crosscheck -rs    # the qlanth tests are skipped
