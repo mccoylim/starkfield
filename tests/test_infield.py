@@ -288,12 +288,23 @@ def test_strain_broadens_in_proportion_to_the_zeeman_energy(yb):
     assert np.allclose(lines.gauss[1], np.hypot(0.6, 0.1 * shift[at]), rtol=2e-3)
 
 
+def test_start_names_are_checked(yb):
+    """A misspelt name, or another value of a fixed parameter, must not be ignored."""
+    fit = InFieldFit(yb, blank(), YB | {"m.nu0": 0.0, "m.gauss": 0.6, "m.T": 5.0},
+                     free=["m.nu0"])
+    with pytest.raises(ValueError, match="unknown parameters: m.nu;"):
+        fit.fit(start={"m.nu": 0.1})
+    with pytest.raises(ValueError, match="B20 = 1, here"):
+        fit.fit(start={"B20": 1.0})
+
+
 def test_strain_started_at_zero_is_found(yb):
     """Its effect starts with strain^2: zero is a stationary point of chi2."""
     fit, truth = planted(yb, "strain")
     start = {**fit._start, "m.strain": 0.0}
     result = fit.fit(start=start)
     assert abs(result.values["m.strain"] - truth["m.strain"]) < 4 * result.errors["m.strain"]
+    assert fit.fit(start=result.params).chi2 == pytest.approx(result.chi2, rel=1e-6)
 
 
 def test_improper_sites_act_on_axial_vectors(yb):

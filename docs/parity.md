@@ -7,7 +7,7 @@ reason and, if there is one, another way.
 
 | Program | Version compared | Purpose |
 |---|---|---|
-| [PyCrystalField](https://github.com/asche1/PyCrystalField) | 2.4.1, commit de5abbf (July 2026) | crystal fields of one multiplet or one term, point charges, neutron scattering, magnetism; Python |
+| [PyCrystalField](https://github.com/asche1/PyCrystalField) | 2.4.1 by its README (`setup.py` says 2.3.11), commit de5abbf (July 2026) | crystal fields of one multiplet or one term, point charges, neutron scattering, magnetism; Python |
 | [qlanth](https://github.com/zia-lab/qlanth) | 1.4.2, commit 14563fd (February 2026) | lanthanides in the full 4f^n basis, optical transitions, level fits; Mathematica |
 | [YouZhiSan](https://github.com/QiDawei98/YouZhiSan) | commit 583c4f2 (November 2026) | fits of optical levels, multiplet by multiplet; Python |
 

@@ -78,7 +78,7 @@ def check_liyf4(r):
     close(r["karayianis_g_rms"], 1.31)
     close(r["s4_g_rms_same"], 0.68)
     close(r["D2d"]["minima"], [(2.95, 1.11), (4.08, 0.55)])   # rms over 15 levels
-    close(r["S4"]["values"]["B64i"], 141, 0)
+    close(abs(r["S4"]["values"]["B64i"]), 141, 0)            # its sign depends on the axes
 
 
 def test_er_liyf4():

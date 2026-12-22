@@ -1187,9 +1187,10 @@ class InFieldFit:
         """Fit and return a :class:`~starkfield.fit.result.FitResult`.
 
         ``"lm"`` is a local fit from ``params`` (or ``start``, which may name some of the free
-        parameters). It can end in a side minimum if the lines start more than a width away from the
-        observed ones. The other methods are those of :meth:`starkfield.fit.levels.LevelFit.fit`,
-        without "stages"; each of their trial points costs a full evaluation of the maps.
+        parameters, or all as in ``result.params``). It can end in a side minimum if the lines
+        start more than a width away from the observed ones. The other methods are those of
+        :meth:`starkfield.fit.levels.LevelFit.fit`, without "stages"; each of their trial points
+        costs a full evaluation of the maps.
         :func:`~starkfield.fit.uncertainty.profile` and
         :func:`~starkfield.fit.uncertainty.bootstrap` work on the result; leave-one-out does not.
         """
@@ -1197,6 +1198,13 @@ class InFieldFit:
             raise ValueError("method='stages' is for level fits")
         problem = self.problem
         x0 = self._vector(start)
+        held = problem.all_params(x0)
+        if unknown := sorted(set(start or {}) - set(held)):
+            raise ValueError(f"start values for unknown parameters: {', '.join(unknown)}; the free "
+                             f"ones are {', '.join(problem.names)}")
+        if other := [n for n in start or {} if not np.isclose(start[n], held[n], 1e-6, 1e-6)]:
+            raise ValueError("start differs from the value of a fixed or tied parameter: "
+                             + ", ".join(f"{n} = {start[n]:g}, here {held[n]:g}" for n in other))
         if np.any((x0 < problem.lo) | (x0 > problem.hi)):
             outside = np.flatnonzero((x0 < problem.lo) | (x0 > problem.hi))
             raise ValueError("start outside the bounds: "

@@ -102,7 +102,7 @@ E1/2, with J mixing (cm^-1)           - {unseen3:9.1f}
 The fourfold level is at {splits['2F7/2']:.1f} cm^-1: the two models put E1/2 on opposite sides.
 Both reproduce the three lines exactly, so the data cannot choose between them.
 Full model: {informative} informative levels, {out['dof']} degrees of freedom.
-Without irreps: at least {out['exact_fits_without_irreps']} different exact fits of the full model.""")
+Without irreps: at least {out['exact_fits_without_irreps']} different exact fits (full model).""")
     if plot:
         import matplotlib.pyplot as plt
         from starkfield.plot import plot_levels

@@ -103,7 +103,7 @@ def test_zeeman_diagram(erbium):
     assert_no_overlap(ax)
     assert ax.lines[1].get_xdata() == pytest.approx(fields[:, 2])
     assert ax.lines[1].get_ydata() == pytest.approx(
-        (path.energies[:, 1] - path.energies[0, 0]) * 29.9792458)
+        (path.energies[:, 1] - path.energies[0, 0]) * 29.9792458, abs=1e-8)      # rounding of 0
     relative = plot_zeeman(path, relative=True)
     assert min(line.get_ydata().min() for line in relative.lines) == 0
     turning = zeeman_levels(h, params, [[1, 0, 0], [0, 0, 1]], n_states=2)

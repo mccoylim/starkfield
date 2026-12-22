@@ -368,7 +368,7 @@ def test_exact_data_and_limits():
     assert full.finished and not early.finished
     assert 0 <= early.lower_bound <= full.chi2
     assert "stopped at its limit" in early.summary()
-    timed = certify(problem, max_seconds=1.0)
+    timed = certify(problem, max_seconds=full.seconds / 10)
     assert not timed.finished and timed.seconds < 3
 
 

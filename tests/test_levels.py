@@ -189,7 +189,7 @@ def test_expectation_and_eigenvector_table():
         jz = scheme.expectation(i, "Jz")
         weights = {m: w for _, m, w in scheme.composition(i, 8)}
         assert jz == pytest.approx(-jz[::-1]) and jz[1] >= 0        # Kramers partners
-        pair = (1.5, 2.5) if weights[1.5] + weights[2.5] > 0.5 else (0.5, 3.5)
+        pair = (1.5, 2.5) if weights[1.5] + weights[2.5] > 0.25 else (0.5, 3.5)
         a, b = (2 * weights[m] for m in pair)                       # weights within one partner
         assert jz[1] == pytest.approx(abs(a * pair[0] - b * pair[1]))
         g = scheme.g_tensor(i)
