@@ -78,7 +78,7 @@ Attributes: `terms`, `levels` (dataclasses with S, L, J, label), `dim`,
 - `.lande_g(level)`, `.stevens_factors(level)` (computed, not tabulated).
 
 `freeion.py` : named literature sets `free_ion("Er3+", source="LaF3")`, host lists, ratio rules
-(M2 = 0.56 M0, M4 = 0.31 M0 [LaF3 convention: 0.38 in some works], P4 = 0.5 P2, P6 = 0.1 P2), `racah_to_slater`,
+(M2 = 0.56 M0, M4 = 0.31 M0 [0.38 M0 in the LaF3 set, whose printed levels follow it], P4 = 0.5 P2, P6 = 0.1 P2), `racah_to_slater`,
 `slater_to_racah`, `hole_conjugate`, `to_orthogonal`, `from_orthogonal`.
 
 `symmetry.py` : `PointGroup("D2d")` for all 32 groups: Schoenflies and Hermann-Mauguin names, operations, double-group

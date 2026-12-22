@@ -867,6 +867,8 @@ def certify(problems: LevelProblem | Sequence[LevelProblem], box=None, *, x0=Non
         lo = np.where(flipped, -hi, lo)
         search_lo, search_hi = lo.copy(), hi.copy()
         search_lo[_pivots(signs)] = 0.0
+        pivots = _pivots(signs)                             # report the copy in the half searched
+        x = next((x * s for s in (1, *signs) if np.all((x * s)[pivots] >= 0)), x)
     else:
         signs, source = [], ""
 
