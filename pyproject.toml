@@ -26,7 +26,7 @@ test = ["pytest>=7", "matplotlib>=3.7"]
 crosscheck = ["dieke", "PyCrystalField"]
 
 [project.scripts]
-# starkfield = "starkfield.cli:main"   # enable when cli.py lands
+starkfield = "starkfield.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]

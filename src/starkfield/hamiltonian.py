@@ -16,6 +16,7 @@ import numpy as np
 from scipy import sparse
 from scipy.sparse.csgraph import connected_components
 
+from ._rotations import time_reversal_matrix, wigner_d_su2
 from .constants import G_S, MU_B
 from .field import CrystalField
 from .levels import LevelScheme
@@ -79,6 +80,10 @@ class Hamiltonian:
     truncate : None, or Emax in cm^-1. Keep only the free-ion eigenstates up to Emax above the
         lowest one. ``LevelScheme.truncation_error`` then estimates, level by level, how far the
         truncated energy lies above the full one.
+    extra : ``{name: matrix}``, further operators in the basis of the ion (dense or sparse, unit
+        coefficient = 1 cm^-1), e.g. :func:`starkfield.spin_dependent.spin_dependent_operators`.
+        Their names are then parameters like any other. Each must be Hermitian, time-even and
+        invariant under the group; ``ValueError`` says which condition fails.
 
     ``params`` arguments are ``dict[str, float]`` in cm^-1, a
     :class:`~starkfield.field.CrystalField`, or a sequence of these, e.g.
@@ -92,7 +97,7 @@ class Hamiltonian:
     """
 
     def __init__(self, ion, group: PointGroup | str | None = None, *,
-                 truncate: float | None = None):
+                 truncate: float | None = None, extra: Mapping | None = None):
         self.ion = ion
         self.group = PointGroup(group) if isinstance(group, str) else group
         self.truncate = truncate
@@ -102,7 +107,10 @@ class Hamiltonian:
                   for imag in (False, True) if q or not imag}
         self._ties = self.group.constraints(kmax) if self.group else {}
         self._allowed = set(self.group.allowed_parameters(kmax)) if self.group else fields
-        self._known = self._free_ion | fields
+        self._extra = {name: self._checked(name, matrix, self._free_ion | fields)
+                       for name, matrix in (extra or {}).items()}
+        self._allowed |= set(self._extra)
+        self._known = self._free_ion | fields | set(self._extra)
         self._sectors: list[_Sector] | None = None
         self._full = _Sector(None, [None], [], 1, ion.dim, False)
         self._operators: dict[str, sparse.csr_matrix] = {}
@@ -112,7 +120,40 @@ class Hamiltonian:
 
     def __repr__(self) -> str:
         group = self.group.name if self.group else None
-        return f"Hamiltonian({self.ion!r}, group={group!r}, truncate={self.truncate})"
+        return (f"Hamiltonian({self.ion!r}, group={group!r}, truncate={self.truncate}"
+                + (f", extra={list(self._extra)})" if self._extra else ")"))
+
+    def _checked(self, name: str, matrix, taken: set) -> sparse.csr_matrix:
+        """A user operator as CSR, after checking name, shape and symmetries.
+
+        The block solver sees only the invariant, time-even part of an operator, so anything else
+        would be dropped without notice.
+        """
+        if not isinstance(name, str) or name in taken or name.startswith("_"):
+            raise ValueError(f"extra operator {name!r}: the name is taken or not allowed")
+        m = sparse.csr_matrix(matrix)
+        if m.shape != (self.ion.dim, self.ion.dim):
+            raise ValueError(f"extra operator {name}: shape {m.shape}, but {self.ion.name} has "
+                             f"{self.ion.dim} states in this basis")
+        size = abs(m).max()
+        if not np.isfinite(size):
+            raise ValueError(f"extra operator {name}: entries must be finite")
+
+        def require(difference, what):
+            error = abs(difference).max()
+            if error > 1e-8 * size:
+                raise ValueError(f"extra operator {name} {what} "
+                                 f"(relative error {error / size:.1g})")
+
+        js = [level.J for level in self.ion.levels]
+        require(m - m.conj().T, "is not Hermitian")
+        theta = sparse.block_diag([time_reversal_matrix(j) for j in js], format="csr")
+        require(theta @ m.conj() - m @ theta, "is not time-even")
+        for g in self.group.generators if self.group else ():
+            u = PointGroup._lift(g)[0]        # all states have one parity, so it cancels
+            rotation = sparse.block_diag([wigner_d_su2(j, u) for j in js], format="csr")
+            require(rotation @ m - m @ rotation, f"is not invariant under {self.group.name}")
+        return m
 
     # ------------------------------------------------------------ parameters
     def resolve(self, params) -> dict[str, float]:
@@ -190,6 +231,8 @@ class Hamiltonian:
             return self.ion.operator(name[1:])
         if name in self._free_ion:
             return self.ion.operator(name)
+        if name in self._extra:
+            return self._extra[name]
         k, q, imag = parse_param(name)
         c = self.ion.C(k, q)
         if q == 0:

@@ -1,0 +1,421 @@
+"""Vibronic coupling: closed forms, perturbation theory, sum rules, displacement derivatives."""
+from math import exp, factorial, sqrt
+
+import numpy as np
+import pytest
+
+from starkfield import Hamiltonian, Ion
+from starkfield._rotations import rotation_matrix
+from starkfield.constants import GHZ, MEV
+from starkfield.environment import Environment
+from starkfield.field import convert, rotate
+from starkfield.ligand_field import point_charge_field, superposition_model
+from starkfield.neutron import SIGMA_0, Neutron
+from starkfield.phonon import (Mode, Phonons, VibronicModel, coupling_from_displacement,
+                               read_phonopy, zero_point_amplitude)
+
+FIELD = {"B20": 300.0, "B40": -400.0, "B44": -700.0}
+LOW = {"B21": 40.0, "B22": 60.0, "B43": 90.0, "B66i": 30.0}            # couples everything
+
+
+@pytest.fixture(scope="module")
+def ytterbium():
+    return Hamiltonian(Ion("Yb3+", basis="multiplet"), "D2d").solve(FIELD)
+
+
+def level_projector(scheme, i):
+    v = scheme.states_of(i)
+    return v @ v.conj().T
+
+
+# ---------------------------------------------------------------- closed forms
+
+def test_displaced_oscillator(ytterbium):
+    """V = g: every level moves by -g^2/E and keeps its phonon ladder."""
+    g, energy = 90.0, 150.0
+    model = VibronicModel(ytterbium, [(energy, g * np.eye(8))], n_quanta=20)
+    ladder = np.sort((ytterbium.states[:, None] + energy * np.arange(21)).ravel()) - g**2 / energy
+    assert model.energies[:40] == pytest.approx(ladder[:40], abs=1e-6)
+    assert model.mean_quanta[:2, 0] == pytest.approx([(g / energy) ** 2] * 2)
+    assert model.convergence(40).max() < 1e-6
+
+
+def test_franck_condon_weights(ytterbium):
+    """A mode displaced in the excited doublet only: Poisson-distributed phonon side bands."""
+    energy, s = 130.0, 0.8
+    v = energy * sqrt(s) * level_projector(ytterbium, 3)
+    model = VibronicModel(ytterbium, [Mode(energy, v)], n_quanta=25)
+    jump = np.zeros((8, 8))
+    jump[6, 0] = 1.0                                           # from level 0 to level 3
+    strength = np.abs(model.dress(jump)) ** 2
+    shift = model.energies - model.energies[0]
+    gap = ytterbium.relative[3] - s * energy
+    ground = model.vectors[:, :2]
+    assert np.abs(ground.reshape(8, 26, 2)[:, 1:]).max() < 1e-10     # no phonon in the ground level
+    for n in range(7):
+        line = np.abs(shift - gap - n * energy) < 1e-5
+        assert strength[line][:, :2].sum() == pytest.approx(exp(-s) * s**n / factorial(n), abs=1e-9)
+
+
+def test_two_modes_are_independent(ytterbium):
+    a, b = (120.0, 30.0 * np.eye(8)), (210.0, 50.0 * np.eye(8))
+    model = VibronicModel(ytterbium, [a, b], n_quanta=[9, 8])
+    shift = -900 / 120 - 2500 / 210
+    assert model.energies[0] == pytest.approx(ytterbium.energies[0] + shift, abs=1e-6)
+    assert model.mean_quanta[0] == pytest.approx([(30 / 120) ** 2, (50 / 210) ** 2], abs=1e-6)
+    assert model.quanta.shape == (90, 2) and model.phonon_weights.sum(axis=1) == pytest.approx(1)
+
+
+def test_second_order_shift(ytterbium):
+    """Weak coupling: Delta E_i = -sum_j |V_ij|^2 / (E_j + E - E_i), summed over a doublet."""
+    ion, energy, scale = ytterbium.ion, 170.0, 0.05
+    v = scale * Hamiltonian(ion).matrix(LOW)
+    v_e = ytterbium.vectors.conj().T @ v @ ytterbium.vectors
+    e = ytterbium.states
+    model = VibronicModel(ytterbium, [(energy, {n: scale * x for n, x in LOW.items()})], n_quanta=2)
+    expected = -np.sum(np.abs(v_e) ** 2 / (e[:, None] + energy - e[None, :]), axis=0)[:2].mean()
+    assert model.energies[:2].mean() - e[0] == pytest.approx(expected, rel=1e-3)
+
+
+def test_resonance_splitting():
+    """A phonon at the energy of a crystal-field transition: |1; 0> and |0; 1> split by 2 |V_01|,
+    less (g/E)^2/8 of it from the terms that do not conserve the number of excitations."""
+    scheme = Hamiltonian(Ion("Yb3+", basis="multiplet"), "C2v").solve(
+        FIELD | {"B22": 80.0}, B=(0.0, 0.0, 4.0))                    # singlets
+    energy, g = scheme.relative[2], 0.1
+    a, b = scheme.states_of(0)[:, 0], scheme.states_of(2)[:, 0]
+    v = g * np.exp(0.7j) * np.outer(a, b.conj())
+    model = VibronicModel(scheme, [(energy, v + v.conj().T)], n_quanta=3)
+    pair = np.flatnonzero(np.abs(model.energies - scheme.energies[2]) < 3 * g)
+    assert len(pair) == 2
+    assert np.diff(model.energies[pair])[0] == pytest.approx(2 * g, rel=1e-6)
+    weights = model.electronic_weights[pair][:, [0, 2]]
+    assert weights == pytest.approx(np.full((2, 2), 0.5), abs=1e-3)
+    assert model.mean_quanta[pair, 0] == pytest.approx([0.5, 0.5], abs=1e-3)
+
+
+# ---------------------------------------------------------------- general properties
+
+@pytest.fixture(scope="module")
+def coupled(ytterbium):
+    modes = [Mode(140.0, LOW, "a"), Mode(260.0, {"B20": 35.0}, "b")]
+    return VibronicModel(ytterbium, modes, (3, 2))
+
+
+def test_kramers_degeneracy_and_weights(coupled):
+    e = coupled.energies
+    assert e[::2] == pytest.approx(e[1::2], abs=1e-8)
+    assert np.diff(e[::2]).min() > 1e-4
+    assert coupled.electronic_weights.sum(axis=1) == pytest.approx(1)
+    assert coupled.electronic_weights.shape == (96, 4)
+    lines = coupled.to_table(n_levels=5).splitlines()
+    assert len(lines) == 6 and "|0; 0,0>" in lines[1]
+
+
+def test_neutron_sum_rule(coupled, ytterbium):
+    """The coupling moves magnetic intensity between lines but keeps <M^2> of the multiplet."""
+    dressed, bare = coupled.neutron(form="multiplet"), Neutron(ytterbium, form="multiplet")
+    g = ytterbium.ion.lande_g()
+    for T in (0, 80, 3000):
+        total = dressed.transitions(T)[1].sum() / SIGMA_0
+        assert total == pytest.approx(2 / 3 * g**2 * 63 / 4, rel=1e-10)
+    # a line appears near the phonon energy, where the uncoupled ion has none
+    energy, sigma = dressed.transitions(0)
+    sideband = np.abs(energy - 140 / MEV) < 2
+    assert sigma[sideband].sum() > 1e-3 * sigma.sum()
+    without = VibronicModel(ytterbium, [Mode(140.0, {})], 2).neutron(form="multiplet")
+    x = np.linspace(-5, 70, 300)
+    assert without.spectrum(x, 5, 90, 1.0) == pytest.approx(
+        bare.spectrum(x, 5, 90, 1.0), rel=1e-9, abs=1e-12)
+
+
+def test_optical_sum_rule():
+    """Magnetic-dipole strength between the multiplets of Yb3+ is shared, not changed."""
+    scheme = Hamiltonian(Ion("Yb3+"), "D2d").solve(FIELD | {"zeta": 2900.0})
+    model = VibronicModel(scheme, [(200.0, LOW)], n_quanta=2)
+    t = model.transitions()
+    assert t.md.shape == (3, 42, 42)
+    bare = VibronicModel(scheme, [(200.0, {})], n_quanta=2).transitions()
+    assert np.sum(np.abs(t.md[:, :, :]) ** 2) == pytest.approx(np.sum(np.abs(bare.md) ** 2))
+    lines = t.lines("absorption", initial=slice(0, 2), final=(9000.0, 12000.0), cutoff=1e-14)
+    assert len(lines) > 3                                      # 3 without the coupling
+    electronic = VibronicModel(scheme, [(200.0, {})], 0).transitions()
+    from starkfield.optical import Transitions
+    assert np.abs(electronic.md) == pytest.approx(np.abs(Transitions(scheme).md), abs=1e-9)
+
+
+def test_phonon_spectrum(ytterbium):
+    """Uncoupled: |<1|a + a+|0>|^2 (n + 1) at +E and n at -E, with n of Bose at most n_quanta."""
+    model = VibronicModel(ytterbium, [(100.0, {})], n_quanta=12)
+    x = np.linspace(-130, 130, 5201)
+    y = model.phonon_spectrum(x, T=100.0, fwhm=2.0)
+    n = 1 / (np.exp(100 / (0.6950348 * 100.0)) - 1)
+    step = x[1] - x[0]
+    assert y[x > 50].sum() * step == pytest.approx(n + 1, rel=1e-3)
+    assert y[x < -50].sum() * step == pytest.approx(n, rel=1e-3)
+
+
+def test_emax(ytterbium):
+    limit = ytterbium.relative[1] + 1
+    small = VibronicModel(ytterbium, [(140.0, LOW)], 3, emax=limit)
+    assert small.n_states == 4 * 4
+    v = ytterbium.vectors[:, :4]
+    projector = v @ v.conj().T
+    full = VibronicModel(ytterbium, [(140.0, projector @ Hamiltonian(ytterbium.ion).matrix(LOW)
+                                      @ projector)], 3)
+    assert np.isclose(full.energies[:, None], small.energies, atol=1e-8).any(axis=0).all()
+    kept = small.neutron(form="multiplet").transitions(3000)[1].sum()
+    assert 0 < kept < VibronicModel(ytterbium, [(140.0, LOW)], 3).neutron(
+        form="multiplet").transitions(3000)[1].sum()
+
+
+def test_arguments(ytterbium):
+    h = Hamiltonian(ytterbium.ion, "D2d")
+    same = VibronicModel(h, [(140.0, LOW)], 1, params=FIELD)
+    assert same.energies == pytest.approx(VibronicModel(ytterbium, [(140.0, LOW)], 1).energies)
+    for modes, n, message in [([], 1, "at least one mode"), ([(-5.0, LOW)], 1, "positive"),
+                              ([(5.0, LOW)], [1, 2], "one per mode"), ([(5.0, LOW)], 900, "limit"),
+                              ([(5.0, np.eye(3))], 1, "shape"),
+                              ([(5.0, np.triu(np.ones((8, 8))))], 1, "Hermitian")]:
+        with pytest.raises(ValueError, match=message):
+            VibronicModel(ytterbium, modes, n)
+    with pytest.raises(ValueError, match="params"):
+        VibronicModel(h, [(5.0, LOW)])
+
+
+# ---------------------------------------------------------------- displacements
+
+def test_zero_point_amplitude():
+    """x^2 = hbar/(2 M omega): 2.0901 meV angstrom^2 u / (M E), from hbar^2/(2 u)."""
+    assert zero_point_amplitude(100.0, 16.0) ** 2 == pytest.approx(
+        2.09008 * MEV / (16.0 * 100.0), rel=1e-5)
+
+
+def test_radial_and_transverse_displacement():
+    """One charge at distance R: moving it outwards gives dB^k/dR = -(k + 1) B^k / R; moving it
+    sideways is a rotation of the field."""
+    r = 2.3
+    env = Environment([[0, 0, r]], [-2.0], ion="Er3+")
+    b = point_charge_field(env)
+    radial = coupling_from_displacement(env, [[0, 0, 0.05]])
+    assert set(radial) == {"B20", "B40", "B60"}
+    for k in (2, 4, 6):
+        assert radial[f"B{k}0"] == pytest.approx(-(k + 1) * b[f"B{k}0"] / r * 0.05, rel=1e-6)
+    sideways = coupling_from_displacement(env, [[0.05, 0, 0]])
+    angle = 1e-4
+    turned = [rotate(b, rotation_matrix((0, 1, 0), s * angle)) for s in (1, -1)]
+    for name in ("B21", "B41", "B61"):
+        expected = (turned[0][name] - turned[1][name]) / (2 * angle) * 0.05 / r
+        assert sideways[name] == pytest.approx(expected, rel=1e-6)
+    assert all(n[2] == "1" for n in sideways)
+
+
+def test_even_and_odd_modes_of_an_octahedron():
+    """Breathing keeps Oh; the E_g mode gives B20; odd modes have no linear coupling at an inversion
+    centre."""
+    v = 2.3 * np.array([[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]])
+    env = Environment(v, -2.0, ion="Er3+")
+    breathing = coupling_from_displacement(env, 0.05 * v / 2.3)
+    b = point_charge_field(env)
+    assert set(breathing) == {"B40", "B44", "B60", "B64"}
+    assert breathing["B40"] == pytest.approx(-5 * b["B40"] / 2.3 * 0.05, rel=1e-6)
+    tetragonal = coupling_from_displacement(env, v * [-0.5, -0.5, 1])
+    assert "B20" in tetragonal and "B22" not in tetragonal
+    assert coupling_from_displacement(env, np.tile([0.01, 0.02, 0.03], (6, 1))) == {}
+    model = lambda e: superposition_model(e, {4: 50.0}, {4: 9.0}, 2.3)
+    ours = coupling_from_displacement(env, 0.05 * v / 2.3, model)
+    assert ours["B40"] == pytest.approx(-9 * model(env)["B40"] / 2.3 * 0.05, rel=1e-6)
+    with pytest.raises(ValueError, match="one displacement per ligand"):
+        coupling_from_displacement(env, [[0, 0, 1]])
+
+
+# ---------------------------------------------------------------- phonons of a crystal
+
+def synthetic_phonons(q, seed=0):
+    """Random but valid eigenvectors for a three-atom crystal: any unitary matrix at a general q; at
+    q = -q, real ones times the phase exp(-2 pi i q.r_j) that phonopy's convention requires."""
+    rng = np.random.default_rng(seed)
+    lattice = np.array([[4.0, 0.3, -0.2], [0.1, 5.0, 0.4], [0.5, 0.2, 6.0]])
+    positions = np.array([[0.05, 0.1, 0.0], [0.5, 0.45, 0.1], [0.4, 0.0, 0.55]])
+    x = rng.normal(size=(9, 9)) + (0 if np.allclose(2 * np.asarray(q) % 1, 0) else 1j) * rng.normal(
+        size=(9, 9))
+    e = np.linalg.qr(x)[0].T.reshape(9, 3, 3).astype(complex)
+    e = e * np.exp(-2j * np.pi * positions @ np.asarray(q))[None, :, None]
+    e = e * np.exp(2j * np.pi * rng.random(9))[:, None, None]             # arbitrary phases
+    energies = rng.uniform(80, 500, 9)
+    return Phonons(lattice, positions, [170.0, 16.0, 35.0], q, energies[None], e[None],
+                   ["Yb", "O", "Cl"])
+
+
+def environment_of(phonons, axes=np.eye(3)):
+    """Six ligands around atom 0: atoms 1 and 2 in several cells."""
+    cells = [(1, (0, 0, 0)), (1, (-1, 0, 0)), (1, (0, -1, 0)), (2, (0, 0, 0)), (2, (0, 0, -1)),
+             (2, (-1, 0, -1))]
+    f = np.array([phonons.positions[j] + c - phonons.positions[0] for j, c in cells])
+    vectors = f @ phonons.lattice @ np.asarray(axes).T
+    return Environment(vectors, [-2, -2, -2, -1, -1, -1], ion="Yb3+"), cells
+
+
+@pytest.mark.parametrize("q", [(0, 0, 0), (0.5, 0, 0.5), (0.2, 0.35, -0.1)])
+def test_displacement_correlations(q):
+    """Completeness of the eigenvectors fixes sum_modes E u_i u_j^T = (hbar^2/2) (1 + [q != -q])
+    Re[(phase_i e_i/sqrt M_i - e_0/sqrt M_0)(...)^+] whatever the eigenvectors are."""
+    phonons = synthetic_phonons(q)
+    axes = rotation_matrix((1, 2, 3), 0.8)
+    env, cells = environment_of(phonons, axes)
+    total = np.zeros((18, 18))
+    count = 0
+    for band in range(9):
+        for u in phonons.displacements(env, 0, 0, band, rotation=axes):
+            total += phonons.energies[0, band] * np.outer(u.ravel(), u.ravel())
+            count += 1
+    pair = 1 if np.allclose(2 * np.array(q) % 1, 0) else 2
+    assert count == 9 * pair
+    unit = zero_point_amplitude(1.0, 1.0) ** 2
+    m = phonons.masses
+    expected = np.zeros((6, 6))
+    for i, (a, c) in enumerate(cells):
+        for j, (b, d) in enumerate(cells):
+            r = np.array(c) - np.array(d)                   # same atom: only the cell differs
+            expected[i, j] = 1 / m[0] + (a == b) * np.cos(2 * np.pi * r @ np.array(q)) / m[a]
+    assert total == pytest.approx(pair * unit * np.kron(expected, np.eye(3)), abs=1e-9)
+
+
+def test_mode_does_not_depend_on_the_frame():
+    """The same crystal described in two orientations gives the same operator up to a rotation."""
+    phonons = synthetic_phonons((0.2, 0.35, -0.1))
+    env, _ = environment_of(phonons)
+    axes = rotation_matrix((1, -2, 0.5), 1.1)
+    turned, _ = environment_of(phonons, axes)
+    ion = Ion("Yb3+", basis="multiplet")
+    for band in (0, 5):
+        ours = phonons.modes(env, 0, 0, band, rotation=np.eye(3))
+        other = phonons.modes(turned, 0, 0, band, rotation=axes)
+        assert [m.label for m in ours] == [f"q0 band {band} cos", f"q0 band {band} sin"]
+        for a, b in zip(ours, other):
+            assert a.energy == phonons.energies[0, band]
+            e, f = (np.linalg.eigvalsh(m.matrix(ion).toarray()) for m in (a, b))
+            assert e == pytest.approx(f, abs=1e-5 * np.abs(e).max())
+            quarter = phonons.displacements(env, 0, 0, band, rotation=np.eye(3), cells=4)
+        assert quarter[0] == pytest.approx(
+            phonons.displacements(env, 0, 0, band, rotation=np.eye(3))[0] / 2)
+
+
+def test_default_rotation_follows_crystal():
+    """An environment built by Crystal (x along a) is matched without a rotation argument."""
+    from starkfield.cif import Crystal, Site
+    phonons = synthetic_phonons((0, 0, 0))
+    lengths = np.linalg.norm(phonons.lattice, axis=1)
+    unit = phonons.lattice / lengths[:, None]
+    angles = [np.degrees(np.arccos(unit[i] @ unit[j])) for i, j in ((1, 2), (0, 2), (0, 1))]
+    sites = [Site(f"{s}1", s, p, np.zeros(3), oxidation=o)
+             for s, p, o in zip(phonons.symbols, phonons.positions, (3, -2, -1))]
+    crystal = Crystal((*lengths, *angles), sites, [(np.eye(3), np.zeros(3))])
+    env = crystal.environment("Yb1", n=6).choose_axes("inertia")
+    u = phonons.displacements(env, 0, 0, 4)[0]
+    back = env.vectors @ phonons._rotation(env)                 # in the frame of the phonons
+    moved = phonons.displacements(Environment(back, env.charges), 0, 0, 4, rotation=np.eye(3))[0]
+    assert u @ phonons._rotation(env) == pytest.approx(moved)
+    with pytest.raises(ValueError, match="nearest atom"):
+        phonons.displacements(env, 0, 0, 4, rotation=np.eye(3))
+
+
+def test_phonon_errors():
+    phonons = synthetic_phonons((0, 0, 0))
+    env, _ = environment_of(phonons)
+    phonons.energies[0, 2] = -30.0
+    with pytest.raises(ValueError, match="acoustic or unstable"):
+        phonons.displacements(env, 0, 0, 2, rotation=np.eye(3))
+    e = phonons.eigenvectors[0]
+    real = [e[b] * np.exp(-0.5j * np.angle(np.sum(e[b] ** 2))) for b in (0, 1)]
+    phonons.eigenvectors[0, 0] = (real[0] + 1j * real[1]) / sqrt(2)
+    with pytest.raises(ValueError, match="mixture"):
+        phonons.displacements(env, 0, 0, 0, rotation=np.eye(3))
+    with pytest.raises(ValueError, match="normalised"):
+        Phonons(phonons.lattice, phonons.positions, phonons.masses, phonons.q, phonons.energies,
+                2 * phonons.eigenvectors)
+    with pytest.raises(ValueError, match="shape"):
+        Phonons(phonons.lattice, phonons.positions, phonons.masses, phonons.q, phonons.energies, e)
+
+
+def test_read_phonopy(tmp_path):
+    yaml = pytest.importorskip("yaml")
+    phonons = synthetic_phonons((0.2, 0.35, -0.1))
+    data = {"natom": 3, "lattice": phonons.lattice.tolist(), "points": [
+        {"symbol": s, "coordinates": p.tolist(), "mass": float(m)}
+        for s, p, m in zip(phonons.symbols, phonons.positions, phonons.masses)],
+        "phonon": [{"q-position": phonons.q[0].tolist(), "band": [
+            {"frequency": float(energy / (1000 * GHZ)),
+             "eigenvector": [[[float(c.real), float(c.imag)] for c in atom] for atom in vector]}
+            for energy, vector in zip(phonons.energies[0], phonons.eigenvectors[0])]}]}
+    path = tmp_path / "mesh.yaml"
+    path.write_text(yaml.safe_dump(data))
+    read = read_phonopy(path)
+    for name in ("lattice", "positions", "masses", "q", "energies", "eigenvectors"):
+        assert getattr(read, name) == pytest.approx(getattr(phonons, name)), name
+    assert read.symbols == ["Yb", "O", "Cl"]
+    for band in data["phonon"][0]["band"]:
+        del band["eigenvector"]
+    path.write_text(yaml.safe_dump(data))
+    with pytest.raises(ValueError, match="no eigenvectors"):
+        read_phonopy(path)
+    path.write_text("a: 1")
+    with pytest.raises(ValueError, match="not a phonopy"):
+        read_phonopy(path)
+
+
+def test_yaml_missing(monkeypatch, tmp_path):
+    import sys
+    monkeypatch.setitem(sys.modules, "yaml", None)
+    with pytest.raises(ImportError, match="PyYAML"):
+        read_phonopy(tmp_path / "mesh.yaml")
+
+
+# ---------------------------------------------------------------- PyCrystalField
+
+@pytest.fixture(scope="module")
+def pcf():
+    cef = pytest.importorskip("PyCrystalField.PyCrystalField")
+    return cef, pytest.importorskip("pcf_lib.PhononCEFlib")
+
+
+@pytest.mark.crosscheck
+def test_levels_and_spectrum_against_pycrystalfield(pcf):
+    """One mode, one quantum. PyCrystalField takes ``Jy.O.real``, which is zero, so its intensity
+    has the x and z components only; ours is compared without y."""
+    cef, lib = pcf
+    ion = Ion("Yb3+", basis="multiplet")
+    scale = lambda b: dict(convert(b, "starkfield", "stevens", ion, unit_to="meV"))
+    static, change = FIELD, {"B20": 30.0, "B22": -50.0, "B42": 60.0}
+    theirs = cef.CFLevels.Bdict("Yb3+", scale(static))
+    v = cef.CFLevels.Bdict("Yb3+", scale(change)).H
+    model = lib.CEF_Phon_obj(theirs, v)
+    model.diagonalize(18.0, 1.0)
+    ours = VibronicModel(Hamiltonian(ion, "D2d").solve(static), [(18.0 * MEV, change)], n_quanta=1)
+    assert (ours.energies - ours.energies[0]) / MEV == pytest.approx(model.eigenvalues, abs=2e-5)
+    x = np.linspace(-10, 80, 91)
+    reference = model.normalizedCEFNeutronSpectrum(x, lambda e: 1.5, gamma=0.3, Temp=20)
+    n = ours.neutron(form="multiplet")
+    n.moments[1] = 0
+    spectrum = n.spectrum(x, 20, None, 1.5, 0.3, normalised=True)
+    assert spectrum / (2 / 3 * SIGMA_0 * ion.lande_g() ** 2) == pytest.approx(
+        reference, rel=2e-3, abs=2e-3 * reference.max())
+
+
+@pytest.mark.crosscheck
+def test_displacement_against_pycrystalfield(pcf):
+    """dH/dQ of a distorted cube from two point-charge models of PyCrystalField. (Its own
+    ``DFT_phonon_CEF.PhononOperator`` keeps the old ligand distances and, at a site with inversion,
+    drops the m < 0 terms; both are put right by building the ligands afresh.)"""
+    cef, _ = pcf
+    rng = np.random.default_rng(4)
+    v = np.array([[x, y, z] for x in (1, -1) for y in (1, -1) for z in (1.1, -1.1)]) * 1.35
+    u = rng.normal(size=v.shape) * 0.03
+    h = 0.02
+    plus, minus = (cef.Ligands(ion="Er3+", ligandPos=v + s * h * u).PointChargeModel(
+        printB=False, LigandCharge=-2).H for s in (1, -1))
+    ion = Ion("Er3+", basis="multiplet")
+    ours = Mode(1.0, coupling_from_displacement(Environment(v, -2.0, ion="Er3+"), u)).matrix(ion)
+    expected = np.linalg.eigvalsh((plus - minus) / (2 * h))
+    assert np.linalg.eigvalsh(ours.toarray()) / MEV == pytest.approx(
+        expected, abs=1e-3 * np.abs(expected).max())

@@ -118,6 +118,32 @@ class LevelScheme:
         order = np.lexsort((self.ion.M, -np.round(weights, 10)))[:n]
         return [(self.ion.labels[s], float(self.ion.M[s]), float(weights[s])) for s in order]
 
+    def expectation(self, i: int, operator) -> np.ndarray:
+        """Expectation values of an operator in the states of level i, ascending.
+
+        operator: a name known to ``ion.operator`` ("Jz", "Lx", "zeta" ...) or a Hermitian matrix in
+        the ion basis. The operator is diagonalised inside the level, so the values do not depend on
+        the arbitrary basis of a degenerate level: "Jz" gives +-<Jz> for a Kramers doublet.
+
+        >>> from starkfield import Hamiltonian, Ion
+        >>> yb = Hamiltonian(Ion("Yb3+", basis="multiplet"), "D2d").solve({"B20": -100.0})
+        >>> yb.expectation(0, "Jz").round(6).tolist()
+        [-3.5, 3.5]
+        """
+        v = self.states_of(i)
+        op = self.ion.operator(operator) if isinstance(operator, str) else operator
+        return np.linalg.eigvalsh(v.conj().T @ (op @ v))
+
+    def _axial_states(self, i: int) -> np.ndarray:
+        """States of level i that diagonalise Jz, largest component real and positive."""
+        v = self.states_of(i)
+        _, u = np.linalg.eigh(v.conj().T @ (self.ion.operator("Jz") @ v))
+        v = v @ u
+        size = np.abs(v)
+        largest = np.argmax(size > size.max(axis=0) - 1e-9, axis=0)       # the first of equals
+        phase = v[largest, np.arange(v.shape[1])]
+        return v * (phase.conj() / np.abs(phase))
+
     # ------------------------------------------------------------ multiplets
     @cached_property
     def _parents(self) -> list[tuple[str, float, float, np.ndarray, np.ndarray]]:
@@ -262,14 +288,66 @@ class LevelScheme:
             Path(path).write_text(text, encoding="utf-8", newline="")
         return text
 
-    def to_latex(self, unit: str = "cm^-1", zero: str = "ground") -> str:
-        """LaTeX tabular: level, energy, degeneracy, irrep, multiplet."""
-        unit_tex = r"cm$^{-1}$" if unit in ("cm^-1", "cm-1") else unit
-        lines = [r"\begin{tabular}{rrrll}", r"\hline",
-                 rf"Level & Energy ({unit_tex}) & $g$ & Irrep & Multiplet \\", r"\hline"]
+    def eigenvector_table(self, levels=None, unit: str = "cm^-1", zero: str = "ground",
+                          components: int = 4, latex: bool = False) -> str:
+        """Amplitudes of every state on |SLJ, M>, as text or as a LaTeX tabular.
+
+        levels: level indices, default all. components: number of amplitudes per state, largest
+        first. In a degenerate level the states that diagonalise Jz are listed, with the largest
+        amplitude real and positive.
+        """
+        energies = self.energies_in(unit, zero)
+        ket = r"\left|{},{}\right\rangle" if latex else "|{}, {}>"
+        rows = []
+        for i in range(len(self)) if levels is None else levels:
+            for v in self._axial_states(i).T:
+                order = np.argsort(-np.round(np.abs(v), 10), kind="stable")[:components]
+                text = " ".join(_amplitude(v[s]) + " " + ket.format(
+                    _label_tex(self.ion.labels[s]) if latex else self.ion.labels[s],
+                    _half(self.ion.M[s])) for s in order if abs(v[s]) >= 5e-4)
+                rows.append((range(len(self))[i], energies[i], text.removeprefix("+")))
+        if not latex:
+            return "\n".join([f"{'level':>5s} {'E/' + unit:>14s}  state"]
+                             + [f"{i:5d} {e:14.4f}  {text}" for i, e, text in rows])
+        return "\n".join([r"\begin{tabular}{rrl}", r"\hline",
+                          rf"Level & Energy ({_unit_tex(unit)}) & State \\", r"\hline"]
+                         + [rf"{i} & {e:.2f} & ${text}$ \\" for i, e, text in rows]
+                         + [r"\hline", r"\end{tabular}"])
+
+    def to_latex(self, unit: str = "cm^-1", zero: str = "ground", components: int = 0) -> str:
+        """LaTeX tabular: level, energy, degeneracy, irrep, multiplet.
+
+        ``components`` > 0 adds a column with that many weights |<SLJ, +-M|psi>|^2, as in
+        :meth:`to_table`; amplitudes are in :meth:`eigenvector_table`.
+        """
+        extra, sign = components > 0, r"{\pm}"
+        lines = [rf"\begin{{tabular}}{{rrrll{'l' * extra}}}", r"\hline",
+                 rf"Level & Energy ({_unit_tex(unit)}) & $g$ & Irrep & Multiplet"
+                 + " & Composition" * extra + r" \\", r"\hline"]
         for i, e, g, irrep, name, _ in self._rows(unit, zero, 0):
-            lines.append(rf"{i} & {e:.2f} & {g} & {irrep} & {name} \\")
+            row = f"{i} & {e:.2f} & {g} & {irrep} & {name}"
+            if extra:
+                row += " & $" + " + ".join(
+                    rf"{w:.2f}\,\left|{_label_tex(label)},{sign if m else ''}{_half(m)}"
+                    r"\right\rangle"
+                    for label, m, w in self._folded(i)[:components]) + "$"
+            lines.append(row + r" \\")
         return "\n".join(lines + [r"\hline", r"\end{tabular}"])
+
+
+def _unit_tex(unit: str) -> str:
+    return r"cm$^{-1}$" if unit in ("cm^-1", "cm-1") else unit
+
+
+def _label_tex(label: str) -> str:
+    """'2H(2)11/2' as math: superscript multiplicity, subscript J."""
+    spin, letter, number, j = re.fullmatch(r"(\d+)([A-Z]+)(\(\d+\))?(.*)", label).groups()
+    return rf"{{}}^{{{spin}}}\mathrm{{{letter}}}{number or ''}_{{{j}}}"
+
+
+def _amplitude(c: complex) -> str:
+    """'+0.374', '-0.105' or '+(0.10-0.20i)'."""
+    return f"{c.real:+.3f}" if abs(c.imag) < 5e-4 else f"+({c.real:.3f}{c.imag:+.3f}i)"
 
 
 def _half(x: float) -> str:

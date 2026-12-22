@@ -1,5 +1,6 @@
 """Level schemes: multiplets, compositions, g tensors (closed forms) and tables."""
 import csv
+import re
 
 import numpy as np
 import pytest
@@ -177,6 +178,32 @@ def test_units_and_tables(erbium, tmp_path):
     assert float(rows[2][1]) == pytest.approx(erbium.energies_in("K")[1])
     latex = erbium.to_latex("meV")
     assert latex.startswith(r"\begin{tabular}") and latex.count(r"\\") == len(erbium) + 1
+
+
+def test_expectation_and_eigenvector_table():
+    """D2d mixes M with M +- 4: an E doublet of J = 7/2 is a |3/2> + b |-5/2>, in closed form."""
+    ion = multiplet_ion("Yb3+")
+    scheme = Hamiltonian(ion, "D2d").solve({"B20": 300.0, "B44": -500.0})
+    for i in range(4):
+        jz = scheme.expectation(i, "Jz")
+        weights = {m: w for _, m, w in scheme.composition(i, 8)}
+        assert jz == pytest.approx(-jz[::-1]) and jz[1] >= 0        # Kramers partners
+        pair = (1.5, 2.5) if weights[1.5] + weights[2.5] > 0.5 else (0.5, 3.5)
+        a, b = (2 * weights[m] for m in pair)                       # weights within one partner
+        assert jz[1] == pytest.approx(abs(a * pair[0] - b * pair[1]))
+        g = scheme.g_tensor(i)
+        assert g.along((0, 0, 1)) == pytest.approx(2 * ion.lande_g() * jz[1])
+    assert scheme.expectation(0, np.eye(8)) == pytest.approx([1, 1])
+    lines = scheme.eigenvector_table(components=8).splitlines()
+    assert len(lines) == 1 + 8
+    amplitudes = [[float(x) for x in re.findall(r"([+-]?\d\.\d{3}) \|", line)]
+                  for line in lines[1:]]
+    assert [sum(a**2 for a in row) for row in amplitudes] == pytest.approx([1] * 8, abs=3e-3)
+    assert all(row[0] > 0 for row in amplitudes)
+    latex = scheme.eigenvector_table([0], latex=True)
+    assert latex.count(r"\\") == 3 and r"{}^{2}\mathrm{F}_{7/2}" in latex
+    assert "Composition" in scheme.to_latex(components=2)
+    assert scheme.to_latex(components=2).count(r"\pm") == 8
 
 
 def test_no_vectors():

@@ -1,0 +1,168 @@
+"""Command line: output, files, exit codes and error messages."""
+import json
+import subprocess
+import sys
+from pathlib import Path
+from types import ModuleType
+
+import numpy as np
+import pytest
+
+from starkfield import PointGroup
+from starkfield.cli import main
+from starkfield.io import load_problem, template
+
+CIF = Path(__file__).parent / "data" / "yb2ti2o7.cif"
+
+
+@pytest.fixture
+def problem(tmp_path):
+    path = tmp_path / "yb.txt"
+    path.write_text(template(), encoding="utf-8")
+    return str(path)
+
+
+def run(capsys, *argv):
+    code = main([str(a) for a in argv])
+    out, err = capsys.readouterr()
+    assert (code == 0) == (err == ""), err
+    return code, out, err
+
+
+def test_levels(capsys, problem):
+    expected = load_problem(problem).solve()
+    data = json.loads(run(capsys, "levels", problem, "--json", "--unit", "meV")[1])
+    assert [r["energy"] for r in data["levels"]] == pytest.approx(expected.energies_in("meV"))
+    assert data["levels"][0]["multiplet"] == "2F7/2"
+    _, out, _ = run(capsys, "levels", problem)
+    assert out.rstrip("\n") == expected.to_table()
+    assert "tabular" in run(capsys, "levels", problem, "--latex", "--eigenvectors")[1]
+    split = json.loads(run(capsys, "levels", problem, "--json", "--field", 0, 0, 5)[1])
+    assert len(split["levels"]) == 14
+
+
+def test_out_is_never_overwritten_silently(capsys, problem, tmp_path):
+    out = tmp_path / "levels.txt"
+    assert run(capsys, "levels", problem, "--out", out)[:2] == (0, "")
+    first = out.read_text()
+    code, _, err = run(capsys, "levels", problem, "--out", out, "--unit", "K")
+    assert code == 1 and "--overwrite" in err and out.read_text() == first
+    assert run(capsys, "levels", problem, "--out", out, "--unit", "K", "--overwrite")[0] == 0
+    assert "E/K" in out.read_text()
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["levels.txt", "yb.txt"]
+
+
+def test_fit_with_a_stand_in(capsys, problem, monkeypatch):
+    calls = {}
+
+    class Result:
+        def summary(self):
+            return "the summary"
+
+        def to_dict(self):
+            return {"chi2": np.float64(1.5), "errors": {"B20": float("nan")}}
+
+    class LevelFit:
+        def __init__(self, ion, levels, group, **options):
+            calls.update(options, ion=ion.name, levels=levels)
+
+        def fit(self, **options):
+            calls["fit"] = options
+            return Result()
+
+    stub = ModuleType("starkfield.fit.levels")
+    stub.LevelFit = LevelFit
+    monkeypatch.setitem(sys.modules, "starkfield.fit.levels", stub)
+    assert run(capsys, "fit", problem, "--method", "lm", "--seed", 3)[1] == "the summary\n"
+    assert calls["fit"]["method"] == "lm" and calls["fit"]["seed"] == 3
+    assert calls["fit"]["start"] == {"zeta": 2900, "B20": 400, "B40": -800, "B44": -900}
+    assert calls["fixed"] == {"B60": -23, "B64": -512} and calls["bounds"] == {"B44": (-3000, 0)}
+    data = json.loads(run(capsys, "fit", problem, "--json")[1])
+    assert data["fit"] == {"chi2": 1.5, "errors": {"B20": None}}
+    assert data["problem"]["ion"] == "Yb3+"
+
+
+def test_fit_missing(capsys, problem, monkeypatch):
+    monkeypatch.setitem(sys.modules, "starkfield.fit.levels", None)
+    code, _, err = run(capsys, "fit", problem)
+    assert code == 1 and "not available" in err
+
+
+def test_symmetry(capsys):
+    data = json.loads(run(capsys, "symmetry", "m-3m", "--J", "7/2", "4", "--json")[1])
+    assert data["free"] == ["B40", "B60"] and data["order"] == 48
+    assert data["ties"]["B44"]["B40"] == pytest.approx((5 / 14) ** 0.5)
+    assert sum(n for _, n, _ in data["levels"]["7/2"]) == 3
+    assert sum(n for _, n, _ in data["levels"]["4"]) == PointGroup("Oh").stark_count(4) == 4
+    text = run(capsys, "symmetry", "D2d", "--J", "7/2")[1]
+    assert "B20 B40 B44 B60 B64" in text and "J = 7/2: 4 levels" in text
+
+
+def test_convert(capsys):
+    """B20 = 2 A20<r2> (Wybourne against Stevens normalisation)."""
+    _, out, _ = run(capsys, "convert", "A20=50", "--from", "ar")
+    assert out.splitlines()[1].split() == ["B20", "100"]
+    data = json.loads(run(capsys, "convert", "B40=100", "--group", "Oh", "--unit-to", "meV",
+                          "--json")[1])
+    assert data["params"]["B44"] / data["params"]["B40"] == pytest.approx((5 / 14) ** 0.5)
+    assert data["params"]["B40"] == pytest.approx(12.39842, abs=1e-5)
+    code, _, err = run(capsys, "convert", "B20")
+    assert code == 1 and "B20=400" in err
+    code, _, err = run(capsys, "convert", "B20=1", "--to", "stevens")
+    assert code == 1
+
+
+def test_spectrum(capsys, problem):
+    """Without k'/k the neutron spectrum integrates to the sum rule of the ground multiplet."""
+    args = ("spectrum", problem, "--range", -90, 90, "--points", 3601, "--fwhm", 1,
+            "--temperature", 10)
+    x, y = np.loadtxt(run(capsys, *args)[1].splitlines()).T
+    from starkfield.neutron import SIGMA_0
+    g = 8 / 7
+    assert y.sum() * (x[1] - x[0]) / SIGMA_0 == pytest.approx(2 / 3 * g**2 * 63 / 4, rel=0.01)
+    data = json.loads(run(capsys, "spectrum", problem, "--kind", "absorption", "--range", 10000,
+                          11000, "--fwhm", 5, "--temperature", 4, "--json")[1])
+    assert max(data["y"]) > 0 and "magnetic-dipole" in data["note"]
+    code, _, err = run(capsys, "spectrum", problem, "--range", 0, 1, "--fwhm", 1)
+    assert code == 1 and "--temperature" in err
+
+
+def test_charges(capsys):
+    from starkfield.cif import read_cif
+    from starkfield.ligand_field import point_charge_field
+    data = json.loads(run(capsys, "charges", CIF, "--n", 8, "--json")[1])
+    assert data["site_symmetry"] == "D3d" and len(data["ligands"]) == 8
+    site = data["site"]
+    env = read_cif(CIF).environment(site, n=8).choose_axes("symmetry")
+    assert data["params"] == pytest.approx({n: v for n, v in point_charge_field(env).items() if v})
+    assert set(data["params"]) == {"B20", "B40", "B43", "B60", "B63", "B66"}
+    text = run(capsys, "charges", CIF, "--n", 8, "--z", 1, 1, 1)[1]
+    assert "estimate" in text and "B20" in text
+    code, _, err = run(capsys, "charges", CIF)
+    assert code == 1 and "--rmax" in err
+
+
+def test_template(capsys, tmp_path):
+    out = tmp_path / "new.json"
+    run(capsys, "template", "--json", "--out", out)
+    assert load_problem(out).ion == "Yb3+"
+    assert run(capsys, "template")[1] == template()
+
+
+def test_errors(capsys, tmp_path):
+    code, out, err = run(capsys, "levels", tmp_path / "none.txt")
+    assert code == 1 and out == "" and "none.txt" in err and len(err.splitlines()) == 1
+    bad = tmp_path / "bad.txt"
+    bad.write_text("ion Yb3+\ncolour red")
+    assert "line 2" in run(capsys, "levels", bad)[2]
+    assert "unknown" in run(capsys, "symmetry", "D7")[2].lower()
+    with pytest.raises(SystemExit) as exit_:
+        main(["levels"])
+    assert exit_.value.code == 2
+
+
+def test_as_a_program(tmp_path):
+    done = subprocess.run([sys.executable, "-m", "starkfield.cli", "symmetry", "xx"],
+                          capture_output=True, text=True)
+    assert done.returncode == 1 and done.stderr.startswith("starkfield: error:")
+    assert "Traceback" not in done.stderr
