@@ -1,6 +1,5 @@
 import numpy as np
 from starkfield import Hamiltonian, Ion
-from starkfield.freeion import apply_ratios
 from starkfield.optical import Transitions, absorption_spectrum, intensity_basis
 
 # Er3+ in CaF2, C3v centre: M. D. Moull et al., arXiv:2409.15622v2 (2024), Tables 3 and 5

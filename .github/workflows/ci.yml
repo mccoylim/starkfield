@@ -40,8 +40,7 @@ jobs:
         with:
           python-version: "3.13"
       - run: python -m pip install ruff==0.14.4
-      # E741: l is the orbital quantum number; E731: short named lambdas are used on purpose
-      - run: ruff check --ignore E741,E731 .
+      - run: ruff check .
 
   wheel:
     strategy:

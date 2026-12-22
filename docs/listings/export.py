@@ -1,4 +1,3 @@
-from starkfield import Hamiltonian, Ion
 from starkfield.io import parse_problem, load_result, load_problem, save_problem, save_result
 
 problem = parse_problem("""

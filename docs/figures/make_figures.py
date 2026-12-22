@@ -12,7 +12,7 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 import numpy as np  # noqa: E402
 
-from starkfield import Hamiltonian, Ion, LevelFit, free_ion  # noqa: E402
+from starkfield import Hamiltonian, Ion, free_ion  # noqa: E402
 from starkfield.freeion import crystal_field  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
