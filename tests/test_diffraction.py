@@ -190,3 +190,33 @@ def test_oblique_cell_and_bad_planes():
         multiple_scattering(TRICLINIC, (1, 1, 0), 20.0, floor, lengths, tolerance=-0.1)
     with pytest.raises(ValueError, match="not all zero"):
         multiple_scattering(TRICLINIC, (0, 0, 0), 20.0, floor, lengths)
+
+
+def test_default_tolerance():
+    """4 A cubic at 2.6 meV: two processes miss the Ewald sphere by less than 0.05 1/angstrom."""
+    c, plane = crystal([("Po", (0, 0, 0))]), ((1, 0, 0), (0, 1, 0))
+    found = multiple_scattering(c, (1, 0, 0), 2.6, plane, {"Po": 2.0})
+    assert len(found) == 2 and all(0.005 < abs(x.mismatch) <= 0.05 for x in found)
+
+
+@pytest.mark.parametrize("arguments, message", [
+    ({"energy": np.nan}, "energy"), ({"energy": -1.0}, "energy"), ({"energy": 0.0}, "energy"),
+    ({"energy": np.inf}, "energy"), ({"tolerance": np.inf}, "tolerance"),
+    ({"tolerance": np.nan}, "tolerance"), ({"lengths": {"Po": np.nan}}, "scattering length of Po"),
+    ({"u_iso": {"Po": np.nan}}, "displacement of Po"), ({"hkl": (np.inf, 0, 0)}, "hkl"),
+    ({"hkl": (1j, 0, 0)}, "hkl"), ({"plane": [(1, 0, 0)]}, "two vectors"),
+    ({"plane": [(1, 0, 0), (0, np.nan, 0)]}, "plane")])
+def test_nonsense_is_refused(arguments, message):
+    given = {"crystal": crystal([("Po", (0, 0, 0))]), "hkl": (1, 0, 0), "energy": 20.0,
+             "plane": ((1, 0, 0), (0, 1, 0)), "lengths": {"Po": 2.0}} | arguments
+    with pytest.raises(ValueError, match=message):
+        multiple_scattering(**given)
+
+
+def test_structure_factor_refuses_nonsense():
+    c = crystal([("Po", (0, 0, 0))])
+    for hkl, lengths, message in [((np.inf, 0, 0), {"Po": 1.0}, "hkl"),
+                                  ((1j, 0, 0), {"Po": 1.0}, "hkl"),
+                                  ((1, 0, 0), {"Po": np.inf}, "finite")]:
+        with pytest.raises(ValueError, match=message):
+            structure_factor(c, hkl, lengths)

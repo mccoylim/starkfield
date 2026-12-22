@@ -172,7 +172,7 @@ def test_matrix():
     assert_no_overlap(ax)
     shown = ax.images[0].get_array()
     size = np.abs(h.matrix(params))
-    assert np.ma.allequal(shown.filled(0), np.where(size > 1e-6, size, 0))
+    assert np.array_equal(shown.filled(0), size)
     assert [t.get_text() for t in ax.get_yticklabels()] == [v.label for v in h.ion.levels]
     border = 2 * h.ion.levels[0].J + 0.5                     # last state of the first level + 1/2
     assert border in [line[0][1] for line in ax.collections[0].get_segments()]
@@ -186,3 +186,116 @@ def test_colour_of_a_wavelength():
     lines = np.array([450.0, 532.0, 900.0])
     ax = plot_spectrum(x, 0 * x + 1, sticks=(lines, [1, 2, 3], wavelength_color(lines)))
     assert ax.collections[-1].get_colors()[:, :3] == pytest.approx(wavelength_color(lines[:2]))
+
+
+def test_matrix_without_elements_and_with_small_ones():
+    """H = 0 is drawn white; a real element of 1e-6 cm^-1 next to 1e4 cm^-1 is not a zero."""
+    h = Hamiltonian(Ion("Yb3+"))
+    empty = plot_matrix(h, {})
+    assert empty.images[0].get_array().count() == 0 and len(empty.figure.axes) == 1
+    empty.figure.canvas.draw()
+    params = {"zeta": 2900.0, "E0": 1e4, "B43": 1e-5}
+    size = np.abs(h.matrix(params))
+    shown = plot_matrix(h, params).images[0].get_array()
+    assert size[size > 0].min() < 1e-5 and np.array_equal(shown.filled(0), size)
+
+
+@pytest.mark.parametrize("name", ["Cr3+", "Pr3+"])
+def test_names_of_narrow_blocks(name):
+    """19 and 13 levels, some of one or two states: all names are there, apart from each other."""
+    h = Hamiltonian(Ion(name))
+    ax = plot_matrix(h, {"F2": 6e4, "zeta": 700.0, "B20": 300.0})
+    assert_no_overlap(ax)
+    texts = [t.get_text() for t in ax.texts]
+    assert texts == 2 * [v.label for v in h.ion.levels]
+    # each thin line starts at the middle of its own block
+    ends = np.append(np.flatnonzero(np.diff(h.ion.level_index, prepend=-1)), h.ion.dim)
+    assert [t.xy[1] for t in ax.texts[:len(h.ion.levels)]] == pytest.approx(
+        (ends[1:] + ends[:-1] - 1) / 2)
+
+
+def test_flat_list_of_levels(erbium):
+    """``Problem.levels`` without multiplets: each level goes to the nearest multiplet."""
+    *_, scheme = erbium
+    flat = [0.0, 17.0, {"energy": 6535.0, "sigma": 0.5}, None,
+            {"energy": 6700.0, "multiplet": "4I13/2"}]
+    ax = plot_levels(scheme, flat)
+    assert_no_overlap(ax)
+    texts = [t.get_text() for t in ax.texts]
+    assert {"4I15/2", "4I13/2", "0.0", "17.0", "6535.0", "6700.0"} <= set(texts)
+    assert "4I11/2" not in texts
+    grouped = {"4I15/2": [0.0, 17.0], "4I13/2": [6535.0, 6700.0]}
+    assert [t.get_text() for t in plot_levels(scheme, grouped).texts] == texts
+
+
+@pytest.mark.parametrize("shared", ["sharex", "sharey"])
+def test_level_diagram_leaves_shared_axes_alone(erbium, shared):
+    _, (ax, other) = plt.subplots(1, 2, **{shared: True})
+    other.plot([0, 1], [0, 1])
+    before = other.get_xlim(), other.get_ylim(), list(other.get_xticks()), list(other.get_yticks())
+    with pytest.raises(ValueError, match="share"):
+        plot_levels(erbium[2], multiplets=["4I15/2"], ax=ax)
+    assert before == (other.get_xlim(), other.get_ylim(), list(other.get_xticks()),
+                      list(other.get_yticks()))
+
+
+@pytest.mark.parametrize("bad", [np.nan, np.inf])
+def test_zeeman_energies_must_be_finite(bad):
+    class Path:
+        fields = np.array([[0, 0, 0], [0, 0, 1.0]])
+        energies = np.array([[0.0, 1.0], [0.0, bad]])
+
+    with pytest.raises(ValueError, match="nan or inf"):
+        plot_zeeman(Path())
+
+
+@pytest.mark.parametrize("unit, per_wavenumber", [("meV", 0.1239841984), ("GHz", 29.9792458)])
+def test_residuals_in_another_unit(unit, per_wavenumber):
+    rows = [{"label": f"level {i}", "difference": i - 1.5} for i in range(4)]
+    ax = plot_residuals(rows, unit=unit)
+    assert ax.lines[1].get_xdata() == pytest.approx((np.arange(4) - 1.5) * per_wavenumber)
+    assert unit in ax.get_xlabel()
+
+
+LONG = "a long name with its unit, the sample, the temperature and the source (cm$^{-1}$)"
+
+
+def test_long_texts_stay_inside_the_figure():
+    rows = [{"label": f"4I15/2 level {i} of the ground multiplet, sample B, 4 K",
+             "difference": i - 2.0} for i in range(5)]
+    assert_no_overlap(plot_residuals(rows))
+    names = [f"a long parameter name number {i} (cm^-1)" for i in range(4)]
+    ax = plot_correlations(np.eye(4), names)
+    assert_no_overlap(ax)
+    assert ax.get_window_extent().width > 1.5 * ax.figure.dpi        # the matrix is still there
+    x = np.linspace(0, 10, 101)
+    assert_no_overlap(plot_spectrum(x, {LONG: x}, xlabel=LONG, ylabel=LONG))
+    assert_no_overlap(plot_map([1, 2], [1, 2], np.eye(2), xlabel=LONG, ylabel=LONG, zlabel=LONG))
+
+
+@pytest.mark.parametrize("given", [False, True])
+def test_legend_leaves_the_curves_free(given):
+    """Five curves and data with a peak under the legend."""
+    x = np.linspace(0, 10, 201)
+    curves = {f"{t} K": np.exp(-(x - 8.5) ** 2) * (1 + 0.02 * t) for t in (2, 5, 10, 20, 50)}
+    data = (x[::10], np.exp(-(x[::10] - 8.5) ** 2))
+    ax = plot_spectrum(x, curves, data=data,
+                       ax=plt.figure(figsize=(3.6, 2.8)).add_subplot() if given else None)
+    ax.figure.canvas.draw()
+    box = ax.get_legend().get_window_extent()
+    for curve in curves.values():
+        points = ax.transData.transform(np.column_stack([x, curve]))
+        assert not np.any((points[:, 0] > box.x0) & (points[:, 1] > box.y0))
+
+
+def test_map_with_one_row_or_column():
+    """A single centre gets a pixel 1 wide."""
+    for x, y in (([2], [5]), ([2], [5, 6, 8]), ([1, 2, 4], [5])):
+        z = np.arange(len(x) * len(y)).reshape(len(y), len(x))
+        mesh = plot_map(x, y, z).collections[0]
+        corners = mesh.get_coordinates()
+        assert np.ptp(corners[..., 0]) >= 1 and np.ptp(corners[..., 1]) >= 1
+        assert (corners[0, 0, 0], corners[0, 0, 1]) == (x[0] - 0.5, y[0] - 0.5)
+        assert np.array_equal(mesh.get_array().reshape(z.shape), z)
+    corners = plot_map([1, 2, 4], [0, 1], np.zeros((2, 3))).collections[0].get_coordinates()
+    assert corners[0, :, 0].tolist() == [0.5, 1.5, 3.0, 5.0]

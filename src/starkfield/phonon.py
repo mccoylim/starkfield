@@ -26,10 +26,10 @@ from __future__ import annotations
 import itertools
 import logging
 from collections.abc import Callable, Mapping, Sequence
-from copy import copy
+from copy import copy, deepcopy
 from dataclasses import dataclass, field, replace
 from functools import cached_property
-from math import sqrt
+from math import prod, sqrt
 
 import numpy as np
 from scipy import constants as sc
@@ -75,6 +75,8 @@ class Mode:
         v = v if sparse.issparse(v) else np.asarray(v)
         if v.shape != (ion.dim, ion.dim):
             raise ValueError(f"the coupling has shape {v.shape}; the ion has {ion.dim} states")
+        if not np.isfinite(v.tocsr().data if sparse.issparse(v) else v).all():
+            raise ValueError("the coupling contains nan or inf")
         if abs(v - v.conj().T).max() > 1e-8 * max(abs(v).max(), 1e-300):
             raise ValueError("the coupling must be Hermitian")
         return v
@@ -88,6 +90,7 @@ class VibronicModel:
     electronic : :class:`~starkfield.levels.LevelScheme` with eigenvectors (zero field or not), or a
         :class:`~starkfield.hamiltonian.Hamiltonian` together with ``params``.
     modes : :class:`Mode` objects or tuples ``(energy, coupling)`` or ``(energy, coupling, label)``.
+        The model keeps a copy of each coupling; later changes of yours do not reach it.
     n_quanta : largest number of quanta, one number for all modes or one per mode. Check it with
         :meth:`convergence`; the number needed grows with (V/E)^2. Spectra at a temperature T also
         need n_quanta well above kT/E, which ``convergence`` does not test: with 3 quanta of
@@ -115,24 +118,28 @@ class VibronicModel:
         if electronic.vectors is None:
             raise ValueError("solve with vectors=True for a vibronic model")
         self.scheme = electronic
-        self.modes = [m if isinstance(m, Mode) else Mode(*m) for m in modes]
+        modes = [m if isinstance(m, Mode) else Mode(*m) for m in modes]
+        self.modes = [replace(m, coupling=deepcopy(m.coupling)) for m in modes]
         if not self.modes or any(not (np.isfinite(m.energy) and m.energy > 0) for m in self.modes):
             raise ValueError("give at least one mode, each with a positive energy")
         number = [n_quanta] * len(self.modes) if np.ndim(n_quanta) == 0 else list(n_quanta)
-        if len(number) != len(self.modes) or any(n != int(n) or n < 0 for n in number):
+        if len(number) != len(self.modes) or any(
+                not (np.isfinite(n) and n == int(n) and n >= 0) for n in number):
             raise ValueError("n_quanta must be a non-negative integer, or one per mode")
         self.n_quanta = tuple(int(n) for n in number)
+        if emax is not None and not emax >= 0:
+            raise ValueError(f"emax is measured from the lowest level and cannot be {emax}")
         self.emax = emax
 
         self._n_levels = (len(electronic) if emax is None
                           else int(np.sum(electronic.relative <= emax)))
         self._n_electronic = int(electronic.degeneracy[:self._n_levels].sum())
         self._basis = electronic.vectors[:, :self._n_electronic]
-        self.quanta = np.array(list(itertools.product(*(range(n + 1) for n in self.n_quanta))))
-        self.n_states = self._n_electronic * len(self.quanta)
-        if self.n_states > _MAX_STATES:
+        self.n_states = self._n_electronic * prod(n + 1 for n in self.n_quanta)
+        if self.n_states > _MAX_STATES:                # before the phonon basis takes memory
             raise ValueError(f"{self.n_states} vibronic states (limit {_MAX_STATES}): "
                              "lower n_quanta or emax")
+        self.quanta = np.array(list(itertools.product(*(range(n + 1) for n in self.n_quanta))))
         self.energies, self.vectors = np.linalg.eigh(self.matrix())
 
     def __repr__(self) -> str:
@@ -207,6 +214,7 @@ class VibronicModel:
         level = np.repeat(np.arange(self._n_levels), self.scheme.degeneracy[:self._n_levels])
         lines = [f"{'level':>5s} {'E/' + unit:>14s} {'g':>2s}  {'quanta':<{7 * len(self.modes)}s} "
                  "composition |electronic level; quanta>"]
+        quanta = self.mean_quanta
         for i, group in enumerate(groups):
             energy = (self.energies[group[0]] - self.energies[0]) * unit_factor("cm^-1", unit)
             p = np.zeros((self._n_levels, len(self.quanta)))
@@ -215,7 +223,7 @@ class VibronicModel:
             parts = []
             for e, q in zip(*np.unravel_index(largest, p.shape)):
                 parts.append(f"{p[e, q]:.2f} |{e}; {','.join(map(str, self.quanta[q]))}>")
-            mean = " ".join(f"{x:6.3f}" for x in self.mean_quanta[group].mean(axis=0))
+            mean = " ".join(f"{x:6.3f}" for x in quanta[group].mean(axis=0))
             lines.append(f"{i:5d} {energy:14.4f} {len(group):2d}  {mean} {' + '.join(parts)}")
         return "\n".join(lines)
 
@@ -305,8 +313,11 @@ def zero_point_amplitude(energy, mass):
     >>> round(float(zero_point_amplitude(400.0, 15.999)), 4)
     0.0513
     """
-    joule = np.asarray(energy, float) * sc.h * sc.c * 100
-    return np.sqrt(sc.hbar**2 / (2 * np.asarray(mass, float) * sc.atomic_mass * joule)) * 1e10
+    energy, mass = np.asarray(energy, float), np.asarray(mass, float)
+    if not all(np.isfinite(x).all() and (x > 0).all() for x in (energy, mass)):
+        raise ValueError("a zero-point amplitude needs positive, finite energies and masses")
+    joule = energy * sc.h * sc.c * 100
+    return np.sqrt(sc.hbar**2 / (2 * mass * sc.atomic_mass * joule)) * 1e10
 
 
 def coupling_from_displacement(env: Environment, displacements,
@@ -330,6 +341,8 @@ def coupling_from_displacement(env: Environment, displacements,
     u = np.asarray(displacements, float)
     if u.shape != env.vectors.shape:
         raise ValueError(f"need one displacement per ligand, shape {env.vectors.shape}")
+    if not np.isfinite(u).all():
+        raise ValueError("the displacements contain nan or inf")
     if model is None:
         model = lambda e: point_charge_field(e, **options)     # noqa: E731
     elif options:
@@ -345,6 +358,9 @@ def coupling_from_displacement(env: Environment, displacements,
         if isinstance(field, CrystalField):
             field = field.to("starkfield").params
         for name, value in field.items():
+            if not np.isfinite(value):
+                raise ValueError(f"the model returned {name} = {value}; check its parameters "
+                                 "and the ligand positions")
             total[name] = total.get(name, 0.0) + weight * float(value) / (12 * h)
             size = max(size, abs(float(value)))
     floor = 1e-6 * size * largest / env.distances.min()        # rounding of forbidden terms
@@ -357,9 +373,9 @@ class Phonons:
 
     lattice : rows a, b, c in angstrom. positions : fractional, (n_atoms, 3). masses : in u.
     q : (n_q, 3) in units of the reciprocal lattice vectors. energies : (n_q, n_bands), cm^-1.
-    eigenvectors : (n_q, n_bands, n_atoms, 3), Cartesian, mass-weighted and normalised to
-    sum_j |e_j|^2 = 1, with phonopy's phase: atom j in cell l moves along e_j
-    exp(2 pi i q.(r_j + l)).
+    eigenvectors : (n_q, n_bands, n_atoms, 3), Cartesian, mass-weighted, normalised to
+    sum_j |e_j|^2 = 1 and orthogonal to each other at one q, with phonopy's phase: atom j in cell l
+    moves along e_j exp(2 pi i q.(r_j + l)).
     """
 
     lattice: np.ndarray
@@ -379,9 +395,15 @@ class Phonons:
         shape = (len(self.q), self.energies.shape[1], len(self.masses), 3)
         if self.eigenvectors.shape != shape or self.energies.shape != shape[:2]:
             raise ValueError(f"eigenvectors must have shape (n_q, n_bands, n_atoms, 3) = {shape}")
-        norm = np.sum(np.abs(self.eigenvectors) ** 2, axis=(2, 3))
-        if np.abs(norm - 1).max() > 1e-3:
-            raise ValueError("the eigenvectors must be mass-weighted and normalised to 1")
+        for name in ("lattice", "positions", "masses", "q", "energies", "eigenvectors"):
+            if not np.isfinite(getattr(self, name)).all():
+                raise ValueError(f"{name} of the phonons contain nan or inf")
+        if not (self.masses > 0).all():
+            raise ValueError("the masses must be positive")
+        for vectors in self.eigenvectors.reshape(len(self.q), shape[1], -1):
+            if np.abs(vectors.conj() @ vectors.T - np.eye(shape[1])).max() > 1e-3:
+                raise ValueError("the eigenvectors must be mass-weighted, normalised to 1 and "
+                                 "orthogonal at each q-point")
 
     def _rotation(self, env: Environment) -> np.ndarray:
         """Cartesian axes of the phonons -> axes of ``env``, if ``env`` came from ``Crystal``."""

@@ -37,8 +37,18 @@ def _of_site(values: Mapping[str, complex], site: Site, what: str):
     """Value given for the label of a site or, failing that, for its element."""
     for key in (site.label, site.element):
         if key in values:
+            if not np.isfinite(values[key]):
+                raise ValueError(f"the {what} of {key} must be a finite number, not {values[key]}")
             return values[key]
     raise ValueError(f"no {what} for {site.label} ({site.element})")
+
+
+def _real(values, what: str) -> np.ndarray:
+    """``values`` as an array of real, finite numbers."""
+    out = np.asarray(values)
+    if out.dtype.kind not in "iuf" or not np.isfinite(out).all():
+        raise ValueError(f"{what} must be real, finite numbers, not {values!r}")
+    return out
 
 
 def structure_factor(crystal: Crystal, hkl, lengths: Mapping[str, complex],
@@ -65,7 +75,7 @@ def structure_factor(crystal: Crystal, hkl, lengths: Mapping[str, complex],
     >>> f.real.round(6).tolist()
     [-4.0, 14.0]
     """
-    hkl = np.asarray(hkl)
+    hkl = _real(hkl, "hkl")
     if hkl.shape[-1:] != (3,) or not np.array_equal(hkl, np.rint(hkl)):
         raise ValueError("hkl must be integers, shape (3,) or (..., 3)")
     g2 = np.sum((hkl @ reciprocal_lattice(crystal)) ** 2, axis=-1)
@@ -113,14 +123,20 @@ def multiple_scattering(crystal: Crystal, hkl, energy: float, plane, lengths: Ma
     reflections, are not treated. The crystal has the one azimuth given by ``plane``;
     for a scan about G call the function with a series of planes.
     """
-    target = np.asarray(hkl)
+    target = _real(hkl, "hkl")
     if target.shape != (3,) or not np.array_equal(target, np.rint(target)) or not target.any():
         raise ValueError("hkl must be three integers, not all zero")
-    if not tolerance >= 0:
-        raise ValueError(f"the tolerance must not be negative, got {tolerance!r}")
+    if not 0 <= tolerance < np.inf:
+        raise ValueError(f"the tolerance must be finite and not negative, got {tolerance!r}")
+    if not 0 < energy < np.inf:
+        raise ValueError(f"the neutron energy must be positive and finite (meV), got {energy!r}")
+    plane = _real(plane, "the vectors of the plane")
+    if plane.shape != (2, 3):
+        raise ValueError(f"give the plane as two vectors (hkl), not an array of shape "
+                         f"{plane.shape}")
     target = target.astype(int)
     basis, k = reciprocal_lattice(crystal), K_1MEV * sqrt(energy)
-    ki = _incident(target @ basis, np.asarray(plane, float) @ basis, k)
+    ki = _incident(target @ basis, plane @ basis, k)
     first = _near_sphere(crystal, basis, ki, k, tolerance)
     first = first[first.any(axis=1) & (first != target).any(axis=1)]
     second = target - first

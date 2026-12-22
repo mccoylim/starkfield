@@ -85,11 +85,13 @@ def spin_dependent_operators(ion, group: PointGroup | str | None = None,
         one J multiplet the operators of one even K are all proportional to C^K and those of odd K
         vanish; they are independent of the ordinary field only if several multiplets are fitted.
     """
-    group = PointGroup(group or "C1") if group is None or isinstance(group, str) else group
+    group = "C1" if group is None else group
+    group = PointGroup(group) if isinstance(group, str) else group
     out = {}
     for rank in ranks:
-        if rank != int(rank) or rank < 0:
+        if not (np.isfinite(rank) and rank == int(rank) and rank >= 0):
             raise ValueError(f"ranks must be non-negative integers, not {rank!r}")
+        rank = int(rank)
         rows, pivots = _invariants(group, rank)
         columns = _rank_columns(rank)
         # w_Q^+ = (-1)^(K + Q) w_-Q for odd kappa: a factor i makes odd K Hermitian

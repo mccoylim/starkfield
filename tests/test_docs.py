@@ -30,6 +30,17 @@ SLOW = {"fit_nd", "fit_g", "fit_planted", "uncertainty", "tutorial_fit"}
 BLOCK = re.compile(r"```python( long)?\n(.*?)```\n(?:\n```text\n(.*?)```\n)?", re.S)
 NUMBER = re.compile(r"(?<![\w.])[-+]?\d+(?:\.\d*)?(?:e[-+]\d+)?")
 
+# Signs that are a choice of axes, so that rounding on another computer may turn them. A turn of
+# 45 degrees about z changes B44 and B64 (and B64i), the mirrored axes change B64i, and each
+# principal axis of g has no direction. Only the groups of these patterns are compared without sign.
+SIGN_FREE = {
+    "levels": [r"^axes \(columns\): (.*)$"],                         # the axes of g
+    "fit_planted": [r"^ +\d +(?:True|False)(?: +\S+){4} +(\S+) +\S+ +(\S+)$"],    # B44, B64
+    "tutorial_fit": [r"'B44': (-?\d+)", r"'B64': (-?\d+)",           # the D2d minima
+                     r"^B(?:44|64i?) +(-?[\d.]+)",                   # values of the S4 fit
+                     r"^B(?:44|64i?) .* (-?\d+ to -?\d+)$"],         # their profile intervals
+}
+
 
 def names(everything):
     return [pytest.param(n, marks=pytest.mark.slow) if n in SLOW else n for n in everything]
@@ -84,31 +95,69 @@ def page(name):
     return (DOCS / f"{name}.md").read_text(encoding="utf-8")
 
 
-def assert_same(shown, now):
-    """Equal words; numbers equal to one unit of the last digit shown, or both below 1e-6."""
+def unsigned(name, text):
+    """``text`` without the signs that SIGN_FREE names for the page or listing."""
+    def strip(match):
+        whole = match[0]
+        for i in range(len(match.groups()), 0, -1):
+            a, b = (end - match.start() for end in match.span(i))
+            part = re.sub(r"-(?=\d)", "", whole[a:b])
+            part = re.sub(r"(\d+) to (\d+)",                         # an interval turns round
+                          lambda m: " to ".join(sorted(m.groups(), key=float)), part)
+            whole = whole[:a] + part + whole[b:]
+        return whole
+    for pattern in SIGN_FREE.get(name, ()):
+        text = re.sub(pattern, strip, text, flags=re.M)
+    return text
+
+
+def assert_same(shown, now, name=None):
+    """Equal words; numbers equal to one unit of the last digit shown (or 1e-9 of their size), or
+    both below 1e-6. ``name`` of the page or listing selects the rows of SIGN_FREE."""
     def words(text):
         return [" ".join(w.split()) for w in NUMBER.split(text)]
+    shown, now = unsigned(name, shown), unsigned(name, now)
     assert words(shown) == words(now), f"shown:\n{shown}\nprinted now:\n{now}"
     for a, b in zip(NUMBER.findall(shown), NUMBER.findall(now)):
         mantissa, _, power = a.partition("e")
         unit = 10.0 ** (int(power or 0) - len(mantissa.partition(".")[2]))
         integer = not power and "." not in mantissa
-        close = abs(float(a) - float(b)) <= (0 if integer else 1.01 * unit)
+        close = abs(float(a) - float(b)) <= (0 if integer else max(1.01 * unit,
+                                                                   1e-9 * abs(float(a))))
         assert close or max(abs(float(a)), abs(float(b))) < 1e-6, f"shown {a}, now {b}:\n{now}"
+
+
+def test_comparison_of_outputs():
+    """Another computer may round the last bit and choose other axes; nothing else may differ."""
+    assert_same("B40 0.5976143046671968", "B40 0.597614304667197")
+    for shown, now in [("x 0.5976143046671968", "x 0.5976143146671968"), ("12 levels", "13 levels"),
+                       ("B44 886.068", "B44 886.074")]:
+        with pytest.raises(AssertionError):
+            assert_same(shown, now)
+    row = "    1  True            0.00   3.70    -109   143   953   522  -200"
+    assert_same(row, row.replace(" 953", "-953").replace("-200", " 200"), "fit_planted")
+    with pytest.raises(AssertionError):
+        assert_same(row, row.replace("-109", " 109"), "fit_planted")
+    row = "B64i      141     6.9     4.5   134 to 148"
+    assert_same(row, "B64i     -141     6.9     4.5   -148 to -134", "tutorial_fit")
+    for other, name in [(row.replace("6.9", "-6.9"), "tutorial_fit"),
+                        (row.replace(" 141", "-141"), "levels")]:
+        with pytest.raises(AssertionError):
+            assert_same(row, other, name)
 
 
 @pytest.mark.parametrize("name", names(LISTINGS))
 def test_listing(name):
     with workplace():
         assert_same(LISTINGS[name].with_suffix(".txt").read_text(encoding="utf-8"),
-                    run_listing(name))
+                    run_listing(name), name)
 
 
 @pytest.mark.parametrize("name", names(PAGES))
 def test_page(name):
     with workplace():
         for shown, now in run_page(name):
-            assert_same(shown, now)
+            assert_same(shown, now, name)
 
 
 @pytest.mark.slow
@@ -117,7 +166,7 @@ def test_long_blocks():
     assert [name for name in PAGES if "```python long" in page(name)] == ["tutorial_fit"]
     with workplace():
         for shown, now in run_page("tutorial_fit", long=True):
-            assert_same(shown, now)
+            assert_same(shown, now, "tutorial_fit")
 
 
 def test_manual_uses_every_listing_and_figure():

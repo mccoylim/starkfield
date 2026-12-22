@@ -1,8 +1,10 @@
 """Vibronic coupling: closed forms, perturbation theory, sum rules, displacement derivatives."""
+import tracemalloc
 from math import exp, factorial, sqrt
 
 import numpy as np
 import pytest
+from scipy import sparse
 
 from starkfield import Hamiltonian, Ion
 from starkfield._rotations import rotation_matrix
@@ -207,6 +209,83 @@ def test_arguments(ytterbium):
             VibronicModel(ytterbium, modes, n)
     with pytest.raises(ValueError, match="params"):
         VibronicModel(h, [(5.0, LOW)])
+
+
+def test_dressed_operators_with_complex_eigenvectors(ytterbium):
+    """<f|O|i> against U^+ (O x 1) U and <f|a + a^+|i> against U^+ (1 x (a + a^+)) U, with U the
+    eigenvectors in the product basis."""
+    model = VibronicModel(ytterbium, [(140.0, LOW | {"B22i": 45.0})], n_quanta=2)
+    u = model.vectors
+    assert np.abs(u.imag).max() > 0.1
+    rng = np.random.default_rng(3)
+    o = rng.normal(size=(8, 8)) + 1j * rng.normal(size=(8, 8))
+    ladder = np.diag(np.sqrt(np.arange(1, 3)), 1)
+    expected = u.conj().T @ np.kron(o, np.eye(3)) @ u
+    assert model.dress(o) == pytest.approx(expected, abs=1e-12)
+    assert model.dress(np.eye(8)) == pytest.approx(np.eye(24), abs=1e-12)
+    expected = u.conj().T @ np.kron(np.eye(8), ladder + ladder.T) @ u
+    assert model.displacement() == pytest.approx(expected, abs=1e-12)
+
+
+def test_table_computes_the_mean_quanta_once(coupled, monkeypatch):
+    """One product over all states per table, not one per printed level."""
+    calls, mean = [], VibronicModel.mean_quanta
+    monkeypatch.setattr(VibronicModel, "mean_quanta",
+                        property(lambda self: (calls.append(1), mean.fget(self))[1]))
+    assert len(coupled.to_table(n_levels=5).splitlines()) == 6 and len(calls) == 1
+
+
+def test_default_number_of_quanta(ytterbium):
+    model = VibronicModel(ytterbium, [(140.0, LOW)])
+    assert model.n_quanta == (3,) and model.n_states == 8 * 4
+
+
+@pytest.mark.parametrize("make", [dict, CrystalField, lambda d: Hamiltonian(
+    Ion("Yb3+", basis="multiplet")).matrix(d), lambda d: Hamiltonian(
+        Ion("Yb3+", basis="multiplet")).matrix(d, csr=True)])
+def test_model_keeps_its_couplings(ytterbium, make):
+    """A coupling that is changed afterwards does not change the model."""
+    coupling = make(dict(LOW))
+    model = VibronicModel(ytterbium, [(140.0, coupling)], 2)
+    before = model.matrix()
+    if isinstance(coupling, dict):
+        coupling["B22"] = 400.0
+    elif isinstance(coupling, CrystalField):
+        coupling.params["B22"] = 400.0
+    else:
+        coupling *= 5
+    assert np.array_equal(model.matrix(), before)
+    assert model.convergence(4).max() < 1.0
+
+
+def test_size_is_checked_before_memory_is_used(ytterbium):
+    tracemalloc.start()
+    try:
+        with pytest.raises(ValueError, match="2097152 vibronic states"):
+            VibronicModel(ytterbium, [(100.0, {})] * 9, 3)
+        assert tracemalloc.get_traced_memory()[1] < 5e6
+    finally:
+        tracemalloc.stop()
+
+
+@pytest.mark.parametrize("arguments, message", [
+    ({"emax": -1.0}, "emax"), ({"emax": np.nan}, "emax"), ({"n_quanta": np.inf}, "n_quanta"),
+    ({"modes": [(100.0, np.full((8, 8), np.nan))]}, "nan or inf"),
+    ({"modes": [(100.0, sparse.csr_matrix(np.diag([np.inf] * 8)))]}, "nan or inf")])
+def test_nonfinite_model_arguments(ytterbium, arguments, message):
+    with pytest.raises(ValueError, match=message):
+        VibronicModel(ytterbium, **{"modes": [(100.0, {})], "n_quanta": 1} | arguments)
+
+
+def test_nonfinite_coupling_and_amplitude():
+    env = Environment([[0, 0, 2.3]], -2.0, ion="Er3+")
+    with pytest.raises(ValueError, match="model returned B20 = nan"):
+        coupling_from_displacement(env, [[0, 0, 0.05]], lambda e: {"B20": np.nan})
+    with pytest.raises(ValueError, match="displacements contain"):
+        coupling_from_displacement(env, [[0, 0, np.nan]])
+    for energy, mass in ((0, 16), (-1, 16), (np.nan, 16), (100, 0), (100, np.inf)):
+        with pytest.raises(ValueError, match="positive, finite"):
+            zero_point_amplitude(energy, mass)
 
 
 # ---------------------------------------------------------------- displacements
@@ -551,3 +630,17 @@ def test_neutron_form_factor_acts_on_the_vibronic_states(coupled, ytterbium):
     scale = Neutron(ytterbium).spectrum(x, 5, 90, 1.0, Q=4.0, form_factor="Yb3+").sum() / Neutron(
         ytterbium).spectrum(x, 5, 90, 1.0).sum()
     assert at_q == pytest.approx(scale * plain, rel=1e-9, abs=1e-12)
+
+
+@pytest.mark.parametrize("name, value, message", [
+    ("masses", [np.nan], "masses"), ("masses", [0.0], "masses"), ("masses", [-16.0], "masses"),
+    ("energies", [[np.nan, 100.0]], "energies"), ("q", [np.nan, 0, 0], "q of the"),
+    ("lattice", np.full((3, 3), np.nan), "lattice"), ("positions", [[np.inf, 0, 0]], "positions"),
+    ("eigenvectors", [[[[np.nan, 0, 0]], [[0, 1, 0]]]], "eigenvectors"),
+    ("eigenvectors", [[[[1, 0, 0]], [[1, 0, 0]]]], "orthogonal")])
+def test_phonons_are_checked(name, value, message):
+    good = {"lattice": 4 * np.eye(3), "positions": [[0, 0, 0]], "masses": [16.0], "q": [0, 0, 0],
+            "energies": [[100.0, 100.0]], "eigenvectors": [[[[1, 0, 0]], [[0, 1, 0]]]]}
+    Phonons(**good)
+    with pytest.raises(ValueError, match=message):
+        Phonons(**good | {name: value})

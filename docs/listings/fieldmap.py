@@ -15,7 +15,9 @@ start = {**truth, "B20": -170.0, "B44": 870.0, "map.nu0": 0.2, "map.gauss": 0.8,
 fit = InFieldFit(model, data, start, free=free)
 result = fit.fit()
 for name in free:
-    print(f"{name:10} {result.values[name]:9.3f} +- {result.errors[name]:.3f}   true {truth[name]}")
+    d = 1 if name.startswith("B") else 3             # decimals that mean something
+    print(f"{name:10} {result.values[name]:9.{d}f} +- {result.errors[name]:.{d}f}",
+          f"  true {truth[name]}")
 report = fit.report(result)[0]
 print(f"chi2 = {result.chi2:.0f}, dof = {result.dof}, intensities {report.n_intensities}, "
       f"gap {report.gap:.1e}, correlation {report.correlation:.2f}")

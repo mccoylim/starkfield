@@ -100,6 +100,19 @@ def test_count(group, count):
     assert expected == count == len(spin_dependent_operators(Ion("Ce3+"), group))
 
 
+def test_group_and_rank_arguments():
+    """Only no group at all means C1; whole numbers may be floats."""
+    ion = Ion("Ce3+")
+    with pytest.raises(ValueError, match="group"):
+        spin_dependent_operators(ion, "")
+    assert len(spin_dependent_operators(ion)) == 41
+    assert list(spin_dependent_operators(ion, "D2d", ranks=[2.0, np.float64(4)])) == list(
+        spin_dependent_operators(ion, "D2d", ranks=(2, 4)))
+    for rank in (-1, 2.5, np.nan, np.inf):
+        with pytest.raises(ValueError, match="ranks"):
+            spin_dependent_operators(ion, "D2d", ranks=[rank])
+
+
 def test_one_multiplet_is_proportional_to_the_ordinary_field():
     """Wigner-Eckart: inside one J level every rank-K tensor is proportional to C^K."""
     ion = Ion("Er3+", basis="multiplet")
