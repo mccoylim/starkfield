@@ -9,6 +9,7 @@ from scipy.optimize import minimize
 from starkfield import Hamiltonian, Ion, LevelFit, free_ion
 from starkfield.fit.levels import Level
 from starkfield.freeion import crystal_field, ions
+from starkfield.spin_dependent import spin_dependent_operators
 
 GROUP = {"LiYF4": "D2d", "LaF3": "C2v"}
 
@@ -397,6 +398,21 @@ def test_ties_to_free_and_fixed_parameters():
     expected = {**free, **cf}
     assert result.chi2 < 1e-10
     assert result.params == pytest.approx(expected, abs=1e-5)
+
+
+def test_extra_operator_is_fitted_and_certified(yb):
+    """A spin-dependent operator is one more linear parameter."""
+    _, free, cf, _ = yb
+    ion = Ion("Yb3+")
+    extra = {"W34_0": spin_dependent_operators(ion, "D2d")["W34_0"]}
+    truth = {"B20": cf["B20"], "W34_0": 60.0}
+    fixed = {**free, **cf}
+    del fixed["B20"]
+    data = simulate(Hamiltonian(ion, "D2d", extra=extra), {**fixed, **truth}, ["2F7/2", "2F5/2"])
+    fit = LevelFit(ion, data, "D2d", free=list(truth), fixed=fixed, extra=extra)
+    result = fit.certify(fit.fit("lm", start={"B20": 400.0, "W34_0": 0.0}), max_seconds=20)
+    assert result.values == pytest.approx(truth, abs=1e-5) and result.equivalents == []
+    assert result.certificate.finished and result.certificate.lower_bound <= result.chi2
 
 
 def test_group_ties_are_built_in():

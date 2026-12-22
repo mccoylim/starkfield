@@ -258,8 +258,9 @@ def environment_of(phonons, axes=np.eye(3)):
 
 @pytest.mark.parametrize("q", [(0, 0, 0), (0.5, 0, 0.5), (0.2, 0.35, -0.1)])
 def test_displacement_correlations(q):
-    """Completeness of the eigenvectors fixes sum_modes E u_i u_j^T = (hbar^2/2) (1 + [q != -q])
-    Re[(phase_i e_i/sqrt M_i - e_0/sqrt M_0)(...)^+] whatever the eigenvectors are."""
+    """Completeness of the eigenvectors fixes sum_modes E u_i u_j^T = (hbar^2/2)
+    Re[(phase_i e_i/sqrt M_i - e_0/sqrt M_0)(...)^+] whatever the eigenvectors are. One wavevector
+    or one pair +-q stands for every branch, so the sum is the same for both."""
     phonons = synthetic_phonons(q)
     axes = rotation_matrix((1, 2, 3), 0.8)
     env, cells = environment_of(phonons, axes)
@@ -278,7 +279,7 @@ def test_displacement_correlations(q):
         for j, (b, d) in enumerate(cells):
             r = np.array(c) - np.array(d)                   # same atom: only the cell differs
             expected[i, j] = 1 / m[0] + (a == b) * np.cos(2 * np.pi * r @ np.array(q)) / m[a]
-    assert total == pytest.approx(pair * unit * np.kron(expected, np.eye(3)), abs=1e-9)
+    assert total == pytest.approx(unit * np.kron(expected, np.eye(3)), abs=1e-9)
 
 
 def test_mode_does_not_depend_on_the_frame():
@@ -296,9 +297,9 @@ def test_mode_does_not_depend_on_the_frame():
             assert a.energy == phonons.energies[0, band]
             e, f = (np.linalg.eigvalsh(m.matrix(ion).toarray()) for m in (a, b))
             assert e == pytest.approx(f, abs=1e-5 * np.abs(e).max())
-            quarter = phonons.displacements(env, 0, 0, band, rotation=np.eye(3), cells=4)
-        assert quarter[0] == pytest.approx(
-            phonons.displacements(env, 0, 0, band, rotation=np.eye(3))[0] / 2)
+            one, four = (phonons.displacements(env, 0, 0, band, rotation=np.eye(3), cells=n)
+                         for n in (1, 4))
+        assert four[0] == pytest.approx(one[0] / 2)
 
 
 def test_default_rotation_follows_crystal():

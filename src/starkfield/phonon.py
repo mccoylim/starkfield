@@ -380,7 +380,8 @@ class Phonons:
             vectors.append(self.positions[j] + np.round(offset[j]) - self.positions[site])
         return np.array(atoms), np.array(vectors)
 
-    def displacements(self, env: Environment, site: int, q: int, band: int, *, cells: float = 1,
+    def displacements(self, env: Environment, site: int, q: int, band: int, *,
+                      cells: float | None = None,
                       rotation=None, tol: float = 0.05) -> list[np.ndarray]:
         """Zero-point displacements u_j (angstrom) of the ligands relative to the ion, in the
         axes of ``env``.
@@ -397,11 +398,13 @@ class Phonons:
         if rotation.shape != (3, 3) or not np.allclose(rotation @ rotation.T, np.eye(3), atol=1e-6):
             raise ValueError("rotation must be an orthogonal 3 x 3 matrix")
         atoms, vectors = self._match(env, site, rotation, tol)
+        paired = np.abs(2 * self.q[q] - np.round(2 * self.q[q])).max() > 1e-6
+        cells = 1 + paired if cells is None else cells
         amplitude = zero_point_amplitude(energy, self.masses) / sqrt(cells)
         moved = amplitude[:, None] * self.eigenvectors[q, band]
         phase = np.exp(2j * np.pi * vectors @ self.q[q])
         u = (phase[:, None] * moved[atoms] - moved[site]) @ rotation.T
-        if np.abs(2 * self.q[q] - np.round(2 * self.q[q])).max() > 1e-6:
+        if paired:
             # x_q = (X1 + i X2)/sqrt 2 and x_-q = (X1 - i X2)/sqrt 2
             return [sqrt(2) * u.real, -sqrt(2) * u.imag]
         square = np.sum(u**2)                                  # its phase is twice that of u
@@ -412,7 +415,8 @@ class Phonons:
         return [u.real]
 
     def modes(self, env: Environment, site: int, q: int, band: int,
-              model: Callable | None = None, *, cells: float = 1, rotation=None, tol: float = 0.05,
+              model: Callable | None = None, *, cells: float | None = None, rotation=None,
+              tol: float = 0.05,
               **options) -> list[Mode]:
         """The mode (or the two standing waves of +-q) with its coupling to the ion.
 
@@ -420,9 +424,9 @@ class Phonons:
             the phonon calculation; ``q``, ``band`` : indices.
         model, options : see :func:`coupling_from_displacement`.
         cells : number N of primitive cells that share the mode. In a crystal V ~ 1/sqrt(N), and an
-            ion sees N wavevectors. The default 1 lets one mode stand for its whole branch, which is
-            right if energy and pattern hardly depend on q; otherwise take a q mesh with weights
-            1/N.
+            ion sees N wavevectors. By default one wavevector (N = 1), or one pair +-q (N = 2),
+            stands for the whole branch. This is right if energy and pattern hardly depend on q;
+            otherwise take a mesh of N wavevectors, one of each pair +-q, with ``cells=N``.
         rotation : matrix from the Cartesian axes of the phonons to those of ``env``. Default: for
             an ``env`` made by ``Crystal.environment`` from the same unit cell.
         """

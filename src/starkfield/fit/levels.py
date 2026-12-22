@@ -522,7 +522,7 @@ class _LevelProblem(Problem):
         params = self.params(x)
         free_ion_names = self.hamiltonian.ion.configuration.scalar_names
         cf = {n: v for n, v in params.items() if n not in free_ion_names and v}
-        if not cf:
+        if not cf or set(cf) & set(self.hamiltonian._extra):       # those would have to turn too
             return []
         rest = {n: v for n, v in params.items() if n in free_ion_names}
         return [rest | turned for turned, _ in equivalent_solutions(cf, self.hamiltonian.group)[1:]]
@@ -659,7 +659,9 @@ class LevelFit:
         a datum; its labels still say which calculated level is the zero.
         ``"common"``: one fitted shift. ``"multiplet"``: one fitted shift per multiplet (only
         splittings count). ``None``: calculated absolute energies.
-    truncate : see :class:`~starkfield.hamiltonian.Hamiltonian`.
+    truncate, extra : see :class:`~starkfield.hamiltonian.Hamiltonian`. The names in ``extra`` are
+        parameters like any other, e.g. those of
+        :func:`~starkfield.spin_dependent.spin_dependent_operators`.
 
     Default bounds
     --------------
@@ -677,12 +679,13 @@ class LevelFit:
                  free: Sequence[str], fixed=None,
                  ties: Mapping[str, Mapping[str, float]] | None = None,
                  bounds: Mapping[str, tuple[float, float]] | None = None, sigma: float = 1.0,
-                 offset: str | None = "ground", truncate: float | None = None):
+                 offset: str | None = "ground", truncate: float | None = None,
+                 extra: Mapping | None = None):
         if offset not in OFFSETS:
             raise ValueError(f"offset must be 'ground', 'common', 'multiplet' or None, "
                              f"not {offset!r}")
         ion = Ion(ion) if isinstance(ion, str) else ion
-        self.hamiltonian = h = Hamiltonian(ion, group, truncate=truncate)
+        self.hamiltonian = h = Hamiltonian(ion, group, truncate=truncate, extra=extra)
         observed = _read_levels(levels, sigma)
         names, constant = list(free), h.resolve(fixed or {})
         tied = self._check(names, fixed, constant, ties or {})
