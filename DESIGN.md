@@ -4,8 +4,7 @@ Internal document for contributors. The user manual is in `docs/`.
 
 ## Goal
 
-One readable Python package that covers what PyCrystalField, qlanth, YouZhiSan and the
-in-house FLab code do, for any l^n shell (4f, 5f, 3d, 4d, 5d), with fits that come with
+One readable Python package that covers what PyCrystalField, qlanth and YouZhiSan do, for any l^n shell (4f, 5f, 3d, 4d, 5d), with fits that come with
 uncertainties and, where the mathematics allows it, a certificate of optimality.
 
 ## Rules for every module
@@ -18,9 +17,8 @@ uncertainties and, where the mathematics allows it, a certificate of optimality.
 4. Plain, readable code: short functions, physics names, comments that say why. No feature that is
    not in this document.
 5. **Provenance.** Every number copied from the literature carries a DOI or full citation beside it.
-   If the source cannot be named, the number does not go in. Never copy anything from
-   `FLabGit.agentic/projects/crystal_field/data` or any Er:CaWO4, Yb:ZnO, Er:ZnO or Yb:YVO4 lab
-   level or spectrum: that work is unpublished or belongs to collaborators.
+   If the source cannot be named, the number does not go in. Unpublished data, from any laboratory,
+   never go in.
 6. **Licences.** The package is GPL-3.0-only.
    - dieke and PyCrystalField are GPL-3.0: code or tables may be ported; say so in the file header
      and in `THIRD_PARTY_NOTICES.md`.
@@ -38,8 +36,8 @@ uncertainties and, where the mathematics allows it, a certificate of optimality.
 - Constants from `starkfield.constants` (CODATA via scipy.constants), g_s = 2.00231930436.
 - Racah/Wybourne normalised tensors C^k_q = sqrt(4 pi/(2k+1)) Y_kq, Condon-Shortley phases.
 - H_CF = sum_k sum_{q=-k}^{k} B^k_q C^k_q with B^k_{-q} = (-1)^q conj(B^k_q). That is
-  B^k_q C^k_q + (-1)^q conj(B^k_q) C^k_{-q} for each q > 0 (dieke; Reid). Other conventions
-  (Wybourne/qlanth, Stevens B_n^m, Stevens A_n^m<r^n>) only appear in `field.py` converters.
+  B^k_q C^k_q + (-1)^q conj(B^k_q) C^k_{-q} for each q > 0 (as in dieke and qlanth). Other conventions
+  (Carnall's printed form, Stevens B_n^m, Stevens A_n^m<r^n>) only appear in `field.py` converters.
 - Parameter names are strings: `B20`, `B44` (real part), `B44i` (imaginary part); free ion `F2 F4 F6
   zeta alpha beta gamma T2 T3 T4 T6 T7 T8 M0 M2 M4 P2 P4 P6`, `E0` (barycentre shift).
   Parameters travel as plain `dict[str, float]` in cm^-1. d shells: `F2 F4 zeta alpha beta`.
@@ -106,8 +104,15 @@ polarised zero-field and Zeeman line lists; `absorption_spectrum`.
 
 `neutron.py` : dipole cross-sections, form factors, `spectrum(E, T, Ei, resolution, gamma)`, custom lineshapes, 2D S(Q, E).
 
-`structure.py` : CIF reader (symmetry operations), local environment, axes choice, continuous shape measure, `point_charge_field`,
-`superposition_model`, ligand export. `radial.py` : <r^k> tables with sources, shielding.
+`cif.py` : CIF reader (symmetry operations), `Site`, `Crystal` (neighbours, site symmetry, environments).
+
+`environment.py` : `Environment` (ion and ligands), point-group detection, axes choice, continuous shape measure,
+ligand export and plot.
+
+`ligand_field.py` : `point_charge_field`, `point_charge_matrix`, `superposition_model`, `superposition_matrix`,
+`fit_superposition`.
+
+`radial.py` : <r^k> tables with sources, shielding.
 
 `phonon.py` : crystal-field excitation coupled to a phonon (one- and multi-quantum), spectrum, phonopy displacement -> operator.
 
@@ -118,7 +123,7 @@ polarised zero-field and Zeeman line lists; `absorption_spectrum`.
 - `general.py` : fit any user residual (susceptibility, neutron, g values, several data sets).
 - `uncertainty.py` : covariance, profile likelihood, bootstrap, leave-one-out, MCMC, coverage test.
 - `certify.py` : global-optimality certificate by branch and bound (see `docs/optimality.md`).
-- `infield.py` : joint fit of field/angle maps, levels, g values and gaps (port of the FLab code).
+- `infield.py` : joint fit of field/angle maps, levels, g values and gaps.
 - `intensity.py` : convex fit of positive-semidefinite transition matrices with a duality-gap certificate.
 
 `io.py`, `cli.py` : JSON/text input, `starkfield levels|fit|symmetry|convert|spectrum`.

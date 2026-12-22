@@ -22,7 +22,7 @@ the second is $\ge 0$. A finite number of swaps removes all inversions. \hfill$\
 It is therefore enough to search order-preserving assignments. The recursion
 $D(j,k)=\min\{D(j,k-1),\;D(j-1,k-1)+w(a_j-\lambda_k)^2\}$ does this exactly in $O(mn)$ operations. With unequal
 weights the exchange argument fails, so the program then solves the general linear assignment problem
-instead. If symmetry labels are known, each label is a separate problem of the same kind.
+instead. If every observed level has a known symmetry label, each label is a separate problem of the same kind; if only some do, the general assignment problem is solved with the forbidden pairs excluded.
 
 \subsection{The smallest possible matrices}
 \label{sec:schur}
@@ -44,7 +44,8 @@ statement for them: \code{adapted\_basis(...).is\_minimal()} computes the dimens
 operators themselves and compares it with the number of blocks. One caution: in $C_6$, $C_{3h}$ and
 $C_{6h}$ a field of rank six or less has a single off-axis term, so turning the $x$ axis removes its imaginary part and
 the field has the higher symmetry $D_6$. Such a field can be split further, which is a property of the field
-and not of the group. Time reversal then removes one of each
+and not of the group. The same happens for $d$ shells, where the field stops at rank four: many hexagonal
+and cubic groups then share one field of higher symmetry. Time reversal then removes one of each
 pair of conjugate blocks. One diagonalisation of each remaining block is needed to know all levels, and
 one is what the program does.
 
@@ -57,12 +58,21 @@ sub-problem is
  \min_{W\in\mathcal{K}}\; f(W)=\tfrac12\lVert AW-b\rVert^2 ,
 \end{equation}
 with $\mathcal K$ a subspace or the cone of positive-semidefinite matrices. This is convex, so a
-Karush--Kuhn--Tucker point is a global minimum. For the cone, with $g=A^T(AW-b)$ and $\mu\ge0$ the smallest
-number such that $g+\mu 1\succeq0$, convexity gives, for every feasible $V$ with $\operatorname{tr}V\le\tau$,
+Karush--Kuhn--Tucker point is a global minimum. A computed solution satisfies those conditions only approximately, so
+the program also bounds the remaining error. Let $f^*$ be the minimum.
+
+\emph{Dual bound.} For any vector $y$ with $A^Ty\preceq0$ (that is, $\langle A^Ty,V\rangle\le0$ for all $V\succeq0$), and
+any $V\succeq0$, $f(V)=\max_z\,[\langle z,AV-b\rangle-\tfrac12\lVert z\rVert^2]\ge
+\langle y,b\rangle-\tfrac12\lVert y\rVert^2$ on taking $z=-y$. Hence
 \begin{equation}
- f(V)\;\ge\; f(W)+\langle g,V-W\rangle\;\ge\; f(W)-\langle g,W\rangle-\mu\tau .
+ f^*\;\ge\;\langle y,b\rangle-\tfrac12\lVert y\rVert^2\qquad\text{for every } y \text{ with } A^Ty\preceq0 .
+ \label{eq:psddual}
 \end{equation}
-The program reports this gap.
+At the exact solution $y=b-AW$ is feasible and the bound is attained. At an approximate solution the program makes $y$
+feasible: if some $Y$ has $A^TY\succeq\delta1$ with $\delta>0$, and $\mu\ge0$ is the largest eigenvalue of $A^T(b-AW)$, then
+$y=b-AW-(\mu/\delta)Y$ satisfies the condition. Such a $Y$ exists whenever the data contain a signal that is strictly positive for every
+$V\ne0$, as total absorption does. If none is found, the gap is reported only under a stated bound
+$\operatorname{tr}V\le\tau$ given by the user, as $\langle g,W\rangle+\mu\tau$ with $g=A^T(AW-b)$.
 
 \subsection{A certificate for level fits}
 \label{sec:certificate}
@@ -105,28 +115,39 @@ for \emph{every} $u$. A poor $u$ only makes the bound weak, never wrong. The pro
 minimum-norm-point iteration.
 
 \paragraph{Step 3: branch and bound.} Cover the search region with simplices. Discard a simplex when its bound
-exceeds $(1-\varepsilon)\chi^2_{\text{best}}$; otherwise cut its longest edge in two. When none is left,
+exceeds $\chi^2_{\text{best}}-\eta$, with $\eta=\max(\varepsilon\chi^2_{\text{best}},\eta_0)$; otherwise cut its longest edge in two. The
+absolute tolerance $\eta_0$ is needed for an exact fit, $\chi^2_{\text{best}}=0$. When none is left,
 \begin{equation}
- (1-\varepsilon)\,\chi^2_{\text{best}}\;\le\;\min_x\chi^2(x)\;\le\;\chi^2_{\text{best}} .
+ \chi^2_{\text{best}}-\eta\;\le\;\min_x\chi^2(x)\;\le\;\chi^2_{\text{best}} .
 \end{equation}
 Both bounds in Step 1 have an error of second order in the simplex size where the $S_m$ are smooth, so good fits are
 certified quickly. If the time limit is reached first, the smallest remaining bound is still a valid lower bound,
 and the program reports the gap it has.
 
-\paragraph{Step 4: a region that contains every possible solution.} For one complete $J$ multiplet
-$H(x)=\sum_ix_iO_i$ with $O_i$ traceless and orthogonal. Then
-$\sum_ix_i^2\lVert O_i\rVert^2=\operatorname{tr}H^2=g\sum_k\lambda_k^2$, where $g$ is the level degeneracy. If
-$\chi^2(x)\le\chi^2_{\text{best}}$ with unit weights and a free shift, the triangle inequality gives
+\paragraph{Step 4: a region that contains every possible solution.} Consider one complete $J$ multiplet,
+$H(x)=\sum_ix_iO_i$, with $O_i$ traceless and mutually orthogonal, \emph{all} levels observed with unit weights, and a free
+shift $c$. Let level $k$ have degeneracy $g_k$. The degeneracies need not be equal: a non-Kramers multiplet has
+singlets and doublets. Then
 \begin{equation}
- \Bigl(\sum_ix_i^2\lVert O_i\rVert^2\Bigr)^{1/2}\le
- \sqrt g\,\bigl(\lVert E-\bar E\rVert+\chi_{\text{best}}\bigr).
+ \sum_ix_i^2\lVert O_i\rVert^2=\operatorname{tr}H^2=\sum_kg_k\lambda_k^2 ,\qquad \sum_kg_k\lambda_k=\operatorname{tr}H=0 .
+\end{equation}
+Write $\lambda_k=E_k+c+r_k$ with $\lVert r\rVert=\chi(x)$. In the norm $\lVert v\rVert_g^2=\sum_kg_kv_k^2$, let $\Pi$ remove the
+$g$-weighted mean. It is an orthogonal projection, and $\Pi\lambda=\lambda$. So
+$\lVert\lambda\rVert_g\le\lVert\Pi E\rVert_g+\lVert r\rVert_g$, and if $\chi(x)\le\chi_{\text{best}}$,
+\begin{equation}
+ \Bigl(\sum_ix_i^2\lVert O_i\rVert^2\Bigr)^{1/2}\;\le\;
+ \Bigl(\sum_kg_k(E_k-\bar E_g)^2\Bigr)^{1/2}+\sqrt{g_{\max}}\;\chi_{\text{best}},
+ \qquad \bar E_g=\frac{\sum_kg_kE_k}{\sum_kg_k}.
+ \label{eq:ball}
 \end{equation}
 Every parameter set at least as good as the best one lies in this ball, so the certificate then covers \emph{all}
-parameter values and not just a chosen box. In other cases the certificate holds for the box that you give,
-and the program says so.
+parameter values and not just a chosen box. Parameters of rank $k>2J$ have $O_i=0$; they do not act on the multiplet and
+must be left out. For weights $w_k$ replace $\chi_{\text{best}}$ by $\chi_{\text{best}}/\sqrt{\min_kw_k}$. The degeneracies must be those
+of the assumed site symmetry. If a level is missing, or if the multiplet is not treated alone, the certificate holds for
+the box that you give, and the program says so.
 
 \paragraph{Rounding.} Eigenvalues are computed in double precision. The program lowers each bound by a margin
-of a few $N\epsilon_{\text{mach}}\lVert H\rVert$. This makes the certificate reliable in practice; it is not an
+proportional to $\epsilon_{\text{mach}}\lVert H\rVert\sum_mm\,|a_m|$, the rounding error of the sums it uses. This makes the certificate reliable in practice; it is not an
 interval-arithmetic proof.
 
 \subsection{How good the uncertainties can be}
