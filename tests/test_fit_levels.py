@@ -860,3 +860,66 @@ def test_copies_with_other_axes_are_one_minimum(yb_small):
     best = [m for m in result.minima if m.chi2 <= result.chi2 * (1 + 1e-6) + 1e-6]
     assert len(best) == 1 and best[0].found > 1
     assert not any("do not decide" in w for w in result.warnings)
+
+
+# ------------------------------------------------------------------ which solutions are copies
+
+@pytest.mark.parametrize("ion, group, multiplet, name, value", [
+    ("Ce3+", "Oh", "2F5/2", "B40", 1000.0),        # doublet or quartet lowest
+    ("Cr3+", "D2d", "4F3/2", "B20", 200.0)])      # two doublets with different g
+def test_fields_that_differ_only_in_sign_are_listed_twice(ion, group, multiplet, name, value):
+    shell = Ion(ion, basis="multiplet", multiplet=multiplet)
+    energies = Hamiltonian(shell, group).solve({name: value}).relative
+    result = LevelFit(shell, {multiplet: list(energies)}, group, free=[name]).fit()
+    assert sorted(m.params[name] for m in result.minima) == pytest.approx([-value, value])
+    assert any("2 different parameter sets fit equally well" in w for w in result.warnings)
+
+
+def test_extra_parameters_are_compared_with_their_sign():
+    shell = Ion("Ce3+", basis="multiplet", multiplet="2F5/2")
+    split = np.diag([1.0, 0, -1, -1, 0, 1])     # even in time; -X has the same level distances
+    fit = LevelFit(shell, [0.0, 10.0], free=["X"], extra={"X": split}, offset="common")
+    x = np.array([100.0])
+    assert fit.problem.same(x, x * (1 + 1e-6)) and not fit.problem.same(x, -x)
+
+
+def test_re_labelled_axes_are_one_solution():
+    """Every copy from equivalent_solutions is the same field, also with three ranks."""
+    params = {"B20": 300.0, "B22": 50.0, "B40": -400.0, "B42": 120.0, "B44": 90.0,
+              "B60": 60.0, "B62": -30.0, "B64": 45.0, "B66": 25.0}
+    fit = LevelFit("Yb3+", [0.0, 10.0], free=list(params), fixed={"zeta": 2900.0},
+                   offset="common")
+    x = np.array(list(params.values()))
+    copies = fit.problem.equivalents(x)
+    assert len(copies) > 3
+    for copy in copies:
+        assert fit.problem.same(x, np.array([copy.get(n, 0.0) for n in params]))
+
+
+# ------------------------------------------------------------------ a level alone with its shift
+
+@pytest.mark.parametrize("irrep", [None, "E7/2u"])
+def test_g_values_choose_the_level_that_is_alone_with_its_shift(irrep):
+    """Its energy residual is 0 for every calculated level, so only g can say which it is."""
+    h = Hamiltonian(Ion("Yb3+"), "D2d")
+    true = {"zeta": 2900.0, "B20": 400.0, "B40": -500.0}
+    s = h.solve(true)
+    ground, excited = s.multiplet("2F7/2"), s.multiplet("2F5/2")
+    index = excited.indices[1]                              # not the lowest of its multiplet
+    irrep = irrep and s.irreps[index]
+    g = s.g_tensor(index).along([0, 0, 1])
+    data = {"2F7/2": list(ground.energies - s.energies[0]),
+            "2F5/2": [{"energy": float(s.energies[index] - s.energies[0]), "irrep": irrep,
+                       "g": {"z": float(g)}, "g_sigma": 0.05}]}
+    fit = LevelFit("Yb3+", data, "D2d", free=["B20", "B40"], fixed={"zeta": 2900.0},
+                   offset="multiplet")
+    result = fit.fit("lm", start={"B20": 400.0, "B40": -500.0})
+    assert result.chi2 < 1e-12
+    assert result.table()[-1]["calculated"] == pytest.approx(float(g))
+    assert any("rests on its g values" in w for w in result.warnings)
+    # the choice follows the g that is fitted, also in simulated data (bootstrap, coverage)
+    other = excited.indices[0]
+    moved = result.problem.shifted(np.array([0.0] * len(ground.energies) + [0.0] + [
+        (g - s.g_tensor(other).along([0, 0, 1])) / 0.05]))
+    if irrep is None:
+        assert moved.match(result.x)[1][-1] != result.match[1][-1]

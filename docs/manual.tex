@@ -249,6 +249,9 @@ Name & Parameter & Relation to $B=\operatorname{Re}\Bkq$ \\
 \bottomrule
 \end{tabular}
 
+In the last three forms the imaginary part $B'=\operatorname{Im}\Bkq$ belongs to the parameter with $-m$, and its sign is the opposite one:
+$A_n^{-m}\langle r^n\rangle=-(-1)^m\lambda_{nm}B'$, to be multiplied by $\theta_n$ for \code{"stevens"} and divided by $\langle r^n\rangle$ for \code{"a"}.
+
 The first two forms are both called ``Wybourne'' in the literature. They differ in the sign of all real parts with odd $q$, as the last line of the output shows, and of all imaginary parts with even $q$. The program therefore refuses the name
 \code{"wybourne"} and asks you to choose.
 
@@ -387,7 +390,7 @@ Levels are differences. What they count from is part of the model.
 \end{tabular}
 
 The first two differ in the error bars. If the ground level has an error, all differences share it. With \code{"ground"} the program does not know this, and the error bars come out too small (Section~\ref{sec:crlb}).
-Every shift costs one degree of freedom. With \code{"multiplet"} a level that is alone in its multiplet says nothing, because its shift always makes it fit. It is not counted as a datum, and a warning says so.
+Every shift costs one degree of freedom. With \code{"multiplet"} a level that is alone in its multiplet says nothing, because its shift always makes it fit. It is not counted as a datum, and a warning says so. If such a level has $g$ values, they are data, and they alone choose which calculated level it is.
 The example has 24 data, 5 parameters and 4 shifts, hence 15.
 
 \subsection{Many minima}
@@ -397,7 +400,7 @@ minima in \code{result.minima}. The methods \code{"de"}, \code{"basinhopping"} a
 If free-ion parameters are fitted too, use \code{"stages"} with start values for them.
 
 Solutions that differ only by a rotation of the axes are counted as one. Different parameter sets are listed separately, even if they give exactly the same levels; a warning then says how many fit equally well and that the data do not
-decide between them. A multistart need not find all of them: \code{certify(..., near=0.0)} shows every region that contains one.
+decide between them. Two sets count as rotations of each other if their levels, the field strength of each rank, the signed third-order invariants of the field and the other parameters agree. Rotated sets always pass this test; that no other sets pass it is not proved. A multistart need not find all of them: \code{certify(..., near=0.0)} shows every region that contains one.
 
 \subsection{Certified fits}
 \label{sec:certified}
@@ -549,7 +552,8 @@ lends the transition an effective electric dipole. The oscillator strength of a 
  f=\frac{8\pi^2m_ec\,\nu}{3he^2g}\Bigl(\frac{L_f^2}{n}\,e^2S_{\mathrm{ed}}+n\,\frac{\muB^2}{c^2}S_{\mathrm{md}}\Bigr),
  \label{eq:osc}
 \end{equation}
-where $\nu$ is the wavenumber, $n$ the refractive index and $L_f=(n^2+2)/3$ the local-field factor. $S_{\mathrm{md}}=\sum|\langle f|\mathbf L+g_s\mathbf S|i\rangle|^2$, and $S_{\mathrm{ed}}$ is the same sum for the
+These two formulas are in SI units: $\nu$ is the wavenumber in m$^{-1}$ and $S_{\mathrm{ed}}$ is in m$^2$. The functions \code{oscillator\_strength} and \code{einstein\_a}
+take $\nu$ in \wn\ and $S_{\mathrm{ed}}$ in cm$^2$, and convert. $n$ is the refractive index and $L_f=(n^2+2)/3$ the local-field factor. $S_{\mathrm{md}}=\sum|\langle f|\mathbf L+g_s\mathbf S|i\rangle|^2$, and $S_{\mathrm{ed}}$ is the same sum for the
 effective dipole. Spontaneous emission has the rate
 \begin{equation}
  A=\frac{16\pi^3\nu^3}{3\varepsilon_0hg}\Bigl(nL_f^2e^2S_{\mathrm{ed}}+n^3\frac{\muB^2}{c^2}S_{\mathrm{md}}\Bigr).
@@ -579,7 +583,7 @@ For single lines the odd crystal field enters through the parameters $A^\lambda_
 
 The parameters come from a fit to measured line strengths~\cite{moull2024}. The list shows the seven lines from the ground doublet to $^4I_{13/2}$. The first line is almost purely magnetic, the last one almost purely electric.
 
-\textbf{Polarisation.} \code{pol="pi"} has the electric field along $z$, \code{"sigma"} has it along $y$ with light travelling along $x$, and \code{"alpha"} has light travelling along $z$. Circular polarisation is \code{"+"} or \code{"-"}. The default averages over all directions.
+\textbf{Polarisation.} \code{pol="pi"} has the electric field along $z$, \code{"sigma"} has it along $y$ with light travelling along $x$, and \code{"alpha"} has light travelling along $z$, linearly polarised with its electric field along $x$. That equals unpolarised light along $z$ only if the $x$ and $y$ directions are alike, which they need not be in a biaxial site or in a field across $z$. Circular polarisation is \code{"+"} or \code{"-"}. The default averages over all directions.
 A magnetic-dipole line can tell $\sigma$ from $\alpha$, an electric-dipole line of a uniaxial crystal cannot. This is a way to identify them.
 
 \textbf{Thermal populations.} \code{lines} holds the strength from each initial level. The temperature enters in \code{absorption\_spectrum} or \code{lines.weighted(T)}. Include all initial levels that are populated.

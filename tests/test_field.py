@@ -14,6 +14,7 @@ from scipy.special import sph_harm_y
 
 from starkfield.angular import wigner3j, wigner_d
 from starkfield.field import (
+    _third_order,
     CrystalField,
     convert,
     equivalent_solutions,
@@ -26,7 +27,7 @@ from starkfield.field import (
     tesseral_polynomial,
     unit_factor,
 )
-from starkfield.symmetry import PointGroup
+from starkfield.symmetry import HERMANN_MAUGUIN, PointGroup
 
 PCF_LAMBDA = {
     2: [1 / 2, sqrt(6), sqrt(6) / 2],
@@ -526,3 +527,53 @@ def test_crystal_field_checks_and_tables():
     assert r"$B_{4}^{4}$" in cubic.to("stevens", theta=(1, 1, 1)).to_latex("meV")
     assert cubic.strength()["S4"] > 0
     assert cubic.rotate((0.1, 0.2, 0.3)).group is None
+
+
+@pytest.mark.parametrize("kmax", [4, 6])
+def test_third_order_invariants_under_rotations(kmax):
+    """Unchanged by any rotation, reversed with the sign of the field, for every site group."""
+    rng = np.random.default_rng(kmax)
+    for name in HERMANN_MAUGUIN:                            # all 32 point groups
+        group = PointGroup(name)
+        allowed = group.allowed_parameters(kmax)
+        if not allowed:
+            continue
+        params = CrystalField({n: rng.uniform(-500, 500) for n in allowed
+                               if n not in group.constraints(kmax)}, group).params
+        errors = {k: 1.0 for k in sorted({int(n[1]) for n in params})}
+        a = _third_order(params, errors)
+        assert a, name
+        turned = _third_order(rotate(params, rng.uniform(0, 6, 3)), errors)
+        flipped = _third_order({n: -v for n, v in params.items()}, errors)
+        for key, (value, allowed_difference) in a.items():
+            assert turned[key][0] == pytest.approx(value, abs=1e-6 * allowed_difference), name
+            assert flipped[key][0] == pytest.approx(-value, abs=1e-6 * allowed_difference), name
+            assert turned[key][1] == pytest.approx(allowed_difference, rel=1e-6), name
+
+
+def test_third_order_invariants_feel_the_relative_orientation_of_the_ranks():
+    """B44 and B64 change sign together under a rotation by 45 degrees, not one of them alone."""
+    both = {"B40": 100.0, "B44": 200.0, "B60": 50.0, "B64": 80.0}
+    errors = {4: 1.0, 6: 1.0}
+    a = _third_order(both, errors)
+    same = _third_order(both | {"B44": -200.0, "B64": -80.0}, errors)
+    other = _third_order(both | {"B64": -80.0}, errors)
+    assert strength(both) == strength(both | {"B64": -80.0})
+    assert set(a) == {(4, 4, 4), (4, 4, 6), (4, 6, 6), (6, 6, 6)}
+    assert all(same[k][0] == pytest.approx(a[k][0]) for k in a)
+    assert abs(other[4, 4, 6][0] - a[4, 4, 6][0]) > a[4, 4, 6][1]
+
+
+def test_third_order_allowed_difference_covers_the_allowed_errors():
+    """A change of each tensor by up to its allowed error keeps I within the difference allowed."""
+    rng = np.random.default_rng(0)
+    names = PointGroup("C1").allowed_parameters()
+    errors = {2: 3.0, 4: 2.0, 6: 1.5}
+    for _ in range(50):
+        params = {n: rng.uniform(-300, 300) for n in names}
+        change = {n: rng.normal() for n in names}
+        lengths = strength(change)
+        moved = {n: v + change[n] * errors[int(n[1])] / lengths[f"S{n[1]}"]
+                 for n, v in params.items()}
+        a, b = _third_order(params, errors), _third_order(moved, errors)
+        assert all(abs(b[k][0] - value) <= allowed for k, (value, allowed) in a.items())

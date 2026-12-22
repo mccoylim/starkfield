@@ -7,7 +7,9 @@ elsewhere to LiHoF4 data, with the printed hyperfine constant of 5I8.
 
 We take the same crystal field and compute the splittings with starkfield: a_l from the tabulated
 <r^-3> and the 165Ho nuclear moment, so the paper's constant is not used and nothing here is
-fitted to these splittings. Levels are matched by representation and rank inside it. Then the
+fitted to these splittings. Levels are matched by representation and rank inside it. Magnitudes
+are compared: the paper prints spacings with signs, and its calculated sign differs from the
+measured one for 4 of the 13, while this script computes no sign. Then the
 ground doublet in a field along c: the fields where electro-nuclear levels of the two electron
 states cross. The paper reports no measurements in a field, so that part is not compared.
 
@@ -47,7 +49,7 @@ def main(plot=None):
             # eight hyperfine components of a doublet: seven equal steps from end to end
             ours = float(np.ptp(states)) * GHZ / 7 if scheme.degeneracy[level] == 2 else 0.0
             if measured is not None:
-                rows.append((name, index, abs(measured), abs(printed), ours))
+                rows.append((name, index, abs(measured), abs(printed), ours))  # magnitudes
 
     measured, printed, ours = (np.array([r[k] for r in rows]) for k in (2, 3, 4))
     low = np.array([r[0] in ("5I8", "5I7") for r in rows])
@@ -55,7 +57,7 @@ def main(plot=None):
     def rms(values, mask=slice(None)):
         return float(np.sqrt(np.mean((values - measured)[mask] ** 2)))
 
-    print(f"{'splitting (cm^-1)':20}{'measured':>10}{'printed':>9}{'ours':>8}")
+    print(f"{'|splitting| (cm^-1)':20}{'measured':>10}{'printed':>9}{'ours':>8}")
     for name, index, m, p, o in rows:
         print(f"{name + ' level ' + str(index + 1):20}{m:10.3f}{p:9.3f}{o:8.3f}")
     print(f"{'rms, all ' + str(len(rows)):30}{rms(printed):9.3f}{rms(ours):8.3f}")

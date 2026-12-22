@@ -188,3 +188,23 @@ def test_coverage_gives_no_error_bar_at_a_bound():
     # hit: 0 < a < 1.0945, with z = -0.1 ... 0.9945
     expected = norm.cdf(Z68) - norm.cdf(-0.1)
     assert abs(c.fraction[0] - expected) < 3.5 * np.sqrt(expected * (1 - expected) / 400)
+
+
+def test_residual_bootstrap_without_levels_that_are_alone_with_their_shift():
+    """Their residual is 0 by construction: it must neither enter the pool nor the count."""
+    free, cf = free_ion("Er3+"), crystal_field("Er3+", "LiYF4")
+    names = ["B20", "B40", "B44"]
+    fixed = {n: v for n, v in {**free, **cf}.items() if n not in names}
+    s = LevelFit("Er3+", [0.0], "D2d", free=names, fixed=fixed).hamiltonian.solve({**free, **cf})
+    noise = np.random.default_rng(1).normal(size=8)
+    data = {"4I15/2": list(s.multiplet("4I15/2").energies + noise)}
+    alone = {m: [float(s.multiplet(m).energies[0])] for m in ("4I13/2", "4I11/2")}
+
+    def run(levels):
+        result = LevelFit("Er3+", levels, "D2d", free=names, fixed=fixed, offset="multiplet"
+                          ).fit("lm", start={n: cf[n] for n in names})
+        return result, bootstrap(result, 20, kind="residual", seed=0)
+
+    (without, a), (with_alone, b) = run(data), run(data | alone)
+    assert (with_alone.n_data, with_alone.dof) == (without.n_data, without.dof)
+    np.testing.assert_allclose(b.values, a.values, rtol=1e-6)

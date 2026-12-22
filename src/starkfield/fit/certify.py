@@ -523,9 +523,10 @@ def _sign_symmetries(model: _Model) -> tuple[list[np.ndarray], np.ndarray]:
     s is found if a unitary matrix U gives U H_i U^+ = s_i H_i and U H0 U^+ = H0 in every block.
     First a diagonal U of signs is tried: a two-colouring of the graph of non-zero matrix elements.
     (Example: B44, B64 -> -B44, -B64.) Only elements as small as the rounding of the largest one
-    count as zero. In matrices built by hand the states can have any phase and more rounding noise:
-    then U is computed, see :func:`_similarity`. The second result is the largest norm of what was
-    neglected in H0, H_1, ...; the margin of the bound includes it (see :func:`_domain`).
+    count as zero. In matrices built by hand the states can be mixed in any way and carry more
+    rounding noise: then U is computed, see :func:`_similarity`. The second result is the largest
+    norm of what was neglected in H0, H_1, ...; the margin of the bound includes it (see
+    :func:`_domain`).
     """
     d = model.d
     found, other, dropped = [], [], np.zeros(d + 1)
@@ -985,7 +986,9 @@ def certify(problems: LevelProblem | Sequence[LevelProblem], box=None, *, x0=Non
     domain = _domain(model, problems, box, chi2 + abs_tol, x, signs, dropped)
     if domain.folded:                                       # report the copy in the half searched
         pivots = _pivots(signs)
-        x = next((x * s for s in (1, *signs) if np.all((x * s)[pivots] >= 0)), x)
+        turned = next((x * s for s in (1, *signs) if np.all((x * s)[pivots] >= 0)), x)
+        if np.any(turned != x):            # its own chi2: a symmetry may hold only to rounding
+            x, chi2 = turned, float(model.cost(model.sums(turned[None], False)[0])[0])
     else:
         signs, source = [], ""
     result = _search(model, domain.start, domain.hi, metric, x, chi2, rel=rel_tol, atol=abs_tol,
@@ -1072,7 +1075,8 @@ def _domain(model: _Model, problems, box, level: float, x, signs, dropped) -> _D
     xmax = np.maximum(np.abs(lo), np.abs(hi))
     # H_i = K_i + R_i with |R_i| <= dropped_i and D K_i D = s_i K_i, so for the copy s.x of x
     # H(x) - D H(s.x) D = R(x) - D R(s.x) D, of norm <= 2 (dropped_0 + sum |x_i| dropped_i), and no
-    # level differs by more
+    # level differs by more. A computed U that is unitary only to delta needs f = 1 + O(delta)
+    # times (dropped_0 + sum |x_i| dropped_i) with the polar factor of U as D; f <= 2 if delta<=0.96
     model.set_margin(xmax, extra=2 * float(dropped[0] + xmax @ dropped[1:]) if folded else 0.0)
     return _Domain(lo, hi, start, folded, covers_all)
 

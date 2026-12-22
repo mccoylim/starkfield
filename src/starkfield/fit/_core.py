@@ -10,7 +10,7 @@ import logging
 import os
 import pickle
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Sequence
 from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, wait
 from concurrent.futures.process import BrokenProcessPool
 from contextlib import contextmanager
@@ -33,7 +33,8 @@ class Problem:
 
     names, lo, hi : free parameters and their bounds. n_data : independent data. n_offsets : shifts
     that are eliminated analytically inside ``residual``. idle : data that are alone with such a
-    shift, so that they always agree; a result counts neither. units : sigma of each datum, so that
+    shift, so that they always agree; a result counts neither. idle_rows : their places in the
+    residual. units : sigma of each datum, so that
     ``units * residual`` is a difference in the units of the datum. labels : one name per datum.
     """
 
@@ -42,6 +43,7 @@ class Problem:
     hi: np.ndarray
     n_offsets: int = 0
     idle: int = 0
+    idle_rows: Sequence[int] = ()
     units: np.ndarray
     labels: list[str]
 

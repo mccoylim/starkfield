@@ -865,3 +865,17 @@ def test_no_memory_for_the_regions_keeps_the_bound(monkeypatch):
     cert = certify(problem, near=1.0)
     assert cert.finished and cert.regions is None and cert.lower_bound == bound > 0
     assert "not enough memory" in cert.summary()
+
+
+def test_chi2_belongs_to_the_copy_that_is_reported():
+    """A symmetry that holds only to rounding: chi2 is that of x after folding, not before."""
+    u = np.linalg.qr(np.random.default_rng(0).normal(size=(3, 3)))[0]
+    h1 = np.array([[0.0, 1, 0], [1, 0, 0], [0, 0, 0]])
+    h0 = np.diag([0.0, 0, 1e4]) - 1e-9 * h1                 # levels -|x - 1e-9|, |x - 1e-9|
+    problem = LevelProblem([(u @ h0 @ u.T, (u @ h1 @ u.T)[None])], [-4.001, 4.001], offset="fixed")
+    cert = certify(problem, ([-4.0], [4.0]), x0=[[-4.0]], starts=0)
+    assert len(cert.symmetries) == 1 and cert.x[0] > 0       # found at -4, reported at +4
+    model = module._Model([problem])
+    there = float(model.cost(model.sums(cert.x[None], False)[0])[0])
+    assert cert.chi2 == pytest.approx(there, rel=1e-9)
+    assert cert.lower_bound <= cert.chi2

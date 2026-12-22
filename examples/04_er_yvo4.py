@@ -81,7 +81,7 @@ def main(plot=None, full=False):
     print(f"{'local fit from it':30}{near.rms:6.2f}  {row(near.values)}")
     for k, (value, params) in enumerate(close):
         print(f"{f'minimum {k + 1} of many starts':30}{value:6.2f}  {row(params)}")
-    print(f"{'errors (scaled by chi2/dof)':38}{row(out['errors'])}")
+    print(f"{'errors (scaled by sqrt(chi2/dof))':38}{row(out['errors'])}")
     print(f"{'levels and ground g':30}{out['joint_level_rms']:6.2f}  {row(both.values)}")
     print(f"{informative} informative levels, {out['dof']} degrees of freedom.")
     print(f"\nLeave one level out ({best.n_data} fits): rms of the prediction {loo.rms:.1f} cm^-1; "

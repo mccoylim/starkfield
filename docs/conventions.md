@@ -34,6 +34,12 @@ Between the first two rows all real parts with odd q and all imaginary parts wit
 `qlanth`, `dieke` and `reid` are other names of `starkfield`, `hutchings` of `ar`. The name
 `wybourne` is refused, because papers use it for the first two rows alike.
 
+In the last three rows the imaginary part belongs to the name with `-m` and takes the sign opposite
+to that of the real part: `A_n^m <r^n> = (-1)^m lambda_nm Re B^n_m` and `A_n^{-m} <r^n> = -(-1)^m
+lambda_nm Im B^n_m` (`lambda_nm` is `starkfield.field.stevens_lambda`), times `theta_n` for
+`stevens` and divided by `<r^n>` for `a`. The code below shows this with `B43i` = 496 cm^-1 added to
+the field.
+
 ```python
 from starkfield import Ion
 from starkfield.field import convert
@@ -42,15 +48,15 @@ from starkfield.radial import radial_integrals
 yb = Ion("Yb3+", basis="multiplet")
 rk = tuple(radial_integrals("Yb3+").values())             # <r^2>, <r^4>, <r^6> in angstrom^k
 for name in ("starkfield", "carnall", "ar", "stevens", "a"):
-    print(f"{name:12}", convert({"B43": 496.0}, "starkfield", name, ion=yb, rk=rk))
+    print(f"{name:12}", convert({"B43": 496.0, "B43i": 496.0}, "starkfield", name, ion=yb, rk=rk))
 ```
 
 ```text
-starkfield   {'B43': 496.0}
-carnall      {'B43': -496.0}
-ar           {'A43': -1467.187786208705}
-stevens      {'B43': 2.5405849111839043}
-a            {'A43': -12921.49043622062}
+starkfield   {'B43': 496.0, 'B43i': 496.0}
+carnall      {'B43': -496.0, 'S43': 496.0}
+ar           {'A43': -1467.187786208705, 'A4-3': 1467.187786208705}
+stevens      {'B43': 2.5405849111839043, 'B4-3': -2.5405849111839043}
+a            {'A43': -12921.49043622062, 'A4-3': 12921.49043622062}
 ```
 
 ## Axes and rotations

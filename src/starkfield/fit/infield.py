@@ -910,6 +910,10 @@ class _Problem(Problem):
     def idle(self) -> int:
         return 0 if self.levels is None else self.levels.idle
 
+    @property
+    def idle_rows(self) -> list[int]:
+        return [] if self.levels is None else self.levels.idle_rows  # the levels come first
+
     def eliminated(self, x) -> int:
         """Number of parameters fitted inside ``residual``."""
         solved = self.evaluate(x)[2]

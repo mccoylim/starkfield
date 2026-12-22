@@ -30,6 +30,7 @@ theta_n (n = 2, 4, 6) are the Stevens factors alpha, beta, gamma of the multiple
 
 from __future__ import annotations
 
+import itertools
 import re
 from dataclasses import dataclass, replace
 from fractions import Fraction
@@ -46,6 +47,7 @@ from ._rotations import (
     spin_matrices,
     wigner_d_rotation,
 )
+from .angular import wigner3j
 from .symmetry import PointGroup, param_name, parse_param
 
 _CONVENTIONS = {
@@ -350,6 +352,43 @@ def strength(params: Params) -> dict[str, float]:
     total = sum(squares.values())
     out = {"Nv": sqrt(4 * pi * total), "S": sqrt(total / 3)}
     out.update({f"S{k}": sqrt(v) for k, v in squares.items()})
+    return out
+
+
+@lru_cache(maxsize=None)
+def _threej_table(k1: int, k2: int, k3: int) -> np.ndarray:
+    """3j symbols (k1 k2 k3; q1 q2 q3), each axis running over q = -k..k."""
+    return np.array([[[wigner3j(k1, k2, k3, a, b, c) for c in range(-k3, k3 + 1)]
+                      for b in range(-k2, k2 + 1)] for a in range(-k1, k1 + 1)])
+
+
+@np.errstate(under="ignore")
+def _third_order(params: Params, errors: dict[int, float]) -> dict[tuple, tuple[float, float]]:
+    """Signed rotation invariants of third order: {(k1, k2, k3): (value, difference allowed)}.
+
+    I(k1,k2,k3) = sum (k1 k2 k3; q1 q2 q3) B^k1_q1 B^k2_q2 B^k3_q3, for the ranks of ``errors``
+    with k1 <= k2 <= k3, the triangle rule and k1+k2+k3 even. It is real, unchanged by rotations
+    and reverses its sign with the field; with mixed ranks it also feels their relative orientation.
+    ``errors`` : {k: error allowed in the strength S_k}. The difference allowed in I is what errors
+    of length sqrt(2k+1) errors[k] in the three tensors can make (propagation through the product).
+    """
+    field = _to_complex(params, "starkfield")
+    out = {}
+    for ranks in itertools.combinations_with_replacement(sorted(errors), 3):
+        if ranks[2] > ranks[0] + ranks[1] or sum(ranks) % 2:
+            continue
+        table = _threej_table(*ranks)
+        a, b, c = (_full_vector(field, k) for k in ranks)
+        da, db, dc = (sqrt(2 * k + 1) * errors[k] for k in ranks)
+        first = (da * np.linalg.norm(np.einsum("abc,b,c->a", table, b, c))
+                 + db * np.linalg.norm(np.einsum("abc,a,c->b", table, a, c))
+                 + dc * np.linalg.norm(np.einsum("abc,a,b->c", table, a, b)))
+        # |sum 3j a b c| <= |a| |b| |c| / sqrt(2 k_max + 1) bounds the terms of higher order
+        na, nb, nc = (np.linalg.norm(v) for v in (a, b, c))
+        higher = da * db * nc + da * nb * dc + na * db * dc + da * db * dc
+        higher /= sqrt(2 * ranks[2] + 1)
+        value = np.einsum("abc,a,b,c->", table, a, b, c).real
+        out[ranks] = float(value), float(first + higher)
     return out
 
 

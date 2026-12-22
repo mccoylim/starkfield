@@ -21,7 +21,7 @@ from dataclasses import dataclass, replace
 
 import numpy as np
 
-from ..field import equivalent_solutions, strength
+from ..field import _third_order, equivalent_solutions, strength
 from ..freeion import free_ion
 from ..hamiltonian import Hamiltonian
 from ..ion import Ion
@@ -201,7 +201,9 @@ class _LevelProblem(Problem):
         kinds = list(dict.fromkeys(group)) if self.offset in ("common", "multiplet") else []
         self.groups = [np.array([j for j, n in enumerate(group) if n == kind]) for kind in kinds]
         self.n_offsets = len(self.groups)
-        self.idle = sum(len(rows) == 1 for rows in self.groups)
+        # levels that are alone with their fitted shift: their energy residual is always 0
+        self.idle_rows = [int(rows[0]) for rows in self.groups if len(rows) == 1]
+        self.idle = len(self.idle_rows)
         seen = self.levels + ([self.zero] if self.zero else [])
         self.by_multiplet = (any(lev.multiplet for lev in seen)
                              and self.hamiltonian.ion.basis != "multiplet")
@@ -319,8 +321,26 @@ class _LevelProblem(Problem):
                     raise
                 raise ValueError(f"{error}, and none is at 0. {_NO_ZERO}") from error
             index = open_[found.index]
+            self._choose_by_g(scheme, owner, open_, index)
         keys = _keys(scheme.irreps)
         return (None if reference is None else keys[reference], tuple(keys[i] for i in index))
+
+    def _choose_by_g(self, scheme, owner, open_, index: np.ndarray) -> None:
+        """For a level that is alone with its fitted shift every calculated level agrees in energy,
+        so the one whose g values fit best is taken (it is written into ``index``)."""
+        for j in self.idle_rows:
+            level = self.levels[j]
+            data = [k for k, v in enumerate(self.g) if v.level is level]
+            found = [i for i in open_ if level.irrep in (None, scheme.irreps[i])
+                     and level.multiplet in (None, owner[i]) and scheme.degeneracy[i] == 2]
+            if not data or not found:
+                continue
+
+            def misfit(i):
+                tensor = scheme.g_tensor(i)
+                return sum(((_g_component(tensor, self.g[k])[0] - self.g_observed[k])
+                            / self.g[k].sigma) ** 2 for k in data)
+            index[j] = min(found, key=misfit)
 
     def _ground(self, scheme, owner) -> int:
         """Lowest level that agrees with the labels of the observed level at zero."""
@@ -486,24 +506,29 @@ class _LevelProblem(Problem):
         return np.sum(w * (d - shift) ** 2, axis=0)
 
     def same(self, x, y):
-        """The same field up to a rotation of the axes: equal levels in the observed range, field
-        strengths of each rank and other parameters. Equal levels alone are not enough: different
-        fields can have them."""
+        """The same field up to a rotation of the axes: equal levels in the observed range and equal
+        numbers that no rotation changes (field strength of each rank, signed third-order
+        invariants, other parameters with their sign). Equal levels alone are not enough: different
+        fields can have them. A rotated copy passes this test. That only rotated copies pass it is
+        not proved, since there are invariants of higher order."""
         a, b = self._invariants(x), self._invariants(y)
-        if any(abs(a[n] - b[n]) > 1 + 1e-3 * abs(a[n]) for n in a):
+        if any(abs(value - b[name][0]) > allowed for name, (value, allowed) in a.items()):
             return False
         a, b = self.solve(x).energies, self.solve(y).energies
         top = 1 + (max(i.max() for i in self.members.values()) if self.members
                    and all(lev.multiplet for lev in self.levels) else len(a) - 1)
         return bool(np.all(np.abs((a - a[0]) - (b - b[0]))[:top] < 0.05))
 
-    def _invariants(self, x) -> dict[str, float]:
-        """Numbers that no rotation of the axes changes (cm^-1)."""
+    def _invariants(self, x) -> dict[object, tuple[float, float]]:
+        """{name: (a number that no rotation of the axes changes, difference allowed in it)}."""
         params, h = self.params(x), self.hamiltonian
         other = {*h.ion.configuration.scalar_names, *h._extra}
         field = {n: v for n, v in self.all_params(x).items() if n not in other}
-        return (strength(field)
-                | {n: abs(v) for n, v in params.items() if n in other})
+        strengths = strength(field)
+        values = strengths | {n: v for n, v in params.items() if n in other}
+        out = {n: (v, 1 + 1e-3 * abs(v)) for n, v in values.items()}
+        errors = {int(n[1:]): 1 + 1e-3 * v for n, v in strengths.items() if n[1:].isdigit()}
+        return out | _third_order(field, errors)
 
     # ------------------------------------------------------------ other data
     def shifted(self, delta):
@@ -594,10 +619,14 @@ class _LevelProblem(Problem):
             out.append(f"The level at zero was given with sigma = {self.zero.sigma:g}, but "
                        "offset='ground' takes it as exact. Its error is shared by all energies and "
                        "is missing in the error bars; offset='common' includes it.")
-        if alone := [self.labels[rows[0]] for rows in self.groups if len(rows) == 1]:
-            out.append(f"{', '.join(alone)}: the only observed level with this fitted shift, so "
-                       "its energy always agrees and tests nothing. It is not counted in n_data, "
-                       "n_offsets and rms.")
+        if self.idle_rows:
+            alone = ", ".join(self.labels[j] for j in self.idle_rows)
+            text = (f"{alone}: the only observed level with this fitted shift, so its energy "
+                    "always agrees and tests nothing. It is not counted in n_data, n_offsets and "
+                    "rms.")
+            if any(v.level is self.levels[j] for j in self.idle_rows for v in self.g):
+                text += " Which calculated level it is rests on its g values alone."
+            out.append(text)
         if scheme.truncation_error is not None and len(index):
             error = float(np.max(scheme.truncation_error[index]))
             out.append(f"The truncated basis shifts the fitted levels by up to about {error:.2g} "
@@ -732,6 +761,7 @@ class LevelFit:
         ``"common"``: one fitted shift; every level, also one at 0, is a datum with its sigma.
         ``"multiplet"``: one fitted shift per multiplet (only splittings count). A multiplet with
         one observed level then says nothing; it is not counted as a datum, and a warning says so.
+        If that level has g values, they are data, and they alone choose the calculated level.
         ``None``: calculated absolute energies.
     truncate, extra : see :class:`~starkfield.hamiltonian.Hamiltonian`. The names in ``extra`` are
         parameters like any other, e.g. those of
@@ -905,7 +935,7 @@ class LevelFit:
             raise ValueError(f"missing parameters: {', '.join(missing)}")
         p = self.problem
         r = p.residual(np.array([params[n] for n in p.names], float))
-        return np.delete(r, [rows[0] for rows in p.groups if len(rows) == 1])
+        return np.delete(r, p.idle_rows)
 
     # ------------------------------------------------------------ certificate
     def certify(self, result: FitResult | None = None, box=None, **options) -> FitResult:

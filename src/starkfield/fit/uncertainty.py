@@ -175,7 +175,8 @@ def bootstrap(fit: FitResult, n: int = 200, kind: str = "parametric", seed: int 
     ``"parametric"``: best fit plus Gaussian noise with the given sigmas. ``"residual"``: best fit
     plus weighted residuals drawn with replacement, centred and multiplied by sqrt(n/dof) to make
     up for the fitted parameters; this uses the actual scatter, so the sigmas matter only as
-    relative weights, and it needs dof > 0 and enough data to be useful.
+    relative weights, and it needs dof > 0 and enough data to be useful. A level that is alone with
+    its fitted shift has no residual: none is drawn from it or for it.
     """
     _need_determined(fit, "bootstrap")
     rng = np.random.default_rng(seed)
@@ -184,9 +185,11 @@ def bootstrap(fit: FitResult, n: int = 200, kind: str = "parametric", seed: int 
     elif kind == "residual":
         if fit.dof <= 0:
             raise ValueError("the residual bootstrap needs dof > 0: a perfect fit has no residuals")
-        r = fit.problem.residual(fit.x, fit.match)
-        pool = (r - r.mean()) * math.sqrt(fit.problem.n_data / fit.dof)
-        noise = rng.choice(pool, size=(n, fit.problem.n_data))
+        kept = np.delete(np.arange(fit.problem.n_data), fit.problem.idle_rows)
+        r = fit.problem.residual(fit.x, fit.match)[kept]
+        pool = (r - r.mean()) * math.sqrt(fit.n_data / fit.dof)
+        noise = np.zeros((n, fit.problem.n_data))
+        noise[:, kept] = rng.choice(pool, size=(n, len(kept)))
     else:
         raise ValueError("kind must be 'parametric' or 'residual'")
     done, failed = _refits(fit, noise)

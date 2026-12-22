@@ -10,7 +10,8 @@ our assumption.
 D2 allows nine B^k_q, and zeta makes ten unknowns; seven levels are six differences. We fit the
 levels alone from random starts, then with the three g values, and ask which predictions stay open.
 No certificate: ten parameters are too many for one. --full uses 100 starts instead of 12 and also
-moves the g values by their error to see which predictions follow.
+moves the g values by their error to see which predictions follow (8 local refits from the best
+fit, so the spreads found are lower bounds).
 
     python examples/02_yb_garnet.py [--full] [--plot levels.png]
 """
@@ -102,7 +103,8 @@ lowest 2F5/2 doublet |g|         not measured here   {row(g_upper)}""")
         low, high = np.min(moved, axis=0), np.max(moved, axis=0)
         out.update(next_low=low[1], next_high=high[1], upper_low=low[2], upper_high=high[2])
         print(f"""
-Each g datum moved by +-{G_SIGMA} (largest chi2 {max(chi2):.1f}):
+Each g datum moved by +-{G_SIGMA}, one local refit from the best fit for each of the 8 sign
+choices, so these spreads are lower bounds (largest chi2 {max(chi2):.1f}):
 second 2F7/2 doublet |g|         {span(low[1], high[1])}
 lowest 2F5/2 doublet |g|         {span(low[2], high[2])}""")
     if plot:

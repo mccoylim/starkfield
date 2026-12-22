@@ -19,7 +19,7 @@ multiplet centre reproduces exactly; "dof" is informative levels minus centres a
 | 5 Nd3+:CaWO4 | Gualtieri 1971 | rms, 24 levels | 9.51 (their set, our code; they print 9.4) | 9.44 certified in +-2500 cm^-1; 3.85 with J mixing | their set is nearly the best of their model; J mixing matters |
 | 5 Er3+:CaWO4 | Gualtieri 1971 | rms, 14 levels | 10.32 (rebuilt model; they print 7.19) | 4.64 rebuilt, certified in +-2500 cm^-1; 6.33 with J mixing | data do not fix the field |
 | 6 Er3+:CaF2 | Moull 2024 (preprint) | the paper's own objective, 23 f values | printed A: 2.035 | 2.035 from the printed A; 2.021 best found | their fit comes out; other A fit about as well |
-| 7 Ho3+:LiYF4 | Matmon 2016 | rms of 13 hyperfine spacings | 0.063 | 0.064, hyperfine constant not used | equal |
+| 7 Ho3+:LiYF4 | Matmon 2016 | rms of 13 hyperfine spacings, magnitudes | 0.063 | 0.064, hyperfine constant not used | equal |
 | 8 171Yb3+ | Kindem 2018, Tiranov 2018 | zero-field spacings, ODMR lines | printed | reproduced; two lines 3.4 MHz off | consistency check |
 | 9 Yb2Ti2O7, neutrons | Gaudet 2015 (preprint) | levels, wavefunctions, g_z and g_perp | g 1.85, 3.62 | 1.99, 3.75, also from their wavefunctions | levels agree; printed g do not follow |
 
@@ -47,8 +47,9 @@ these ranges differ between computers, by up to 0.6. Adding the three measured g
 starts and 22 of 100; these are one parameter set up to the choice of axes. No start reaches the
 measured g exactly, and 2 first-order flat directions remain, so there are no error bars. Moving
 each g by +-0.05 (`--full`) changes the second 2F7/2 doublet's g over 0.7-2.3, 1.8-2.6, 2.7-3.4, and
-the lowest 2F5/2 doublet's over 0.2-0.3, 1.5-1.9, 2.6-2.8. The ten-parameter
-fits of the 1967 companion paper were not read and are not compared.
+the lowest 2F5/2 doublet's over 0.2-0.3, 1.5-1.9, 2.6-2.8. These come from one local refit from the
+best fit for each of the 8 sign choices, so with 2 flat directions they are lower bounds of the true
+spreads. The ten-parameter fits of the 1967 companion paper were not read and are not compared.
 
 ## 3. Er3+ in LiYF4 (`03_er_liyf4.py`, `--full`)
 
@@ -64,14 +65,15 @@ fits of the 1967 companion paper were not read and are not compared.
 levels inform, and the level fits have 8 (D2d) and 7 (S4) degrees of freedom. In the two "levels
 only" rows the g values were in neither the fit nor a prior, so they are predictions; the
 representation labels of the levels, which the paper assigns, are used. Each multiplet's centre is
-free in all rows and the free-ion part is taken from the 2016 set. The extra S4 parameter (B64i =
-141 cm^-1) lowers the level rms from 2.95 to 0.44. It does not show that S4 always predicts g
-better: the second-best D2d minimum of the levels (rms 4.08) has g rms 0.55. The best D2d fit of
-levels and g puts a level other than the observed one lowest. On the 9 doublets for which the paper
-lists N. Karayianis's calculated g, his rms is 1.31 and ours (S4, levels only) 0.68; he fitted
-spin-orbit and crystal-field parameters to another group's 4I levels (p. 1317). Signs of g were not
-compared. The 2016 paper (Cheng et al.) was not read: its numbers come from qlanth, and we do not
-know which data it was fitted to. Its Z2 and Z3 are at 6.0 and 6.9 cm^-1 (observed 17.25, 28.97).
+free in all rows and the free-ion part is taken from the 2016 set. The extra S4 parameter (|B64i| =
+141 cm^-1; its sign depends on the choice of axes) lowers the level rms from 2.95 to 0.44. It does
+not show that S4 always predicts g better: the second-best D2d minimum of the levels (rms 4.08) has
+g rms 0.55. The best D2d fit of levels and g puts a level other than the observed one lowest. On the
+9 doublets for which the paper lists N. Karayianis's calculated g, his rms is 1.31 and ours (S4,
+levels only) 0.68; he fitted spin-orbit and crystal-field parameters to another group's 4I levels
+(p. 1317). Signs of g were not compared. The 2016 paper (Cheng et al.) was not read: its numbers
+come from qlanth, and we do not know which data it was fitted to. Its Z2 and Z3 are at 6.0 and 6.9
+cm^-1 (observed 17.25, 28.97).
 
 ## 4. Er3+ in YVO4 (`04_er_yvo4.py`, `--full`)
 
@@ -79,12 +81,12 @@ The paper prints an rms of 6.71 for 59 levels and does not define it; the calcul
 Table 3 give 6.75 over the 58 rows (6.70 if divided by 59). With its parameters our calculation
 gives 7.05 (J mixing differs slightly). Every multiplet with data has at least two levels, so all 58
 inform: 40 degrees of freedom. Starting from its set a local fit reaches 6.93. From many starts
-there are three minima, 6.88, 6.90 and 6.93, with B20 between -192 and -222 and B40 between 186 and
-224 cm^-1; 400 starts find nothing lower. The differences are too small to prefer one, and errors
-scaled by chi2/dof are 24 to 39 cm^-1. Leaving one level out, the fit predicts it with an rms of
-10.1, against 6.88 in the fit. The measured ground g_par, g_perp (3.544, 7.085, Ranon 1968 as quoted
-later) are not given by the printed set (6.26, 5.71) or by the level fit (6.01, 5.81). With g in the
-fit they are nearly reached (3.57, 7.13) at a level rms of 8.75.
+there are three minima, 6.88, 6.90 and 6.93, with B20 between -192 and -222.5 and B40 between 186
+and 224 cm^-1; 400 starts find nothing lower. The differences are too small to prefer one, and
+errors scaled by sqrt(chi2/dof) are 24 to 39 cm^-1. Leaving one level out, the fit predicts it with
+an rms of 10.1, against 6.88 in the fit. The measured ground g_par, g_perp (3.544, 7.085, Ranon 1968
+as quoted later) are not given by the printed set (6.26, 5.71) or by the level fit (6.01, 5.81).
+With g in the fit they are nearly reached (3.57, 7.13) at a level rms of 8.75.
 
 ## 5. Nd3+ and Er3+ in CaWO4 (`05_cawo4.py`)
 
@@ -147,11 +149,13 @@ gamma_5,6 doublets, where symmetry makes g_perp vanish.
 ## 7. Ho3+ in LiYF4, hyperfine structure (`07_ho_liyf4.py`)
 
 Both calculations use the same crystal field, fitted elsewhere to LiHoF4 data. Ours takes a_l from a
-tabulated <r^-3> and the nuclear moment instead of the printed constant. Over 13 measured spacings
-the rms is 0.064 cm^-1 against 0.063; for 5I8 and 5I7 it is 0.015 against 0.016. In 5I6, 5I5 and
-5F5, whose levels lie close together, both miss several spacings by a factor of two or more. The
-script also gives the fields along c where electro-nuclear levels of the ground doublet cross (every
-22.6 mT); the paper has no field data.
+tabulated <r^-3> and the nuclear moment instead of the printed constant. Magnitudes are compared:
+the paper prints signed spacings, and its calculated sign differs from the measured one for 4 of the
+13 (with signs its rms would be 0.094 cm^-1), while our script computes no sign. Over the magnitudes
+of the 13 measured spacings the rms is 0.064 cm^-1 against 0.063; for 5I8 and 5I7 it is 0.015
+against 0.016. In 5I6, 5I5 and 5F5, whose levels lie close together, both miss several spacings by a
+factor of two or more. The script also gives the fields along c where electro-nuclear levels of the
+ground doublet cross (every 22.6 mT); the paper has no field data.
 
 ## 8. 171Yb3+ in YVO4 and Y2SiO5, zero field (`08_yb171.py`)
 
