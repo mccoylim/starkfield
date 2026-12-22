@@ -1,0 +1,481 @@
+"""Certified level fits: validity of the bound, planted minima, independent grid and local searches."""
+import tracemalloc
+from decimal import Decimal, localcontext
+
+import numpy as np
+import pytest
+from scipy import ndimage
+from scipy.optimize import least_squares, minimize
+
+from starkfield import Hamiltonian, Ion, free_ion
+from starkfield.fit import certify as module
+from starkfield.fit.certify import Block, LevelProblem, certify
+
+D2D = ["B20", "B40", "B44", "B60", "B64"]
+
+
+def random_block(rng, n, d, real=True, zero=False):
+    x = rng.normal(size=(d + 1, n, n)) + (0 if real else 1j * rng.normal(size=(d + 1, n, n)))
+    x = (x + x.conj().transpose(0, 2, 1)) / 2
+    return (0 * x[0] if zero else 3 * x[0]), x[1:]
+
+
+def direct_levels(blocks, x):
+    """Levels of each block, one eigvalsh per block; independent of the module's code."""
+    out = []
+    for b in blocks:
+        b = module._as_block(b)
+        out.append(np.linalg.eigvalsh(b.h0 + np.tensordot(x, b.h, 1))[::b.repeat])
+    return out
+
+
+def direct_chi2(problem, x):
+    per_block = direct_levels(problem.blocks, x)
+    merged = np.sort(np.concatenate(per_block))
+    lam = np.array([(merged if b is None else per_block[b])[k]
+                    for b, k in zip(problem.irreps, problem.positions)])
+    r, w = lam - problem.energies, problem.weights
+    c = {"free": w @ r / w.sum(), "fixed": 0.0, "ground": merged[0]}[problem.offset]
+    return w @ (r - c) ** 2
+
+
+def make_problems(kind, rng):
+    d = int(rng.integers(1, 5))
+    e = lambda n: np.sort(rng.normal(size=n)) * 4                                    # noqa: E731
+    w = lambda n: 10 ** rng.uniform(-1, 1, n)                                        # noqa: E731
+    if kind == "real":
+        return [LevelProblem([random_block(rng, 4, d, zero=True), random_block(rng, 3, d, zero=True)],
+                             e(7))]
+    if kind == "complex":
+        return [LevelProblem([random_block(rng, 5, d, False)], e(5), w(5))]
+    if kind == "degenerate":                                # equal blocks: every level is double
+        b = random_block(rng, 3, d, zero=True)
+        return [LevelProblem([b, (b[0].copy(), b[1].copy())], e(6))]
+    if kind == "missing":
+        return [LevelProblem([random_block(rng, 6, d), random_block(rng, 4, d)], e(4), w(4),
+                             positions=[0, 2, 3, 7])]
+    if kind == "irreps":
+        return [LevelProblem([random_block(rng, 4, d), random_block(rng, 4, d)], e(5), w(5),
+                             positions=[0, 2, 1, 3, 1], irreps=[0, 0, 1, 1, None])]
+    if kind == "fixed":
+        return [LevelProblem([random_block(rng, 5, d)], e(4), offset="fixed")]
+    if kind == "ground":
+        return [LevelProblem([random_block(rng, 3, d), random_block(rng, 3, d)], np.abs(e(3)),
+                             positions=[1, 0, 2], irreps=[0, 1, 1], offset="ground")]
+    if kind == "pairs":                                     # quaternionic block: Kramers pairs inside
+        blocks = []
+        for m in (3, 2):
+            a = rng.normal(size=(d + 1, m, m)) + 1j * rng.normal(size=(d + 1, m, m))
+            c = rng.normal(size=(d + 1, m, m)) + 1j * rng.normal(size=(d + 1, m, m))
+            a, c = a + a.conj().transpose(0, 2, 1), c - c.transpose(0, 2, 1)
+            h = np.block([[a, c], [-c.conj(), a.conj()]])
+            blocks.append((h[0], h[1:], 2, 2))
+        return [LevelProblem(blocks, e(5))]
+    return [LevelProblem([random_block(rng, 4, d)], e(4)),  # two multiplets with their own shifts
+            LevelProblem([random_block(rng, 5, d, False)], e(3), w(3), positions=[1, 2, 4])]
+
+
+KINDS = ["real", "complex", "degenerate", "missing", "irreps", "fixed", "ground", "pairs", "two"]
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_model_cost_is_chi2(kind):
+    rng = np.random.default_rng(1)
+    problems = make_problems(kind, rng)
+    model = module._Model(problems)
+    x = rng.normal(size=(20, model.d))
+    expected = [sum(direct_chi2(p, xi) for p in problems) for xi in x]
+    s, g = model.sums(x)
+    np.testing.assert_allclose(model.cost(s), expected, rtol=1e-9)
+    step = 1e-6
+    for i in range(model.d):
+        shift = step * np.eye(model.d)[i]
+        numeric = (model.sums(x + shift)[0] - model.sums(x - shift)[0]) / (2 * step)
+        np.testing.assert_allclose(g[:, :, i], numeric, atol=1e-4)
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_bound_never_exceeds_the_minimum(kind):
+    """600 random simplices per kind, sampled and then locally refined inside the simplex."""
+    rng = np.random.default_rng(2)
+    informative, tight = 0, []
+    for _ in range(6):
+        problems = make_problems(kind, rng)
+        model = module._Model(problems)
+        d, k = model.d, 100
+        size = 10 ** rng.uniform(-2.5, 0.7, (k, 1, 1))
+        vx = rng.normal(size=(k, 1, d)) * rng.uniform(0, 3, (k, 1, 1)) + size * rng.normal(size=(k, d + 1, d))
+        vx[:5, 0] = 0.0                                     # H0 = 0: all levels meet at x = 0
+        model.set_margin(np.abs(vx).max((0, 1)))
+        lower = model.sums(vx.reshape(-1, d))[0].reshape(k, d + 1, -1)
+        t = rng.dirichlet(np.ones(d + 1), k)
+        z = np.einsum("kp,kpi->ki", t, vx)
+        s, g = model.sums(z)
+        upper = s[:, None] + np.einsum("kpi,kmi->kpm", vx - z[:, None], g)
+        bound = module._lower_bound(model, lower, upper, np.inf, 8)
+
+        def cost(t):
+            return model.cost(model.sums(np.einsum("ksp,kpi->ksi", t, vx).reshape(-1, d), False)[0]
+                              ).reshape(t.shape[:2])
+        t = np.concatenate([rng.dirichlet(np.full(d + 1, 0.5), (k, 300)), np.tile(np.eye(d + 1), (k, 1, 1))], 1)
+        r = np.arange(k)
+        for shrink in 0.5 ** np.arange(14):
+            c = cost(t)
+            best, least = t[r, c.argmin(1)], c.min(1)
+            t = best[:, None] + shrink * (rng.dirichlet(np.full(d + 1, 0.5), (k, 40)) - best[:, None])
+            t = np.concatenate([best[:, None], t], 1)
+        assert np.all(bound <= least * (1 + 1e-12) + 1e-12)
+        informative += np.sum(bound > 0)
+        ok = (least > 1e-3) & (size[:, 0, 0] < 0.05)
+        tight += list(bound[ok] / least[ok])
+    assert informative > 200
+    assert np.median(tight) > 0.8                           # not trivially valid
+
+
+def er_problem(names, noise, seed):
+    """Er3+ 4I15/2 in D2d (or D4h...) with random parameters and noise in cm^-1; blocks from the package."""
+    rng = np.random.default_rng(seed)
+    blocks = Hamiltonian(Ion("Er3+", basis="multiplet"), "D2d").blocks(names)
+    size = np.array([np.linalg.norm(np.concatenate([b.derivatives[i].ravel() for b in blocks]))
+                     for i in range(len(names))])
+    x = rng.normal(size=len(names))
+    x *= 400 / np.linalg.norm(x) / size
+    e = np.sort(np.concatenate(direct_levels(blocks, x))) + rng.normal(size=8) * noise
+    return LevelProblem(blocks, e), x
+
+
+def local_minima(problem, lo, hi, starts, seed):
+    rng = np.random.default_rng(seed)
+
+    def residual(x):
+        lam = np.sort(np.concatenate(direct_levels(problem.blocks, x))) - problem.energies
+        return lam - lam.mean()
+    fits = [least_squares(residual, rng.uniform(lo, hi), x_scale=hi - lo) for _ in range(starts)]
+    return [2 * f.cost for f in fits], [f.x for f in fits]
+
+
+@pytest.mark.parametrize("names,seed", [(["B20", "B40"], 0), (["B20", "B40", "B60"], 1),
+                                        (["B20", "B40", "B44", "B60"], 2)])
+def test_minimum_equals_best_of_many_local_fits(names, seed):
+    problem, x = er_problem(names, 3.0, seed)
+    cert = certify(problem, names=names)
+    assert cert.finished and cert.covers_all
+    assert np.all((cert.lo <= x) & (x <= cert.hi))
+    assert cert.gap <= 1.001e-3 * cert.chi2
+    chi2, xs = local_minima(problem, cert.lo, cert.hi, 60, seed)
+    assert min(chi2) >= cert.lower_bound
+    assert cert.chi2 == pytest.approx(min(chi2), rel=1.1e-3)
+    assert direct_chi2(problem, cert.x) == pytest.approx(cert.chi2, rel=1e-8)
+    assert "for all parameter values" in cert.summary()
+
+    worst = xs[int(np.argmax(chi2))]                        # start from the worst local minimum
+    again = certify(problem, x0=np.clip(worst, cert.lo, cert.hi), starts=0, names=names)
+    assert again.finished and again.chi2 == pytest.approx(cert.chi2, rel=1.1e-3)
+
+
+def test_finds_the_minimum_that_a_short_multistart_misses():
+    problem, _ = er_problem(["B20", "B40", "B44", "B60"], 3.0, 5)
+    cert = certify(problem)
+    missed = 0
+    for seed in range(5):
+        chi2, xs = local_minima(problem, cert.lo, cert.hi, 3, seed)
+        k = int(np.argmin(chi2))
+        if chi2[k] > 1.5 * cert.chi2:
+            missed += 1
+            again = certify(problem, x0=np.clip(xs[k], cert.lo, cert.hi), starts=0)
+            assert again.finished and again.chi2 == pytest.approx(cert.chi2, rel=1.1e-3)
+    assert cert.finished and missed >= 1
+
+
+def test_cubic_two_parameters_against_grid():
+    """J = 15/2 in O_h (Lea-Leask-Wolf problem): 2 G6/G7 doublets and 3 quartets, fine 2D grid."""
+    rng = np.random.default_rng(3)
+    blocks = Hamiltonian(Ion("Er3+", basis="multiplet"), "Oh").blocks(["B40", "B60"])
+    assert sorted(b.degeneracy * len(b.constant) for b in blocks) == [2, 2, 12]
+    e = np.sort(np.concatenate(direct_levels(blocks, np.array([600.0, 150.0])))) + rng.normal(size=5) * 4
+    problem = LevelProblem(blocks, e)
+    cert = certify(problem, near=0.5)
+    assert cert.finished and cert.covers_all
+    h = [module._as_block(b).h for b in blocks]
+    # the grid extends 20 % beyond the certified region
+    axes = [np.linspace(1.2 * a, 1.2 * b, 1201) for a, b in zip(cert.lo, cert.hi)]
+    grid = np.stack(np.meshgrid(*axes, indexing="ij"), -1).reshape(-1, 2)
+    lam = np.sort(np.concatenate([np.linalg.eigvalsh(np.tensordot(grid, m, 1)) for m in h], 1), 1) - e
+    chi2 = np.sum((lam - lam.mean(1, keepdims=True)) ** 2, 1)
+    assert chi2.min() >= cert.lower_bound
+    fine = minimize(lambda x: direct_chi2(problem, x), grid[chi2.argmin()], method="Nelder-Mead",
+                    options={"xatol": 1e-9, "fatol": 1e-12})
+    assert cert.chi2 == pytest.approx(fine.fun, rel=1.1e-3)
+    # every grid point below the threshold lies in a reported region
+    good = grid[chi2 <= 1.5 * cert.chi2]
+    inside = [np.any([np.all((r.lo <= x) & (x <= r.hi)) for r in cert.regions]) for x in good]
+    assert len(good) and all(inside)
+
+
+def test_degeneracies_in_the_region():
+    """J = 1, H = diag(1, -2, 1): |H| = 2.449, more than sqrt(1) or a rule with a single degeneracy."""
+    o = np.diag([1.0, -2.0, 1.0])
+    singlet, doublet = (np.zeros((1, 1)), o[1:2, 1:2][None], 1), (np.zeros((1, 1)), o[:1, :1][None], 2)
+    labelled = LevelProblem([singlet, doublet], [-2.0, 1.0], irreps=[0, 1])
+    merged = LevelProblem([singlet, doublet], [-2.0, 1.0])
+    for problem in (labelled, merged):
+        model = module._Model([problem])
+        lo, hi = module._all_parameter_box(model, [problem], 0.0)
+        assert lo[0] <= 1.0 <= hi[0]
+        cert = certify(problem)
+        assert cert.finished and cert.covers_all and cert.x[0] == pytest.approx(1.0)
+    lo, hi = module._all_parameter_box(module._Model([labelled]), [labelled], 0.0)
+    assert hi[0] == pytest.approx(1.0, abs=1e-5)            # sharp when the labels are known
+
+
+@pytest.mark.parametrize("ion,group", [("Tm3+", "D2d"), ("Pr3+", "D2d"), ("Er3+", "D2d"), ("Er3+", "Oh")])
+@pytest.mark.parametrize("labels", [True, False])
+def test_region_contains_every_fit_as_good(ion, group, labels):
+    """For random x and random data, x lies in the region computed from chi(x)."""
+    rng = np.random.default_rng(4)
+    names = D2D if group == "D2d" else ["B40", "B60"]
+    blocks = Hamiltonian(Ion(ion, basis="multiplet"), group).blocks(names)
+    if ion in ("Tm3+", "Pr3+"):
+        assert {b.degeneracy for b in blocks} == {1, 2}     # singlets and doublets
+    sizes = [len(b.constant) // b.repeat for b in blocks]
+    model, close = None, 0.0
+    for _ in range(300):
+        x = rng.normal(size=len(names)) * 10 ** rng.uniform(1, 3)
+        per_block = direct_levels(blocks, x)
+        scale = 10 ** rng.uniform(-3, 2)
+        w = 10 ** rng.uniform(-1, 1, sum(sizes))
+        if labels:
+            e = np.concatenate(per_block) + rng.normal(size=sum(sizes)) * scale
+            problem = LevelProblem(blocks, e, w, irreps=np.repeat(np.arange(len(sizes)), sizes))
+        else:
+            e = np.sort(np.concatenate(per_block)) + rng.normal(size=sum(sizes)) * scale
+            keep = np.arange(sum(sizes)) if rng.random() < 0.5 else np.array([0, 2, sum(sizes) - 1])
+            problem = LevelProblem(blocks, e[keep], w[keep], positions=keep)
+        model = module._Model([problem])
+        lo, hi = module._all_parameter_box(model, [problem], np.sqrt(direct_chi2(problem, x)))
+        assert np.all((lo <= x) & (x <= hi))
+        close = max(close, np.max(np.abs(x) / np.maximum(hi, -lo)))
+    assert close > 0.3                                      # the region is not absurdly large
+
+
+def test_non_kramers_fit_over_all_parameters():
+    """Tm3+ 3H6 in D2d: 7 singlets and 3 doublets with irrep labels, three free parameters."""
+    names = ["B20", "B40", "B44"]
+    blocks = Hamiltonian(Ion("Tm3+", basis="multiplet"), "D2d").blocks(names)
+    rng = np.random.default_rng(6)
+    x = np.array([300.0, -500.0, 700.0])
+    sizes = [len(b.constant) for b in blocks]
+    e = np.concatenate(direct_levels(blocks, x)) + rng.normal(size=sum(sizes)) * 2
+    cert = certify(LevelProblem(blocks, e, irreps=np.repeat(np.arange(len(sizes)), sizes)), names=names)
+    assert cert.finished and cert.covers_all
+    np.testing.assert_allclose(cert.x * [1, 1, np.sign(cert.x[2])], x, atol=30)
+
+
+def test_no_claim_beyond_the_box():
+    blocks = Hamiltonian(Ion("Er3+", basis="multiplet"), "D2d").blocks(["B20", "B40"])
+    e = np.sort(np.concatenate(direct_levels(blocks, np.array([200.0, 100.0]))))
+    e[-1] = np.nan                                          # highest level missing: x is not bounded
+    with pytest.raises(ValueError, match="box"):
+        certify(LevelProblem(blocks, e))
+    cert = certify(LevelProblem(blocks, e), box=([-400, -400], [400, 400]))
+    assert cert.finished and not cert.covers_all
+    assert "Nothing is claimed outside the box" in cert.summary()
+    assert "all parameter values" not in cert.summary()
+    shift = [(np.zeros((2, 2)), np.array([np.diag([1.0, -1.0]), np.eye(2)]))]
+    with pytest.raises(ValueError, match="box"):            # a common shift is not bounded by the levels
+        certify(LevelProblem(shift, [0.0, 1.0]))
+    b6 = Hamiltonian(Ion("Pr3+", basis="multiplet", multiplet="3F2"), "D2d").blocks(["B20", "B60"])
+    with pytest.raises(ValueError, match="box"):            # rank 6 does not act on J = 2
+        certify(LevelProblem(b6, np.arange(sum(len(b.constant) for b in b6)) * 10.0))
+
+
+def test_exact_data_and_limits():
+    problem, x = er_problem(D2D, 0.0, 7)
+    cert = certify(problem)                                 # chi2 = 0: needs the absolute tolerance
+    assert cert.finished and cert.chi2 < 1e-6 and cert.lower_bound >= 0
+    np.testing.assert_allclose(np.abs(cert.x), np.abs(x), rtol=1e-3)
+
+    problem, _ = er_problem(D2D, 3.0, 8)
+    full = certify(problem)
+    early = certify(problem, max_cells=30000)
+    assert full.finished and not early.finished
+    assert 0 <= early.lower_bound <= full.chi2
+    assert "stopped at its limit" in early.summary()
+    timed = certify(problem, max_seconds=1.0)
+    assert not timed.finished and timed.seconds < 3
+
+
+def upper_level_problem(square, target):
+    """Upper eigenvalue sqrt(x^2 + square) of [[x, s], [s, -x]], compared with ``target``, no shift."""
+    s = np.sqrt(square)
+    block = (np.array([[0, s], [s, 0]]), np.array([[[1.0, 0], [0, -1.0]]]))
+    return LevelProblem([block], [target], positions=[1], offset="fixed")
+
+
+def test_discarded_simplices_count_in_the_bound(monkeypatch):
+    """chi2 = 91 + x^2. With incumbent 100 and tolerance 10, cells around 0 are discarded near 91."""
+    model = module._Model([upper_level_problem(91.0, 0.0)])
+    model.set_margin(np.array([4.0]))
+    # keep the incumbent at 100, as if no better point had been found
+    monkeypatch.setattr(model, "cost", lambda s: np.full(len(s), np.inf))
+    for max_cells in (1, 2, 3, 5, 8, 10**6):
+        found = module._search(model, np.array([-3.0]), np.array([4.0]), np.eye(1), np.array([3.0]), 100.0,
+                               rel=0.0, atol=10.0, min_size=0.0, max_cells=max_cells, deadline=np.inf,
+                               memory=1e8)
+        assert found.chi2 == 100 and found.lower <= 91
+    assert found.finished and found.lower >= 90
+
+
+def test_rounding_margin_is_taken_before_squaring():
+    """Residual near 1000 on tiny simplices, against 40-digit arithmetic."""
+    problem = upper_level_problem(2.0, -1000.0)
+    model = module._Model([problem])
+    model.set_margin(np.array([3.0]))
+    margin = float(model.margin.max())
+    rng = np.random.default_rng(12)
+    centre = rng.uniform(-2, 2, 2000)
+    vx = centre[:, None, None] + 1e-12 * np.array([[-1.0], [1.0]])
+    lower = model.sums(vx.reshape(-1, 1))[0].reshape(2000, 2, -1)
+    s, g = model.sums(centre[:, None])
+    upper = s[:, None] + np.einsum("kpi,kmi->kpm", vx - centre[:, None, None], g)
+    bound = module._lower_bound(model, lower, upper, np.inf, 4)
+    s = Decimal(float(np.sqrt(2.0)))
+    with localcontext() as context:
+        context.prec = 40
+        for b, points in zip(bound, vx[:, :, 0]):
+            exact = min((Decimal(float(x)) ** 2 + s * s).sqrt() + 1000 for x in points)
+            # the whole margin of the residual is there; taken from chi2 it would be 2000 times too small
+            assert Decimal(float(b)).sqrt() <= exact - Decimal(margin) / 2
+            assert float(exact) - np.sqrt(b) < 1e-9
+
+
+def test_jacobian_has_the_shift_removed():
+    """With a fitted shift the weighted mean of the residual derivatives is zero."""
+    rng = np.random.default_rng(13)
+    w = 10 ** rng.uniform(-1, 1, 5)
+    problem = LevelProblem([random_block(rng, 5, 3)], np.arange(5.0), w)
+    model = module._Model([problem])
+    x = rng.normal(size=3)
+    jacobian = model.a @ model.sums(x[None])[1][0]
+    np.testing.assert_allclose(np.sqrt(w) @ jacobian, 0, atol=1e-12)
+    step = 1e-5 * np.eye(3)
+    lam = np.array([direct_levels(problem.blocks, x + h)[0] - direct_levels(problem.blocks, x - h)[0]
+                    for h in step]).T / 2e-5
+    full = np.column_stack([lam, -np.ones(5)])              # shift as an explicit parameter
+    covariance = np.linalg.inv(full.T @ (w[:, None] * full))[:3, :3]
+    np.testing.assert_allclose(np.linalg.inv(jacobian.T @ jacobian), covariance, rtol=1e-6)
+
+
+def test_short_reprs():
+    problem, _ = er_problem(D2D[:2], 3.0, 0)
+    cert = certify(problem, near=0.5, names=D2D[:2])
+    for text in (repr(cert), repr(cert.regions[0])):
+        assert len(text.splitlines()) < 10 and len(text) < 500
+    assert "B20=" in repr(cert) and "all parameter values" in repr(cert)
+
+
+def test_memory_limit():
+    problem, _ = er_problem(D2D, 3.0, 8)
+    tracemalloc.start()
+    try:
+        cert = certify(problem, max_memory=3e7, max_seconds=30)
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    assert cert.finished and peak < 6e7
+
+
+def test_symmetry_copies():
+    names = ["B40", "B44", "B60", "B64"]
+    problem, _ = er_problem(names, 3.0, 9)
+    auto = certify(problem, names=names)
+    assert [s.tolist() for s in auto.symmetries] == [[1, -1, 1, -1]]
+    none = certify(problem, names=names, symmetries=None)
+    stated = certify(problem, names=names, symmetries=[[1, -1, 1, -1]])
+    assert none.chi2 == pytest.approx(auto.chi2, rel=1.1e-3) == pytest.approx(stated.chi2, rel=1.1e-3)
+    assert auto.cells < 0.7 * none.cells
+    with pytest.raises(ValueError, match="not a symmetry"):
+        certify(problem, symmetries=[[-1, 1, 1, 1]])
+
+
+def test_near_optimal_regions_against_grid():
+    """Er3+ with B20 and B44: the sign of B44 is free, so the regions come in pairs."""
+    problem, _ = er_problem(["B20", "B44"], 5.0, 1)
+    alone = certify(problem, near=1.0, symmetries=None)
+    folded = certify(problem, near=1.0)
+    assert len(alone.regions) == 2 and len(folded.regions) == 1
+    axes = [np.linspace(a, b, 301) for a, b in zip(alone.lo, alone.hi)]
+    chi2 = np.array([[direct_chi2(problem, np.array([p, q])) for q in axes[1]] for p in axes[0]])
+    labels, count = ndimage.label(chi2 <= 2 * alone.chi2)
+    assert count == 2
+    for c in range(1, count + 1):                           # each basin lies in one reported region
+        i, j = np.nonzero(labels == c)
+        points = np.stack([axes[0][i], axes[1][j]], 1)
+        assert any(np.all((r.lo <= points) & (points <= r.hi)) for r in alone.regions)
+    for r in alone.regions:
+        assert r.chi2 == pytest.approx(alone.chi2, rel=1e-6)
+    assert "2 separate regions" in alone.summary()
+
+
+def test_family_of_equivalent_fits_is_one_region():
+    """[[a, 0, b], [0, -a, b], [b, b, 0]] has eigenvalues 0, +-sqrt(a^2 + 2 b^2): an ellipse of fits."""
+    h1 = np.diag([1.0, -1.0, 0.0])
+    h2 = np.array([[0, 0, 1.0], [0, 0, 1.0], [1.0, 1.0, 0]])
+    cert = certify(LevelProblem([(np.zeros((3, 3)), np.array([h1, h2]))], [-20.0, 3.0, 17.0]), near=0.5,
+                   symmetries=None)
+    assert cert.chi2 == pytest.approx(13.5)                 # levels -s, 0, s: s = 18.5
+    assert len(cert.regions) == 1
+    np.testing.assert_allclose(cert.regions[0].hi, [18.5, 18.5 / np.sqrt(2)], rtol=0.2)
+
+
+def test_two_multiplets_together():
+    """4I15/2 and 4I13/2 of Er3+ share the parameters; each has its own shift."""
+    names, x = ["B20", "B40", "B44"], np.array([250.0, -400.0, 600.0])
+    rng = np.random.default_rng(11)
+    problems = []
+    for label, shift in (("4I15/2", 0.0), ("4I13/2", 6500.0)):
+        blocks = Hamiltonian(Ion("Er3+", basis="multiplet", multiplet=label), "D2d").blocks(names)
+        e = np.sort(np.concatenate(direct_levels(blocks, x))) + shift
+        problems.append(LevelProblem(blocks, e + rng.normal(size=len(e))))
+    cert = certify(problems, names=names)
+    assert cert.finished and cert.covers_all
+    np.testing.assert_allclose(cert.x, x, atol=25)
+    assert sum(direct_chi2(p, cert.x) for p in problems) == pytest.approx(cert.chi2)
+
+
+def test_j_mixed_yb():
+    """All 14 states of Yb3+ in D2d with fixed zeta; H0 is not zero and one level is missing."""
+    x = np.array([-200.0, 350.0, 800.0, -650.0, 120.0])
+    blocks = Hamiltonian(Ion("Yb3+"), "D2d").blocks(D2D, {"zeta": 2900.0})
+    lam = np.sort(np.concatenate(direct_levels(blocks, x)))
+    e = lam - lam[0] + np.random.default_rng(0).normal(size=7) * 2
+    e[5] = np.nan
+    cert = certify(LevelProblem(blocks, e), box=(x - 1500, x + 1500), names=D2D, max_seconds=100)
+    assert cert.finished
+    assert cert.lower_bound <= direct_chi2(LevelProblem(blocks, e), x)
+
+
+@pytest.mark.parametrize("width", [30.0, pytest.param(150.0, marks=pytest.mark.slow)])
+def test_j_mixed_er(width):
+    """All 364 states of Er3+ in D2d (two 91 x 91 blocks), 15 observed levels, five free parameters."""
+    x = np.array([-200.0, 350.0, 800.0, -650.0, 120.0])
+    blocks = Hamiltonian(Ion("Er3+"), "D2d").blocks(D2D, free_ion("Er3+"))
+    assert [b.constant.shape for b in blocks] == [(91, 91)] * 2
+    lam = np.sort(np.concatenate(direct_levels(blocks, x)))[:15]
+    problem = LevelProblem(blocks, lam - lam[0] + np.random.default_rng(0).normal(size=15) * 2)
+    cert = certify(problem, box=(x - width, x + width), names=D2D, max_seconds=100)
+    assert cert.finished and cert.chi2 <= direct_chi2(problem, x)
+    np.testing.assert_allclose(cert.x, x, atol=25)
+
+
+def test_bad_input():
+    b = Block(np.zeros((2, 2)), np.array([[[0.0, 1.0], [1.0, 0.0]]]))
+    for kwargs in (dict(energies=[0.0, 1.0, 2.0]), dict(energies=[np.nan]),
+                   dict(energies=[0.0, 1.0], weights=[1.0, 0.0]),
+                   dict(energies=[0.0, 1.0], positions=[1, 1]), dict(energies=[0.0], offset="none")):
+        with pytest.raises(ValueError):
+            LevelProblem([b], **kwargs)
+    with pytest.raises(ValueError):
+        Block(np.zeros((2, 2)), np.array([[[0.0, 1.0], [2.0, 0.0]]]))
+    with pytest.raises(ValueError):
+        certify(LevelProblem([b], [0.0, 1.0]), box=([1.0], [0.0]))
