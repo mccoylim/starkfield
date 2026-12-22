@@ -1,0 +1,39 @@
+Best fit found: chi2 = 22.2327, 24 data, dof = 15, rms = 3.85, sigma = 4.87; method 'multistart', reached from 1 of 20 starts, 19 distinct minima.
+Global minimum: not certified. This is the best of the minima found, which proves nothing about others.
+Parameters: all determined to first order by the data.
+
+parameter         value      error     scaled                  bounds
+B20            523.5699    33.4111    40.6763       [-4086.3, 4086.3]
+B40           -917.1593    31.9240    38.8658           [-5000, 5000]
+B44           -989.7787    23.7432    28.9061       [-4602.1, 4602.1]
+B60              0.7983    13.7569    16.7483       [-4824.4, 4824.4]
+B64           -951.1416     9.6832    11.7888       [-3411.4, 3411.4]
+(error: from the given sigmas; scaled: times sqrt(chi2/dof))
+
+datum                        observed   calculated   calc-obs  irrep
+4I9/2 0                         0.000       -0.282     -0.282  E3/2
+4I9/2 125                     125.000      117.916     -7.084  E3/2
+4I9/2 159                     159.000      161.926      2.926  E1/2
+4I9/2 229                     229.000      228.292     -0.708  E1/2
+4I9/2 469                     469.000      474.149      5.149  E3/2
+4I11/2 1972                  1972.000     1979.629      7.629  E3/2
+4I11/2 2015                  2015.000     2017.891      2.891  E3/2
+4I11/2 2061                  2061.000     2055.492     -5.508  E1/2
+4I11/2 2196                  2196.000     2192.392     -3.608  E1/2
+4I11/2 2230                  2230.000     2228.597     -1.403  E3/2
+4I13/2 3928                  3928.000     3928.073      0.073  E1/2
+4I13/2 3954                  3954.000     3954.957      0.957  E3/2
+4I13/2 3972                  3972.000     3968.536     -3.464  E1/2
+4I13/2 4004                  4004.000     4002.088     -1.912  E3/2
+4I13/2 4159                  4159.000     4165.512      6.512  E1/2
+4I13/2 4198                  4198.000     4192.297     -5.703  E1/2
+4I13/2 4200                  4200.000     4203.536      3.536  E3/2
+4I15/2 5846                  5846.000     5844.716     -1.284  E1/2
+4I15/2 5895                  5895.000     5899.349      4.349  E1/2
+4I15/2 5926                  5926.000     5925.889     -0.111  E3/2
+4I15/2 6004                  6004.000     6003.913     -0.087  E3/2
+4I15/2 6264                  6264.000     6266.759      2.759  E3/2
+4I15/2 6296                  6296.000     6295.421     -0.579  E1/2
+4I15/2 6372                  6372.000     6366.953     -5.047  E1/2
+1 other parameter set(s) give the same levels (re-labelled axes, see .equivalents).
+Warning: Only one of 20 starts reached this minimum; more starts (n_starts) may find a better one.

@@ -1,0 +1,16 @@
+Best fit found: chi2 = 2.06795e-25, 3 data, dof = 0, rms = 1.313e-13; method 'multistart', reached from 50 of 50 starts, 1 distinct minima.
+Global minimum: certified inside the box 2000 <= zeta <= 3000, -3047.06 <= B40 <= 3047.06, -5000 <= B60 <= 5000: for this assignment no parameters give chi2 below 0. It covers only parameters for which the level observed at zero is the calculated ground level.
+Parameters: As many data as unknowns: the fit cannot test the model, and the errors rest on the given sigmas alone.
+
+parameter         value      error     scaled                  bounds
+zeta          2513.4432     0.1362          -            [2000, 3000]
+B40          -1510.7238     2.3043          -       [-3047.1, 3047.1]
+B60            435.6459     2.0374          -           [-5000, 5000]
+(error: from the given sigmas; scaled: times sqrt(chi2/dof))
+
+datum                        observed   calculated   calc-obs  irrep
+2F7/2 0 (zero)                  0.000        0.000      0.000  E5/2u
+2F7/2 555.8                   555.800      555.800     -0.000  F3/2u
+2F5/2 8966.2                 8966.200     8966.200      0.000  E5/2u
+2F5/2 9376.6                 9376.600     9376.600      0.000  F3/2u
+regions with an equally good fit: 1

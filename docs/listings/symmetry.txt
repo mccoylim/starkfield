@@ -1,0 +1,9 @@
+Oh   J=15/2: 5 levels  J=8:  7 levels    2 free parameters
+D3d  J=15/2: 8 levels  J=8: 11 levels    6 free parameters
+D2d  J=15/2: 8 levels  J=8: 13 levels    5 free parameters
+S4   J=15/2: 8 levels  J=8: 13 levels    7 free parameters
+C2v  J=15/2: 8 levels  J=8: 17 levels    9 free parameters
+C1   J=15/2: 8 levels  J=8: 17 levels   27 free parameters
+['B20', 'B40', 'B44', 'B60', 'B64']
+{'B44': {'B40': 0.5976143046671968}, 'B64': {'B60': -1.8708286933869698}}
+[('E1/2', 4, 2), ('E3/2', 4, 2)]

@@ -1,0 +1,11 @@
+independent parameters in C3v: 15
+from Z1:  energy   f / 1e-10   of which MD
+          6574.9        2513          2398
+          6602.9         774           407
+          6678.6         458            12
+          6789.2         407           233
+          6814.8         762           233
+          6832.3        1187           111
+          7074.2         202             2
+4 K: largest cross-section 1.04e-19 cm^2 at 6574.9 cm^-1
+77 K: largest cross-section 6.83e-20 cm^2 at 6574.9 cm^-1

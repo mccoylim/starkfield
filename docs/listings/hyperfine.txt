@@ -1,0 +1,6 @@
+g: [6.76 8.14 5.14]  A (GHz): [-0.662 -0.796 -0.503]
+Q (GHz): [ 0.0065 -0.0152  0.0087]
+16 levels, width (GHz): 9.08
+tensors against second order:   8.6e-04 GHz
+truncated against second order: 4.1e-06 GHz
+effect of the levels left out:  9.5e-07 GHz

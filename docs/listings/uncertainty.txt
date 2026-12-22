@@ -1,0 +1,8 @@
+        value  linear  scaled  bootstrap     profile, 68 %
+B20      524      33      41         34       489 to 558
+B40     -917      32      39         40      -949 to -885
+B44     -990      24      29         36     -1015 to -965
+B60        1      14      17         16       -13 to 15
+B64     -951      10      12         11      -961 to -941
+rms in the fit 3.8, of levels left out 6.5 cm^-1
+g along c and across it: 2.1 2.6 (measured 2.034, 2.535)

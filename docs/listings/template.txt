@@ -1,0 +1,19 @@
+$ starkfield template --out yb.txt
+$ starkfield levels yb.txt --unit meV
+level          E/meV  g  irrep         multiplet    composition
+    0         0.0000  2  E1/2          2F7/2        0.54 |2F7/2, +-5/2> + 0.46 |2F7/2, +-3/2>
+    1        37.2538  2  E3/2          2F7/2        0.93 |2F7/2, +-1/2> + 0.07 |2F7/2, +-7/2>
+    2        52.0513  2  E1/2          2F7/2        0.54 |2F7/2, +-3/2> + 0.46 |2F7/2, +-5/2>
+    3        66.7404  2  E3/2          2F7/2        0.93 |2F7/2, +-7/2> + 0.07 |2F7/2, +-1/2>
+    4      1273.0028  2  E1/2          2F5/2        0.83 |2F5/2, +-3/2> + 0.16 |2F5/2, +-5/2>
+    5      1295.9491  2  E3/2          2F5/2        1.00 |2F5/2, +-1/2> + 0.00 |2F7/2, +-7/2>
+    6      1325.4832  2  E1/2          2F5/2        0.84 |2F5/2, +-5/2> + 0.16 |2F5/2, +-3/2>
+$ starkfield symmetry D2d --J 7/2 5/2 --parity -1
+D2d (-42m), 8 operations
+free parameters up to k = 6: B20 B40 B44 B60 B64
+J = 7/2: 4 levels: 2 E1/2 (g = 2), 2 E3/2 (g = 2)
+J = 5/2: 3 levels: 2 E1/2 (g = 2), 1 E3/2 (g = 2)
+$ starkfield convert B20=1.135 B40=-0.0615 --from stevens --ion Yb3+ --unit-from meV
+# convention starkfield, unit cm^-1
+B20    576.72672
+B40    2291.663

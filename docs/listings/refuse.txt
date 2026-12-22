@@ -1,0 +1,6 @@
+Oh levels at [  0.  534.2 587. ] with [2 4 2] states
+   level 1: need a doublet, got 4 states; for two singlets give both level indices
+C1 levels at [  0.  534.2 534.2 587. ] with [2 2 2 2] states
+   level 1: level 1 is not an isolated doublet: it has the energy of level 2; declare the point group of the site
+C1 levels at [  0.  534.1 534.2 586.8] with [2 2 2 2] states
+   level 1: [1.14 3.43 3.43]

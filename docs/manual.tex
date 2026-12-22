@@ -1,0 +1,829 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern}
+\usepackage[margin=2.5cm]{geometry}
+\usepackage{amsmath,amssymb,graphicx,booktabs,array,xcolor,listings,microtype}
+\usepackage[hidelinks]{hyperref}
+
+\newcommand{\code}[1]{\texttt{#1}}
+\newcommand{\cm}{\,cm$^{-1}$}
+\newcommand{\wn}{cm$^{-1}$}
+\newcommand{\Bkq}{B^k_q}
+\newcommand{\Ckq}{C^k_q}
+\newcommand{\muB}{\mu_{\mathrm B}}
+\newcommand{\muN}{\mu_{\mathrm N}}
+\newcommand{\doi}[1]{\href{https://doi.org/#1}{doi:\nolinkurl{#1}}}
+\lstset{basicstyle=\ttfamily\fontsize{8.2}{9.8}\selectfont, columns=fullflexible, keepspaces=true,
+  breaklines=true, breakindent=2em, showstringspaces=false, upquote=true,
+  aboveskip=0.5\baselineskip, belowskip=0.3\baselineskip, literate={-}{-}1}
+\lstdefinestyle{input}{language=Python, commentstyle=\color{black!55}, keywordstyle=\color{blue!55!black},
+  frame=leftline, framerule=1.2pt, rulecolor=\color{blue!45!black}, framesep=6pt, xleftmargin=8pt}
+\lstdefinestyle{output}{backgroundcolor=\color{black!5}, xleftmargin=8pt, framexleftmargin=6pt}
+% code and its printed output; command lines (.sh) are repeated in their output
+\newcommand{\listing}[1]{%
+  \IfFileExists{listings/#1.py}{\lstinputlisting[style=input]{listings/#1.py}}{}%
+  \lstinputlisting[style=output]{listings/#1.txt}}
+\emergencystretch=2em
+\setlength{\parskip}{0.4\baselineskip}
+\setlength{\parindent}{0pt}
+
+\title{starkfield\\[0.3em]\large A manual with worked examples}
+\author{}
+\date{Version 0.1.0}
+
+\begin{document}
+\maketitle
+{\setlength{\parskip}{0pt}\tableofcontents}
+\newpage
+
+\section{First steps}
+\label{sec:first}
+
+\subsection{What the program does}
+
+A rare-earth ion in a crystal has sharp optical lines. Their positions follow from three effects: the
+repulsion between the 4f electrons, the spin-orbit coupling, and the electric field of the neighbouring ions.
+The last one is the crystal field. It splits each multiplet of the free ion into a few Stark levels.
+
+\code{starkfield} computes these levels from parameters, and parameters from measured levels. It treats any $p$, $d$
+or $f$ shell with $n$ electrons. From the same wave functions it gives $g$ values, magnetisation and susceptibility, neutron and optical
+spectra, hyperfine structure and the coupling to phonons. Fits come with error bars. For small problems the program can also prove that no
+better fit exists in a stated range of parameters.
+
+Some things it does not do.
+\begin{itemize}
+ \item It does not predict crystal fields from first principles. Point charges give an estimate, and a poor one
+   (Section~\ref{sec:cif}).
+ \item It treats one ion. Exchange with other ions enters only as a molecular field (Section~\ref{sec:magnetism}).
+ \item It keeps one configuration. States such as 4f$^{n-1}$5d are left out, apart from the effective parameters that
+   describe their influence.
+ \item It does not decide whether a model is right. A good fit can have wrong parameters. Section~\ref{sec:certified} shows an example.
+\end{itemize}
+
+You need some quantum mechanics: angular momentum, perturbation theory and the idea of a term $^{2S+1}L_J$. All tensor algebra is
+inside the program.
+
+\subsection{Installation}
+
+The package needs Python 3.10 or newer, numpy and scipy. In the folder that holds \code{pyproject.toml} type
+\begin{lstlisting}[style=output]
+python -m pip install .
+python -m pip install .[plot]      # with matplotlib, for the figures
+python -m pip install .[hdf5]      # with h5py, to export HDF5 files
+\end{lstlisting}
+
+The examples of this manual are files in \code{docs/listings}. They run from the top folder of the package. The grey
+boxes show what they print.
+
+\subsection{The first calculation}
+
+Er$^{3+}$ in LaF$_3$ has a published parameter set~\cite{carnall1989}, which the package contains.
+
+\listing{first}
+
+\code{Ion} builds the states of the 4f$^{11}$ shell. The two dictionaries hold the parameters in \wn. The Hamiltonian is told
+that the site has $C_{2v}$ symmetry. The result is a \code{LevelScheme} with energies, wave functions and symmetry labels.
+The first line of output is the ground multiplet with its $15/2+1/2=8$ doublets, the second is the first excited multiplet, near
+1.5\,$\mu$m.
+
+\begin{figure}[ht]
+ \centering
+ \includegraphics{figures/splitting}
+ \caption{How the levels of Er$^{3+}$ in LaF$_3$ arise. The repulsion of the electrons gives the term $^4I$, spin-orbit coupling
+ splits it into multiplets, and the crystal field splits each multiplet. Note the two energy scales.}
+ \label{fig:splitting}
+\end{figure}
+
+\subsection{How the pieces fit together}
+
+\begin{tabular}{@{}ll@{}}
+\toprule
+Object or module & Purpose \\
+\midrule
+\code{Ion} & states and operators of an ion (Section~\ref{sec:freeion}) \\
+\code{PointGroup} & symmetry of the site (Section~\ref{sec:field}) \\
+\code{CrystalField}, \code{field.convert} & parameters and conventions (Section~\ref{sec:field}) \\
+\code{Hamiltonian} & ion, site and parameters together; \code{solve} gives a \code{LevelScheme} \\
+\code{LevelScheme} & energies, states, labels, $g$ tensors (Section~\ref{sec:levels}) \\
+\code{LevelFit} & parameters from levels (Section~\ref{sec:fits}) \\
+\code{magnetism}, \code{neutron}, \code{optical} & what you can measure (Sections~\ref{sec:magnetism} to \ref{sec:optical}) \\
+\code{hyperfine}, \code{phonon} & nuclei and vibrations (Sections~\ref{sec:hyperfine} and \ref{sec:phonon}) \\
+\bottomrule
+\end{tabular}
+
+Parameters always travel as plain dictionaries such as \verb|{"B20": 300.0}|. Several dictionaries can be given together:
+\code{solve((free, field))}. A name that the program does not know, or that the symmetry forbids, raises an error. Nothing is ignored silently.
+
+Two tutorials complement this manual. \code{docs/tutorial\_levels.md} starts from a published field, and \code{docs/tutorial\_fit.md} from measured
+levels. \code{docs/conventions.md} is a page to look things up.
+
+\section{The free ion}
+\label{sec:freeion}
+
+\subsection{The Hamiltonian}
+
+Without a crystal field the program uses the usual parametric Hamiltonian of a shell $l^n$,
+\begin{equation}
+ H_0=\sum_k F^k f_k+\zeta\sum_i \mathbf s_i\cdot\mathbf l_i
+   +\alpha L(L+1)+\beta G(G_2)+\gamma G(SO_7)+\sum_i T^i t_i+\sum_k M^k m_k+\sum_k P^k p_k .
+ \label{eq:freeion}
+\end{equation}
+The radial integrals are parameters, because they cannot be computed accurately enough. All of them are in \wn.
+
+\begin{tabular}{@{}lll@{}}
+\toprule
+Names & Meaning & Size for Er$^{3+}$ in LaF$_3$ \\
+\midrule
+\code{F2}, \code{F4}, \code{F6} & repulsion of the electrons (Slater integrals) & 97483, 67904, 54010 \\
+\code{zeta} & spin-orbit coupling & 2376 \\
+\code{alpha}, \code{beta}, \code{gamma} & two-electron part of configuration interaction & 17.8, $-582$, 1800 \\
+\code{T2} \dots\ \code{T8} & three-electron part & 43 to 400 in size \\
+\code{M0}, \code{M2}, \code{M4} & spin-spin and spin-other-orbit coupling & 3.86, 2.16, 1.47 \\
+\code{P2}, \code{P4}, \code{P6} & electrostatically correlated spin-orbit coupling & 594, 297, 59 \\
+\code{E0} & shift of all levels & not used \\
+\bottomrule
+\end{tabular}
+
+For $d$ shells there are \code{F2}, \code{F4}, \code{zeta}, \code{alpha} and \code{beta}. Shells that are more than half full need no special care. The sign rules
+for holes are inside the operators, so published parameters can be used as printed.
+
+\subsection{Parameter sets and what their numbers mean}
+
+\listing{freeion}
+
+The package holds two sets of lanthanide parameters: LaF$_3$~\cite{carnall1989} and LiYF$_4$~\cite{cheng2016}. Call
+\code{freeion.literature\_set(name)} for the citation and the notes of a set. For another crystal the free-ion parameters of LaF$_3$ are
+a reasonable start, but multiplets can then lie tens of \wn\ away from the measured ones. A fit should give them freedom, either
+through \code{zeta} and $F^k$ or through a free shift of each multiplet (Section~\ref{sec:zero}).
+
+\textbf{The magnetic operators have versions.} A published value of $M^0$ or $P^2$ is tied to the operator tables that were used in its fit. The tables behind
+most published fits contain a few wrong elements and no spin-spin part~\cite{chen2008}. The program has these old operators under names that end in
+\code{\_cw}, and the correct ones under the plain names. Correcting the tables alone moves some levels of Er$^{3+}$ by tens of \wn\ when the parameters are kept.
+Use \code{\_cw} to repeat an old fit and the plain names for a new one. \code{free\_ion} returns the names that belong to
+the set.
+
+\textbf{Ratios.} $M^2$, $M^4$, $P^4$ and $P^6$ are rarely fitted. They follow $M^0$ and $P^2$ by fixed ratios, and
+\code{freeion.apply\_ratios} fills them in. The ratios differ between papers.
+
+\textbf{Other parametrisations.} The Racah parameters $E^1,E^2,E^3$ (or $B$ and $C$ for $d$ electrons) are linear combinations of the $F^k$.
+\code{slater\_to\_racah} and \code{racah\_to\_slater} convert them. In a fit, $F^k$, $\alpha$, $\beta$, $\gamma$ and $T^2$ are strongly correlated.
+Orthogonal operators~\cite{judd1984a,judd1984b} remove most of this. \code{to\_orthogonal} and \code{from\_orthogonal} convert between the two, as in the last line of the output.
+The magnetic parameters are not included in this change.
+
+\subsection{Three bases}
+\label{sec:basis}
+
+The full 4f$^{11}$ shell has 364 states and 4f$^{7}$ has 3432. Often fewer are enough.
+
+\begin{tabular}{@{}llp{8.6cm}@{}}
+\toprule
+\code{basis=} & States kept & Use \\
+\midrule
+\code{"full"} & all of $l^n$ & default. Crystal field mixes multiplets, and spin-orbit coupling mixes terms \\
+\code{"term"} & one $^{2S+1}L$ & mixing of the $J$ multiplets of one term. Usual for 3d ions \\
+\code{"multiplet"} & one $^{2S+1}L_J$ & Stevens operators. No mixing at all. Usual in neutron scattering of rare earths \\
+\bottomrule
+\end{tabular}
+
+\listing{basis}
+
+The same crystal field gives splittings that differ by up to 14\cm\ here. Only the first line contains the mixing of terms, and only the first two contain the mixing of multiplets. Parameters fitted in one basis must be used in the same basis. For a multiplet other than the
+ground multiplet write \code{Ion("Er3+", basis="multiplet", multiplet="4I13/2")}.
+
+\section{The crystal field}
+\label{sec:field}
+
+\subsection{Parameters}
+
+An electron at $\mathbf r$ inside the open shell feels the electrostatic potential of the surroundings. Expanded in spherical harmonics it reads
+\begin{equation}
+ H_{\mathrm{CF}}=\sum_{k=2,4,6}\ \sum_{q=-k}^{k}\Bkq\,\Ckq ,\qquad
+ \Ckq=\sum_i\sqrt{\tfrac{4\pi}{2k+1}}\;Y_{kq}(\theta_i,\phi_i),\qquad B^k_{-q}=(-1)^q\,(\Bkq)^* .
+ \label{eq:cf}
+\end{equation}
+The $\Bkq$ contain the radial integral $\langle r^k\rangle$ and are energies. Ranks above $2l$ vanish, so $d$ electrons have $k=2,4$
+only. Odd ranks do not act inside one configuration. They matter for the optical intensities (Section~\ref{sec:optical}). The name \code{B44} is the real part of $B^4_4$, and
+\code{B44i} the imaginary part. Components with negative $q$ are never given.
+
+\subsection{Symmetry}
+
+The point group of the site decides which parameters can differ from zero.
+
+\listing{symmetry}
+
+The more symmetric the site, the fewer parameters. In cubic groups two parameters remain, and the others are tied to them: $B^4_4=\sqrt{5/14}\,B^4_0$. The program fills in tied values.
+The last line lists the levels of a $J=15/2$ multiplet as (representation, number, degeneracy).
+
+\textbf{Labels and parity.} All states of $n$ electrons with $l=3$ have the parity $(-1)^{n}$. The labels include it. For odd $n$ some groups then exchange two labels, for instance
+E1/2 and E3/2 in $D_{2d}$. \code{adapted\_basis} and the level schemes know the parity of the ion. A bare \code{PointGroup} does not, so
+give \code{parity=-1} for odd $n$.
+Some papers label levels by rotations alone, which is \code{parity=+1}. Check one level before you copy the labels of a paper.
+
+\textbf{Axes.} The main axis is $z$, and $x$ lies on a two-fold axis or in a mirror plane. For some groups there is a choice, given by
+\code{setting}. The module text of \code{starkfield.symmetry} lists all of them.
+
+\textbf{Free axes.} In low symmetry the axes are not fixed. In $S_4$ any rotation about $z$ is allowed, so one of the seven parameters only says where $x$ points.
+Remove it before a fit: \code{free\_parameters(fix\_axes=True)}.
+
+\subsection{Conventions}
+\label{sec:conventions}
+
+Papers print crystal fields in at least four forms. They are easily confused. The conversion is one call.
+
+\listing{convert}
+
+The input was a set of Stevens parameters $B_n^m$ in meV~\cite{gaudet2015}. They belong to one multiplet, because they contain the Stevens factor $\theta_n$ of that
+multiplet~\cite{stevens1952,hutchings1964}. The first line of output gives $1/\theta_n$ for Yb$^{3+}$, that is $63/2$, $-1155/2$ and $27027/4$. The program computes the factors for every multiplet of every ion. After conversion the parameters
+hold for all multiplets. \code{docs/conventions.md} has a table of all forms with one number carried through.
+
+\begin{tabular}{@{}lll@{}}
+\toprule
+Name & Parameter & Relation to $B=\operatorname{Re}\Bkq$ \\
+\midrule
+\code{"starkfield"} & $\Bkq$ of Eq.~\eqref{eq:cf} & \\
+\code{"carnall"} & coefficient of $C_{-q}+(-1)^qC_q$ & $(-1)^q B$ \\
+\code{"ar"} & $A_n^m\langle r^n\rangle$ & $(-1)^m\lambda_{nm}B$ with $\lambda_{20}=\tfrac12$, $\lambda_{40}=\tfrac18$, $\lambda_{60}=\tfrac1{16}$ \dots \\
+\code{"stevens"} & $B_n^m=\theta_n A_n^m\langle r^n\rangle$ & $(-1)^m\theta_n\lambda_{nm}B$ \\
+\code{"a"} & $A_n^m$ & $(-1)^m\lambda_{nm}B/\langle r^n\rangle$ \\
+\bottomrule
+\end{tabular}
+
+The first two forms are both called ``Wybourne'' in the literature. They differ in the sign of all real parts with odd $q$, as the last line of the output shows, and of all imaginary parts with even $q$. The program therefore refuses the name
+\code{"wybourne"} and asks you to choose.
+
+\subsection{The same levels from different parameters}
+\label{sec:axes}
+
+Levels do not know where the axes are. Turning the field leaves them unchanged but changes the parameters.
+
+\listing{axes}
+
+In $D_{2d}$ the sets with $B^4_4,B^6_4$ and with $-B^4_4,-B^6_4$ describe the same crystal with $x$ along the two-fold axis or in the mirror plane. Levels cannot tell them apart.
+Before you compare two published sets, bring them to the same choice. \code{equivalent\_solutions} lists all copies. \code{standardise} picks
+one by a rule that is common for rhombic sites~\cite{rudowicz1985}. \code{CrystalField.strength} gives rotation-invariant measures of the field~\cite{chang1982,auzel1983}, which
+can be compared without any choice of axes.
+
+\subsection{From a crystal structure}
+\label{sec:cif}
+
+A CIF file gives the neighbours, and simple models turn them into parameters. In the point-charge model
+\begin{equation}
+ \Bkq=-\frac{e^2}{4\pi\varepsilon_0}\,\langle r^k\rangle(1-\sigma_k)\sum_j q_j\,\frac{[\Ckq(\hat{\mathbf R}_j)]^*}{R_j^{k+1}} ,
+\end{equation}
+with ligands of charge $q_je$ at $\mathbf R_j$. The factor $1-\sigma_k$ describes the shielding by the outer closed shells. The superposition model~\cite{newman1989} keeps the geometry
+but replaces the charges by fitted strengths $\bar A_k$ and a power law in the distance.
+
+\listing{pointcharge}
+
+The structure is Yb$_2$Ti$_2$O$_7$~\cite{ross2012}, and ``fitted'' is the field from neutron spectra~\cite{gaudet2015}. Some lessons follow.
+\begin{itemize}
+ \item The point charges get the signs right. The sizes are wrong by a factor that exceeds ten for $B^6_3$. Use them as start values or to find the axes, never as a result.
+ \item Without shielding $B^2_0$ comes close to the fitted value. The higher ranks do not improve, so this proves little.
+ \item The fitted field had to be turned by $180^\circ$ about $z$ first. The paper has the opposite direction of $x$, which reverses $B^4_3$ and $B^6_3$ together. Without this step two of six signs would seem wrong.
+ \item The superposition model has one strength for each rank here. The exponents were assumed. It still misses the sixth rank by large factors.
+\end{itemize}
+
+\code{choose\_axes("symmetry")} turns the environment to the axes that the point group needs. For distorted sites use \code{"shape"} or give \code{z} and \code{y} yourself.
+\code{find\_symmetry(tol=...)} reports the group of the ligand shell. Compare it with \code{crystal.site\_symmetry}: the first shell can be more symmetric than the site.
+To move a field to another ion on the same site, \code{field.rescale} scales with $\langle r^k\rangle$. It ignores the relaxation of the lattice.
+
+\section{Levels, labels and g tensors}
+\label{sec:levels}
+
+\subsection{Reading a level scheme}
+
+\listing{levels}
+
+Each line of the table is one level: energy above the ground level, degeneracy, representation, the multiplet it mainly belongs to, and the largest
+components $|\langle SLJM|\psi\rangle|^2$. In a degenerate level the wave functions are arbitrary up to a rotation among themselves. The printed weights
+are averages over the level, so they do not depend on this choice. The same holds for \code{expectation}, which first diagonalises the operator inside the level.
+
+\code{scheme.multiplet("4I13/2")} collects the levels of a multiplet. \code{energies} are absolute, and \code{relative} counts from the ground level.
+\code{to\_csv}, \code{to\_latex} and \code{eigenvector\_table} write tables. With strong mixing the name of a multiplet is only a label. The attribute \code{weights} of a multiplet tells how much of each level really belongs to it.
+
+\textbf{Accuracy.} Levels are computed in blocks, one for each representation. This is exact, because the symmetry forbids any coupling between the blocks (Section~\ref{sec:schur}).
+\code{Hamiltonian(..., truncate=E)} drops free-ion multiplets above $E$. It saves time for large shells, and \code{truncation\_error} estimates its effect on each level.
+
+\subsection{The g tensor}
+
+A magnetic field splits a doublet. For small fields the splitting follows from two states only,
+\begin{equation}
+ H=\muB\sum_{ab}B_a\,g_{ab}\,S_b ,\qquad S=\tfrac12 .
+\end{equation}
+The axes of the effective spin $S$ have no meaning, so the matrix $g$ itself cannot be observed. The splitting for a field along the unit vector $\mathbf n$ is
+$\muB B\sqrt{\mathbf n\cdot gg^T\mathbf n}$. The program therefore works with $G=gg^T$. The square roots of its eigenvalues are the principal
+$|g|$ values, and its eigenvectors are the magnetic axes. For a Kramers doublet the sign of $\det g=g_xg_yg_z$ is observable with circularly polarised
+light or microwaves~\cite{chibotaru2012}, and \code{signed} gives this product.
+
+In the output the smallest value belongs to the $z$ axis: the columns of \code{axes} go with the entries of \code{values}.
+
+For an even number of electrons there are no Kramers doublets. A doublet that the symmetry protects has a moment along one axis only. Two close singlets can be treated together,
+\code{g\_tensor(i, j)}. In both cases \code{signed} is \code{None}.
+
+\subsection{When no g tensor exists}
+
+A $g$ tensor needs two states that are far from all others. The program refuses when this fails.
+
+\listing{refuse}
+
+The example is a cubic field for the ground multiplet of Yb$^{3+}$. Its middle level has four states. With $O_h$ declared, the program sees a quartet and refuses.
+With no symmetry declared the quartet appears as two doublets of equal energy. The program notices this too.
+
+The third case shows a trap. The parameters were rounded to whole numbers, so the quartet splits by about 0.1\cm. The program now returns the $g$ values of one half of it, which are meaningless in any field of practical size.
+Declare the point group whenever you know it. If you cannot, look at the distances between the levels first. A $g$ tensor is good as long as the Zeeman energy, 0.47\cm\ per tesla for $g=1$, stays far below the distance to the next level.
+
+\section{Fits to measured levels}
+\label{sec:fits}
+
+\subsection{A first fit}
+
+Gualtieri and de Lhery~\cite{gualtieri1971} list 24 levels of Nd$^{3+}$ in CaWO$_4$. The site has $S_4$ symmetry. As they did, we use the five parameters of $D_{2d}$.
+
+\listing{fit_nd}
+
+The fit minimises
+\begin{equation}
+ \chi^2=\sum_j\Bigl(\frac{\lambda_{s(j)}-c-E_j}{\sigma_j}\Bigr)^2 ,
+\end{equation}
+where $E_j$ are the measured levels, $\lambda$ the calculated ones, $c$ the shift of the multiplet and $s$ the assignment of measured to calculated levels.
+The summary makes three separate statements, because they are often mixed up.
+\begin{enumerate}
+ \item \emph{How good is the fit?} The sum $\chi^2$, the number of data, the degrees of freedom, and the root-mean-square deviation (rms) of 3.85\cm.
+ \item \emph{Is there a better one?} Here this is not known. Only one of 20 starts found this minimum, and the last line warns about it. Use more starts for real work. (400 starts would be no proof either.)
+ \item \emph{Do the data determine the parameters?} Here they do, in the neighbourhood of this solution.
+\end{enumerate}
+
+\subsection{What to give the program}
+
+\textbf{Levels.} Give a list for each multiplet. A level that you could not observe is \code{None}. The order inside a list has no meaning, because the program finds the best assignment itself.
+Do not list a line whose origin you doubt. One wrong level can move all parameters. Fit without it, and see where the fit puts it.
+
+\textbf{Labels.} If polarisation tells you the representation of a level, give it as\\ \verb|{"energy": 125, "irrep": "E3/2"}|. Labels exclude wrong assignments and remove many false minima. In the
+output of the example the last column shows the labels that the fit chose.
+
+\textbf{Errors.} \code{sigma} is the standard deviation of a level, for all levels or one by one. Lines can be measured to 0.1\cm\ or better, while the model in the example misses by several \wn.
+Then the model error dominates. Give all levels one \code{sigma} of the size of the deviations, as here. With the experimental errors a few levels would dominate the fit.
+
+\textbf{Free and fixed.} Name the parameters to fit in \code{free}, and give all others in \code{fixed}. \code{ties} holds ratios, for example \verb|{"M2": {"M0": 0.56}}|. If you
+give no \code{bounds}, the program derives a box from the measured splittings. A parameter cannot be so large that it alone would split the multiplet more than observed. The derived box has a factor of two in reserve.
+
+\textbf{Other data.} \code{fit.general.fit} minimises any residual you write, and \code{fit.general.joint} adds several, for instance levels and a susceptibility.
+
+\subsection{The zero of energy}
+\label{sec:zero}
+
+Levels are differences. What they count from is part of the model.
+
+\begin{tabular}{@{}lp{6.2cm}p{6.2cm}@{}}
+\toprule
+\code{offset} & Meaning & Use \\
+\midrule
+\code{"ground"} & Energies count from the lowest calculated level. An observed level at 0 is exact and is not a datum. & Absorption lines that all start from the ground level. The default. \\
+\code{"common"} & One shift is fitted. A level at 0 is a datum with its error. & The ground level was measured like the others, for example in emission. \\
+\code{"multiplet"} & One shift for each multiplet. & Only splittings are trusted, or the free-ion parameters are fixed. \\
+\code{None} & Absolute calculated energies. & Rare. \\
+\bottomrule
+\end{tabular}
+
+The first two differ in the error bars. If the ground level has an error, all differences share it. With \code{"ground"} the program does not know this, and the error bars come out too small (Section~\ref{sec:crlb}).
+Every shift costs one degree of freedom. The example has 24 data, 5 parameters and 4 shifts, hence 15.
+
+\subsection{Many minima}
+
+The function $\chi^2$ has many local minima. A fit from one start finds the nearest one. The default method \code{"multistart"} spreads 1024 points over the box, refines the best 50 of them and lists the
+minima in \code{result.minima}. The methods \code{"de"}, \code{"basinhopping"} and \code{"annealing"} are there as independent checks. \code{"lm"} refines one start.
+If free-ion parameters are fitted too, use \code{"stages"} with start values for them.
+
+One property of the list needs care. Minima with the same $\chi^2$ and the same calculated levels are counted as one, so that copies from other axes do not fill the list. If the data can be fitted \emph{exactly}, all exact solutions
+have the same observed levels. They then appear as one minimum, although their parameters differ. To see all of them use \code{certify(..., near=0.0)}, as described next.
+
+\subsection{Certified fits}
+\label{sec:certified}
+
+For up to five or six free parameters the program can prove that a fit is the global minimum. The method divides the box into small pieces and computes, for each piece, a number that $\chi^2$ cannot go below. Pieces that cannot
+hold a better fit are discarded until none is left. Section~\ref{sec:certificate} gives the proof.
+
+The example is Tm$^{2+}$ in CaF$_2$. Kiss~\cite{kiss1962} measured three lines and assigned their representations.
+
+\listing{fit_tm}
+
+The second line of the summary now says ``certified'', together with its conditions. The option \code{near=0.0} searches for \emph{all} regions with an equally good fit. There is one. So three numbers
+determine three parameters uniquely, within this model and this box. (With labels of the levels removed, six different exact fits exist, see \code{docs/literature.md}.)
+
+What does ``certified'' mean? It means the best fit
+\begin{itemize}
+ \item of \emph{this model}: the basis, the symmetry and all fixed parameters,
+ \item to \emph{these data} with these errors and these labels,
+ \item for \emph{this assignment} of measured to calculated levels,
+ \item inside \emph{this box} of parameters.
+\end{itemize}
+It does not mean that the model is right. It does not even mean that the parameters are close to the true ones. The next example tests this. We choose a field for Yb$^{3+}$, calculate its seven levels, add noise of 1\cm, and fit. There are
+seven data for five parameters and one shift.
+
+\listing{fit_planted}
+
+\begin{figure}[ht]
+ \centering
+ \includegraphics{figures/two_fields}
+ \caption{Seven levels of Yb$^{3+}$ do not determine the field. Both parameter sets reproduce the simulated data of the last row within the error of 1\cm\ (left), but they are different fields (right). The certified fit has the lower $\chi^2$.}
+ \label{fig:twofields}
+\end{figure}
+
+All four fits are certified. All four have a smaller $\chi^2$ than the true field, as a best fit must. None of them is near the true field, and three of four have the wrong sign of $B^2_0$.
+The noise decides which of several distant solutions wins. The certificate is correct, and it answers a different question from ``what is the field?''
+
+Yb$^{3+}$ is the hardest case among the lanthanides, because it has only two multiplets and seven levels. What helps is more \emph{kinds} of data: representations, $g$ values, line strengths, or levels in a magnetic field.
+
+\subsection{Error bars}
+\label{sec:errors}
+
+\listing{uncertainty}
+
+The columns are different answers to the question how far a parameter can move.
+\begin{description}
+ \item[linear] The square root of the diagonal of $(J^TJ)^{-1}$, $J$ being the derivatives of the weighted residuals. It rests on your \code{sigma}. If \code{sigma} is a guess, so is the error.
+ \item[scaled] The same times $\sqrt{\chi^2/\mathrm{dof}}$. This takes the size of the error from the scatter of the fit. It is only as good as the number of degrees of freedom.
+ \item[bootstrap] The scatter of 30 fits to resampled data. With \code{kind="residual"} it uses the actual deviations.
+ \item[profile] The range in which $\chi^2$ rises by less than one when all other parameters are refitted. It stays right when the linear approximation fails, and it need not be symmetric.
+\end{description}
+For this fit all of them agree. If they do not, trust the profile. All refits start from the best fit. None of these methods sees another minimum far away, so look at \code{result.minima} as well.
+
+\textbf{Leaving one out.} \code{leave\_one\_out} predicts each level from the others. The rms rises from 3.8 to 6.5\cm. The second number says what to expect for a level that you have not measured.
+
+\textbf{Open combinations.} Sometimes the data leave a combination of parameters free. The program then gives no error bars. It names the combination, and
+says whether a larger step along it changes the data. An example is Yb$^{3+}$ in the garnet Y$_3$Al$_5$O$_{12}$~\cite{buchanan1967}. Ten parameters face six level differences, and four combinations stay open (\code{docs/literature.md}). Such a fit reproduces every level and means nothing.
+
+\textbf{Correlations.} \code{result.correlations} is the correlation matrix, and \code{plot.plot\_correlations} draws it. If two parameters are strongly correlated, quote the matrix or the covariance, since the single errors
+overstate what is unknown about their sum or difference.
+
+\textbf{Coverage.} \code{coverage} simulates the experiment many times and counts how often the stated interval contains the truth. It tests the linear errors for your own problem.
+
+\subsection{Predict, then include}
+
+The last line of the previous output compares the $g$ values of the ground doublet with the measured ones. The levels alone give 2.1 and 2.6, and the measured values are 2.034 and 2.535. This is a genuine test, since no $g$ value was used.
+Now they can join the fit.
+
+\listing{fit_g}
+
+Two more data move $B^2_0$ and $B^4_0$ by about one error bar. The $\chi^2$ of the levels hardly rises. The $g$ values contribute 10 for two data, because the error of 0.02 is smaller than the error of the model.
+As with levels, \code{g\_sigma} should contain the model error. The weight of each kind of data is set by its errors alone, so state them when you publish.
+
+A published fit should name the model and basis, the fixed parameters with their source, the levels and labels, the errors or weights, the zero of energy, the number of starts, and which numbers were predicted. The tutorial
+\code{docs/tutorial\_fit.md} ends with such a statement.
+
+\section{Magnetism and heat capacity}
+\label{sec:magnetism}
+
+The magnetic moment of the ion is $\boldsymbol\mu=-\muB(k\mathbf L+g_s\mathbf S)$, with $g_s=2.0023$. The orbital reduction factor $k$ is 1 unless covalency matters. In a field $\mathbf B$ (tesla) the Zeeman energy is
+\begin{equation}
+ H_Z=\muB\,\mathbf B\cdot(k\mathbf L+g_s\mathbf S),\qquad \muB=0.4669\ \mathrm{cm}^{-1}/\mathrm T .
+\end{equation}
+The program diagonalises the full matrix in the field, so mixing between levels is included. The magnetisation is the thermal average of the moment.
+The susceptibility in zero field is the Van Vleck formula, evaluated for all states:
+\begin{equation}
+ \chi_{ab}\propto\sum_{nm}W_{nm}\langle n|\mu_a|m\rangle\langle m|\mu_b|n\rangle,\qquad
+ W_{nm}=\begin{cases}p_n/k_{\mathrm B}T & E_n=E_m\\[2pt] (p_n-p_m)/(E_m-E_n) & \text{otherwise}\end{cases}
+\end{equation}
+with the populations $p_n$. The first case is the Curie part, the second the Van Vleck part. The latter is constant as long as only the ground level is populated.
+
+\listing{magnetism}
+
+The input is again the published field of Yb$_2$Ti$_2$O$_7$. At low temperature $\chi T$ is almost constant, as for a spin with $g_z=1.99$ and $g_\perp=3.75$, and the entropy is $R\ln2=5.763$ J/(mol\,K).
+At room temperature the excited doublets take part.
+
+Practical notes.
+\begin{itemize}
+ \item Units are emu/mol, that is cm$^3$/mol, per mole of \emph{ions}. \code{units="si"} gives m$^3$/mol. Diamagnetism of the closed shells is not included.
+ \item \code{susceptibility(..., B=...)} is the slope $dM/dB$ in that field. Many instruments report $M/B$ instead. The two differ once the moment saturates.
+ \item A powder average needs directions. \code{n} sets their number. Compare two values of \code{n}, as in the example.
+ \item \code{molecular\_field} adds $B_{\mathrm{eff}}=B+\lambda M$ with $\lambda$ in tesla per $\muB$. This is a mean-field picture and knows nothing about magnetic order of several sublattices.
+ \item \code{heat\_capacity} is the electronic Schottky part. Lattice and nuclear contributions are missing.
+ \item \code{zeeman\_levels} follows each state along a path of fields and keeps its number at crossings. Take steps small enough to resolve anticrossings.
+\end{itemize}
+
+\section{Neutron scattering}
+\label{sec:neutron}
+
+A neutron can lift the ion from one crystal-field level to another. In the dipole approximation the cross-section for unpolarised neutrons is
+\begin{equation}
+ \frac{d^2\sigma}{d\Omega\,dE}=\Bigl(\frac{\gamma r_0}{2}\Bigr)^2\frac{k'}{k}\,e^{-Q^2\langle u^2\rangle}
+ \sum_{nm}p_n\,|\langle m|\mathbf M_\perp(\mathbf Q)|n\rangle|^2\,P(E-E_m+E_n),
+ \label{eq:neutron}
+\end{equation}
+with $\mathbf M(\mathbf Q)=\langle j_0(Q)\rangle(\mathbf L+g_s\mathbf S)+\langle j_2(Q)\rangle\mathbf L$~\cite{squires1978,lovesey1984}. Only the part normal to $\mathbf Q$ counts. The prefactor is 72.65\,mb. $P$ is a line shape of unit area.
+Here energies are in meV, as usual in neutron work.
+
+\listing{neutron}
+
+\begin{figure}[ht]
+ \centering
+ \includegraphics{figures/neutron}
+ \caption{Powder spectrum of Yb$_2$Ti$_2$O$_7$ at 5\,K, calculated from the published field. The widths are inputs.}
+ \label{fig:neutron}
+\end{figure}
+
+The line at 0 is elastic and quasi-elastic scattering inside the ground doublet. The sum over all lines depends only on $J$ and $g_J$. This sum rule is a good check of absolute normalisation, both of a calculation and of data.
+
+Practical notes.
+\begin{itemize}
+ \item Give \code{form\_factor="Yb3+"} and not a function of your own when transitions between multiplets are in the window. A single form factor $f(Q)$ describes one multiplet only.
+ \item The dipole approximation is good while $\langle j_2\rangle$ is small against $\langle j_0\rangle$. The ratio passes 0.1 at $Q=2.2$\,\AA$^{-1}$ for Nd$^{3+}$ and at 2.9\,\AA$^{-1}$ for Yb$^{3+}$. At high $Q$ the neglected terms can be as large as the ones kept.
+ \item \code{msd} is the mean square displacement along $\mathbf Q$, which is one third of the total one.
+ \item \code{resolution} can be a function of the energy. \code{gamma} is the Lorentzian width.
+ \item \code{sqw} gives a map in $Q$ and $E$. It contains the factor $k'/k$ unless you say \code{normalised=True}.
+ \item Peak heights compare badly between instruments. Fit integrated intensities, or fit the spectrum with \code{fit.general.fit}.
+\end{itemize}
+
+The module \code{diffraction} has nuclear structure factors and the search for multiple Bragg scattering, which can imitate a forbidden reflection~\cite{renninger1937}.
+
+\section{Optical spectra}
+\label{sec:optical}
+
+\subsection{Two kinds of dipole}
+
+Transitions between 4f levels are weak. The magnetic dipole acts inside the 4f shell and needs no parameters. The electric dipole is forbidden there by parity. The odd part of the crystal field mixes in states of opposite parity and
+lends the transition an effective electric dipole. The oscillator strength of a line from a level with $g$ states is
+\begin{equation}
+ f=\frac{8\pi^2m_ec\,\nu}{3he^2g}\Bigl(\frac{L_f^2}{n}\,e^2S_{\mathrm{ed}}+n\,\frac{\muB^2}{c^2}S_{\mathrm{md}}\Bigr),
+ \label{eq:osc}
+\end{equation}
+where $\nu$ is the wavenumber, $n$ the refractive index and $L_f=(n^2+2)/3$ the local-field factor. $S_{\mathrm{md}}=\sum|\langle f|\mathbf L+g_s\mathbf S|i\rangle|^2$, and $S_{\mathrm{ed}}$ is the same sum for the
+effective dipole. Spontaneous emission has the rate
+\begin{equation}
+ A=\frac{16\pi^3\nu^3}{3\varepsilon_0hg}\Bigl(nL_f^2e^2S_{\mathrm{ed}}+n^3\frac{\muB^2}{c^2}S_{\mathrm{md}}\Bigr).
+\end{equation}
+Papers differ in the powers of $n$ and in the local-field factor. Check this before you compare oscillator strengths.
+
+\subsection{Multiplets: Judd-Ofelt theory}
+
+If single lines are not resolved, three parameters describe all electric-dipole strengths between multiplets~\cite{judd1962,ofelt1962}:
+\begin{equation}
+ S_{\mathrm{ed}}(J,J')=\sum_{\lambda=2,4,6}\Omega_\lambda\,|\langle J\Vert U^{(\lambda)}\Vert J'\rangle|^2 .
+\end{equation}
+
+\listing{juddofelt}
+
+\code{u2} holds the squared matrix elements, computed for your free-ion parameters. Here the ``measured'' strengths were made up from known $\Omega_\lambda$ with 5\,\% noise, and the fit returns them within the errors.
+The problem is linear, so there are no false minima. The fitted parameters then give rates and lifetimes. The lifetime is the radiative one. Decay by phonons is not included.
+
+The theory assumes that all Stark levels of the initial multiplet are equally populated. It also assumes that the configurations of opposite parity lie far above all levels involved. This is least true for Pr$^{3+}$, whose 4f5d states are low.
+
+\subsection{Single lines between Stark levels}
+
+For single lines the odd crystal field enters through the parameters $A^\lambda_{tp}$ of Reid and Richardson~\cite{reid1983}. The program follows the form printed by Burdick et al.~\cite{burdick2003}.
+\code{intensity\_basis(group)} lists the independent ones. Without them, \code{Transitions(scheme)} gives magnetic-dipole lines.
+
+\listing{lines}
+
+The parameters come from a fit to measured line strengths~\cite{moull2024}. The list shows the seven lines from the ground doublet to $^4I_{13/2}$. The first line is almost purely magnetic, the last one almost purely electric.
+
+\textbf{Polarisation.} \code{pol="pi"} has the electric field along $z$, \code{"sigma"} has it along $y$ with light travelling along $x$, and \code{"alpha"} has light travelling along $z$. Circular polarisation is \code{"+"} or \code{"-"}. The default averages over all directions.
+A magnetic-dipole line can tell $\sigma$ from $\alpha$, an electric-dipole line of a uniaxial crystal cannot. This is a way to identify them.
+
+\textbf{Thermal populations.} \code{lines} holds the strength from each initial level. The temperature enters in \code{absorption\_spectrum} or \code{lines.weighted(T)}. Include all initial levels that are populated.
+The example takes those up to 800\cm. The strongest line loses a third of its height between 4 and 77\,K, because the ground doublet is emptied. Stimulated emission is not subtracted.
+
+\textbf{Line shapes.} Gaussian, Lorentzian, pseudo-Voigt, Voigt or a function of your own. The full width \code{fwhm} is an input in \wn. The area of each line is set by $f$, so narrower lines are higher.
+
+\textbf{Units of the axis.} \code{unit="nm"} means vacuum wavelengths and \code{"nm\_air"} wavelengths in air. At 1.5\,$\mu$m the two differ by 0.4\,nm, or 1.8\cm. An emission spectrum per \wn\ is not the same curve as one per nm (\code{per="axis"}).
+
+\textbf{Zeeman spectra.} \code{light.zeeman(B)} mixes the states in a field and returns new transitions. \code{mcd\_spectrum} is the difference between the two circular polarisations.
+
+\section{Hyperfine structure}
+\label{sec:hyperfine}
+
+\subsection{Spin Hamiltonians and ZEFOZ points}
+
+A nucleus with spin $I$ splits each electronic doublet into $2(2I+1)$ levels. Energies in this section are in GHz. Near one doublet the levels follow from the spin Hamiltonian
+\begin{equation}
+ H=\muB\mathbf B\cdot g\cdot\mathbf S+\mathbf I\cdot A\cdot\mathbf S+\mathbf I\cdot Q\cdot\mathbf I-\muN\,\mathbf B\cdot g_n\cdot\mathbf I ,\qquad S=\tfrac12 .
+ \label{eq:spinham}
+\end{equation}
+\code{SpinSystem.from\_tensors} takes the tensors, for example from an EPR paper. Mind the order of the indices: the first index of $A$ belongs to the nuclear spin.
+
+\listing{spinham}
+
+These are the published constants of $^{171}$Yb$^{3+}$ in YVO$_4$~\cite{kindem2018}. The two spacings are reproduced. Note that the levels 0 and 1 are degenerate, so the first number is zero.
+
+A transition whose frequency has no slope in the field ignores small magnetic noise to first order. Such points are called ZEFOZ points (zero first-order Zeeman) or clock transitions. \code{find\_zefoz} searches for them. Here zero field itself is one.
+What remains is the curvature. It gives a shift below 0.54\,kHz for a field error of 0.01\,mT.
+
+\begin{figure}[ht]
+ \centering
+ \includegraphics{figures/zefoz}
+ \caption{Left: hyperfine levels of the ground doublet of $^{171}$Yb$^{3+}$ in YVO$_4$ in a field along $c$. Right: the frequency between the upper two levels has zero slope at zero field.}
+ \label{fig:zefoz}
+\end{figure}
+
+The search starts from many random points, and it can miss a solution. An empty list is no proof that there is none. The points are only as good as the tensors, and the paper of the example prints no $g$ across $c$, so the search is along $c$ only.
+
+\subsection{From the crystal field}
+
+The hyperfine tensors can also be calculated from the wave functions,
+\begin{equation}
+ H_{\mathrm{hf}}=a_l\,(\mathbf N-\kappa\mathbf S)\cdot\mathbf I+\text{quadrupole terms},\qquad
+ a_l=\frac{\mu_0}{4\pi}\,2\muB\muN g_n\langle r^{-3}\rangle ,
+\end{equation}
+where $\mathbf N$ is the operator of the field that the electrons produce at the nucleus~\cite{abragam1970}. Nuclear moments come from a table~\cite{iaea}, and $\langle r^{-3}\rangle$ from Judd and Lindgren~\cite{judd1961}.
+
+\listing{hyperfine}
+
+\code{spin\_hamiltonian} returns the tensors of Eq.~\eqref{eq:spinham}. All other crystal-field levels enter in second order. They add to $Q$ (the pseudo-quadrupole term) and enhance the nuclear Zeeman term.
+\code{hyperfine\_levels} gives the levels themselves, by one of three methods.
+
+\begin{tabular}{@{}lp{11cm}@{}}
+\toprule
+\code{method} & \\
+\midrule
+\code{"second-order"} & The chosen levels exactly, all others by perturbation. Fast, and good when the hyperfine and Zeeman energies are small against the distance to the next level. \\
+\code{"truncated"} & The chosen levels and the \code{extra} nearest ones, diagonalised together. Use it when levels lie close or fields are high. It reports an error estimate. \\
+\code{"full"} & All states. Exact, and large: 2912 states for $^{167}$Er. \\
+\bottomrule
+\end{tabular}
+
+In the example the methods agree to a few kHz. The tensors alone deviate by about 1\,MHz at 0.1\,T, which is the price of a form with constant tensors.
+
+Three quantities are not calculated. The core polarisation \code{kappa}, the shielding \code{R\_Q} and the antishielding \code{gamma\_inf} are zero or absent by default. Without \code{gamma\_inf} there is no quadrupole term from the lattice.
+These quantities limit the accuracy of a calculated $A$ or $Q$. Compare with a measured value before you rely on one.
+
+\section{Spectra in a field, and fits of field maps}
+\label{sec:infield}
+
+An optical spectrum recorded against magnetic field holds much more than the zero-field levels. Each line splits and bends, with slopes that depend on the $g$ values of both levels. \code{fit.infield} fits such a map directly, without
+picking peaks first.
+
+For each field the program calculates the states of both groups of levels. The positions follow from the crystal field. The strengths are a different matter, since the transition operator is unknown. The program writes the strength of a line from $a$ to $b$ as $p_a\,u^\dagger Wu$. Here $u$
+follows from the wave functions, and $W$ is an unknown positive matrix, the same for all fields. $W$ enters linearly, so it is solved inside each step of the fit (Section~\ref{sec:convex}). You only give start values for the physical parameters.
+
+\listing{fieldmap}
+
+\begin{figure}[ht]
+ \centering
+ \includegraphics{figures/field_map}
+ \caption{A simulated absorption map (left, noise 2\,\% of the largest value) and the fit (right). Only two crystal-field parameters, the position, the width and the temperature were adjusted.}
+ \label{fig:fieldmap}
+\end{figure}
+
+This map was simulated, with noise. Four of the five fitted values lie within 1.4 standard errors of the truth, and the width is off by 2.7. A deviation of this size is rare but not a sign of failure. The fit describes the map, with $\chi^2=2069$ for 2071 degrees of freedom.
+
+\begin{itemize}
+ \item \code{Transition} names the levels: \code{("2F7/2", 0)} is the lowest level of the ground multiplet. List neighbouring levels together if the field mixes them, for example \code{("4I13/2", [0, 1])}.
+ \item \code{direction} is the field in the crystal frame, as $(\theta,\phi)$ or a vector. For a rotation at fixed field use \code{scan="theta"} or \code{"phi"}.
+ \item \code{absolute=False} (default) fits the zero-field position \code{nu0}. Crystal-field models are seldom accurate to a line width.
+ \item Several maps, zero-field levels, $g$ values and gaps can be fitted together. A map has thousands of pixels. If the model is not perfect, they overrule everything else. Raise \code{sigma} of the map until its $\chi^2$ per pixel is near one.
+ \item Neighbouring pixels often have correlated noise. State it as \code{correlation}. The fit warns when the residuals look correlated, which can also mean that the model is incomplete.
+ \item \code{"lm"} is a local fit. Lines that start further than a width from the data can end in a wrong place.
+\end{itemize}
+
+\section{Coupling to phonons}
+\label{sec:phonon}
+
+A vibration moves the ligands and so changes the crystal field. To first order in the displacement
+\begin{equation}
+ H=H_{\mathrm{CF}}+\sum_m\hbar\omega_m\,a_m^\dagger a_m+\sum_m(a_m+a_m^\dagger)V_m .
+\end{equation}
+$V_m$ is the change of the crystal field for the zero-point displacement $\sqrt{\hbar/2M\omega_m}$. The program diagonalises $H$ in the product of electronic states and up to \code{n\_quanta} quanta. This goes beyond
+one mode with a single quantum~\cite{scheie2025}.
+
+\listing{phonon}
+
+The coupling is invented here. With a mode far from any electronic gap the levels shift by 2\cm\ or less. The second mode lies close to the electronic level at 283.7\cm. The two repel each other
+and share their character, so an ``extra'' line can appear in a spectrum. Such a doublet is easily mistaken for two crystal-field levels.
+
+\begin{itemize}
+ \item \code{convergence} says how much the levels change with one more quantum. At high temperature \code{n\_quanta} must also exceed $k_{\mathrm B}T/\hbar\omega$ by a good margin.
+ \item \code{model.neutron()} and \code{model.transitions()} give the spectra of the coupled system.
+ \item \code{coupling\_from\_displacement} computes $V$ from moved ligands with the point-charge or superposition model, and \code{read\_phonopy} takes the modes from phonopy~\cite{togo2023}. The coupling is then as uncertain as the ligand model.
+\end{itemize}
+
+\section{Files, command line, plots and export}
+\label{sec:files}
+
+\subsection{The command line}
+
+Common tasks need no Python. \code{starkfield template} writes an example of a problem file, a text file with the ion, the group, the parameters and the levels.
+
+\listing{template}
+
+\code{starkfield fit yb.txt} fits the parameters marked \code{free}, and \code{-{}-certify} tries to prove the minimum. \code{spectrum} writes a neutron or magnetic-dipole spectrum, and \code{charges file.cif -{}-n 8} a point-charge
+estimate. \code{starkfield COMMAND -h} explains the options. Use \code{-{}-json} for output that other programs read. An existing file is never replaced unless you say \code{-{}-overwrite}.
+
+\subsection{Files and export from Python}
+
+\listing{export}
+
+\code{Problem} reads and writes the same files as the command line. It converts units and conventions on reading. \code{Hamiltonian.export} writes the matrix of every parameter for use in other programs, as \code{.npz}, \code{.json} or \code{.h5}.
+\code{symbolic(i, j)} prints one matrix element as a formula. \code{io.read\_columns} and \code{io.read\_map} read measured spectra and maps from text files.
+
+\subsection{Plots}
+
+The functions of \code{starkfield.plot} draw into an axis that you can pass as \code{ax}, and return it. They do not save anything.
+
+\begin{tabular}{@{}lp{7.2cm}@{}}
+\toprule
+\code{plot\_levels(scheme, observed=...)} & level diagram, calculated and observed \\
+\code{plot\_zeeman(path)} & levels against field, for a \code{ZeemanPath} or a \code{SpinSystem} \\
+\code{plot\_residuals(result)} & calculated minus measured \\
+\code{plot\_correlations(result)} & correlations of the fitted parameters \\
+\code{plot\_spectrum(x, y, data=..., sticks=...)} & spectrum with data and line positions \\
+\code{plot\_map(x, y, z)} & $S(Q,E)$ or a field map \\
+\code{plot\_matrix(hamiltonian, params)} & size of the matrix elements \\
+\bottomrule
+\end{tabular}
+
+\section{Limits}
+\label{sec:limits}
+
+This list collects what is approximate, assumed or not checked.
+
+\textbf{Model}
+\begin{itemize}
+ \item One configuration, one ion. The crystal field is a one-electron operator. Relativistic one-electron terms are available (\code{spin\_dependent}), while two-electron (correlation) crystal-field terms are not.
+ \item In the bases \code{"term"} and \code{"multiplet"} operators are projected. Everything outside is lost.
+ \item A molecular field is isotropic and has one sublattice.
+\end{itemize}
+
+\textbf{Data in the package}
+\begin{itemize}
+ \item \emph{The LiYF$_4$ set rests on two assumptions.} The ratio $M^4/M^0=0.31$ and the version of the magnetic operators (no spin-spin part) were not taken from the paper, which was not available. For Er$^{3+}$ this set gives 6.0 and 6.9\cm\ for
+  the lowest two excited levels, where 17.25 and 28.97\cm\ are measured, and $g_\parallel=8.4$, where 3.137 is measured. Do not use it for ground-state properties of Er$^{3+}$:LiYF$_4$.
+ \item \emph{The LaF$_3$ set.} The paper prints two values of $M^4/M^0$. The program uses 0.38, which reproduces the printed levels better. The printed levels of Yb$^{3+}$ follow only with all $\Bkq$ reversed. Several values were fixed or interpolated in the paper.
+ \item \emph{Radial integrals.} Those for transition metals have a mixed origin that the source does not mark row by row. Doubtful rows log a warning. Shielding factors exist for the lanthanides only.
+ \item \emph{Form factors} are fits, reported to hold up to $Q=15.1$\,\AA$^{-1}$ for 4f ions and 18.8\,\AA$^{-1}$ for others. We know these limits from quotations and have not seen them in the book~\cite{brown2004}. Beyond them the fits mean nothing. The coefficients of Ni$^{3+}$ come from PyCrystalField, which gives no source.
+ \item \emph{Nuclear moments} come from a database. Values that differ from a second compilation are marked in the data file.
+ \item $\langle r^{-3}\rangle$ was derived from spin-orbit constants and carries their error.
+\end{itemize}
+
+\textbf{Fits}
+\begin{itemize}
+ \item \emph{Default bounds} follow from the measured splittings, with a factor of two for effects beyond first order. This factor is a judgement and not a theorem. If no multiplet has enough levels, the box is only a generous order of magnitude for the shell. Give your own bounds then.
+ \item A multistart fit proves nothing about other minima. A certificate holds for its model, data, assignment and box.
+ \item Certificates use double precision with a margin for rounding. They are not interval arithmetic. With symmetries that you state yourself they are conditional.
+ \item With \code{offset="ground"} a certificate covers only parameters for which the level at zero is the calculated ground level.
+ \item All error bars start from your \code{sigma}. Errors of the model are not in them.
+ \item The convergence test of \code{mcmc} is optimistic, because its walkers are not independent. Repeat it with another \code{seed}.
+\end{itemize}
+
+\textbf{Spectra}
+\begin{itemize}
+ \item Neutron cross-sections use the dipole approximation. A broad quasi-elastic line lacks the detailed-balance factor.
+ \item There are no two-photon and no vibronic intensities except through \code{phonon}, where the dipole itself does not depend on the displacement.
+ \item Field maps leave out the factor $\nu$ of absorption, $\nu^3$ of emission and stimulated emission. The diamagnetic term keeps only its anisotropic part.
+ \item The hyperfine Hamiltonian has no diamagnetic term. The lattice quadrupole term assumes that $B^2_q$ is purely electrostatic, which measured values are only roughly.
+ \item \code{find\_zefoz} and \code{continuous\_shape\_measure} search from many starts, without proof of completeness.
+\end{itemize}
+
+\input{optimality}
+
+\begin{thebibliography}{99}
+\addcontentsline{toc}{section}{References}
+
+\item[] An asterisk marks works from which the values used here or in the tests were taken directly. All others are named as the origin of a method, a formula or a
+quoted value. This is no claim that they were read. Remarks say where a value was quoted from another source.
+
+\bibitem{abragam1970} A. Abragam and B. Bleaney, \emph{Electron Paramagnetic Resonance of Transition Ions} (Clarendon Press, Oxford, 1970).
+\bibitem{auzel1983} F. Auzel and O. L. Malta, J. Physique 44, 201 (1983). \doi{10.1051/jphys:01983004402020100}
+\bibitem{brown2004} P. J. Brown, in \emph{International Tables for Crystallography}, Vol. C, Sec. 4.4.5 (2004). Not read. The coefficients come from the web tables of the Institut Laue-Langevin.
+\bibitem{buchanan1967} * R. A. Buchanan, K. A. Wickersheim, J. J. Pearson and G. F. Herrmann, Phys. Rev. 159, 245 (1967). \doi{10.1103/PhysRev.159.245}
+\bibitem{burdick2003} * G. W. Burdick, Y. Yim and E. S. LaBianca, Mol. Phys. 101, 909 (2003). \doi{10.1080/0026897021000046744}
+\bibitem{capobianco1997} * J. A. Capobianco et al., Chem. Phys. 214, 329 (1997). \doi{10.1016/S0301-0104(96)00318-7}
+\bibitem{carnall1989} * W. T. Carnall, G. L. Goodman, K. Rajnak and R. S. Rana, J. Chem. Phys. 90, 3443 (1989). \doi{10.1063/1.455853}
+\bibitem{chang1982} N. C. Chang, J. B. Gruber, R. P. Leavitt and C. A. Morrison, J. Chem. Phys. 76, 3877 (1982). \doi{10.1063/1.443530}
+\bibitem{chen2008} X. Y. Chen, G. K. Liu, J. Margerie and M. F. Reid, J. Lumin. 128, 421 (2008). \doi{10.1016/j.jlumin.2007.09.011}
+\bibitem{cheng2016} J. Cheng, J. Wen, Y. Chen, M. Yin and C.-K. Duan, J. Rare Earths 34, 1048 (2016). \doi{10.1016/S1002-0721(16)60133-3}. Not read. The values come from the data files of the program qlanth.
+\bibitem{chibotaru2012} L. F. Chibotaru and L. Ungur, J. Chem. Phys. 137, 064112 (2012). \doi{10.1063/1.4739763}
+\bibitem{gaudet2015} * J. Gaudet et al., Phys. Rev. B 92, 134420 (2015). \doi{10.1103/PhysRevB.92.134420}. Values from the preprint arXiv:1507.08200v1.
+\bibitem{goodman2010} J. Goodman and J. Weare, Commun. Appl. Math. Comput. Sci. 5, 65 (2010). \doi{10.2140/camcos.2010.5.65}
+\bibitem{gualtieri1971} * J. G. Gualtieri and G. P. de Lhery, J. Chem. Phys. 55, 1541 (1971). \doi{10.1063/1.1676277}
+\bibitem{hutchings1964} M. T. Hutchings, Solid State Phys. 16, 227 (1964). \doi{10.1016/S0081-1947(08)60517-2}
+\bibitem{iaea} International Atomic Energy Agency, LiveChart of Nuclides, \url{https://nds.iaea.org}.
+\bibitem{judd1961} * B. R. Judd and I. Lindgren, Phys. Rev. 122, 1802 (1961). \doi{10.1103/PhysRev.122.1802}. Values from the report UCRL-9188 (1960).
+\bibitem{judd1962} B. R. Judd, Phys. Rev. 127, 750 (1962). \doi{10.1103/PhysRev.127.750}
+\bibitem{judd1968} B. R. Judd, H. M. Crosswhite and H. Crosswhite, Phys. Rev. 169, 130 (1968). \doi{10.1103/PhysRev.169.130}
+\bibitem{judd1984a} B. R. Judd and H. Crosswhite, J. Opt. Soc. Am. B 1, 255 (1984). \doi{10.1364/JOSAB.1.000255}
+\bibitem{judd1984b} B. R. Judd and M. A. Suskin, J. Opt. Soc. Am. B 1, 261 (1984). \doi{10.1364/JOSAB.1.000261}
+\bibitem{kindem2018} * J. M. Kindem et al., Phys. Rev. B 98, 024404 (2018). \doi{10.1103/PhysRevB.98.024404}
+\bibitem{kiss1962} * Z. J. Kiss, Phys. Rev. 127, 718 (1962). \doi{10.1103/PhysRev.127.718}
+\bibitem{kulpa1975} * S. M. Kulpa, J. Phys. Chem. Solids 36, 1317 (1975). \doi{10.1016/0022-3697(75)90210-3}
+\bibitem{lovesey1984} S. W. Lovesey, \emph{Theory of Neutron Scattering from Condensed Matter}, Vol. 2 (Clarendon Press, Oxford, 1984).
+\bibitem{matmon2016} * G. Matmon et al., Phys. Rev. B 94, 205132 (2016). \doi{10.1103/PhysRevB.94.205132}
+\bibitem{moull2024} * M. D. Moull et al., arXiv:2409.15622v2 (2024). \doi{10.48550/arXiv.2409.15622}. Preprint.
+\bibitem{newman1989} D. J. Newman and B. Ng, Rep. Prog. Phys. 52, 699 (1989). \doi{10.1088/0034-4885/52/6/002}
+\bibitem{ofelt1962} G. S. Ofelt, J. Chem. Phys. 37, 511 (1962). \doi{10.1063/1.1701366}
+\bibitem{peck1972} E. R. Peck and K. Reeder, J. Opt. Soc. Am. 62, 958 (1972). \doi{10.1364/JOSA.62.000958}
+\bibitem{pinsky1998} M. Pinsky and D. Avnir, Inorg. Chem. 37, 5575 (1998). \doi{10.1021/ic9804925}
+\bibitem{ranon1968} U. Ranon, Phys. Lett. A 28, 228 (1968). \doi{10.1016/0375-9601(68)90218-1}. Not read. The $g$ values are quoted from later work.
+\bibitem{reid1983} M. F. Reid and F. S. Richardson, J. Chem. Phys. 79, 5735 (1983). \doi{10.1063/1.445760}
+\bibitem{renninger1937} M. Renninger, Z. Phys. 106, 141 (1937). \doi{10.1007/BF01340315}
+\bibitem{ross2012} K. A. Ross et al., Phys. Rev. B 86, 174424 (2012). \doi{10.1103/PhysRevB.86.174424}
+\bibitem{rudowicz1985} C. Rudowicz and R. Bramley, J. Chem. Phys. 83, 5192 (1985). \doi{10.1063/1.449731}
+\bibitem{scheie2025} A. Scheie et al., Phys. Rev. B 112, 014415 (2025). \doi{10.1103/4ps1-y3pk}
+\bibitem{sears1992} V. F. Sears, Neutron News 3(3), 26 (1992). \doi{10.1080/10448639208218770}
+\bibitem{squires1978} G. L. Squires, \emph{Introduction to the Theory of Thermal Neutron Scattering} (Cambridge University Press, 1978).
+\bibitem{stevens1952} K. W. H. Stevens, Proc. Phys. Soc. A 65, 209 (1952). \doi{10.1088/0370-1298/65/3/308}
+\bibitem{tiranov2018} * A. Tiranov et al., Phys. Rev. B 98, 195110 (2018). \doi{10.1103/PhysRevB.98.195110}
+\bibitem{togo2023} A. Togo, J. Phys. Soc. Jpn. 92, 012001 (2023). \doi{10.7566/JPSJ.92.012001}
+\end{thebibliography}
+
+\end{document}

@@ -1,0 +1,174 @@
+# Conventions
+
+One page to look things up. The [manual](manual.tex) explains the same in words. The numbers on this
+page come from the code blocks, which the test suite runs.
+
+## Hamiltonian
+
+    H = sum_p p O_p  +  sum_kq B^k_q C^k_q  +  mu_B B.(k L + g_s S)
+
+| Item | Convention |
+|---|---|
+| Tensor operators | `C^k_q = sqrt(4 pi/(2k+1)) Y_kq` summed over the open-shell electrons, Condon-Shortley phases |
+| Negative q | `B^k_{-q} = (-1)^q conj(B^k_q)`. Only `q >= 0` is given: `B44` is the real part, `B44i` the imaginary part |
+| States | `\|S L J M>`, levels in the order of `Ion.levels`, `M` ascending |
+| Time reversal | `Theta \|J M> = (-1)^(J-M) \|J -M>` |
+| More than half full | published parameters are used as printed; the sign rules for holes are inside the operators |
+| Irrep labels | full site operations, parity `(-1)^(n l)` included: `E1/2u` for Er3+ in `Oh` |
+| Zeeman term | electron moment `mu = -mu_B (k L + g_s S)`, `g_s = 2.00231930436`, `k` the orbital reduction factor (1) |
+
+## Names of crystal-field conventions
+
+The field of the example is `B^4_3 = 496 cm^-1` alone, on the 2F7/2 multiplet of Yb3+. The last column
+is this number in each convention. Odd q shows the sign that papers disagree on.
+
+| Name | Term in H for q > 0 | B^4_3 = 496 cm^-1 becomes |
+|---|---|---|
+| `starkfield` | `B (C_q + (-1)^q C_-q) + i B' (C_q - (-1)^q C_-q)`, `B'` = `B43i` | `B43` = 496.0 cm^-1 |
+| `carnall` | `B (C_-q + (-1)^q C_q) + i S (C_-q - (-1)^q C_q)` | `B43` = -496.0 cm^-1 |
+| `ar` | `A_n^m <r^n>` times the Cartesian polynomial of Hutchings | `A43` = -1467.2 cm^-1 |
+| `stevens` | `B_n^m O_n^m`, `B_n^m = theta_n A_n^m <r^n>`, one multiplet | `B43` = 2.5406 cm^-1 |
+| `a` | bare `A_n^m`, needs `<r^n>` | `A43` = -12921.5 cm^-1/angstrom^4 |
+
+Between the first two rows all real parts with odd q and all imaginary parts with even q change sign.
+`qlanth`, `dieke` and `reid` are other names of `starkfield`, `hutchings` of `ar`. The name
+`wybourne` is refused, because papers use it for the first two rows alike.
+
+```python
+from starkfield import Ion
+from starkfield.field import convert
+from starkfield.radial import radial_integrals
+
+yb = Ion("Yb3+", basis="multiplet")
+rk = tuple(radial_integrals("Yb3+").values())             # <r^2>, <r^4>, <r^6> in angstrom^k
+for name in ("starkfield", "carnall", "ar", "stevens", "a"):
+    print(f"{name:12}", convert({"B43": 496.0}, "starkfield", name, ion=yb, rk=rk))
+```
+
+```text
+starkfield   {'B43': 496.0}
+carnall      {'B43': -496.0}
+ar           {'A43': -1467.187786208705}
+stevens      {'B43': 2.5405849111839043}
+a            {'A43': -12921.49043622062}
+```
+
+## Axes and rotations
+
+- z is the main axis of the site; x lies on a two-fold axis or in a mirror plane. The exceptions and
+  the other settings are listed in `starkfield.symmetry`.
+- `rotate(params, R)` turns the field and leaves the axes: `V'(r) = V(R^-1 r)`.
+- Euler angles `(alpha, beta, gamma)` in radians mean `R = Rz(alpha) Ry(beta) Rz(gamma)`.
+- A turn by `alpha` about z multiplies `B^k_q` by `exp(-i q alpha)`: 45 degrees reverses `B44` and
+  `B64`, 180 degrees reverses `B43` and `B63`.
+
+```python
+from math import pi
+from starkfield.field import rotate
+
+print({name: round(value, 6) for name, value in rotate({"B44": 100.0}, (pi / 8, 0, 0)).items()})
+print({name: round(value, 6) for name, value in rotate({"B43": 100.0}, (pi, 0, 0)).items()})
+print({name: round(value, 6) for name, value in rotate({"B20": 100.0}, (0, pi / 2, 0)).items()})
+```
+
+```text
+{'B44i': -100.0}
+{'B43': -100.0}
+{'B20': -50.0, 'B22': 61.237244}
+```
+
+## Units
+
+| Quantity | Unit |
+|---|---|
+| energies, `B^k_q`, free-ion parameters | cm^-1 |
+| hyperfine energies and tensors | GHz (E/h); field slopes GHz/T = MHz/mT, curvatures GHz/T^2 = kHz/mT^2 |
+| neutron energy transfer | meV; cross-sections mb/sr per ion, spectra mb/sr/meV |
+| field, temperature, angle, length | T, K, rad, angstrom |
+| magnetisation | mu_B per ion |
+| susceptibility | emu/mol (cm^3/mol), or m^3/mol with `units="si"` |
+| heat capacity, entropy | J/(mol K) |
+| quadrupole moment, nuclear moment | barn, mu_N |
+| `A^lambda_tp`; `Omega_lambda` | cm; cm^2 |
+
+```python
+from starkfield.constants import GHZ, K_B, MEV, MU_B
+
+print(f"1 meV = {MEV:.4f} cm^-1, 1 K = {K_B:.5f} cm^-1, 1 cm^-1 = {1 / GHZ:.4f} GHz")
+print(f"mu_B = {MU_B:.6f} cm^-1/T = {MU_B / GHZ:.4f} GHz/T")
+```
+
+```text
+1 meV = 8.0655 cm^-1, 1 K = 0.69503 cm^-1, 1 cm^-1 = 29.9792 GHz
+mu_B = 0.466864 cm^-1/T = 13.9962 GHz/T
+```
+
+## g values
+
+A doublet has `H = mu_B B.g.S` with `S = 1/2`. Only `g g^T` can be observed, and for a Kramers doublet the
+sign of `det g`. `g_tensor(i).values` are the principal `|g|`, ascending, and `.signed` is `g_x g_y g_z` with its sign. A
+positive `g` means that the state with moment along the field, the lower one, has `S` against the field. The
+free ion shows the sign: a doublet of pure `M = +-1/2` has `g_z = g_J > 0`.
+
+```python
+from starkfield import Hamiltonian
+
+print("g_J of 2F7/2:", round(yb.lande_g(), 4))
+doublet = Hamiltonian(yb, "D2d").solve({"B20": 500.0}).g_tensor(0)      # M = +-1/2 lowest
+print(doublet.values.round(3), round(doublet.signed, 2))
+```
+
+```text
+g_J of 2F7/2: 1.1432
+[1.143 4.573 4.573] 23.9
+```
+
+## Hyperfine terms
+
+    H = mu_B B.g.S + I.A.S + I.Q.I - mu_N g_n B.I
+
+- The first index of `g` belongs to the field and that of `A` to the nuclear spin. Papers that write `S.A.I`
+  print the transpose.
+- `g_n = mu/I` has the sign of the nuclear moment, and the nuclear Zeeman term has a minus sign.
+- `A` changes sign with the nuclear moment: 171Yb and 173Yb show both cases. `Q` is symmetric and traceless.
+
+```python
+from starkfield.hyperfine import isotope, spin_hamiltonian
+
+ground = Hamiltonian(yb, "D2d").solve({"B20": 500.0})
+for name in ("171Yb", "173Yb"):
+    tensors = spin_hamiltonian(ground, 0, name)
+    print(name, "g_n =", round(isotope(name).g_n, 4), " g_z =", round(tensors.g[2, 2], 3),
+          " A_z =", round(tensors.A[2, 2], 3), "GHz")
+```
+
+```text
+171Yb g_n = 0.9846  g_z = 1.143  A_z = 0.847 GHz
+173Yb g_n = -0.2712  g_z = 1.143  A_z = -0.235 GHz
+```
+
+## Scattering
+
+- Form factors use `s = Q/(4 pi)` with `Q` in 1/angstrom, and `<j_n>` for `n > 0` carries the factor `s^2`.
+  `form_factor` is an amplitude: the cross-section contains its square.
+- The Debye-Waller factor of the intensity is `exp(-Q^2 msd)`, `msd` being the mean square displacement along Q alone,
+  in angstrom^2.
+- The nuclear structure factor is `F = sum_j b_j exp(-2 pi i (h x + k y + l z))` for the momentum `kf - ki = G`
+  that the neutron gains. An absorbing nucleus has `b = b' - i b''` with `b'' > 0`.
+
+```python
+import numpy as np
+from starkfield.cif import Crystal, Site, parse_symop
+from starkfield.diffraction import structure_factor
+from starkfield.formfactor import form_factor
+
+print("f(Yb3+) at Q = 0, 2, 5:", form_factor("Yb3+", np.array([0.0, 2.0, 5.0])).round(3))
+atom = Site("X1", "X", np.array([0.25, 0.0, 0.0]), np.zeros(3))                # one atom at x = 1/4
+crystal = Crystal((5.0, 5.0, 5.0, 90, 90, 90), [atom], [parse_symop("x,y,z")])
+print("F(1 0 0) for b = 1:", structure_factor(crystal, [1, 0, 0], {"X": 1.0}).round(6))
+```
+
+```text
+f(Yb3+) at Q = 0, 2, 5: [1.    0.921 0.636]
+F(1 0 0) for b = 1: -1j
+```

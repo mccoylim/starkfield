@@ -1,0 +1,6 @@
+   0.00 meV   389.0 mb/sr
+  76.80 meV   117.2 mb/sr
+  82.12 meV   412.2 mb/sr
+ 116.24 meV    78.5 mb/sr
+sum: 997.0  (2/3) g^2 J(J+1) sigma_0: 997.0
+largest value: 47.1 mb/sr/meV at 82.1 meV

@@ -1,0 +1,14 @@
+{'B40': -1569.6, 'B60': 453.8}
+['aic', 'bic', 'bounds', 'certificate', 'chi2', 'correlations', 'covariance'] ...
+\begin{tabular}{lrr}
+\hline
+Parameter & Value & Error \\
+\hline
+B40 & -1569.6 & 4.1 \\
+B60 & 453.8 & 3.5 \\
+\hline
+$\chi^2$ / dof & 0 / 0 & \\
+rms & 0 & \\
+\hline
+\end{tabular}
+E0 - 3/2*zeta + 12*alpha + 1/2*beta + 3/5*gamma - 1/11*B40 + 5/429*B60

@@ -1,0 +1,7 @@
+B20         -197.871 +- 3.765   true -200.0
+B44          886.068 +- 26.163   true 900.0
+map.nu0        0.300 +- 0.002   true 0.3
+map.gauss      0.608 +- 0.003   true 0.6
+map.T          6.201 +- 0.147   true 6.0
+chi2 = 2069, dof = 2071, intensities 4, gap 3.4e-08, correlation -0.02
+ground g, fitted and true: [1.117 1.117 5.765] [1.122 1.122 5.755]

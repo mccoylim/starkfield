@@ -1,0 +1,3 @@
+{'B20': 300.0, 'B40': -400.0, 'B44': -700.0, 'B60': -600.0, 'B64': -150.0}
+largest change of a level: 0.0e+00 cm^-1
+parameter sets with these levels: 2
