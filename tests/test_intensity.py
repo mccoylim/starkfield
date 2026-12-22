@@ -76,14 +76,17 @@ def test_gap_is_valid_when_stopped_early():
             assert early.cost - early.gap <= best.cost + 1e-12
 
 
-def test_gap_needs_a_trace_bound_without_a_positive_signal():
+def test_gap_needs_a_trace_bound_without_a_positive_signal(caplog):
     """Only the difference of the populations is measured: W is unbounded along the identity."""
     ops = np.array([np.diag([1.0, -1.0]), 2 * np.diag([1.0, -1.0])])
     free = psd_fit([ops], [1.0, 1.0], max_iterations=500)
     assert free.gap == np.inf and not free.converged and free.conditional is None
+    assert "psd_fit: no bound" in caplog.text and "not guaranteed" in caplog.text
+    caplog.clear()
     bounded = psd_fit([ops], [1.0, 1.0], trace_bound=10.0)
     assert bounded.converged and bounded.conditional == 10.0
     assert bounded.cost == pytest.approx(0.1)               # least squares slope 3/5
+    assert not caplog.text
 
 
 def test_sigma_and_units():

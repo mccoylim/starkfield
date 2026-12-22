@@ -21,7 +21,7 @@ from dataclasses import dataclass, replace
 
 import numpy as np
 
-from ..field import equivalent_solutions
+from ..field import equivalent_solutions, strength
 from ..freeion import free_ion
 from ..hamiltonian import Hamiltonian
 from ..ion import Ion
@@ -36,6 +36,9 @@ from .result import MORE_STARTS, FitResult, analyse, is_better
 __all__ = ["Level", "LevelFit", "FitResult"]
 
 OFFSETS = ("ground", "common", "multiplet", None)
+_NO_ZERO = ("With offset='ground' the energies are measured from the lowest calculated level, so "
+            "no datum can be that level. If they have another zero, use offset='common' or "
+            "'multiplet' (only differences count), or None (absolute energies).")
 _DIRECTIONS = {"x": (1.0, 0.0, 0.0), "y": (0.0, 1.0, 0.0), "z": (0.0, 0.0, 1.0)}
 #: Widest default bound of |B^k_q| (cm^-1) by shell: only an order of magnitude, set generously.
 #: For d shells B40 = 21 Dq reaches 5e4 in strong octahedral fields.
@@ -198,6 +201,7 @@ class _LevelProblem(Problem):
         kinds = list(dict.fromkeys(group)) if self.offset in ("common", "multiplet") else []
         self.groups = [np.array([j for j, n in enumerate(group) if n == kind]) for kind in kinds]
         self.n_offsets = len(self.groups)
+        self.idle = sum(len(rows) == 1 for rows in self.groups)
         seen = self.levels + ([self.zero] if self.zero else [])
         self.by_multiplet = (any(lev.multiplet for lev in seen)
                              and self.hamiltonian.ion.basis != "multiplet")
@@ -207,8 +211,12 @@ class _LevelProblem(Problem):
         h = self.hamiltonian
         middle = self.params(np.array([_centre(h.ion, n) for n in self.names]))
         free = {n: v for n, v in middle.items() if n in h.ion.configuration.scalar_names}
+        single = h.ion.n in (1, 4 * h.ion.l + 1)          # one electron or hole: only zeta acts
+        if single and "zeta" in self.vary and not free["zeta"]:
+            free["zeta"] = 1000.0                           # any positive value gives the order
         if h.ion.basis != "multiplet" and not any(v for n, v in free.items() if n != "E0"):
-            raise ValueError("give the free-ion parameters in 'fixed', e.g. free_ion('Er3+')")
+            raise ValueError("give the free-ion parameter zeta in 'free' or 'fixed'" if single else
+                             "give the free-ion parameters in 'fixed', e.g. free_ion('Er3+')")
         self.reference = scheme = h.solve(free)
         degeneracy = dict(zip(scheme.irreps, scheme.degeneracy.tolist()))
         for lev in self.levels + ([self.zero] if self.zero else []):
@@ -229,6 +237,15 @@ class _LevelProblem(Problem):
             count += bool(self.zero and self.zero.multiplet == name)
             if count > len(index):
                 raise ValueError(f"{count} observed levels in {name}, which has only {len(index)}")
+            if 0 in index:
+                self._check_room(count, len(index), f" in {name}")
+        self._check_room(len(self.levels), len(scheme), " of this ion")
+
+    def _check_room(self, count: int, size: int, where: str) -> None:
+        """Without an observed level at 0 the lowest calculated level is not free for the data."""
+        if self.offset == "ground" and self.zero is None and count == size:
+            raise ValueError(f"{count} observed levels{where}, which has {size}, and none is at 0. "
+                             f"{_NO_ZERO}")
 
     # ------------------------------------------------------------ parameters and spectra
     def params(self, x: np.ndarray) -> dict[str, float]:
@@ -290,12 +307,17 @@ class _LevelProblem(Problem):
         index = np.empty(0, int)
         if self.levels:
             multiplets = [lev.multiplet for lev in self.levels]
-            found = assign_levels(
-                self.energies, lam[open_], self.sigma**-2,
-                labels=[lev.irrep for lev in self.levels],
-                calculated_labels=[scheme.irreps[i] for i in open_],
-                multiplets=multiplets, calculated_multiplets=[owner[i] for i in open_],
-                offset=None if self.offset == "ground" else self.offset)
+            try:
+                found = assign_levels(
+                    self.energies, lam[open_], self.sigma**-2,
+                    labels=[lev.irrep for lev in self.levels],
+                    calculated_labels=[scheme.irreps[i] for i in open_],
+                    multiplets=multiplets, calculated_multiplets=[owner[i] for i in open_],
+                    offset=None if self.offset == "ground" else self.offset)
+            except ValueError as error:
+                if self.offset != "ground" or self.zero is not None:
+                    raise
+                raise ValueError(f"{error}, and none is at 0. {_NO_ZERO}") from error
             index = open_[found.index]
         keys = _keys(scheme.irreps)
         return (None if reference is None else keys[reference], tuple(keys[i] for i in index))
@@ -464,11 +486,24 @@ class _LevelProblem(Problem):
         return np.sum(w * (d - shift) ** 2, axis=0)
 
     def same(self, x, y):
-        """Equal levels in the observed range: axis re-labellings count as one minimum."""
+        """The same field up to a rotation of the axes: equal levels in the observed range, field
+        strengths of each rank and other parameters. Equal levels alone are not enough: different
+        fields can have them."""
+        a, b = self._invariants(x), self._invariants(y)
+        if any(abs(a[n] - b[n]) > 1 + 1e-3 * abs(a[n]) for n in a):
+            return False
         a, b = self.solve(x).energies, self.solve(y).energies
         top = 1 + (max(i.max() for i in self.members.values()) if self.members
                    and all(lev.multiplet for lev in self.levels) else len(a) - 1)
         return bool(np.all(np.abs((a - a[0]) - (b - b[0]))[:top] < 0.05))
+
+    def _invariants(self, x) -> dict[str, float]:
+        """Numbers that no rotation of the axes changes (cm^-1)."""
+        params, h = self.params(x), self.hamiltonian
+        other = {*h.ion.configuration.scalar_names, *h._extra}
+        field = {n: v for n, v in self.all_params(x).items() if n not in other}
+        return (strength(field)
+                | {n: abs(v) for n, v in params.items() if n in other})
 
     # ------------------------------------------------------------ other data
     def shifted(self, delta):
@@ -512,15 +547,15 @@ class _LevelProblem(Problem):
         d = r[:len(self.energies)] * self.sigma
         if not len(d):
             return np.nan, np.nan
-        total = float(d @ d)
-        return (math.sqrt(total / len(d)),
+        total, n = float(d @ d), len(d) - self.idle
+        return (math.sqrt(total / n) if n else np.nan,
                 math.sqrt(total / dof) if dof > 0 and not self.g else np.nan)
 
     def sets(self, r):
         n = len(self.energies)
         if not self.g:
             return {}
-        return {"levels": (float(r[:n] @ r[:n]), n),
+        return {"levels": (float(r[:n] @ r[:n]), n - self.idle),
                 "g values": (float(r[n:] @ r[n:]), len(self.g))}
 
     def rows(self, x, match=None):
@@ -559,6 +594,10 @@ class _LevelProblem(Problem):
             out.append(f"The level at zero was given with sigma = {self.zero.sigma:g}, but "
                        "offset='ground' takes it as exact. Its error is shared by all energies and "
                        "is missing in the error bars; offset='common' includes it.")
+        if alone := [self.labels[rows[0]] for rows in self.groups if len(rows) == 1]:
+            out.append(f"{', '.join(alone)}: the only observed level with this fitted shift, so "
+                       "its energy always agrees and tests nothing. It is not counted in n_data, "
+                       "n_offsets and rms.")
         if scheme.truncation_error is not None and len(index):
             error = float(np.max(scheme.truncation_error[index]))
             out.append(f"The truncated basis shifts the fitted levels by up to about {error:.2g} "
@@ -589,10 +628,15 @@ class _LevelProblem(Problem):
             move = np.einsum("dp,pab->dab", directions, self.g_slopes(scheme, i))
             if np.abs(move).max() > 1e-6:
                 help_.append("the g values of the lowest level")
-        if not help_:
-            return "No level or ground-state g value would settle this; fix or tie a parameter."
-        return f"What depends on them: {'; '.join(help_)}." if len(directions) > 1 else (
-            f"What depends on it: {'; '.join(help_)}.")
+        it = "them" if len(directions) > 1 else "it"
+        named = ", ".join(n for n, used in zip(self.names, np.any(directions != 0, axis=0)) if used)
+        first = (f"What depends on {it}: {'; '.join(help_)}. " if help_ else
+                 f"No level or ground-state g value depends on {it} to first order. ")
+        single = self.hamiltonian.ion.basis == "multiplet"
+        more = "levels of another multiplet, " if single else ""
+        more += "g values of further levels, polarised lines and their intensities"
+        return (f"{first}More data can settle this ({more}). Fixing or tying one of {named} "
+                "instead only chooses one of the equally good fits.")
 
 
 def _keys(irreps) -> list[tuple[str, int]]:
@@ -686,7 +730,8 @@ class LevelFit:
         was measured like the others, its error is part of every difference, the error bars are too
         small, and :func:`~starkfield.fit.uncertainty.coverage` cannot see it: use ``"common"``.
         ``"common"``: one fitted shift; every level, also one at 0, is a datum with its sigma.
-        ``"multiplet"``: one fitted shift per multiplet (only splittings count).
+        ``"multiplet"``: one fitted shift per multiplet (only splittings count). A multiplet with
+        one observed level then says nothing; it is not counted as a datum, and a warning says so.
         ``None``: calculated absolute energies.
     truncate, extra : see :class:`~starkfield.hamiltonian.Hamiltonian`. The names in ``extra`` are
         parameters like any other, e.g. those of
@@ -797,7 +842,9 @@ class LevelFit:
             assignment stays the same. One start in ten or fewer may reach the best minimum, so
             many are needed.
         start : start values by name; required in full for "lm", otherwise an extra starting point
-            in which missing entries are the middle of the bounds.
+            in which missing entries are the middle of the bounds. It can be the ``params`` of a
+            result or minimum: fixed and tied parameters may be named if they have the value that
+            they have in this fit.
         callback : called as callback(step, done, total, lowest chi2).
         max_seconds : for "multistart" and "stages": no new start after this time. The result then
             depends on the speed of the computer; ``refined`` and a warning say how many starts were
@@ -815,13 +862,16 @@ class LevelFit:
         return analyse(problem, found)
 
     def _start(self, p, start, method) -> np.ndarray | None:
-        if not p.n_data:
-            raise ValueError("no data: with offset='ground' the level at 0 only defines the zero")
+        if p.n_data == p.idle:
+            raise ValueError("no data: with offset='ground' the level at 0 only defines the zero, "
+                             "and a single level with a fitted shift of its own says nothing")
         if start is None:
             self._set_bounds(p, {})
             return None
-        if unknown := set(start) - set(p.names):
-            raise ValueError(f"start values for parameters that are not free: {sorted(unknown)}")
+        others = set(start) - set(p.names)
+        if unknown := others - set(p.all_params(np.zeros(len(p.names)))):
+            raise ValueError(f"start values for unknown parameters: {', '.join(sorted(unknown))}; "
+                             f"the free ones are {', '.join(p.names)}")
         if method == "lm" and (missing := set(p.names) - set(start)):
             raise ValueError(f"method='lm' needs start values for {', '.join(sorted(missing))}")
         self._set_bounds(p, start)
@@ -830,6 +880,10 @@ class LevelFit:
         out = [n for n, v, a, b in zip(p.names, x, p.lo, p.hi) if not a <= v <= b]
         if out:
             raise ValueError(f"start outside the bounds: {', '.join(out)}")
+        held = p.all_params(x)                              # fixed and tied parameters
+        if other := [n for n in sorted(others) if not np.isclose(start[n], held[n], 1e-6, 1e-6)]:
+            raise ValueError("start differs from the value of a fixed or tied parameter: "
+                             + ", ".join(f"{n} = {start[n]:g}, here {held[n]:g}" for n in other))
         return x
 
     # ------------------------------------------------------------ joint fits
@@ -837,18 +891,21 @@ class LevelFit:
     def n_offsets(self) -> int:
         """Fitted shifts hidden in :meth:`__call__`; counted by
         :func:`starkfield.fit.general.fit`."""
-        return self.problem.n_offsets
+        return self.problem.n_offsets - self.problem.idle
 
     def __call__(self, params: Mapping[str, float]) -> np.ndarray:
         """Weighted residuals (calculated - observed)/sigma at ``params``, with the best assignment.
 
-        Only the free parameters are read. This makes a LevelFit one of the data sets of a joint
+        Only the free parameters are read. A level that is alone with its fitted shift is left out,
+        as its residual is always 0. This makes a LevelFit one of the data sets of a joint
         fit, see :func:`starkfield.fit.general.joint`.
         """
         missing = [n for n in self.problem.names if n not in params]
         if missing:
             raise ValueError(f"missing parameters: {', '.join(missing)}")
-        return self.problem.residual(np.array([params[n] for n in self.problem.names], float))
+        p = self.problem
+        r = p.residual(np.array([params[n] for n in p.names], float))
+        return np.delete(r, [rows[0] for rows in p.groups if len(rows) == 1])
 
     # ------------------------------------------------------------ certificate
     def certify(self, result: FitResult | None = None, box=None, **options) -> FitResult:

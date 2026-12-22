@@ -7,8 +7,9 @@ import pytest
 from scipy.optimize import minimize
 
 from starkfield import Hamiltonian, Ion, LevelFit, free_ion
+from starkfield.fit import general
 from starkfield.fit.levels import Level
-from starkfield.fit.uncertainty import profile
+from starkfield.fit.uncertainty import coverage, leave_one_out, profile
 from starkfield.freeion import crystal_field, ions
 from starkfield.spin_dependent import spin_dependent_operators
 
@@ -739,3 +740,123 @@ def test_certified_fit_does_not_ask_for_more_starts():
         assert result.certified and result.chi2 == pytest.approx(good.chi2, abs=1e-6)
         assert "more starts" not in text
     assert "of 20 starts" not in text and "method 'certify'" in text
+
+
+# ------------------------------------------------------------------ input and messages
+
+def test_one_hole_needs_no_other_free_ion_parameters():
+    """4f13 has one hole: F^k only shift all levels, so zeta alone defines the free ion."""
+    h = Hamiltonian(Ion("Tm2+"), "Oh")
+    planted = {"zeta": 2513.0, "B40": -1510.0, "B60": 435.0}
+    s = h.solve(planted)
+    levels = {m: [{"energy": s.relative[i], "irrep": s.irreps[i]} for i in s.multiplet(m).indices]
+              for m in ("2F7/2", "2F5/2")}
+    options = dict(free=list(planted), bounds={"zeta": (2000, 3000)})
+    result = LevelFit("Tm2+", levels, "Oh", **options).fit(n_starts=10)
+    assert result.values == pytest.approx(planted, abs=1e-3)
+    same = LevelFit("Tm2+", levels, "Oh", fixed={"F2": 1.0}, **options).fit(n_starts=10)
+    assert same.values == pytest.approx(planted, abs=1e-3)
+    with pytest.raises(ValueError, match="parameter zeta"):
+        LevelFit("Tm2+", levels, "Oh", free=["B40", "B60"])
+    with pytest.raises(ValueError, match="free-ion"):       # two electrons need F^k as well
+        LevelFit("Pr3+", {"3H4": [0, 100]}, "Oh", free=["B40", "B60"])
+
+
+def test_a_minimum_is_a_start(yb_small):
+    fit, result = yb_small
+    again = fit.fit("lm", start=result.minima[0].params)
+    assert again.chi2 == pytest.approx(result.chi2) and again.values == pytest.approx(result.values)
+    params = result.params
+    with pytest.raises(ValueError, match="unknown parameters: B2O"):
+        fit.fit(start={**params, "B2O": 1.0})
+    with pytest.raises(ValueError, match="B60 = .*, here"):
+        fit.fit(start={**params, "B60": params["B60"] + 1})
+
+
+def test_a_minimum_with_ties_is_a_start(yb):
+    """B44 and B64 of O_h are in ``params``, tied to B40 and B60."""
+    _, free, _, data = yb
+    fit = LevelFit("Yb3+", {"2F7/2": [0, 300, 600]}, "Oh", free=["B40", "B60"], fixed=free)
+    result = fit.fit(n_starts=5)
+    assert {"B44", "B64"} <= set(result.params)
+    assert fit.fit("lm", start=result.params).chi2 == pytest.approx(result.chi2, abs=1e-6)
+    with pytest.raises(ValueError, match="tied parameter: B44"):
+        fit.fit("lm", start={**result.params, "B44": result.params["B44"] + 5})
+
+
+def test_no_level_at_zero_is_explained():
+    """Two levels of 2F5/2 in O_h are all there are: the lowest one is the zero with "ground"."""
+    ion = Ion("Tm2+", basis="multiplet", multiplet="2F5/2")
+    for levels in ({"2F5/2": [100, 300]}, [100, 300]):
+        with pytest.raises(ValueError, match="2 observed levels.*none is at 0.*offset='common'"):
+            LevelFit(ion, levels, "Oh", free=["B40"])
+    assert LevelFit(ion, [100, 300], "Oh", free=["B40"], offset="common").fit().dof == 0
+    level = [{"energy": 100, "irrep": "E5/2u"}]             # its only E5/2u level is the lowest one
+    fit = LevelFit(ion, level, "Oh", free=["B40"])
+    x = next(b for b in (-500.0, 500.0) if fit.problem.solve([b]).irreps[0] == "E5/2u")
+    with pytest.raises(ValueError, match="none is at 0"):
+        fit.fit("lm", start={"B40": x})
+
+
+def test_single_level_with_its_own_shift_is_not_counted(yb):
+    """One level of 2F5/2 with a free shift says nothing: all statistics as without it."""
+    _, free, cf, data = yb
+    options = dict(free=["B20", "B40"], fixed={**free, **{n: cf[n] for n in ("B44", "B60", "B64")}},
+                   offset="multiplet")
+    lower = {"2F7/2": noisy(data, 2.0)["2F7/2"]}
+    alone = LevelFit("Yb3+", lower, "D2d", **options)
+    more = LevelFit("Yb3+", {**lower, "2F5/2": data["2F5/2"][:1]}, "D2d", **options)
+    a, b = alone.fit(n_starts=5), more.fit(n_starts=5)
+    for name in ("n_data", "n_offsets", "dof", "rms", "sigma", "chi2", "aic", "bic"):
+        assert getattr(b, name) == pytest.approx(getattr(a, name), rel=1e-6), name
+    assert a.n_data == 4 and len(b.table()) == 5
+    assert any("only observed level" in w for w in b.warnings)
+    assert not any("only observed level" in w for w in a.warnings)
+    joined = general.fit(general.joint(more), ["B20", "B40"], b.values)
+    assert (joined.n_data, joined.dof) == (4, 1)
+    assert coverage(b, n=5).fraction.shape == (2,)          # simulated data keep their length
+    left = leave_one_out(b)
+    assert np.isnan(left.errors[-1]) and left.rms == pytest.approx(leave_one_out(a).rms, rel=1e-3)
+    with pytest.raises(ValueError, match="no data"):
+        LevelFit("Yb3+", {"2F5/2": [10300]}, "D2d", **options).fit()
+
+
+def test_open_combination_is_named_with_both_ways_out(yb):
+    _, free, _, data = yb
+    options = dict(free=["B20", "B40", "B44", "B60", "B64"])
+    levels = {"2F7/2": data["2F7/2"][:3]}
+    text = LevelFit("Yb3+", levels, "D2d", fixed=free, **options).fit(n_starts=5)
+    said = text.statements()["parameters"]
+    names = {n for d in text.identifiability.undetermined for n in d}
+    advice = said[said.index("More data"):]
+    assert "g values" in advice and "polarised" in advice and "another multiplet" not in advice
+    assert "only chooses one" in advice and all(n in advice for n in names)
+    ion = Ion("Yb3+", basis="multiplet")
+    part = LevelFit(ion, levels, "D2d", **options).fit(n_starts=5)
+    assert "another multiplet" in part.identifiability.advice
+
+
+def test_different_fields_with_the_same_levels_are_listed(yb):
+    """Six differences and six parameters: several fields give all seven levels of Yb3+ exactly.
+    Copies with other axes (B44, B64 -> -B44, -B64) stay one entry."""
+    h, _, cf, data = yb
+    result = LevelFit("Yb3+", data, "D2d", free=["zeta", *cf]).fit(n_starts=40)
+    exact = [m for m in result.minima if m.chi2 < 1e-6]
+    assert len(exact) >= 4
+    for m in exact:                                         # an independent look at each of them
+        for name, levels in data.items():
+            s = h.solve(m.params)
+            assert s.relative[s.multiplet(name).indices] == pytest.approx(levels, abs=1e-3)
+    sets = np.array([[abs(m.params[n]) for n in cf] for m in exact])
+    apart = np.abs(sets[:, None] - sets).max(axis=2)[np.triu_indices(len(exact), 1)]
+    assert apart.min() > 1                                  # no copies, which agree in all |B|
+    said = [w for w in result.warnings if "do not decide between them" in w]
+    assert len(said) == 1 and said[0].startswith(f"{len(exact)} different")
+    assert said[0] in result.summary()
+
+
+def test_copies_with_other_axes_are_one_minimum(yb_small):
+    _, result = yb_small
+    best = [m for m in result.minima if m.chi2 <= result.chi2 * (1 + 1e-6) + 1e-6]
+    assert len(best) == 1 and best[0].found > 1
+    assert not any("do not decide" in w for w in result.warnings)

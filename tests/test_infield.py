@@ -812,3 +812,25 @@ def test_sigma_is_estimated_from_neighbouring_pixels():
     wide = np.exp(-(NU / 3) ** 2)[:, None] * np.ones(60)
     data = FieldMap(NU, np.arange(60.0), wide + 0.05 * rng.normal(size=wide.shape), LINE)
     assert data.sigma == pytest.approx(0.05, rel=0.05)
+
+
+def test_missing_bound_of_the_intensities_is_reported(yb, monkeypatch):
+    """gap = inf means that nothing is proved about the intensities; it must not pass in silence."""
+    fit, _ = planted(yb, next(iter(CASES)))
+    result = fit.fit()
+    assert not [w for w in result.warnings if "guaranteed" in w]
+    monkeypatch.setattr("starkfield.fit.infield._psd_gap", lambda *args: np.inf)
+    said = [w for w in fit.fit().warnings if "not guaranteed" in w]
+    assert len(said) == 1 and "chi2 gap inf" in said[0]
+
+
+def test_single_level_with_its_own_shift_beside_a_map(yb):
+    """It is counted neither as a datum nor as a shift: the statistics are those without it."""
+    given = {**YB, **SHAPE}
+    maps = InFieldFit(yb, blank(), given, free=["B20"]).simulate(noise=0.02, seed=1)
+    lower = {"2F7/2": yb.solve(YB).relative[:4].tolist()}
+    options = dict(free=["B20", "m.nu0"], offset="multiplet")
+    a, b = (InFieldFit(yb, maps, given, levels=levels, **options).fit()
+            for levels in (lower, {**lower, "2F5/2": [10300.0]}))
+    assert (a.n_data, a.n_offsets, a.dof) == (b.n_data, b.n_offsets, b.dof)
+    assert a.sets["levels"][1] == b.sets["levels"][1] == 4

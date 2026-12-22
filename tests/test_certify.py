@@ -766,3 +766,102 @@ def test_copies_on_the_folding_plane_are_one_region():
         assert np.all(r.hi - r.lo < 1.5) and np.all((r.lo <= r.x) & (r.x <= r.hi))
         assert any(np.all((q.lo <= s * r.x) & (s * r.x <= q.hi)) for q in alone.regions
                    for s in (1, -1))
+
+
+# ------------------------------------------------------------------ problems built by hand
+
+def turned(problem, seed, change=0.0):
+    """The same levels from matrices in a random basis; ``change`` alters one parameter matrix."""
+    rng = np.random.default_rng(seed)
+    blocks = []
+    for b in problem.blocks:
+        n = len(b.h0)
+        u = np.linalg.qr(rng.normal(size=(n, n)) + 1j * rng.normal(size=(n, n)))[0]
+        h = b.h.astype(complex)
+        h[1] += change * np.linalg.norm(h[1]) * np.diag(np.arange(n) - (n - 1) / 2)
+        h = u @ h @ u.conj().T
+        blocks.append((u @ b.h0 @ u.conj().T, (h + h.conj().transpose(0, 2, 1)) / 2, b.degeneracy))
+    return LevelProblem(blocks, problem.energies)
+
+
+@pytest.mark.parametrize("seed", range(3))
+def test_sign_symmetry_is_found_in_any_basis(seed):
+    """Er3+ with B20 and B44: B44 -> -B44 is a rotation by 45 degrees about z, in every basis."""
+    problem = turned(er_problem(["B20", "B44"], 5.0, 1)[0], seed)
+    signs, dropped = module._sign_symmetries(module._Model([problem]))
+    assert [s.tolist() for s in signs] == [[1, -1]]
+    size = max(np.linalg.norm(b.h) for b in problem.blocks)
+    assert 0 < dropped.max() < 1e-11 * size                 # rounding, and it is in the margin
+    cert = certify(problem, near=1.0)
+    alone = certify(problem, near=1.0, symmetries=None)
+    assert len(cert.regions) == 1 and len(alone.regions) == 2
+    assert cert.chi2 == pytest.approx(alone.chi2, rel=1e-6)
+
+
+@pytest.mark.parametrize("change", [1e-4, 1e-8, 1e-10])
+def test_minima_that_are_only_close_are_not_merged(change):
+    """A diagonal element in the B44 matrix breaks the symmetry; chi2 of both minima is close."""
+    problem = turned(er_problem(["B20", "B44"], 5.0, 1)[0], 0, change)
+    cert = certify(problem, near=1.0)
+    assert cert.symmetries == [] and len(cert.regions) == 2
+    assert cert.regions[0].chi2 == pytest.approx(cert.regions[1].chi2, rel=0.05)
+
+
+def test_symmetry_with_blocks_of_one_level():
+    """A parameter that vanishes in a 1 x 1 block leaves noise there, beside 1 in another block."""
+    noise = np.array([[[0.5]], [[3e-16]]])
+    h = np.array([np.diag([1.0, -1.0]), [[0, 1j], [-1j, 0]]])
+    problem = LevelProblem([(np.zeros((1, 1)), noise), (np.zeros((2, 2)), h)], [-2.0, 0.5, 2.0])
+    signs, _ = module._sign_symmetries(module._Model([problem]))
+    assert [s.tolist() for s in signs] == [[1, -1]]
+
+
+# ------------------------------------------------------------------ grouping of the regions
+
+def test_groups_against_all_pairs():
+    """Clouds from isolated simplices to one connected heap, against the full distance matrix."""
+    rng = np.random.default_rng(0)
+    counts = set()
+    for spread in (1, 3, 10, 20, 40, 80, 200):
+        for d in (1, 2, 3):
+            s = rng.uniform(0, spread, (400, 1, d)) + rng.normal(size=(400, d + 1, d)) / 2
+            s[:200] = np.round(s[:200])                     # common vertices
+            centre, radius = module._spheres(s, rng.normal(size=(d, d)))
+            distance = np.linalg.norm(centre[:, None] - centre, axis=2)
+            touch = distance <= (radius[:, None] + radius) * (1 + 1e-9)
+            count, label = module.connected_components(touch, directed=False)
+            found = module._groups(s, centre, radius, 4e5)
+            assert len(set(zip(label, found))) == count == found.max() + 1
+            counts.add(count)
+    assert 1 in counts and max(counts) > 100
+
+
+def test_grouping_keeps_the_memory_limit():
+    """Two filled squares of 2 x 7200 triangles, all near each other: 1e8 pairs, 1.6 GB listed."""
+    x, y = np.meshgrid(np.arange(60.0), np.arange(60.0), indexing="ij")
+    corner = np.stack([x, y], -1).reshape(-1, 1, 2)
+    lower, upper = np.array([[0, 0], [1, 0], [1, 1]]), np.array([[0, 0], [0, 1], [1, 1]])
+    square = np.concatenate([corner + lower, corner + upper])
+    cells = np.concatenate([square, square + [62.0, 0.0]])
+    big = np.array([[[-100.0, 0], [-100, 100], [-130, 50]]])   # makes the largest radius large
+    cells = np.concatenate([cells, big])
+    centre, radius = module._spheres(cells, np.eye(2))
+    tracemalloc.start()
+    try:
+        label = module._groups(cells, centre, radius, 1e7)
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    assert label.max() == 2 and peak < 3e7
+    assert len(set(label[:7200])) == len(set(label[7200:14400])) == 1
+
+
+def test_no_memory_for_the_regions_keeps_the_bound(monkeypatch):
+    def fail(*args):
+        raise MemoryError
+    problem, _ = er_problem(["B20", "B44"], 5.0, 1)
+    bound = certify(problem).lower_bound
+    monkeypatch.setattr(module, "_groups", fail)
+    cert = certify(problem, near=1.0)
+    assert cert.finished and cert.regions is None and cert.lower_bound == bound > 0
+    assert "not enough memory" in cert.summary()

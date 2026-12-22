@@ -9,6 +9,7 @@ the reported ``gap`` bounds how far the result is above the global minimum. It c
 """
 from __future__ import annotations
 
+import logging
 import math
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -20,6 +21,7 @@ from scipy.optimize import nnls
 __all__ = ["LinearFit", "PSDFit", "linear_fit", "psd_fit"]
 
 _EPS = np.finfo(float).eps
+log = logging.getLogger(__name__)
 
 
 def _weighted(a, b, sigma):
@@ -54,7 +56,8 @@ class LinearFit:
     at most this much above the global minimum. For the unconstrained fit it is 0 up to rounding, unless
     singular values of the design are too small to be told from 0. Whether such a direction can fit the
     data cannot be decided in double precision, so the part of the residual that it could remove is
-    counted in the gap. For the non-negative fit it is inf if no bound was found.
+    counted in the gap. For the non-negative fit it is inf if no bound was found; a warning is then
+    logged.
     """
 
     x: np.ndarray
@@ -101,6 +104,9 @@ def linear_fit(design, data, sigma=None, nonnegative: bool = False) -> LinearFit
             y = residual - excess * lift
         gap = chi2 - 2 * _dual_value(y, b) if excess == 0 or lift is not None else np.inf
         gap = max(gap, 0.0)
+        if gap == np.inf:
+            log.warning("linear_fit: no bound was found (gap = inf). It is not guaranteed that "
+                        "this non-negative solution is the global minimum.")
 
     free = np.flatnonzero(~active)
     # the full matrices are needed only for the null space of a design with fewer rows than columns
@@ -133,7 +139,8 @@ class PSDFit:
 
     ``conditional`` is None if the fit is over all W >= 0; otherwise it is the bound tau that the caller
     gave, and solution, gap and convergence are those of the fit with sum_b tr W_b <= tau. If neither
-    kind of bound is available ``gap`` is inf. ``converged``: gap <= tol |b|^2 / 2.
+    kind of bound is available ``gap`` is inf, nothing is guaranteed, and a warning is logged.
+    ``converged``: gap <= tol |b|^2 / 2.
     """
 
     matrices: list[np.ndarray]
@@ -225,6 +232,10 @@ def psd_fit(operators: Sequence, data, sigma=None, *, trace_bound: float | None 
             rho, u = rho / 2, u * 2
         if not np.isfinite(gap) and r <= 1e-10 * np.linalg.norm(z) and s <= 1e-10 * np.linalg.norm(h):
             break
+    if gap == np.inf:
+        log.warning("psd_fit: no bound was found (gap = inf), because no combination of the data "
+                    "is positive for every W. It is not guaranteed that this solution is the "
+                    "global minimum, or that there is one; trace_bound gives a bound.")
     predicted = a @ best
     if sigma is not None:
         predicted = predicted * np.asarray(sigma, float)

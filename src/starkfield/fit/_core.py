@@ -32,7 +32,8 @@ class Problem:
     """What a fit needs to know. Subclasses give ``residual``; the rest has working defaults.
 
     names, lo, hi : free parameters and their bounds. n_data : independent data. n_offsets : shifts
-    that are eliminated analytically inside ``residual``. units : sigma of each datum, so that
+    that are eliminated analytically inside ``residual``. idle : data that are alone with such a
+    shift, so that they always agree; a result counts neither. units : sigma of each datum, so that
     ``units * residual`` is a difference in the units of the datum. labels : one name per datum.
     """
 
@@ -40,6 +41,7 @@ class Problem:
     lo: np.ndarray
     hi: np.ndarray
     n_offsets: int = 0
+    idle: int = 0
     units: np.ndarray
     labels: list[str]
 
@@ -101,7 +103,9 @@ class Problem:
 
     def advice(self, x: np.ndarray, directions: np.ndarray, match=None) -> str:
         """What would determine the given directions (rows, in parameter units)."""
-        return "Data of another kind, or fixing or tying a parameter, would settle this."
+        named = ", ".join(n for n, used in zip(self.names, np.any(directions != 0, axis=0)) if used)
+        return (f"Data of another kind can settle this. Fixing or tying one of {named} instead "
+                "only chooses one of the equally good fits.")
 
     def equivalents(self, x: np.ndarray) -> list[dict[str, float]]:
         return []
@@ -282,20 +286,50 @@ def search(problem: Problem, method: str, start: np.ndarray | None, seed: int, n
         return _hop(problem, start, seed, n_starts, callback, **options)
 
     box = list(zip(problem.lo, problem.hi))
+    screen = _Screen(problem)
     if method == "de":
         # slow but thorough: scipy's faster defaults often end in a side minimum of level fits
         settings = {"strategy": "rand1bin", "popsize": 40, "maxiter": 300, "tol": 1e-6,
                     "init": "sobol"} | options
-        found = differential_evolution(lambda z: problem.screen(z.T) if z.ndim == 2
-                                       else problem.screen(z[None])[0], box, seed=seed, x0=start,
+        found = differential_evolution(lambda z: screen(z.T) if z.ndim == 2
+                                       else screen(z[None])[0], box, seed=seed, x0=start,
                                        polish=False, vectorized=True, updating="deferred",
                                        **settings)
     else:
         settings = {"maxiter": 500} | options
-        found = dual_annealing(lambda z: float(problem.screen(z[None])[0]), box, seed=seed,
-                               x0=start, no_local_search=True, **settings)
+        try:
+            found = dual_annealing(lambda z: float(screen(z[None])[0]), box, seed=seed,
+                                   x0=start, no_local_search=True, **settings)
+        except ValueError:                                  # scipy gives up if all values are inf
+            screen.check()
+            raise
+    screen.check()
     points = [found.x] if start is None else [start, found.x]
     return _collect(problem, points, method, callback)
+
+
+class _Screen:
+    """``problem.screen`` with chi2 = inf where the model has no value (it raises ValueError)."""
+
+    def __init__(self, problem: Problem):
+        self.problem, self.failure, self.worked = problem, None, False
+
+    def __call__(self, points: np.ndarray) -> np.ndarray:
+        try:
+            out = self.problem.screen(points)
+        except ValueError as error:
+            self.failure = error
+            if len(points) == 1:
+                return np.array([np.inf])
+            return np.concatenate([self(p[None]) for p in points])
+        self.worked = True
+        return out
+
+    def check(self) -> None:
+        """Raise the error of the model if no point at all had a value."""
+        if not self.worked and self.failure is not None:
+            raise ValueError("the model has no value at any point tried inside the bounds: "
+                             f"{self.failure}") from self.failure
 
 
 def _screened(problem: Problem, seed: int, n_starts: int, n_screen: int = 1024) -> np.ndarray:
@@ -304,7 +338,11 @@ def _screened(problem: Problem, seed: int, n_starts: int, n_screen: int = 1024) 
     power = int(np.ceil(np.log2(max(n_screen, n_starts))))
     unit = qmc.Sobol(len(problem.names), scramble=True, seed=seed).random_base2(power)
     points = problem.lo + unit * (problem.hi - problem.lo)
-    return points[np.argsort(problem.screen(points), kind="stable")[:n_starts]]
+    screen = _Screen(problem)
+    chi2 = screen(points)
+    screen.check()
+    best = np.argsort(chi2, kind="stable")[:n_starts]
+    return points[best[chi2[best] != np.inf]]
 
 
 def _collect(problem: Problem, points, method: str, callback, begin: float = 0.0,

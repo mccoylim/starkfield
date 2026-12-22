@@ -1,6 +1,9 @@
 # starkfield: design contract
 
-Internal document for contributors. The user manual is in `docs/`.
+Internal document for contributors. `docs/` holds the user manual, the optimality chapter (`optimality.tex`), the comparison with
+three other programs (`parity.md`, its claims checked by `tests/test_parity.py`) and the published analyses repeated with starkfield
+(`literature.md`). `examples/` holds one script per case of `literature.md`, with the data and their sources in
+`examples/literature/`; `tests/test_examples.py` checks the numbers quoted.
 
 ## Goal
 
@@ -9,8 +12,10 @@ uncertainties and, where the mathematics allows it, a certificate of optimality.
 
 ## Rules for every module
 
-1. Dependencies: numpy and scipy only. matplotlib is imported inside plotting functions.
-2. No printing (use `logging.getLogger(__name__)`), no global side effects, no writes unless the
+1. Dependencies: numpy and scipy only. Optional: matplotlib, imported inside plotting functions, and h5py, imported when an
+   `.h5` file is written.
+2. No printing (use `logging.getLogger(__name__)`; examples and the command line may print), no global side effects, no writes
+unless the
    caller gives a path. No absolute paths, e-mail addresses, host names or collaborator names.
 3. Every public function has a docstring with units, a formula or reference where one applies, and
    a short example if the use is not obvious. Type hints on public signatures.
@@ -59,7 +64,7 @@ uncertainties and, where the mathematics allows it, a certificate of optimality.
 
 ## Modules and public API
 
-`angular.py` : `wigner3j, wigner6j, clebsch_gordan` (exact factorial arithmetic, cached, half-integers),
+`angular.py` : `wigner3j, wigner6j, wigner9j, clebsch_gordan` (exact factorial arithmetic, cached, half-integers),
 `wigner_d(j, alpha, beta, gamma)`.
 
 `shell.py` : `Shell(l, n)`: terms with (W)(U), seniority and Nielson-Koster style labels, levels, reduced
@@ -84,32 +89,42 @@ fractional parentage.
 
 `symmetry.py` : `PointGroup("D2d")` for all 32 groups: Schoenflies and Hermann-Mauguin names, operations, double-group
 irreps, `allowed_parameters(kmax=6)`, `constraints()` (ties, e.g. B44 = sqrt(5/14) B40 in O_h),
-`stark_count(J)`, `adapted_basis(ion)`. All computed from the generators, not typed in.
+`free_parameters(kmax=6)` (those without a tie), `level_irreps(J, parity)`, `stark_count(J)`, `adapted_basis(j_list, parity)`. All
+computed from the generators, not typed in.
 
-`field.py` : `CrystalField(params, convention="starkfield", ...)`; `convert(params, from_, to, ion)`,
-`rotate(params, R)`, `strength(params)` (N_v and S_k), `rescale(params, ion_from, ion_to)`,
-`standardise(params)` (rhombic standardisation), text/LaTeX tables, units cm^-1/meV/K.
+`field.py` : `CrystalField(params, group=None, convention="starkfield", ...)`; `convert(params, from_, to, ion=None)`,
+`rotate(params, R)`, `strength(params)` (N_v and S_k), `rescale(params, ion_from, ion_to, rk_from=, rk_to=)`,
+`standardise(params)` (rhombic standardisation), `equivalent_solutions(params, group)` (other axes, same levels), text/LaTeX
+tables, units cm^-1/meV/K.
 
-`hamiltonian.py` : `Hamiltonian(ion, group=None)`; `.matrix(params, B=None, k=1)`,
-`.solve(params, B=None) -> LevelScheme`, `.energies(params)`, `.jacobian(params)` (Hellmann-Feynman).
+`hamiltonian.py` : `Hamiltonian(ion, group=None, truncate=None, extra=None)`; `.matrix(params, B=None, k=1)`,
+`.solve(params, B=None) -> LevelScheme`, `.energies(params)`, `.jacobian(params, names)` (Hellmann-Feynman),
+`.blocks(names, fixed)` (each block as a linear function of the parameters, the input of `certify`).
 Uses the symmetry-adapted blocks; one representative per degenerate partner. `extra={name: matrix}` adds operators of the
-user, `truncate=` drops high free-ion states, `.export(path)` and `.symbolic(i, j)` hand the matrices to other programs.
+user, `truncate=` drops high free-ion states, `.export(path, params=None)` (`.npz`, `.h5`, `.json`) and `.symbolic(i, j)` hand the
+matrices to other programs.
 
 `levels.py` : `LevelScheme`: `energies`, `vectors`, `degeneracy`, `irreps`, `multiplet(label)`, `composition(i)`,
-`to_table()`, `to_latex()`, `to_csv()`, `g_tensor(i)`.
+`states_of(i)`, `to_table()`, `to_latex()`, `to_csv()`, `eigenvector_table()`, `g_tensor(i)`, `truncation_error`.
 
-`magnetism.py` : `zeeman_levels, g_tensor, magnetization, susceptibility (Van Vleck and finite-field), heat_capacity,
-entropy, powder averages`.
+`magnetism.py` : `zeeman_levels, g_tensor, magnetization, powder_magnetization, heat_capacity, entropy`;
+`susceptibility(hamiltonian, params, T, method="vanvleck" | "field", units="cgs" | "si", molecular_field=0, B=None)`, the tensor
+dM_a/dH_b
+at zero field or in the field `B` (tesla), and `inverse_susceptibility`.
 
 `hyperfine.py` : `isotope` (sourced table), `hyperfine_levels` (second order, truncated with error estimate, or all states;
 nuclear Zeeman, lattice and open-shell quadrupole), `spin_hamiltonian` (g, A, Q, g_n tensors of a doublet, pair or singlet),
 `SpinSystem` (levels and field derivatives of transitions), `find_zefoz`. Energies in GHz.
 
-`optical.py` : magnetic-dipole line and oscillator strengths, A rates, branching ratios; Judd-Ofelt (Omega_2,4,6; U^2
+`optical.py` : `Transitions(scheme, A=None)`: magnetic-dipole line and oscillator strengths, A rates, branching ratios; Judd-Ofelt
+(Omega_2,4,6; U^2
 tables; fit of Omegas with covariance); crystal-field induced electric dipole with A^lambda_tp;
-polarised zero-field and Zeeman line lists; `absorption_spectrum`.
+polarised zero-field and Zeeman line lists; `absorption_spectrum`, `emission_spectrum`, `mcd_spectrum`.
 
-`neutron.py` : dipole cross-sections, form factors, `spectrum(E, T, Ei, resolution, gamma)`, custom lineshapes, 2D S(Q, E).
+`neutron.py` : `Neutron(scheme)`: dipole cross-sections, `.spectrum(E, T, Ei, resolution, gamma)`, custom lineshapes, 2D S(Q, E) with
+`.sqw(Q, E, ...)`.
+
+`formfactor.py` : <j_n(Q)> from the International Tables and `form_factor(ion, Q)` in the dipole approximation.
 
 `cif.py` : CIF reader (symmetry operations), `Site`, `Crystal` (neighbours, site symmetry, environments).
 
@@ -121,30 +136,52 @@ ligand export and plot.
 
 `radial.py` : <r^k> tables with sources, shielding.
 
-`spin_dependent.py` : `spin_dependent_operators(ion, group)`, the relativistic terms w^(1 kappa)K_Q allowed by the group, for
+`spin_dependent.py` : `spin_dependent_operators(ion, group, ranks=(2, 4, 6))`, the relativistic terms w^(1 kappa)K_Q allowed by
+the group, for
 `Hamiltonian(extra=...)`.
 
-`export.py` : file formats of `Hamiltonian.export` (npz, json) and exact square roots for `Hamiltonian.symbolic`.
+`export.py` : file formats of `Hamiltonian.export` (npz, HDF5, json; self-describing: ion, group, units, conventions, basis
+states) and exact square roots for `Hamiltonian.symbolic`.
 
 `diffraction.py` : nuclear `structure_factor` and `multiple_scattering` (Renninger effect) of a `Crystal`.
 
-`phonon.py` : `VibronicModel(scheme, [Mode(E, V), ...], n_quanta)`, linear coupling to several modes with several quanta, neutron,
+`phonon.py` : `VibronicModel(scheme, [Mode(energy, coupling), ...], n_quanta)`, linear coupling to several modes with several
+quanta, neutron,
 optical and phonon spectra; `coupling_from_displacement`, `Phonons` and `read_phonopy` get V from a structure.
 
 `fit/` :
+- `_core.py` : the `Problem` interface of all fits, local refinement, global searches, the time limit and the worker processes.
+- `result.py` : `FitResult` (three separate statements: best fit, global minimum, parameters), covariance, identifiability.
 - `assign.py` : optimal order-preserving assignment of observed to calculated levels, missing levels, labels.
-- `levels.py` : `LevelFit(ion, data, group, free=..., fixed=..., ties=..., bounds=...)`; `.fit(method="multistart"|"lm"|"de"|"basinhopping"|"annealing")`
-  -> `FitResult` with parameters, covariance, correlations, residual table, chi2, dof, AIC/BIC, identifiability report.
-- `general.py` : fit any user residual (susceptibility, neutron, g values, several data sets).
+- `levels.py` : `LevelFit(ion, data, group, free=..., fixed=..., ties=..., bounds=...)`; 
+  `.fit(method="multistart"|"lm"|"stages"|"de"|"basinhopping"|"annealing", start=None, n_starts=50, max_seconds=None, workers=1)`
+  -> `FitResult` with parameters, covariance, correlations, residual table, chi2, dof, AIC/BIC, identifiability report. `start`
+  may be the
+  `params` of a result or minimum. `max_seconds` (no new start after it) and `workers` (processes, same result as one) are for
+  "multistart" and "stages". A level that is alone with its fitted shift is not counted as a datum. `.certify(result, box=None)`.
+- `general.py` : `fit(residual, names, start)` and `joint(...)`: any user residual (susceptibility, neutron, g values, several
+  data sets).
 - `uncertainty.py` : covariance, profile likelihood, bootstrap, leave-one-out, MCMC, coverage test.
 - `certify.py` : global-optimality certificate by branch and bound (see `docs/optimality.tex`).
-- `infield.py` : `InFieldFit([FieldMap(...), ...], ...)`, joint fit of intensity maps against field or angle, levels (`LevelFit`), `GValue` and `Gap` data.
+  `certify(problems, box=None, near=None, symmetries="auto", max_seconds=60, max_memory=5e8)` takes `LevelProblem`s, also built by
+  hand.
+  Sign symmetries are derived from the matrices in any basis of the states (a unitary similarity per block, verified numerically, its
+  error in the bound); one that exchanges blocks must be stated. Minima are never merged because their chi2 is close.
+- `infield.py` : `InFieldFit(hamiltonian, [FieldMap(...), ...], params, free=...)`, joint fit of intensity maps against field or
+  angle, levels (`LevelFit`), `GValue` and `Gap` data.
   Transition strengths, background and gains are solved inside each evaluation; the errors allow for correlated pixels. `MapReport` per map.
-- `intensity.py` : convex fit of positive-semidefinite transition matrices with a duality-gap certificate.
+- `_field_states.py` : states and line positions in a field for `infield.py`: Zeeman and diamagnetic terms inside the multiplets of a
+  transition, all others in second order, then the nuclear terms.
+- `intensity.py` : `linear_fit` (least squares, optionally non-negative) and `psd_fit` (positive-semidefinite transition matrices,
+  first-order
+  method), with a duality gap; gap = inf means that nothing is guaranteed, and is warned about. `_solve_psd` and `_psd_gap`: an
+  interior-point solver and its bound for the many ill-conditioned problems inside `infield.py`.
 
 `io.py` : `Problem` (one JSON or text file: ion, group, parameters, levels), results, measured spectra and maps.
-`cli.py` : `starkfield levels|fit|symmetry|convert|spectrum|charges|template`.
-`plot.py` : level diagram, Zeeman/Breit-Rabi, fit residuals, correlation matrix, spectra, maps. Draws into given axes.
+`cli.py` : `starkfield levels|fit|symmetry|convert|spectrum|charges|template`; `__main__.py` : the same as `python -m starkfield`.
+`plot.py` : `plot_levels, plot_zeeman, plot_residuals, plot_correlations, plot_matrix(hamiltonian, params), plot_spectrum,
+plot_map`, drawn
+into given axes; `wavelength_color(nm)` for display.
 
 ## Optimality: what is claimed
 

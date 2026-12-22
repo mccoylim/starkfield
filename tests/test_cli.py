@@ -76,10 +76,28 @@ def test_fit_with_a_stand_in(capsys, problem, monkeypatch):
     assert run(capsys, "fit", problem, "--method", "lm", "--seed", 3)[1] == "the summary\n"
     assert calls["fit"]["method"] == "lm" and calls["fit"]["seed"] == 3
     assert calls["fit"]["start"] == {"zeta": 2900, "B20": 400, "B40": -800, "B44": -900}
+    assert not {"max_seconds", "workers", "n_starts"} & set(calls["fit"])
+    run(capsys, "fit", problem, "--max-seconds", 2.5, "--workers", 2, "--starts", 7)
+    assert [calls["fit"][n] for n in ("max_seconds", "workers", "n_starts")] == [2.5, 2, 7]
     assert calls["fixed"] == {"B60": -23, "B64": -512} and calls["bounds"] == {"B44": (-3000, 0)}
     data = json.loads(run(capsys, "fit", problem, "--json")[1])
     assert data["fit"] == {"chi2": 1.5, "errors": {"B20": None}}
     assert data["problem"]["ion"] == "Yb3+"
+
+
+def test_fit_options_reach_the_search(problem):
+    """Two worker processes give the result of one; a limit is refused where it has no meaning."""
+    def program(*argv):
+        return subprocess.run([sys.executable, "-m", "starkfield", "fit", problem, *argv],
+                              capture_output=True, text=True)
+    one, two = (program("--starts", "4", "--json", "--workers", n) for n in "12")
+    assert one.returncode == two.returncode == 0, two.stderr
+    a, b = (json.loads(done.stdout)["fit"] for done in (one, two))
+    assert a["chi2"] == pytest.approx(b["chi2"]) and a["values"] == pytest.approx(b["values"])
+    short = program("--starts", "50", "--max-seconds", "1e-9")
+    assert "time limit" in short.stdout and "1 of" in short.stdout
+    refused = program("--method", "lm", "--workers", "2")
+    assert refused.returncode == 1 and "'multistart' and 'stages'" in refused.stderr
 
 
 def test_fit_missing(capsys, problem, monkeypatch):
@@ -161,8 +179,12 @@ def test_errors(capsys, tmp_path):
     assert exit_.value.code == 2
 
 
-def test_as_a_program(tmp_path):
-    done = subprocess.run([sys.executable, "-m", "starkfield.cli", "symmetry", "xx"],
+@pytest.mark.parametrize("module", ["starkfield", "starkfield.cli"])
+def test_as_a_program(module):
+    good = subprocess.run([sys.executable, "-m", module, "--version"],
+                          capture_output=True, text=True)
+    assert good.returncode == 0 and good.stdout.startswith("starkfield ")
+    done = subprocess.run([sys.executable, "-m", module, "symmetry", "xx"],
                           capture_output=True, text=True)
     assert done.returncode == 1 and done.stderr.startswith("starkfield: error:")
     assert "Traceback" not in done.stderr

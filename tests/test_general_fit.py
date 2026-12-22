@@ -266,3 +266,33 @@ def test_collinear_parameter_at_a_bound_is_held():
 def test_latex_shows_two_digits_of_the_error():
     result = fit(lambda p: (p["a"] - 0.0027 + 1e-4 * LINE_T) / 3e-4, ["a"], {"a": 0.0})
     assert r"a & 0.00250 & 0.00010 " in result.to_latex()
+
+
+def partly_defined(p):
+    """Minimum at w = 3, z = 1; no value for w > 4, which is most of the box used below."""
+    if p["w"] > 4:
+        raise ValueError("w is too large")
+    return np.array([p["w"] - 3, 2 * (p["z"] - 1), 0.1 * p["w"] * p["z"] - 0.3])
+
+
+@pytest.mark.parametrize("method, options", [
+    ("multistart", dict(n_starts=8)), ("multistart", dict(n_starts=8, workers=2)),
+    ("de", dict(maxiter=60)), ("annealing", dict(maxiter=100))])
+def test_model_without_a_value_in_part_of_the_box(method, options):
+    result = fit(partly_defined, ["w", "z"], {"w": 2.0, "z": 0.0}, method=method,
+                 bounds={"w": (0, 20), "z": (-5, 5)}, **options)
+    assert result.values == pytest.approx({"w": 3, "z": 1}, abs=1e-6)
+
+
+@pytest.mark.parametrize("method", ["multistart", "de", "annealing"])
+def test_model_without_any_value_in_the_box(method):
+    """Only the start has a value, and no search point falls on it."""
+    def model(p):
+        if p["w"] != 5.0:
+            raise ValueError("w is not 5")
+        return np.zeros(2)
+    from starkfield.fit._core import search
+    from starkfield.fit.general import _GeneralProblem
+    problem = _GeneralProblem(model, ["w"], np.array([0.0]), np.array([20.0]), None, 0, 2)
+    with pytest.raises(ValueError, match="no value at any point tried.*w is not 5"):
+        search(problem, method, None, 0, 4)

@@ -520,13 +520,15 @@ def _ellipsoid(v0: np.ndarray, rows: np.ndarray, q2: float):
 def _sign_symmetries(model: _Model) -> tuple[list[np.ndarray], np.ndarray]:
     """Sign changes of parameters that leave all levels unchanged, with the size of neglected elements.
 
-    s is found if a diagonal matrix D of signs gives D H_i D = s_i H_i and D H0 D = H0 in every block:
-    a two-colouring of the graph of non-zero matrix elements. (Example: B44, B64 -> -B44, -B64.)
-    Only elements as small as the rounding of the largest one count as zero. The second result is the
-    largest norm of what was neglected in H0, H_1, ...
+    s is found if a unitary matrix U gives U H_i U^+ = s_i H_i and U H0 U^+ = H0 in every block.
+    First a diagonal U of signs is tried: a two-colouring of the graph of non-zero matrix elements.
+    (Example: B44, B64 -> -B44, -B64.) Only elements as small as the rounding of the largest one
+    count as zero. In matrices built by hand the states can have any phase and more rounding noise:
+    then U is computed, see :func:`_similarity`. The second result is the largest norm of what was
+    neglected in H0, H_1, ...; the margin of the bound includes it (see :func:`_domain`).
     """
     d = model.d
-    found, dropped = [], np.zeros(d + 1)
+    found, other, dropped = [], [], np.zeros(d + 1)
     graphs = []
     for b in model.blocks:
         for i, m in enumerate((b.h0, *b.h)):
@@ -535,12 +537,64 @@ def _sign_symmetries(model: _Model) -> tuple[list[np.ndarray], np.ndarray]:
             dropped[i] = max(dropped[i], np.linalg.norm(np.where(zero, m, 0)))
             graphs.append((len(m), i - 1, np.argwhere(~zero)))
     per_block = [graphs[k:k + d + 1] for k in range(0, len(graphs), d + 1)]
+    by_size = sorted(model.blocks, key=lambda b: len(b.h0))
+    norm = np.max([np.linalg.norm([b.h0, *b.h], axis=(1, 2)) for b in model.blocks], axis=0)
     for s in itertools.product((1, -1), repeat=d):
         if min(s) == 1:
             continue
         if all(_two_colouring(block, s) for block in per_block):
             found.append(np.array(s))
+            continue
+        lost = []
+        for b in by_size:
+            lost.append(_similarity(b, s, norm))
+            if lost[-1] is None:
+                break
+        else:
+            other.append((np.array(s), np.max(lost, axis=0)))
+    # the search needs a group; a product can fail the test only when rounding is at its limit
+    group = {tuple(s) for s in (*found, *(s for s, _ in other))} | {(1,) * d}
+    if other and all(tuple(np.multiply(p, q)) in group for p in group for q in group):
+        found += [s for s, _ in other]
+        dropped = np.maximum(dropped, np.max([lost for _, lost in other], axis=0))
     return found, dropped
+
+
+def _similarity(block: Block, s, norm: np.ndarray) -> np.ndarray | None:
+    """|U H_i U^+ - s_i H_i| for H0, H_1, ... with a unitary U that makes them vanish, else None.
+
+    With two generic combinations A, B of the H_i, and A', B' the same with the signs s, U takes the
+    eigenvectors v_a of A to those of A', v'_a, up to phases: U = sum_a p_a |v'_a><v_a|. The phases
+    follow from <v'_a|B'|v'_b> = p_a <v_a|B|v_b> p_b*. The final test decides, so the way to U need
+    not be exact; a U that is missed (degenerate A) costs time, not correctness. ``norm``: the
+    largest |H_i| of all blocks, on whose rounding the noise in this one can depend.
+    """
+    h = np.array([block.h0, *block.h])
+    sign, n = np.array([1, *s]), h.shape[1]
+    trace = np.einsum("iaa->i", h)[:, None, None] / n * np.eye(n)
+    spread = np.linalg.norm(h - trace, axis=(1, 2))         # a multiple of 1 is always symmetric
+    noise = 64 * n * _EPS * norm
+    use = spread > noise
+    weights = np.random.default_rng(0).uniform(0.5, 1.5, (2, len(h)))
+    weights *= use / np.where(use, spread, 1)
+    a, b = np.tensordot(weights, h - trace, 1)
+    a2, b2 = np.tensordot(weights * sign, h - trace, 1)
+    e, e2 = np.linalg.eigvalsh(a), np.linalg.eigvalsh(a2)
+    if np.abs(e - e2).max() > 1e-9 or np.diff(e).min(initial=1.0) < 1e-6:
+        return None
+    v, v2 = np.linalg.eigh(a)[1], np.linalg.eigh(a2)[1]
+    first, second = v.conj().T @ b @ v, v2.conj().T @ b2 @ v2
+    product = np.where(np.abs(first) > 1e-6, second * first.conj(), 0)      # p_a p_b* |B_ab|^2
+    label = connected_components(coo_matrix(product != 0), directed=False)[1]
+    phase = np.ones(n, product.dtype)
+    for c in range(label.max() + 1):                        # p is the top eigenvector of a part
+        i = np.flatnonzero(label == c)
+        top = np.linalg.eigh(product[np.ix_(i, i)])[1][:, -1]
+        phase[i] = np.where(np.abs(top) > 0, top, 1) / np.where(np.abs(top) > 0, np.abs(top), 1)
+    u = (v2 * phase) @ v.conj().T
+    lost = np.linalg.norm(u @ h @ u.conj().T - sign[:, None, None] * h, axis=(1, 2))
+    lost += np.linalg.norm(u @ u.conj().T - np.eye(n)) * norm
+    return lost if np.all(lost <= 1e-12 * spread + noise) else None
 
 
 def _two_colouring(block, s) -> bool:
@@ -749,6 +803,7 @@ class Certificate:
     parameter values. ``symmetries``: sign changes of the parameters used to skip equivalent copies;
     ``x`` is the copy whose first sign-changing parameters are not negative.
     If ``symmetry_source`` is "stated by the caller", the bound is conditional on them.
+    ``regions_missing``: why ``regions`` is None although ``near`` was given.
     ``condition``: a restriction that the caller of :func:`certify` adds to the claim.
     ``regions``: see ``near`` in :func:`certify`; None if not asked for or not finished. They contain
     every x between ``lo`` and ``hi`` (up to ``symmetries``) with chi2(x) <= ``threshold``.
@@ -773,6 +828,7 @@ class Certificate:
     regions: list[Region] | None = None
     threshold: float | None = None
     condition: str = ""
+    regions_missing: str = "the search stopped at its limit"
 
     def conditions(self) -> list[str]:
         """What the claim depends on, in plain English."""
@@ -825,7 +881,8 @@ class Certificate:
                 + ("one connected region." if n == 1 else f"one of {n} separate regions; the best points "
                    "found in them have chi2 = " + ", ".join(f"{r.chi2:.6g}" for r in self.regions) + "."))
         elif self.near is not None:
-            lines.append("The list of near-optimal regions was not completed.")
+            lines.append("The list of near-optimal regions was not completed: "
+                         f"{self.regions_missing}. The lower bound does not depend on it.")
         lines.append("This holds for the given model, weights and assignment of levels (another assignment "
                      "needs its own certificate), in double precision "
                      f"with a rounding margin ({self.cells} simplices, {self.diagonalisations} "
@@ -852,9 +909,13 @@ def certify(problems: LevelProblem | Sequence[LevelProblem], box=None, *, x0=Non
         of the problems, and independent parameters; otherwise ValueError. A box is cut down to the
         computed region where there is one.
     x0 : optional starting point(s) for the local fits, inside the region.
-    symmetries : ``"auto"`` derives sign changes of the parameters that leave the levels unchanged;
-        a list of vectors of +-1 states them; ``None`` uses none. Stated symmetries are only tested, at
-        five random points and to 1e-6 cm^-1, so the certificate is then conditional on them.
+    symmetries : ``"auto"`` derives sign changes of the parameters that leave the levels unchanged,
+        from the matrices of each block, in whatever basis they are given. It does not find changes
+        that exchange blocks, or that mix the repeated levels of a block: state those, else each
+        copy is searched and listed. A list of vectors of +-1, one number per parameter,
+        states them, e.g. ``[[1, 1, -1]]``; ``None`` uses none. Stated symmetries are only
+        tested, at five random points and to 1e-6 cm^-1, so the certificate is then conditional on
+        them.
     rel_tol, abs_tol : a simplex is discarded when its bound is above
         chi2_best - max(rel_tol chi2_best, abs_tol). abs_tol (units of chi2) matters only for almost
         perfect fits.
@@ -867,7 +928,8 @@ def certify(problems: LevelProblem | Sequence[LevelProblem], box=None, *, x0=Non
         determine the parameters uniquely. This second search has the same limits.
     starts : number of random local fits for the first incumbent. The certificate does not depend on it.
     max_cells, max_seconds : limits; the bound returned is valid also when a limit stops the search.
-    max_memory : bytes for the store of open simplices and the working arrays (approximate). When
+    max_memory : bytes for the store of open simplices, the working arrays and the grouping of
+        regions (approximate). When
         the store is half full the newest simplices are treated first, which slows its growth; when it
         is full the search stops, with a bound that is valid but not final.
     """
@@ -945,9 +1007,13 @@ def certify(problems: LevelProblem | Sequence[LevelProblem], box=None, *, x0=Non
         cert.cells += second.cells
         found = [second]
         if second.finished:
-            cert.regions = _regions(model, second.kept, metric, domain.start, domain.hi,
-                                    signs if domain.folded else [])
-            found += cert.regions
+            try:
+                cert.regions = _regions(model, second.kept, metric, domain.start, domain.hi,
+                                        signs if domain.folded else [], limits["memory"] / 4)
+                found += cert.regions
+            except MemoryError:                             # the bound stands without the list
+                cert.regions_missing = (f"there was not enough memory to group the "
+                                        f"{len(second.kept)} simplices left near the minimum")
         best = min(found, key=lambda f: f.chi2)
         if best.chi2 < cert.chi2:
             cert.x, cert.chi2 = best.x, best.chi2
@@ -1028,25 +1094,75 @@ def _flat_traceless(b: Block) -> np.ndarray:
     return (b.h - trace[:, None, None] * np.eye(n)).reshape(len(b.h), -1)
 
 
+def _spheres(simplices: np.ndarray, metric: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Centre and radius of a sphere around each simplex, in the metric."""
+    y = simplices @ metric.T
+    centre = y.mean(1)
+    return centre, np.sqrt(((y - centre[:, None]) ** 2).sum(-1).max(1))
+
+
+def _touching(centre, radius, centre2, radius2, memory: float):
+    """Pairs (i, j) of a sphere of the first and one of the second set that touch, as index arrays.
+
+    They come in portions, so that the lists of pairs stay below about ``memory`` bytes.
+    """
+    reach = (radius.max() + radius2.max()) * (1 + 1e-9)
+    near = [np.flatnonzero(np.isfinite(cKDTree(q).query(p, distance_upper_bound=2 * reach)[0]))
+            for p, q in ((centre, centre2), (centre2, centre))]
+    if not len(near[0]) or not len(near[1]):
+        return
+    tree = cKDTree(centre2[near[1]])
+    number = tree.query_ball_point(centre[near[0]], reach, return_length=True)
+    portion = np.cumsum(number) // max(int(memory / 200), 1)                # 200 bytes per pair
+    for part in np.split(near[0], np.flatnonzero(np.diff(portion)) + 1):
+        pairs = cKDTree(centre[part]).sparse_distance_matrix(tree, reach, output_type="ndarray")
+        i, j = part[pairs["i"]], near[1][pairs["j"]]
+        close = pairs["v"] <= (radius[i] + radius2[j]) * (1 + 1e-9)
+        yield i[close], j[close]
+
+
+def _groups(simplices: np.ndarray, centre, radius, memory: float) -> np.ndarray:
+    """Number of the connected group of each simplex; two are connected if their spheres touch.
+
+    In a filled region almost all pairs are near, too many to list. But simplices with a common
+    vertex always touch, which joins most of them; only pairs of different groups are then tested.
+    """
+    n = len(simplices)
+    vertex = _unique_rows(simplices.reshape(-1, simplices.shape[2]))[1] + n
+    cell = np.repeat(np.arange(n), simplices.shape[1])
+    size = vertex.max() + 1
+    graph = coo_matrix((np.ones(len(cell), np.int8), (cell, vertex)), (size, size))
+    label = np.unique(connected_components(graph, directed=False)[1][:n], return_inverse=True)[1]
+    members = np.bincount(label)
+    large = np.flatnonzero(members > 200)
+    large = large[np.argsort(members[large])]
+    sources = [(label == c, label != c) for c in large if c != members.argmax()]
+    sources.append((~np.isin(label, large), np.ones(n, bool)))              # all small ones at once
+    edges = np.empty((0, 2), int)
+    for one, two in sources:
+        one, two = np.flatnonzero(one), np.flatnonzero(two)
+        if len(members) == 1 or not len(one):
+            continue
+        for i, j in _touching(centre[one], radius[one], centre[two], radius[two], memory):
+            pairs = np.stack([label[one[i]], label[two[j]]], 1)
+            edges = np.unique(np.concatenate([edges, pairs]), axis=0)
+    graph = coo_matrix((np.ones(len(edges)), edges.T), (len(members), len(members)))
+    return connected_components(graph, directed=False)[1][label]
+
+
 def _regions(model: _Model, simplices: np.ndarray, metric: np.ndarray, lo, hi,
-             signs: Sequence[np.ndarray] = ()) -> list[Region]:
+             signs: Sequence[np.ndarray] = (), memory: float = 1e8) -> list[Region]:
     """Group simplices that may touch, and fit locally in each group.
 
     ``signs`` : symmetries used to skip copies. Two groups on the edge of the half that was searched
     can be parts of one region, or copies of each other: they are joined if one touches the mirror
-    image of the other.
+    image of the other. ``memory`` : bytes for lists of neighbours.
     """
     if not len(simplices):
         return []
-    y = simplices @ metric.T
-    centre = y.mean(1)
-    radius = np.sqrt(((y - centre[:, None]) ** 2).sum(-1).max(1))
-    pairs = cKDTree(centre).query_pairs(2 * radius.max() * (1 + 1e-9), output_type="ndarray")
-    i, j = pairs[:, 0], pairs[:, 1]
-    near = np.linalg.norm(centre[i] - centre[j], axis=1) <= (radius[i] + radius[j]) * (1 + 1e-9)
-    n = len(simplices)
-    graph = coo_matrix((np.ones(near.sum()), (i[near], j[near])), (n, n))
-    count, label = connected_components(graph, directed=False)
+    centre, radius = _spheres(simplices, metric)
+    label = _groups(simplices, centre, radius, memory)
+    count = label.max() + 1
     points = simplices.mean(1)
     cost = model.cost(model.sums(points, False)[0])
     out = []
@@ -1058,15 +1174,10 @@ def _regions(model: _Model, simplices: np.ndarray, metric: np.ndarray, lo, hi,
         k = int(value.argmin())
         out.append(Region(x[k], float(value[k]), low, high, len(member)))
     links = set()                                           # (a, b, s): group a touches s times group b
-    tree = cKDTree(centre)
     for k, s in enumerate(signs):
-        image = ((simplices * s) @ metric.T).mean(1)
-        at = np.linalg.norm(((simplices * s) @ metric.T) - image[:, None], axis=2).max(1)
-        pairs = tree.sparse_distance_matrix(cKDTree(image), (radius.max() + at.max()) * (1 + 1e-9),
-                                            output_type="coo_matrix")
-        near = pairs.data <= (radius[pairs.row] + at[pairs.col]) * (1 + 1e-9)
-        for a, b in {*zip(label[pairs.row[near]].tolist(), label[pairs.col[near]].tolist())}:
-            links |= {(a, b, k), (b, a, k)}
+        for i, j in _touching(centre, radius, *_spheres(simplices * s, metric), memory):
+            for a, b in {*zip(label[i].tolist(), label[j].tolist())}:
+                links |= {(a, b, k), (b, a, k)}
     return _joined(out, [(a, b, signs[k]) for a, b, k in links])
 
 

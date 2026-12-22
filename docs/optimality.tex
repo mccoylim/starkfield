@@ -228,6 +228,9 @@ region searched, so that $|S_m|\le mh$, and $\epsilon$ the machine precision.
  \item \emph{Sign symmetries} are derived after neglecting the elements of each matrix below $64\epsilon$ of its largest. Write
   $H_i=K_i+R_i$ with the neglected part $\lVert R_i\rVert\le\rho_i$ and $DK_iD=s_iK_i$. Then $H(x)-DH(sx)D=R(x)-DR(sx)D$, whose norm is at most
   $2\,(\rho_0+\sum_i|x_i|\rho_i)$. By Weyl's inequality no level differs by more between a point and its copy, and $S_m$ by no more than $m$ times that.
+  If the states of the matrices have arbitrary phases, no diagonal $D$ exists. A unitary matrix $U$ is then computed for each block,
+  and $\lVert UH_iU^\dagger-s_iH_i\rVert$ is evaluated for every $i$. It enters $\rho_i$, with the deviation of $U$ from unitarity
+  times $\lVert H_i\rVert$, so the same bound holds. How $U$ was found does not matter.
 \end{itemize}
 The region of Step 4 has a rounding error of its own. Scale the $d$ rows of matrix elements of the $H_i$ (length $N$) to length one, let $G$ be their
 Gram matrix, $\mu$ its smallest eigenvalue, $v_0$ the row of $H_0$ and $z_0=-G^{-1}b$ the centre. The error of $G$ is at most

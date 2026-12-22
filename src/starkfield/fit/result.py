@@ -86,7 +86,8 @@ class FitResult:
     covariance, errors, correlations : from the given sigmas, see the module docstring; nan where
         the data do not determine the parameters and for parameters at a bound.
     chi2 : sum of ((calculated - observed)/sigma)^2.
-    dof : independent data - free parameters - fitted shifts. n_data, n_offsets : its parts.
+    dof : independent data - free parameters - fitted shifts. n_data, n_offsets : its parts,
+        without data that are alone with a fitted shift (they always agree).
     rms : sqrt(sum d^2 / n), d = calculated - observed. For a level fit d and n are those of the
         energies (cm^-1); for a general fit d is the weighted residual.
     sigma : sqrt(sum d^2 / dof), the "standard deviation" of the crystal-field literature; nan if
@@ -95,8 +96,9 @@ class FitResult:
         known sigmas). They compare only fits to the same data with the same ``offset``: the level
         at zero is a datum with "common" and not with "ground".
     optimality, identifiability : see these classes.
-    minima : distinct local minima that were found, with chi2 and the number of starts that led
-        there.
+    minima : the local minima that were found, with chi2 and the number of starts that led there.
+        In a level fit, solutions that differ only by a rotation of the axes are one entry; other
+        parameter sets are entries of their own, also if they give the same levels.
     equivalents : other parameter sets with the same levels (re-labelled axes).
     sets : chi2 and number of data of each data set. bounds : the box used, name -> (lo, hi).
     certificate : set by ``LevelFit.certify``. warnings : plain sentences.
@@ -535,12 +537,13 @@ def analyse(problem: Problem, found: Search) -> FitResult:
     rms, sigma = problem.spread(r, dof)
     minima = [Minimum(problem.all_params(s.x), s.chi2, n) for s, n in found.minima]
     warnings = _warnings(best, chi2, dof, local, ident, covariance, minima, problem.names)
-    if found.refined >= 10 and minima[0].found == 1:
+    if found.refined >= 10 and sum(m.found for m in minima if not is_better(chi2, m.chi2)) == 1:
         warnings.append(f"Only one of {found.refined} starts reached this minimum; {MORE_STARTS}")
     warnings += found.notes + problem.warnings(x, match)
     return FitResult(problem, match, found.method, x, problem.all_params(x), covariance, chi2,
-                     len(r), problem.n_offsets, float(rms), float(sigma), local, ident, minima,
-                     found.refined, problem.equivalents(x), problem.sets(r), warnings)
+                     len(r) - problem.idle, problem.n_offsets - problem.idle, float(rms),
+                     float(sigma), local, ident, minima, found.refined,
+                     problem.equivalents(x), problem.sets(r), warnings)
 
 
 def _warnings(best, chi2, dof, local, ident, covariance, minima, names) -> list[str]:
@@ -561,7 +564,12 @@ def _warnings(best, chi2, dof, local, ident, covariance, minima, names) -> list[
     if not best.stable:
         out.append("The assignment of the levels did not settle: the solution lies where two "
                    "assignments meet.")
-    rivals = [m for m in minima[1:] if m.chi2 - chi2 <= 4]
+    equal = [m for m in minima if not is_better(chi2, m.chi2)]
+    if len(equal) > 1:
+        out.append(f"{len(equal)} different parameter sets fit equally well, and they are not "
+                   "copies of each other with other axes: the data do not decide between them; see "
+                   ".minima.")
+    rivals = [m for m in minima[len(equal):] if m.chi2 - chi2 <= 4]
     if rivals and dof >= 0 and not ident.undetermined:
         out.append(f"{len(rivals)} other minimum/minima lie within 4 of the best chi2, so the "
                    "data do not choose between them; see .minima.")

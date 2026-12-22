@@ -180,13 +180,13 @@ def bootstrap(fit: FitResult, n: int = 200, kind: str = "parametric", seed: int 
     _need_determined(fit, "bootstrap")
     rng = np.random.default_rng(seed)
     if kind == "parametric":
-        noise = rng.normal(size=(n, fit.n_data))
+        noise = rng.normal(size=(n, fit.problem.n_data))
     elif kind == "residual":
         if fit.dof <= 0:
             raise ValueError("the residual bootstrap needs dof > 0: a perfect fit has no residuals")
         r = fit.problem.residual(fit.x, fit.match)
-        pool = (r - r.mean()) * math.sqrt(fit.n_data / fit.dof)
-        noise = rng.choice(pool, size=(n, fit.n_data))
+        pool = (r - r.mean()) * math.sqrt(fit.problem.n_data / fit.dof)
+        noise = rng.choice(pool, size=(n, fit.problem.n_data))
     else:
         raise ValueError("kind must be 'parametric' or 'residual'")
     done, failed = _refits(fit, noise)
@@ -271,7 +271,7 @@ def coverage(fit: FitResult, n: int = 300, level: float = 0.68, seed: int = 0) -
     if not np.all(np.isfinite(fit.covariance)):
         raise ValueError("coverage needs a fit without parameters at their bounds")
     rng = np.random.default_rng(seed)
-    done, failed = _refits(fit, rng.normal(size=(n, fit.n_data)))
+    done, failed = _refits(fit, rng.normal(size=(n, fit.problem.n_data)))
     values = np.array([local.x for _, local in done])
     errors = np.array([np.sqrt(np.diag(_covariance(p, s, fit.dof))) for p, s in done])
     # no error bar (nan) counts as a miss

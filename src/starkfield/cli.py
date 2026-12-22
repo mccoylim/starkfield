@@ -2,16 +2,17 @@
 
     starkfield template --out yb.txt            # an example problem file, to be edited
     starkfield levels yb.txt --unit meV
-    starkfield fit yb.txt --out fit.json --json
+    starkfield fit yb.txt --out fit.json --json --max-seconds 60 --workers 4
     starkfield symmetry D2d --J 7/2 5/2
     starkfield convert A20=50 A44=-900 --from ar
     starkfield spectrum yb.txt --range 0 60 --fwhm 1 --temperature 10 --Ei 80
     starkfield charges yb2ti2o7.cif --n 8
 
-Results go to the standard output, or to ``--out FILE``; an existing file is kept unless
-``--overwrite`` is given. ``--json`` gives JSON instead of text. Problem files are described in
-:mod:`starkfield.io`. Exit codes: 0 success, 1 a problem with the input or the calculation (one line
-on the standard error), 2 wrong use of the command line.
+``python -m starkfield`` does the same as ``starkfield``. Results go to the standard output, or to
+``--out FILE``; an existing file is kept unless ``--overwrite`` is given. ``--json`` gives JSON
+instead of text. Problem files are described in :mod:`starkfield.io`. Exit codes: 0 success, 1 a
+problem with the input or the calculation (one line on the standard error), 2 wrong use of the
+command line.
 """
 from __future__ import annotations
 
@@ -59,7 +60,8 @@ def _fit(args) -> str:
         fit = problem.level_fit()
     except ModuleNotFoundError as error:
         raise ValueError(f"level fits are not available in this installation ({error})") from None
-    options = {} if args.starts is None else {"n_starts": args.starts}
+    options = {"n_starts": args.starts, "max_seconds": args.max_seconds, "workers": args.workers}
+    options = {n: v for n, v in options.items() if v is not None}
     result = fit.fit(method=args.method, start=problem.start() or None, seed=args.seed, **options)
     if args.certify:
         result = fit.certify(result)
@@ -229,6 +231,10 @@ def _parser() -> argparse.ArgumentParser:
     sub.add_argument("--method", choices=METHODS, default="multistart")
     sub.add_argument("--seed", type=int, default=0)
     sub.add_argument("--starts", type=int, help="number of starting points")
+    sub.add_argument("--max-seconds", type=float, metavar="S",
+                     help="no new start after this time (multistart and stages; not for --certify)")
+    sub.add_argument("--workers", type=int, metavar="N",
+                     help="processes that share the starts (multistart and stages)")
     sub.add_argument("--certify", action="store_true",
                      help="look for a proof of the global minimum")
 

@@ -906,6 +906,10 @@ class _Problem(Problem):
         raise ValueError("leave-one-out is not available with maps: neighbouring pixels carry the "
                          "same information. Leave out a whole map or part of the fields instead")
 
+    @property
+    def idle(self) -> int:
+        return 0 if self.levels is None else self.levels.idle
+
     def eliminated(self, x) -> int:
         """Number of parameters fitted inside ``residual``."""
         solved = self.evaluate(x)[2]
@@ -921,7 +925,8 @@ class _Problem(Problem):
         return {n: slice(int(a), int(b)) for n, a, b in zip(counts, ends, ends[1:])}
 
     def sets(self, r):
-        return {n: (float(r[s] @ r[s]), s.stop - s.start) for n, s in self._slices().items()}
+        return {n: (float(r[s] @ r[s]), s.stop - s.start - (self.idle if n == "levels" else 0))
+                for n, s in self._slices().items()}
 
     def rows(self, x, match=None):
         """One row per level, g value and gap; for a map its rms residual and the duality gap."""
@@ -952,7 +957,11 @@ class _Problem(Problem):
                            "'correlation' is too large.")
             if len(s.lines.nu.T) == 0:
                 out.append(f"{name}: no line lies in the window.")
-            if np.inf > s.gap > 1e-3 * (1 + np.sum(s.residual**2)):
+            if s.gap == np.inf:
+                out.append(f"{name}: no bound was found for the intensities (chi2 gap inf), "
+                           "usually because some of them leave the map unchanged. It is then not "
+                           "guaranteed that they minimise chi2 for these parameters.")
+            elif s.gap > 1e-3 * (1 + np.sum(s.residual**2)):
                 out.append(f"{name}: the intensities may not be optimal (chi2 gap {s.gap:.2g}).")
             top = max(np.sum(B**2, axis=-1).max() for B in m.map.fields(self.values(x)))
             used = {k for t in m.map.transitions for k, _ in (t.initial, t.final)}
