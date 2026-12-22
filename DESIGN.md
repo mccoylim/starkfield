@@ -138,7 +138,8 @@ optical and phonon spectra; `coupling_from_displacement`, `Phonons` and `read_ph
 - `general.py` : fit any user residual (susceptibility, neutron, g values, several data sets).
 - `uncertainty.py` : covariance, profile likelihood, bootstrap, leave-one-out, MCMC, coverage test.
 - `certify.py` : global-optimality certificate by branch and bound (see `docs/optimality.tex`).
-- `infield.py` : joint fit of field/angle maps, levels, g values and gaps.
+- `infield.py` : `InFieldFit([FieldMap(...), ...], ...)`, joint fit of intensity maps against field or angle, levels (`LevelFit`), `GValue` and `Gap` data.
+  Transition strengths, background and gains are solved inside each evaluation; the errors allow for correlated pixels. `MapReport` per map.
 - `intensity.py` : convex fit of positive-semidefinite transition matrices with a duality-gap certificate.
 
 `io.py` : `Problem` (one JSON or text file: ion, group, parameters, levels), results, measured spectra and maps.
