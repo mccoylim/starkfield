@@ -67,7 +67,8 @@ matrix elements. Built from Slater determinants at fixed M; tables cached in `da
 `tools/build_tables.py`. Reduced elements are in the Wigner-Eckart (Edmonds) convention.
 Attributes: `terms`, `levels` (dataclasses with S, L, J, label), `dim`,
 `scalar(name) -> (nlevel, nlevel)`, `reduced(kind, k) -> (nlevel, nlevel)` for
-`U` (k = 2, 4, 6...), `L`, `S`, and one-body double tensors `W(kappa, k, K)`.
+`U` (k = 2, 4, 6...), `L`, `S`, and one-body double tensors `W(kappa, k, K)`; `cfp()` gives the coefficients of
+fractional parentage.
 
 `ion.py` : `Ion("Er3+", basis="full" | "term" | "multiplet", multiplet=None)`; also `Ion.shell(l, n)`.
 - `basis="full"`: all states. `"term"`: ground (or named) LS term, i.e. J-mixing inside one term.
@@ -91,7 +92,8 @@ irreps, `allowed_parameters(kmax=6)`, `constraints()` (ties, e.g. B44 = sqrt(5/1
 
 `hamiltonian.py` : `Hamiltonian(ion, group=None)`; `.matrix(params, B=None, k=1)`,
 `.solve(params, B=None) -> LevelScheme`, `.energies(params)`, `.jacobian(params)` (Hellmann-Feynman).
-Uses the symmetry-adapted blocks; one representative per degenerate partner.
+Uses the symmetry-adapted blocks; one representative per degenerate partner. `extra={name: matrix}` adds operators of the
+user, `truncate=` drops high free-ion states, `.export(path)` and `.symbolic(i, j)` hand the matrices to other programs.
 
 `levels.py` : `LevelScheme`: `energies`, `vectors`, `degeneracy`, `irreps`, `multiplet(label)`, `composition(i)`,
 `to_table()`, `to_latex()`, `to_csv()`, `g_tensor(i)`.
@@ -119,7 +121,15 @@ ligand export and plot.
 
 `radial.py` : <r^k> tables with sources, shielding.
 
-`phonon.py` : crystal-field excitation coupled to a phonon (one- and multi-quantum), spectrum, phonopy displacement -> operator.
+`spin_dependent.py` : `spin_dependent_operators(ion, group)`, the relativistic terms w^(1 kappa)K_Q allowed by the group, for
+`Hamiltonian(extra=...)`.
+
+`export.py` : file formats of `Hamiltonian.export` (npz, json) and exact square roots for `Hamiltonian.symbolic`.
+
+`diffraction.py` : nuclear `structure_factor` and `multiple_scattering` (Renninger effect) of a `Crystal`.
+
+`phonon.py` : `VibronicModel(scheme, [Mode(E, V), ...], n_quanta)`, linear coupling to several modes with several quanta, neutron,
+optical and phonon spectra; `coupling_from_displacement`, `Phonons` and `read_phonopy` get V from a structure.
 
 `fit/` :
 - `assign.py` : optimal order-preserving assignment of observed to calculated levels, missing levels, labels.
@@ -127,12 +137,13 @@ ligand export and plot.
   -> `FitResult` with parameters, covariance, correlations, residual table, chi2, dof, AIC/BIC, identifiability report.
 - `general.py` : fit any user residual (susceptibility, neutron, g values, several data sets).
 - `uncertainty.py` : covariance, profile likelihood, bootstrap, leave-one-out, MCMC, coverage test.
-- `certify.py` : global-optimality certificate by branch and bound (see `docs/optimality.md`).
+- `certify.py` : global-optimality certificate by branch and bound (see `docs/optimality.tex`).
 - `infield.py` : joint fit of field/angle maps, levels, g values and gaps.
 - `intensity.py` : convex fit of positive-semidefinite transition matrices with a duality-gap certificate.
 
-`io.py`, `cli.py` : JSON/text input, `starkfield levels|fit|symmetry|convert|spectrum`.
-`plot.py` : level diagram, Zeeman/Breit-Rabi, fit residuals, correlation matrix.
+`io.py` : `Problem` (one JSON or text file: ion, group, parameters, levels), results, measured spectra and maps.
+`cli.py` : `starkfield levels|fit|symmetry|convert|spectrum|charges|template`.
+`plot.py` : level diagram, Zeeman/Breit-Rabi, fit residuals, correlation matrix, spectra, maps. Draws into given axes.
 
 ## Optimality: what is claimed
 
