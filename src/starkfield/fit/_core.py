@@ -1,0 +1,354 @@
+"""Shared machinery of all fits: the problem interface, local refinement and global searches.
+
+Everything minimises chi2(x) = |r(x)|^2, where r = (calculated - observed)/sigma. A *match* says
+which calculated quantity belongs to which datum (level assignments; ``None`` where there is
+nothing to choose). At a fixed match r is a smooth function of x.
+"""
+from __future__ import annotations
+
+import logging
+from collections.abc import Callable
+from dataclasses import dataclass, field
+
+import numpy as np
+from scipy.optimize import (OptimizeResult, basinhopping, differential_evolution, dual_annealing,
+                            least_squares)
+
+log = logging.getLogger(__name__)
+
+METHODS = ("lm", "multistart", "de", "basinhopping", "annealing", "stages")
+#: Two fits within this much in chi2 (plus the same fraction of chi2) count as equally good.
+CHI2_TOL = 1e-4
+
+
+class Problem:
+    """What a fit needs to know. Subclasses give ``residual``; the rest has working defaults.
+
+    names, lo, hi : free parameters and their bounds. n_data : independent data. n_offsets : shifts
+    that are eliminated analytically inside ``residual``. units : sigma of each datum, so that
+    ``units * residual`` is a difference in the units of the datum. labels : one name per datum.
+    """
+
+    names: list[str]
+    lo: np.ndarray
+    hi: np.ndarray
+    n_offsets: int = 0
+    units: np.ndarray
+    labels: list[str]
+
+    @property
+    def n_data(self) -> int:
+        return len(self.units)
+
+    def residual(self, x: np.ndarray, match=None) -> np.ndarray:
+        raise NotImplementedError
+
+    def match(self, x: np.ndarray):
+        """Best match at x (hashable)."""
+        return None
+
+    def jacobian(self, x: np.ndarray, match=None) -> np.ndarray:
+        return central_difference(lambda y: self.residual(y, match), x, self.lo, self.hi)
+
+    def chi2(self, x: np.ndarray, match=None) -> float:
+        r = self.residual(x, match)
+        return float(r @ r)
+
+    def batch_chi2(self, points: np.ndarray, match=None) -> np.ndarray:
+        """chi2 of every row at a fixed match."""
+        return np.array([self.chi2(x, match) for x in points])
+
+    def screen(self, points: np.ndarray) -> np.ndarray:
+        """Cheap chi2 of every row, used only to choose where to start."""
+        return self.batch_chi2(points)
+
+    def same(self, x: np.ndarray, y: np.ndarray) -> bool:
+        """Do two solutions with equal chi2 describe the same minimum?"""
+        return bool(np.all(np.abs(x - y) <= 1e-3 * np.maximum(np.abs(x), np.abs(y)) + 1e-12))
+
+    def shifted(self, delta: np.ndarray) -> Problem:
+        """The same problem with other data, such that the residual becomes r + delta."""
+        raise NotImplementedError
+
+    def without(self, i: int) -> Problem:
+        """The same problem without datum i."""
+        raise NotImplementedError
+
+    def prediction_error(self, i: int, x: np.ndarray, match=None) -> float:
+        """Weighted residual of datum i at x when i itself played no part in any shift."""
+        return float(self.residual(x, match)[i])
+
+    # ---- reporting
+    def all_params(self, x: np.ndarray) -> dict[str, float]:
+        return dict(zip(self.names, map(float, x)))
+
+    def rows(self, x: np.ndarray, match=None) -> list[dict]:
+        r = self.residual(x, match)
+        return [{"label": lab, "observed": None, "calculated": None, "difference": float(d),
+                 "irrep": None} for lab, d in zip(self.labels, r * self.units)]
+
+    def spread(self, r: np.ndarray, dof: int) -> tuple[float, float]:
+        """(rms, sigma) = sqrt(sum r^2/n), sqrt(sum r^2/dof), here of the weighted residuals."""
+        total = float(r @ r)
+        return np.sqrt(total / len(r)), np.sqrt(total / dof) if dof > 0 else np.nan
+
+    def advice(self, x: np.ndarray, directions: np.ndarray, match=None) -> str:
+        """What would determine the given directions (rows, in parameter units)."""
+        return "Data of another kind, or fixing or tying a parameter, would settle this."
+
+    def equivalents(self, x: np.ndarray) -> list[dict[str, float]]:
+        return []
+
+    def warnings(self, x: np.ndarray, match=None) -> list[str]:
+        return []
+
+    def sets(self, r: np.ndarray) -> dict[str, tuple[float, int]]:
+        """Data set -> (chi2, number of data)."""
+        return {}
+
+
+class Held(Problem):
+    """``problem`` with some parameters held at the values they have in ``x``."""
+
+    def __init__(self, problem: Problem, x: np.ndarray, held: np.ndarray):
+        self.problem, self.x, self.free = problem, np.array(x, float), np.flatnonzero(~held)
+        self.names = [problem.names[i] for i in self.free]
+        self.lo, self.hi = problem.lo[self.free], problem.hi[self.free]
+        self.units, self.labels, self.n_offsets = problem.units, problem.labels, problem.n_offsets
+
+    def embed(self, z: np.ndarray) -> np.ndarray:
+        """Full parameter vector(s) for the reduced one(s)."""
+        z = np.asarray(z, float)
+        out = np.broadcast_to(self.x, (*z.shape[:-1], len(self.x))).copy()
+        out[..., self.free] = z
+        return out
+
+    def residual(self, x, match=None):
+        return self.problem.residual(self.embed(x), match)
+
+    def match(self, x):
+        return self.problem.match(self.embed(x))
+
+    def jacobian(self, x, match=None):
+        return self.problem.jacobian(self.embed(x), match)[:, self.free]
+
+    def screen(self, points):
+        return self.problem.screen(self.embed(points))
+
+    def same(self, x, y):
+        return self.problem.same(self.embed(x), self.embed(y))
+
+
+def central_difference(fun: Callable, x: np.ndarray, lo, hi) -> np.ndarray:
+    """dF/dx by central differences, one-sided at a bound."""
+    x = np.asarray(x, float)
+    width = np.where(np.isfinite(hi - lo), hi - lo, 0.0)
+    columns = []
+    for j in range(len(x)):
+        h = 6e-6 * (max(abs(x[j]), 1e-2 * width[j]) or 1.0)
+        up, down = x.copy(), x.copy()
+        up[j], down[j] = min(x[j] + h, hi[j]), max(x[j] - h, lo[j])
+        columns.append((np.asarray(fun(up)) - np.asarray(fun(down))) / (up[j] - down[j]))
+    return np.array(columns).T
+
+
+# ------------------------------------------------------------------------------ local refinement
+
+@dataclass
+class Local:
+    """A local solution. ``stable``: the match is the best one at x."""
+
+    x: np.ndarray
+    chi2: float
+    match: object
+    stable: bool
+
+
+def refine(problem: Problem, x: np.ndarray, coarse: bool = False) -> Local:
+    """Least squares at a fixed match, then the best match there, until the match stays the same.
+
+    Each half-step lowers chi2 when the match is a free choice. It can rise when the choice is
+    restricted by properties of the levels that change with x (which level is the ground state,
+    which multiplet it belongs to), so a repeated match ends the loop. ``coarse``: loose tolerance
+    and a new match after every few steps, to find out cheaply where a start leads.
+    """
+    if not len(problem.names):
+        match = problem.match(x)
+        return Local(np.array(x, float), problem.chi2(x, match), match, True)
+    x = np.clip(np.asarray(x, float), problem.lo, problem.hi)
+    tol, steps, rounds = (1e-6, 6, 60) if coarse else (1e-13, 200, 30)
+    match, seen, best = problem.match(x), set(), None
+    for _ in range(rounds):
+        solution = least_squares(problem.residual, x, problem.jacobian, args=(match,),
+                                 bounds=(problem.lo, problem.hi), x_scale="jac", method="trf",
+                                 ftol=tol, xtol=tol, gtol=tol, max_nfev=steps)
+        x, chi2 = solution.x, 2 * float(solution.cost)
+        new = problem.match(x)
+        value = chi2 if new == match else problem.chi2(x, new)
+        settled = new == match or abs(value - chi2) <= 1e-9 * (1 + chi2)
+        if best is None or value < best.chi2:
+            best = Local(x, value, new, False)
+        if solution.status > 0:                             # converged at this match
+            if settled:
+                return Local(x, chi2, match, True)
+            seen.add(match)
+            if new in seen:
+                break
+        match = new
+    return best
+
+
+# ------------------------------------------------------------------------------ global searches
+
+@dataclass
+class Minimum:
+    """A local minimum and how many of the refined starts ended in it."""
+
+    params: dict[str, float]
+    chi2: float
+    found: int = 1
+
+
+@dataclass
+class Search:
+    """Outcome of a search: the best solution, distinct minima (ascending) and number of
+    refinements."""
+
+    best: Local
+    minima: list[tuple[Local, int]]
+    refined: int
+    method: str
+    notes: list[str] = field(default_factory=list)
+
+
+def search(problem: Problem, method: str, start: np.ndarray | None, seed: int, n_starts: int,
+           callback: Callable | None = None, stage: np.ndarray | None = None, **options) -> Search:
+    """Run one of ``METHODS``; every method ends in :func:`refine`.
+
+    ``stage``: for "stages", True for the parameters that are fitted first. ``callback`` is called
+    as callback(name of the step, done, total, lowest chi2). ``options`` go to the scipy optimiser;
+    "multistart" and "stages" know ``n_screen`` (number of Sobol points).
+    """
+    if method not in METHODS:
+        raise ValueError(f"method must be one of {', '.join(METHODS)}, not {method!r}")
+    if n_starts < 1:
+        raise ValueError("n_starts must be at least 1")
+    if method == "lm":
+        if options:
+            raise ValueError(f"unknown options for 'lm': {', '.join(options)}")
+        if start is None:
+            raise ValueError("method='lm' needs start values for all free parameters")
+        return _collect(problem, [start], method, callback)
+    if not np.all(np.isfinite([problem.lo, problem.hi])):
+        raise ValueError(f"method={method!r} searches a box: give finite bounds for "
+                         "every free parameter")
+    if method == "stages":
+        return _stages(problem, start, stage, seed, n_starts, callback, **options)
+    if method == "multistart":
+        points = _screened(problem, seed, n_starts, **options)
+        if start is not None:
+            points = np.vstack([start, points])
+        return _collect(problem, points, method, callback)
+    if method == "basinhopping":
+        return _hop(problem, start, seed, n_starts, callback, **options)
+
+    box = list(zip(problem.lo, problem.hi))
+    if method == "de":
+        # slow but thorough: scipy's faster defaults often end in a side minimum of level fits
+        settings = {"strategy": "rand1bin", "popsize": 40, "maxiter": 300, "tol": 1e-6,
+                    "init": "sobol"} | options
+        found = differential_evolution(lambda z: problem.screen(z.T) if z.ndim == 2
+                                       else problem.screen(z[None])[0], box, seed=seed, x0=start,
+                                       polish=False, vectorized=True, updating="deferred",
+                                       **settings)
+    else:
+        settings = {"maxiter": 500} | options
+        found = dual_annealing(lambda z: float(problem.screen(z[None])[0]), box, seed=seed,
+                               x0=start, no_local_search=True, **settings)
+    points = [found.x] if start is None else [start, found.x]
+    return _collect(problem, points, method, callback)
+
+
+def _screened(problem: Problem, seed: int, n_starts: int, n_screen: int = 1024) -> np.ndarray:
+    from scipy.stats import qmc
+
+    power = int(np.ceil(np.log2(max(n_screen, n_starts))))
+    unit = qmc.Sobol(len(problem.names), scramble=True, seed=seed).random_base2(power)
+    points = problem.lo + unit * (problem.hi - problem.lo)
+    return points[np.argsort(problem.screen(points), kind="stable")[:n_starts]]
+
+
+def _collect(problem: Problem, points, method: str, callback) -> Search:
+    """Refine every point, first coarsely if there are many, and sort them into distinct minima."""
+    solutions, failure = [], None
+    for i, point in enumerate(points):
+        try:
+            solutions.append(refine(problem, point, coarse=len(points) > 2))
+        except ValueError as error:                     # e.g. no valid assignment at this start
+            failure = error
+            log.info("start %d failed: %s", i, error)
+            continue
+        lowest = min(s.chi2 for s in solutions)
+        log.info("%s: start %d of %d, chi2 %.6g, lowest %.6g", method, i + 1, len(points),
+                 solutions[-1].chi2, lowest)
+        if callback is not None:
+            callback(method, i + 1, len(points), lowest)
+    if not solutions:
+        raise failure
+    return _sorted(problem, solutions, method)
+
+
+def _sorted(problem: Problem, solutions: list[Local], method: str) -> Search:
+    """Distinct minima, the ones close to the best chi2 refined to full accuracy."""
+    lowest = min(s.chi2 for s in solutions)
+    minima = _distinct(problem, [(s, 1) for s in solutions])
+    minima = _distinct(problem, [(refine(problem, s.x) if s.chi2 <= 1.1 * lowest + 10 else s, n)
+                                 for s, n in minima])
+    return Search(minima[0][0], minima, len(solutions), method)
+
+
+def _distinct(problem: Problem, solutions: list[tuple[Local, int]]) -> list[tuple[Local, int]]:
+    minima: list[list] = []
+    for s, n in sorted(solutions, key=lambda entry: entry[0].chi2):
+        for entry in minima:
+            close = s.chi2 - entry[0].chi2 <= CHI2_TOL * (1 + entry[0].chi2)
+            if close and problem.same(s.x, entry[0].x):
+                entry[1] += n
+                break
+        else:
+            minima.append([s, n])
+    return [tuple(m) for m in minima]
+
+
+def _hop(problem: Problem, start, seed, n_starts, callback, **options) -> Search:
+    """scipy's basin hopping in the unit cube, with :func:`refine` as the local minimiser."""
+    width = problem.hi - problem.lo
+    solutions: list[Local] = []
+
+    def local(fun, z0, args=(), **_):
+        solutions.append(refine(problem, problem.lo + np.clip(z0, 0, 1) * width, coarse=True))
+        s = solutions[-1]
+        if callback is not None:
+            callback("basinhopping", len(solutions), n_starts, min(t.chi2 for t in solutions))
+        return OptimizeResult(x=(s.x - problem.lo) / width, fun=s.chi2, success=True)
+
+    z0 = np.full(len(width), 0.5) if start is None else (start - problem.lo) / width
+    settings = {"stepsize": 0.2, "T": 1.0} | options
+    basinhopping(lambda z: 0.0, z0, niter=max(n_starts - 1, 0), seed=seed,
+                 minimizer_kwargs={"method": local}, **settings)
+    return _sorted(problem, solutions, "basinhopping")
+
+
+def _stages(problem: Problem, start, stage, seed, n_starts, callback, **options) -> Search:
+    """First group (free ion) from its start, second group by multistart, then all together."""
+    if stage is None or stage.all() or not stage.any():
+        raise ValueError("method='stages' needs free parameters of both kinds, free-ion and "
+                         "crystal-field; use 'multistart'")
+    x = (problem.lo + problem.hi) / 2 if start is None else np.array(start, float)
+    first = Held(problem, x, ~stage)
+    x = first.embed(refine(first, x[stage]).x)
+    second = Held(problem, x, stage)
+    begin = None if start is None else x[~stage]
+    inner = search(second, "multistart", begin, seed, n_starts, callback, **options)
+    points = [second.embed(s.x) for s, _ in inner.minima[:max(3, n_starts // 4)]]
+    return _collect(problem, points, "stages", callback)

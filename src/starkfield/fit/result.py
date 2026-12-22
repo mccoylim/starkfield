@@ -1,0 +1,453 @@
+r"""The result of a fit and its statistics (manual, section "How good the uncertainties can be").
+
+With J = dr/dx of the weighted residuals r = (calculated - observed)/sigma at the solution,
+
+    covariance = (J^T J)^-1,    dof = data - free parameters - fitted shifts.
+
+The covariance rests on the sigmas that were given and is never scaled. If dof < 0 or J^T J is
+singular there are no error bars; the result then names the combinations of parameters that the
+data leave open.
+"""
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass, field
+
+import numpy as np
+
+from ._core import CHI2_TOL, Local, Minimum, Problem, Search
+
+__all__ = ["FitResult", "Identifiability", "Optimality"]
+
+#: Relative singular value of the column-scaled Jacobian below which a direction is undetermined.
+RANK_TOL = 1e-6
+
+
+@dataclass
+class Identifiability:
+    """Which parameters the data determine, to first order at the solution.
+
+    ``singular_values`` : of J with columns scaled to length 1, divided by the largest one.
+    ``undetermined`` : combinations {parameter: relative change} that change no datum.
+    ``advice`` : what would determine them ("" if nothing is missing).
+    """
+
+    singular_values: np.ndarray
+    undetermined: list[dict[str, float]]
+    advice: str = ""
+
+    def sentences(self) -> list[str]:
+        """The undetermined combinations in words."""
+        out = []
+        for combination in self.undetermined:
+            if len(combination) == 1:
+                out.append(f"{next(iter(combination))} has no effect on the data.")
+            else:
+                ratios = " : ".join(f"{v:.3g}" for v in combination.values())
+                out.append(f"Changing {', '.join(combination)} together in the ratio {ratios} "
+                           "leaves all data unchanged.")
+        return out
+
+
+@dataclass
+class Optimality:
+    """Local conditions for a minimum of chi2, in parameters scaled so that each |dr/dx_j| = 1.
+
+    ``gradient`` : norm of the projected gradient (components that push against a bound removed).
+    ``curvature`` : smallest eigenvalue of the second-derivative matrix over the parameters that are
+    not at a bound; it is 2 for a single, perfectly linear parameter. ``active`` : parameters at a
+    bound.
+    """
+
+    gradient: float
+    curvature: float
+    active: list[str]
+
+    def is_minimum(self) -> bool:
+        """First- and second-order conditions fulfilled within rounding."""
+        return self.gradient < 1e-3 and self.curvature > -1e-5
+
+
+@dataclass(eq=False)
+class FitResult:
+    """Outcome of a fit.
+
+    Attributes
+    ----------
+    free, x : names and values of the free parameters. params : all parameters, tied ones included.
+    covariance, errors, correlations : from the given sigmas, see the module docstring; nan where
+        the data do not determine the parameters and for parameters at a bound.
+    chi2 : sum of ((calculated - observed)/sigma)^2.
+    dof : independent data - free parameters - fitted shifts. n_data, n_offsets : its parts.
+    rms : sqrt(sum d^2 / n), d = calculated - observed. For a level fit d and n are those of the
+        energies (cm^-1); for a general fit d is the weighted residual.
+    sigma : sqrt(sum d^2 / dof), the "standard deviation" of the crystal-field literature; nan if
+        dof <= 0, and for a level fit that also uses g values.
+    aic, bic : chi2 + 2 k and chi2 + k ln(n), k = free parameters + shifts (constants dropped; for
+        known sigmas).
+    optimality, identifiability : see these classes.
+    minima : distinct local minima that were found, with chi2 and the number of starts that led
+        there.
+    equivalents : other parameter sets with the same levels (re-labelled axes).
+    sets : chi2 and number of data of each data set. bounds : the box used, name -> (lo, hi).
+    certificate : set by ``LevelFit.certify``. warnings : plain sentences.
+    """
+
+    problem: Problem = field(repr=False)
+    match: object = field(repr=False)
+    method: str
+    x: np.ndarray
+    params: dict[str, float]
+    covariance: np.ndarray
+    chi2: float
+    n_data: int
+    n_offsets: int
+    rms: float
+    sigma: float
+    optimality: Optimality
+    identifiability: Identifiability
+    minima: list[Minimum]
+    refined: int
+    equivalents: list[dict[str, float]]
+    sets: dict[str, tuple[float, int]]
+    warnings: list[str]
+    certificate: object = None
+
+    @property
+    def free(self) -> list[str]:
+        return list(self.problem.names)
+
+    @property
+    def bounds(self) -> dict[str, tuple[float, float]]:
+        return {n: (float(a), float(b)) for n, a, b in
+                zip(self.free, self.problem.lo, self.problem.hi)}
+
+    @property
+    def values(self) -> dict[str, float]:
+        """Free parameters."""
+        return dict(zip(self.free, map(float, self.x)))
+
+    @property
+    def errors(self) -> dict[str, float]:
+        """One standard deviation of each free parameter, from the given sigmas."""
+        return dict(zip(self.free, map(float, np.sqrt(np.diag(self.covariance)))))
+
+    @property
+    def scaled_errors(self) -> dict[str, float]:
+        """``errors`` times sqrt(chi2/dof): for sigmas known only up to a common factor.
+
+        nan if dof <= 0, where the factor cannot be estimated.
+        """
+        factor = math.sqrt(self.chi2 / self.dof) if self.dof > 0 else np.nan
+        return {n: e * factor for n, e in self.errors.items()}
+
+    @property
+    def correlations(self) -> np.ndarray:
+        s = np.sqrt(np.diag(self.covariance))
+        return self.covariance / np.outer(s, s)
+
+    @property
+    def dof(self) -> int:
+        return self.n_data - len(self.x) - self.n_offsets
+
+    @property
+    def aic(self) -> float:
+        return self.chi2 + 2 * (len(self.x) + self.n_offsets)
+
+    @property
+    def bic(self) -> float:
+        return self.chi2 + (len(self.x) + self.n_offsets) * math.log(self.n_data)
+
+    @property
+    def determined(self) -> bool:
+        """Do the data determine all free parameters (dof >= 0 and no undetermined combination)?"""
+        return self.dof >= 0 and not self.identifiability.undetermined
+
+    def table(self) -> list[dict]:
+        """One dict per datum: label, observed, calculated, difference (calc. - obs.), irrep."""
+        return self.problem.rows(self.x, self.match)
+
+    def scheme(self):
+        """The calculated :class:`~starkfield.levels.LevelScheme` (level fits only)."""
+        if not hasattr(self.problem, "hamiltonian"):
+            raise ValueError("only a level fit has a level scheme")
+        return self.problem.hamiltonian.solve(self.params)
+
+    # ------------------------------------------------------------------ text
+    def statements(self) -> dict[str, str]:
+        """Three separate claims: ``best_fit``, ``global_minimum``, ``parameters``."""
+        return {"best_fit": self._best_fit(), "global_minimum": self._global_minimum(),
+                "parameters": self._parameters()}
+
+    def _best_fit(self) -> str:
+        text = f"chi2 = {self.chi2:.6g}, {self.n_data} data, dof = {self.dof}, rms = {self.rms:.4g}"
+        if np.isfinite(self.sigma):
+            text += f", sigma = {self.sigma:.4g}"
+        text += f"; method '{self.method}'"
+        if self.refined > 1 and self.minima:
+            text += (f", reached from {self.minima[0].found} of {self.refined} starts, "
+                     f"{len(self.minima)} distinct minima")
+        if not self.optimality.is_minimum():
+            text += (". The conditions for a minimum are not fulfilled (gradient "
+                     f"{self.optimality.gradient:.2g}, curvature {self.optimality.curvature:.2g})")
+        return text + "."
+
+    def _global_minimum(self) -> str:
+        if self.certificate is not None:
+            cert = self.certificate
+            if cert.covers_all:
+                where = "for all parameter values"
+            elif np.array_equal([cert.lo, cert.hi], [self.problem.lo, self.problem.hi]):
+                where = "inside the bounds"
+            else:
+                where = "inside the box " + ", ".join(
+                    f"{a:.6g} <= {n} <= {b:.6g}" for n, a, b in zip(self.free, cert.lo, cert.hi))
+            if cert.finished:
+                return (f"certified {where}: for this assignment no parameters give chi2 below "
+                        f"{cert.lower_bound:.6g}.")
+            return (f"not certified: the search stopped at its limit; {where} chi2 is at least "
+                    f"{cert.lower_bound:.6g}.")
+        if self.method == "lm":
+            return ("not known. This is only a local minimum, reached from one start; "
+                    "another start may give a better one.")
+        return ("not certified. This is the best of the minima found, which proves nothing "
+                "about others.")
+
+    def _parameters(self) -> str:
+        if self.determined:
+            if self.dof == 0:
+                return ("as many data as unknowns: the errors rest on the given sigmas alone, and "
+                        "the fit cannot test the model.")
+            return "all determined to first order by the data."
+        ident = self.identifiability
+        open_ = len(ident.undetermined)
+        count = (f"{self.n_data} independent data for {len(self.x) + self.n_offsets} unknowns. "
+                 if self.dof < 0 else "")
+        return (f"not determined, no error bars. {count}{' '.join(ident.sentences())} "
+                f"At least {open_} more independent {'datum is' if open_ == 1 else 'data are'} "
+                "needed. "
+                f"{ident.advice}")
+
+    def summary(self) -> str:
+        """Plain-text report: three separate statements, parameters, data and warnings."""
+        said = self.statements()
+        lines = [f"Best fit found: {said['best_fit']}", f"Global minimum: {said['global_minimum']}",
+                 f"Parameters: {said['parameters']}", "",
+                 f"{'parameter':<10s} {'value':>12s} {'error':>10s} {'scaled':>10s}"
+                 f"  {'bounds':>22s}"]
+        errors, scaled = self.errors, self.scaled_errors
+        for name, value in self.values.items():
+            lo, hi = self.bounds[name]
+            at = "  at bound" if name in self.optimality.active else ""
+            lines.append(f"{name:<10s} {value:12.4f} {_number(errors[name]):>10s} "
+                         f"{_number(scaled[name]):>10s}  {f'[{lo:.5g}, {hi:.5g}]':>22s}{at}")
+        lines += ["(error: from the given sigmas; scaled: times sqrt(chi2/dof))", "",
+                  f"{'datum':<24s} {'observed':>12s} {'calculated':>12s} {'calc-obs':>10s}  irrep"]
+        for row in self.table():
+            lines.append(f"{row['label']:<24s} {_number(row['observed'], 3):>12s} "
+                         f"{_number(row['calculated'], 3):>12s} "
+                         f"{_number(row['difference'], 3):>10s}  {row['irrep'] or ''}".rstrip())
+        for name, (chi2, n) in self.sets.items():
+            lines.append(f"{name}: chi2 = {chi2:.4g} for {n} data")
+        if self.equivalents:
+            lines.append(f"{len(self.equivalents)} other parameter set(s) give the same levels "
+                         "(re-labelled axes, see .equivalents).")
+        lines += [f"Warning: {w}" for w in self.warnings]
+        return "\n".join(lines)
+
+    def to_latex(self) -> str:
+        """LaTeX tabular of the free parameters, their errors and the quality of the fit."""
+        lines = [r"\begin{tabular}{lrr}", r"\hline", r"Parameter & Value & Error \\", r"\hline"]
+        errors = self.errors
+        for name, value in self.values.items():
+            error = errors[name]
+            shown = _number(error, 1) if np.isfinite(error) else "--"
+            lines.append(rf"{name.replace('_', chr(92) + '_')} & {value:.1f} & {shown} \\")
+        lines += [r"\hline", rf"$\chi^2$ / dof & {self.chi2:.3g} / {self.dof} & \\",
+                  rf"rms & {self.rms:.3g} & \\", r"\hline", r"\end{tabular}"]
+        return "\n".join(lines)
+
+    def to_dict(self) -> dict:
+        """JSON-safe dict; numbers that do not exist are None."""
+        cert = self.certificate
+        return _plain({
+            "method": self.method, "params": self.params, "free": self.free, "values": self.values,
+            "errors": self.errors, "scaled_errors": self.scaled_errors, "bounds": self.bounds,
+            "covariance": self.covariance, "correlations": self.correlations, "chi2": self.chi2,
+            "n_data": self.n_data, "n_offsets": self.n_offsets, "dof": self.dof, "rms": self.rms,
+            "sigma": self.sigma, "aic": self.aic, "bic": self.bic,
+            "optimality": vars(self.optimality), "identifiability": vars(self.identifiability),
+            "minima": [vars(m) for m in self.minima], "equivalents": self.equivalents,
+            "sets": {n: {"chi2": c, "n": k} for n, (c, k) in self.sets.items()},
+            "certificate": None if cert is None else {
+                "lower_bound": cert.lower_bound, "chi2": cert.chi2, "finished": cert.finished,
+                "covers_all": cert.covers_all},
+            "statements": self.statements(), "table": self.table(), "warnings": self.warnings})
+
+
+def _number(value, digits: int = 4) -> str:
+    return "-" if value is None or not np.isfinite(value) else f"{value:.{digits}f}"
+
+
+def _plain(value):
+    if isinstance(value, dict):
+        return {str(k): _plain(v) for k, v in value.items()}
+    if isinstance(value, np.ndarray):
+        return _plain(value.tolist())
+    if isinstance(value, (list, tuple)):
+        return [_plain(v) for v in value]
+    if isinstance(value, (bool, np.bool_)):
+        return bool(value)
+    if isinstance(value, (int, np.integer)):
+        return int(value)
+    if isinstance(value, (float, np.floating)):
+        return float(value) if np.isfinite(value) else None
+    return value
+
+
+# ------------------------------------------------------------------------------ statistics
+
+def scaled_svd(jacobian: np.ndarray):
+    """SVD of J with unit columns: (column lengths, relative singular values, V^T, null space)."""
+    p = jacobian.shape[1]
+    length = np.linalg.norm(jacobian, axis=0)
+    empty = length <= 1e-12 * length.max(initial=0.0)        # no effect beyond rounding
+    length = np.where(empty, 1.0, length)
+    scaled = np.where(empty, 0.0, jacobian / length)
+    _, s, vt = np.linalg.svd(scaled, full_matrices=True)
+    s = np.concatenate([s, np.zeros(p - len(s))])
+    relative = s / s[0] if s[0] > 0 else s
+    return length, s, vt, vt[relative <= RANK_TOL]
+
+
+def covariance_matrix(jacobian: np.ndarray, dof: int, active: np.ndarray) -> np.ndarray:
+    """(J^T J)^-1 with parameters at a bound held there; all nan if it does not exist."""
+    p = jacobian.shape[1]
+    out = np.full((p, p), np.nan)
+    inside = np.flatnonzero(~active)
+    if dof < 0 or not len(inside):
+        return out
+    length, s, vt, null = scaled_svd(jacobian[:, inside])
+    if len(null):
+        return out
+    inverse = (vt.T / s**2) @ vt
+    out[np.ix_(inside, inside)] = inverse / np.outer(length, length)
+    return out
+
+
+def _echelon(rows: np.ndarray) -> np.ndarray:
+    """Reduced echelon form with full pivoting: each combination has a parameter of its own."""
+    rows = rows.copy()
+    done: list[int] = []
+    for i in range(len(rows)):
+        rest = np.abs(rows[i:])
+        k, j = np.unravel_index(rest.argmax(), rest.shape)
+        rows[[i, i + k]] = rows[[i + k, i]]
+        rows[i] /= rows[i, j]
+        for other in range(len(rows)):
+            if other != i:
+                rows[other] -= rows[other, j] * rows[i]
+        done.append(j)
+    rows[np.abs(rows) < 1e-5] = 0.0
+    return rows
+
+
+def identify(problem: Problem, x: np.ndarray, match, jacobian: np.ndarray) -> Identifiability:
+    length, s, _, null = scaled_svd(jacobian)
+    relative = s / s[0] if s[0] > 0 else s
+    if not len(null):
+        return Identifiability(relative, [])
+    directions = _echelon(null) / length
+    directions /= np.abs(directions).max(axis=1, keepdims=True)
+    named = [{n: float(v) for n, v in zip(problem.names, d) if v} for d in directions]
+    return Identifiability(relative, named, problem.advice(x, directions, match))
+
+
+def _at_bound(problem: Problem, x: np.ndarray, gradient: np.ndarray) -> np.ndarray:
+    """Parameters at a bound that chi2 would like to cross."""
+    width = problem.hi - problem.lo
+    near = np.where(np.isfinite(width), 1e-5 * width, 1e-6 * np.abs(x))
+    low, high = x - problem.lo <= near, problem.hi - x <= near
+    return (low & (gradient >= 0)) | (high & (gradient <= 0))
+
+
+def optimality(problem: Problem, x: np.ndarray, match, r: np.ndarray, jacobian: np.ndarray
+               ) -> tuple[Optimality, np.ndarray]:
+    """First- and second-order conditions, and the mask of parameters at a bound."""
+    length = np.linalg.norm(jacobian, axis=0)
+    length = np.where(length > 1e-12 * length.max(initial=0.0), length, 1.0)
+    gradient = 2 * jacobian.T @ r / length
+    active = _at_bound(problem, x, gradient)
+    inside = np.flatnonzero(~active)
+    names = [problem.names[i] for i in np.flatnonzero(active)]
+    if not len(inside):
+        return Optimality(0.0, np.inf, names), active
+
+    def slope(y):
+        return 2 * (problem.jacobian(y, match).T @ problem.residual(y, match))[inside]
+
+    hessian = np.empty((len(inside), len(inside)))
+    for column, j in enumerate(inside):
+        h = 1e-4 * (abs(x[j]) or min(1.0, 1 / length[j]))
+        up, down = x.copy(), x.copy()
+        up[j], down[j] = min(x[j] + h, problem.hi[j]), max(x[j] - h, problem.lo[j])
+        hessian[:, column] = (slope(up) - slope(down)) / (up[j] - down[j])
+    hessian = (hessian + hessian.T) / 2 / np.outer(length[inside], length[inside])
+    return (Optimality(float(np.linalg.norm(gradient[inside])),
+                       float(np.linalg.eigvalsh(hessian)[0]), names), active)
+
+
+def analyse(problem: Problem, found: Search) -> FitResult:
+    """Statistics of the best solution of a search."""
+    best: Local = found.best
+    x, match = best.x, best.match
+    r, jacobian = problem.residual(x, match), problem.jacobian(x, match)
+    chi2 = float(r @ r)
+    dof = len(r) - len(x) - problem.n_offsets
+    local, active = optimality(problem, x, match, r, jacobian)
+    ident = identify(problem, x, match, jacobian)
+    covariance = covariance_matrix(jacobian, dof, active)
+    rms, sigma = problem.spread(r, dof)
+    minima = [Minimum(problem.all_params(s.x), s.chi2, n) for s, n in found.minima]
+    warnings = _warnings(best, chi2, dof, local, ident, covariance, minima, problem.names)
+    if found.refined >= 10 and minima[0].found == 1:
+        warnings.append(f"Only one of {found.refined} starts reached this minimum; more starts "
+                        "(n_starts) may find a better one.")
+    warnings += found.notes + problem.warnings(x, match)
+    return FitResult(problem, match, found.method, x, problem.all_params(x), covariance, chi2,
+                     len(r), problem.n_offsets, float(rms), float(sigma), local, ident, minima,
+                     found.refined, problem.equivalents(x), problem.sets(r), warnings)
+
+
+def _warnings(best, chi2, dof, local, ident, covariance, minima, names) -> list[str]:
+    out = []
+    if dof < 0:
+        out.append(f"The fit is under-determined (dof = {dof}); a small chi2 means nothing here.")
+    elif ident.undetermined:
+        out.append("The data do not determine all parameters although dof >= 0.")
+    elif dof > 0 and chi2 / dof > 2:
+        out.append(f"chi2/dof = {chi2 / dof:.3g}: the sigmas are too small or the model is "
+                   "incomplete; the errors from the sigmas are then too small.")
+    if not ident.undetermined and len(names) > 1 and ident.singular_values[-1] < 1e-3:
+        out.append("One combination of parameters is determined only very weakly; the linear error "
+                   "bars may be poor, use the profile likelihood.")
+    if local.active:
+        out.append(f"At a bound: {', '.join(local.active)}. No error is given for them, and "
+                   "the other errors hold for these fixed values.")
+    if not best.stable:
+        out.append("The assignment of the levels did not settle: the solution lies where two "
+                   "assignments meet.")
+    rivals = [m for m in minima[1:] if m.chi2 - chi2 <= 4]
+    if rivals and dof >= 0 and not ident.undetermined:
+        out.append(f"{len(rivals)} other minimum/minima lie within 4 of the best chi2, so the "
+                   "data do not choose between them; see .minima.")
+    s = np.sqrt(np.diag(covariance))
+    c = np.triu(np.abs(covariance / np.outer(s, s)), 1)
+    out += [f"{names[i]} and {names[j]} are strongly correlated ({c[i, j]:.3f})."
+            for i, j in np.argwhere(np.nan_to_num(c) > 0.98)]
+    return out
+
+
+def is_better(chi2: float, than: float) -> bool:
+    """Lower chi2 by more than the tolerance for equally good fits."""
+    return chi2 < than - CHI2_TOL * (1 + than)

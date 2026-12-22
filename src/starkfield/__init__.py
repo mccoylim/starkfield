@@ -17,7 +17,7 @@ _EXPORTS = {
     "CrystalField": "field",
     "Hamiltonian": "hamiltonian",
     "LevelScheme": "levels",
-    # "LevelFit": "fit.levels",   # enable when fit/levels.py lands
+    "LevelFit": "fit.levels",
 }
 
 __all__ = ["__version__", *_EXPORTS]

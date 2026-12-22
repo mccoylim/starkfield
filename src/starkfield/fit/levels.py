@@ -1,0 +1,862 @@
+"""Fit of free-ion and crystal-field parameters to observed levels, optionally with g values.
+
+    chi2 = sum_j ((lambda_s(j)(x) - c - E_j) / sigma_j)^2 + sum ((g_calc - g_obs) / sigma_g)^2
+
+with the best assignment s of observed to calculated levels (:mod:`.assign`) and a shift c that is
+the lowest calculated level, fitted, or absent.
+
+>>> from starkfield import Ion
+>>> yb = Ion("Yb3+", basis="multiplet")                       # 2F7/2 only
+>>> fit = LevelFit(yb, {"2F7/2": [0, 231, 396, 491]}, "D2d", free=["B20", "B40"],
+...                fixed={"B44": -843.0, "B60": -23.0, "B64": -512.0})
+>>> result = fit.fit()
+>>> result.n_data, result.dof                                 # three gaps, two parameters
+(3, 1)
+"""
+from __future__ import annotations
+
+import math
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, replace
+
+import numpy as np
+
+from ..field import equivalent_solutions
+from ..freeion import free_ion
+from ..hamiltonian import Hamiltonian
+from ..ion import Ion
+from ..magnetism import zeeman_operators
+from ..symmetry import PointGroup
+from ._core import Problem, Search, central_difference, refine, search
+from .assign import assign_levels, ordered_assignment
+from .certify import Block, LevelProblem, certify
+from .result import FitResult, analyse, is_better
+
+__all__ = ["Level", "LevelFit", "FitResult"]
+
+OFFSETS = ("ground", "common", "multiplet", None)
+_DIRECTIONS = {"x": (1.0, 0.0, 0.0), "y": (0.0, 1.0, 0.0), "z": (0.0, 0.0, 1.0)}
+#: Widest default bound of |B^k_q| (cm^-1) by shell: only an order of magnitude, set generously.
+#: For d shells B40 = 21 Dq reaches 5e4 in strong octahedral fields.
+_WIDEST = {"4f": 5e3, "5f": 2e4}
+_WIDEST_D = 1e5
+
+
+@dataclass(frozen=True)
+class Level:
+    """One observed level.
+
+    energy : cm^-1; None or nan if it was not observed. sigma : its standard deviation (default: the
+    ``sigma`` of the fit). multiplet : e.g. ``"4I13/2"``. irrep : label as in
+    ``LevelScheme.irreps``.
+    g : for a doublet, the three principal |g| in any order, or a dict from direction
+    ("x", "y", "z" or a 3-vector) to |g| = sqrt(n.g g^T.n). g_sigma : their standard deviation, one
+    number or the same shape as ``g``.
+    """
+
+    energy: float | None = None
+    sigma: float | None = None
+    multiplet: str | None = None
+    irrep: str | None = None
+    g: Sequence[float] | Mapping | None = None
+    g_sigma: float | Sequence[float] | Mapping | None = None
+
+    @property
+    def seen(self) -> bool:
+        return self.energy is not None and bool(np.isfinite(self.energy))
+
+    @property
+    def label(self) -> str:
+        return f"{self.multiplet or ''} {self.energy:.6g}".strip()
+
+
+@dataclass(frozen=True)
+class _GValue:
+    """One measured |g| of ``level``: along ``direction``, or the ``rank``-th smallest principal
+    one."""
+
+    level: Level
+    value: float
+    sigma: float
+    direction: tuple | None = None
+    rank: int | None = None
+
+    @property
+    def label(self) -> str:
+        if self.direction is None:
+            which = str(self.rank + 1)
+        else:
+            axis = [a for a, v in _DIRECTIONS.items() if v == self.direction]
+            which = axis[0] if axis else "(" + ",".join(f"{c:g}" for c in self.direction) + ")"
+        return f"g_{which} {self.level.label}"
+
+
+def _read_levels(data, sigma: float) -> list[Level]:
+    """Observed levels from any accepted form of input."""
+    grouped = data.items() if isinstance(data, Mapping) else [(None, data)]
+    out = []
+    for multiplet, entries in grouped:
+        for entry in entries:
+            if isinstance(entry, Mapping):
+                entry = Level(**entry)
+            elif not isinstance(entry, Level):
+                entry = Level(None if entry is None else float(entry))
+            if multiplet is not None:
+                if entry.multiplet not in (None, multiplet):
+                    raise ValueError(f"level listed under {multiplet} says it is {entry.multiplet}")
+                entry = replace(entry, multiplet=multiplet)
+            if entry.sigma is None:
+                entry = replace(entry, sigma=sigma)
+            if not (np.isfinite(entry.sigma) and entry.sigma > 0):
+                raise ValueError("sigma must be positive and finite")
+            if entry.g is not None and not entry.seen:
+                raise ValueError("g values need a level with an energy that identifies it")
+            if entry.seen:
+                out.append(entry)
+    if not out:
+        raise ValueError("no observed level")
+    return out
+
+
+def _read_g(level: Level) -> list[_GValue]:
+    if level.g is None:
+        return []
+    if level.g_sigma is None:
+        raise ValueError(f"g values of level {level.label} need g_sigma")
+    if isinstance(level.g, Mapping):
+        out = []
+        for key, value in level.g.items():
+            n = _DIRECTIONS.get(key) if isinstance(key, str) else tuple(map(float, key))
+            if n is None or len(n) != 3 or not np.any(n):
+                raise ValueError(f"g direction must be 'x', 'y', 'z' or a 3-vector, not {key!r}")
+            s = level.g_sigma[key] if isinstance(level.g_sigma, Mapping) else level.g_sigma
+            out.append(_GValue(level, float(value), float(s), direction=n))
+    else:
+        g = np.asarray(level.g, float)
+        if g.shape != (3,):
+            raise ValueError("give three principal g values, or a dict "
+                             "{direction: |g|}")
+        s = np.broadcast_to(np.asarray(level.g_sigma, float), (3,))
+        if np.isnan(g).any():
+            raise ValueError("an unknown principal g value leaves the order of the others open; "
+                             "give |g| along directions instead")
+        order = np.argsort(np.abs(g))
+        out = [_GValue(level, float(abs(g[i])), float(s[i]), rank=k) for k, i in enumerate(order)]
+    if not all(v.sigma > 0 and np.isfinite(v.sigma) and np.isfinite(v.value) for v in out):
+        raise ValueError("g values must be finite and g_sigma positive")
+    return out
+
+
+class _LevelProblem(Problem):
+    """chi2 of observed levels as a function of the free parameters.
+
+    A calculated level is identified by its irrep and its position among the levels of that irrep.
+    These keys stay with a level when levels of different irreps cross, so r(x) is smooth at a
+    fixed match. A match is (key of the reference level or None, key of each energy datum).
+    """
+
+    def __init__(self, hamiltonian: Hamiltonian, levels: list[Level], offset: str | None,
+                 names: list[str], constant: dict, tied: dict):
+        self.hamiltonian, self.offset, self.names = hamiltonian, offset, names
+        # parameters that vary: value = base + matrix @ x
+        self.constant = {n: v for n, v in constant.items() if n not in tied}
+        self.vary = [*names, *(n for n, (_, row) in tied.items() if np.any(row))]
+        self.base = np.array([0.0] * len(names) + [tied[n][0] for n in self.vary[len(names):]])
+        self.matrix = np.vstack([np.eye(len(names)), *(tied[n][1] for n in self.vary[len(names):])])
+        self.constant |= {n: b for n, (b, row) in tied.items() if not np.any(row)}
+
+        self.zero = None
+        if offset == "ground":
+            zeros = [lev for lev in levels if lev.energy == 0]
+            if len({lev.multiplet for lev in zeros}) > 1:
+                raise ValueError("several multiplets have a level at 0; for energies relative to "
+                                 "each multiplet use offset='multiplet'")
+            self.zero = zeros[0] if zeros else None
+        self.levels = [lev for lev in levels if lev is not self.zero]
+        self.g = [v for lev in levels for v in _read_g(lev)]
+        self.energies = np.array([lev.energy for lev in self.levels], float)
+        self.g_observed = np.array([v.value for v in self.g], float)
+        self._index_data()
+        self._reference_scheme()
+        self._cached = (None, None)
+        self._blocks = None
+        moving = set(self.vary) & set(hamiltonian.ion.configuration.scalar_names)
+        # with truncation the retained basis follows the free-ion parameters
+        self.basis_moves = hamiltonian.truncate is not None and bool(moving)
+
+    def _index_data(self) -> None:
+        """Quantities that depend on which data are present."""
+        self.sigma = np.array([lev.sigma for lev in self.levels], float)
+        self.units = np.concatenate([self.sigma, [v.sigma for v in self.g]])
+        self.labels = [lev.label for lev in self.levels] + [v.label for v in self.g]
+        # shift group of each energy datum
+        names = [lev.multiplet for lev in self.levels]
+        if self.offset == "multiplet" and None in names:
+            raise ValueError("offset='multiplet' needs the multiplet of every level")
+        group = names if self.offset == "multiplet" else [None] * len(names)
+        kinds = list(dict.fromkeys(group)) if self.offset in ("common", "multiplet") else []
+        self.groups = [np.array([j for j, n in enumerate(group) if n == kind]) for kind in kinds]
+        self.n_offsets = len(self.groups)
+        seen = self.levels + ([self.zero] if self.zero else [])
+        self.by_multiplet = (any(lev.multiplet for lev in seen)
+                             and self.hamiltonian.ion.basis != "multiplet")
+
+    def _reference_scheme(self) -> None:
+        """Order of multiplets and irreps without a crystal field; checks labels and counts."""
+        h = self.hamiltonian
+        middle = self.params(np.array([_centre(h.ion, n) for n in self.names]))
+        free = {n: v for n, v in middle.items() if n in h.ion.configuration.scalar_names}
+        if h.ion.basis != "multiplet" and not any(v for n, v in free.items() if n != "E0"):
+            raise ValueError("give the free-ion parameters in 'fixed', e.g. free_ion('Er3+')")
+        self.reference = scheme = h.solve(free)
+        degeneracy = dict(zip(scheme.irreps, scheme.degeneracy.tolist()))
+        for lev in self.levels + ([self.zero] if self.zero else []):
+            if lev.irrep is not None and lev.irrep not in degeneracy:
+                raise ValueError(f"no irrep {lev.irrep!r}; available: {', '.join(degeneracy)}")
+            if lev.g is not None:
+                sizes = set(degeneracy.values()) if lev.irrep is None else {degeneracy[lev.irrep]}
+                if sizes != {2}:
+                    raise ValueError(f"g values of {lev.label}: only doublets have them; give the "
+                                     "irrep of a doublet")
+        self.members = {}
+        for name in {lev.multiplet for lev in self.levels} | {self.zero and self.zero.multiplet}:
+            if name is None:
+                continue
+            index = scheme.multiplet(name).indices
+            self.members[name] = index
+            count = sum(lev.multiplet == name for lev in self.levels)
+            count += bool(self.zero and self.zero.multiplet == name)
+            if count > len(index):
+                raise ValueError(f"{count} observed levels in {name}, which has only {len(index)}")
+
+    # ------------------------------------------------------------ parameters and spectra
+    def params(self, x: np.ndarray) -> dict[str, float]:
+        """Independent parameters of the Hamiltonian at x."""
+        return self.constant | dict(zip(self.vary, (self.base + self.matrix @ x).tolist()))
+
+    def all_params(self, x):
+        out = self.params(x)
+        group = self.hamiltonian.group
+        if group is not None:
+            for name, tie in group.constraints(2 * self.hamiltonian.ion.l).items():
+                if any(free in out for free in tie):
+                    out[name] = float(sum(c * out.get(free, 0.0) for free, c in tie.items()))
+        return out
+
+    def solve(self, x: np.ndarray, vectors: bool = False):
+        """Level scheme at x; the last one is kept, since r and J are asked for in turn."""
+        key = np.asarray(x, float).tobytes()
+        vectors = vectors or bool(self.g)
+        if self._cached[0] != key or (vectors and self._cached[1].vectors is None):
+            self._cached = key, self.hamiltonian.solve(self.params(x), vectors=vectors)
+        return self._cached[1]
+
+    def spectra(self, points: np.ndarray) -> dict[str, np.ndarray]:
+        """Energies of every irrep, ascending, for many points: {irrep: (m, n)}."""
+        if self.basis_moves:
+            schemes = [self.hamiltonian.solve(self.params(x), vectors=False) for x in points]
+            return {name: np.array([s.energies[np.array(s.irreps) == name] for s in schemes])
+                    for name in dict.fromkeys(self.reference.irreps)}
+        if self._blocks is None:
+            self._blocks = self.hamiltonian.blocks(self.vary, self.constant)
+        values = self.base + points @ self.matrix.T
+        out = {}
+        for block in self._blocks:
+            size = len(block.constant)
+            chunk = max(1, 2_000_000 // size**2)
+            parts = [np.linalg.eigvalsh(block.constant + np.tensordot(v, block.derivatives, 1))
+                     for v in np.split(values, range(chunk, len(values), chunk))]
+            out[block.irrep] = np.concatenate(parts).reshape(
+                len(points), -1, block.repeat).mean(axis=2)
+        return out
+
+    # ------------------------------------------------------------ assignment
+    def match(self, x):
+        scheme = self.solve(x, vectors=self.by_multiplet)
+        lam = scheme.energies
+        owner = [None] * len(lam)
+        if self.by_multiplet:
+            for name in self.members:
+                for i in scheme.multiplet(name).indices:
+                    owner[i] = name
+        else:                                               # nothing to distinguish
+            owner = [next(iter(self.members), None)] * len(lam)
+        reference, open_ = None, np.arange(len(lam))
+        if self.offset == "ground":
+            reference = self._ground(scheme, owner)
+            open_ = np.delete(open_, reference)
+            lam = lam - lam[reference]
+        index = np.empty(0, int)
+        if self.levels:
+            multiplets = [lev.multiplet for lev in self.levels]
+            found = assign_levels(
+                self.energies, lam[open_], self.sigma**-2,
+                labels=[lev.irrep for lev in self.levels],
+                calculated_labels=[scheme.irreps[i] for i in open_],
+                multiplets=multiplets, calculated_multiplets=[owner[i] for i in open_],
+                offset=None if self.offset == "ground" else self.offset)
+            index = open_[found.index]
+        keys = _keys(scheme.irreps)
+        return (None if reference is None else keys[reference], tuple(keys[i] for i in index))
+
+    def _ground(self, scheme, owner) -> int:
+        """Lowest level that agrees with the labels of the observed level at zero."""
+        for i, irrep in enumerate(scheme.irreps):
+            if self.zero is None or (self.zero.irrep in (None, irrep)
+                                     and self.zero.multiplet in (None, owner[i])):
+                return i
+        raise ValueError(f"no calculated level fits the labels of {self.zero.label}")
+
+    def _indices(self, irreps, match) -> tuple[int | None, np.ndarray]:
+        """Positions in the scheme of the reference level and of the matched levels."""
+        position = {key: i for i, key in enumerate(_keys(irreps))}
+        reference = None if match[0] is None else position[match[0]]
+        return reference, np.array([position[key] for key in match[1]], int)
+
+    # ------------------------------------------------------------ residual and derivatives
+    def _centred(self, values: np.ndarray) -> np.ndarray:
+        """Remove the fitted shift of each group: the weighted mean along the first axis."""
+        w = self.sigma**-2
+        out = values.copy()
+        for rows in self.groups:
+            out[rows] -= w[rows] @ values[rows] / w[rows].sum()
+        return out
+
+    def residual(self, x, match=None):
+        match = self.match(x) if match is None else match
+        scheme = self.solve(x)
+        reference, index = self._indices(scheme.irreps, match)
+        lam = scheme.energies
+        d = lam[index] - (0.0 if reference is None else lam[reference]) - self.energies
+        r = self._centred(d) / self.sigma
+        if not self.g:
+            return r
+        tensors: dict = {}
+        g = []
+        for value in self.g:
+            i = self._g_level(value, reference, index)
+            tensors.setdefault(i, scheme.g_tensor(i))
+            g.append(_g_component(tensors[i], value)[0])
+        return np.concatenate([r, (np.array(g) - self.g_observed) / self.units[len(r):]])
+
+    def _g_level(self, value: _GValue, reference, index) -> int:
+        if value.level is self.zero:
+            return reference
+        return int(index[next(j for j, lev in enumerate(self.levels) if lev is value.level)])
+
+    def jacobian(self, x, match=None):
+        match = self.match(x) if match is None else match
+        if self.basis_moves:                # Hellmann-Feynman misses the change of the basis
+            return central_difference(lambda y: self.residual(y, match), x, self.lo, self.hi)
+        slopes = self.hamiltonian.jacobian(self.params(x), self.vary) @ self.matrix
+        scheme = self.solve(x, vectors=True)
+        reference, index = self._indices(scheme.irreps, match)
+        d = slopes[index] - (0.0 if reference is None else slopes[reference])
+        out = self._centred(d) / self.sigma[:, None]
+        if not self.g:
+            return out
+        done: dict = {}
+        rows = []
+        for value in self.g:
+            i = self._g_level(value, reference, index)
+            if i not in done:
+                done[i] = scheme.g_tensor(i), self.g_slopes(scheme, i)
+            tensor, slope = done[i]
+            size, n = _g_component(tensor, value)
+            rows.append(np.einsum("a,pab,b->p", n, slope, n) / (2 * max(size, 1e-9)))
+        return np.vstack([out, np.array(rows) / self.units[len(out):, None]])
+
+    def g_slopes(self, scheme, i: int) -> np.ndarray:
+        """dG/dx of a doublet, G = g g^T, shape (p, 3, 3), by first-order perturbation theory.
+
+        With Z_a = k L_a + g_s S_a in the doublet (traces removed), G_ab = 2 tr(Z_a Z_b), and the
+        states change by d|j> = sum_m |m> <m|dH|j> / (E_j - E_m) over the states outside it.
+        """
+        pair, states = scheme.states_of(i), scheme.vectors
+        gap = scheme.energies[i] - scheme.states
+        inverse = np.where(np.abs(gap) > 1e-6, 1 / np.where(gap == 0, 1.0, gap), 0.0)[:, None]
+        z = [states.conj().T @ (op @ pair) for op in zeeman_operators(self.hamiltonian.ion)]
+        inside = np.array([pair.conj().T @ (states @ za) for za in z])
+        inside = inside - np.trace(inside, axis1=1, axis2=2)[:, None, None] / 2 * np.eye(2)
+        slopes = []
+        for name in self.vary:
+            mixing = inverse * (states.conj().T @ (self.hamiltonian.operator(name) @ pair))
+            dz = np.array([mixing.conj().T @ za for za in z])
+            dz = dz + dz.conj().transpose(0, 2, 1)
+            half = 2 * np.einsum("aij,bji->ab", dz, inside).real   # inside is traceless
+            slopes.append(half + half.T)
+        return np.tensordot(self.matrix.T, np.array(slopes), 1)
+
+    # ------------------------------------------------------------ many points at once
+    def batch_chi2(self, points, match=None):
+        if self.g or match is None:
+            return super().batch_chi2(points, match)
+        levels = self.spectra(points)
+        d = np.array([levels[name][:, k] for name, k in match[1]])
+        if match[0] is not None:
+            d = d - levels[match[0][0]][:, match[0][1]]
+        d = d - self.energies[:, None]
+        return np.sum((self._centred(d) / self.sigma[:, None]) ** 2, axis=0)
+
+    def screen(self, points):
+        """chi2 of the energies with multiplets taken in free-ion order, for choosing starts."""
+        return np.concatenate([self._screen(part) for part in
+                               np.split(points, range(256, len(points), 256))])
+
+    def _screen(self, points):
+        levels = self.spectra(points)
+        merged = np.sort(np.concatenate(list(levels.values()), axis=1), axis=1)
+        if self.offset == "ground":
+            levels = {name: e - merged[:, :1] for name, e in levels.items()}
+            merged = merged - merged[:, :1]
+        sets = []                                # (data in energy order, candidate levels)
+        kinds = dict.fromkeys((lev.multiplet, lev.irrep) for lev in self.levels)
+        for multiplet, irrep in kinds:
+            rows = [j for j, lev in enumerate(self.levels)
+                    if (lev.multiplet, lev.irrep) == (multiplet, irrep)]
+            ranks = self.members.get(multiplet, np.arange(merged.shape[1]))
+            if irrep is None:
+                ranks = ranks[ranks > 0] if self.offset == "ground" else ranks
+                candidates = merged[:, ranks]
+            else:
+                keys = _keys(self.reference.irreps)
+                candidates = levels[irrep][:, [keys[i][1] for i in ranks if keys[i][0] == irrep]]
+            if candidates.shape[1] < len(rows):
+                raise ValueError(f"{len(rows)} observed {irrep} levels in {multiplet}, "
+                                 f"which has only {candidates.shape[1]}")
+            sets.append((np.array(rows)[np.argsort(self.energies[rows])], candidates))
+        # a free shift: start from the mean distance and alternate with the assignment
+        shift = np.zeros((len(self.energies), len(points)))
+        for rows, candidates in sets:
+            if self.groups:
+                shift[rows] = candidates.mean(axis=1) - self.energies[rows].mean()
+        w = self.sigma[:, None] ** -2
+        for _ in range(4 if self.groups else 1):
+            d = np.zeros_like(shift)
+            for rows, candidates in sets:
+                target = (shift[rows] + self.energies[rows, None]).T
+                away = candidates[:, None, :] - target[:, :, None]
+                index, _ = ordered_assignment(w[rows].T[:, :, None] * away**2)
+                d[rows] = np.take_along_axis(candidates, index, 1).T - self.energies[rows, None]
+            for rows in self.groups:
+                shift[rows] = np.sum(w[rows] * d[rows], axis=0) / w[rows].sum()
+        return np.sum(w * (d - shift) ** 2, axis=0)
+
+    def same(self, x, y):
+        """Equal levels in the observed range: axis re-labellings count as one minimum."""
+        a, b = self.solve(x).energies, self.solve(y).energies
+        top = 1 + (max(i.max() for i in self.members.values()) if self.members
+                   and all(lev.multiplet for lev in self.levels) else len(a) - 1)
+        return bool(np.all(np.abs((a - a[0]) - (b - b[0]))[:top] < 0.05))
+
+    # ------------------------------------------------------------ other data
+    def shifted(self, delta):
+        new = self._copy()
+        n = len(self.energies)
+        new.energies = self.energies - self.sigma * delta[:n]
+        new.g_observed = self.g_observed - self.units[n:] * delta[n:]
+        return new
+
+    def without(self, i):
+        """Without datum i; a level goes together with its g values."""
+        new = self._copy()
+        n = len(self.energies)
+        if i < n:
+            gone = self.levels[i]
+            new.levels = [lev for lev in self.levels if lev is not gone]
+            new.energies = np.delete(self.energies, i)
+            keep = [k for k, v in enumerate(self.g) if v.level is not gone]
+        else:
+            keep = [k for k in range(len(self.g)) if k != i - n]
+        new.g, new.g_observed = [self.g[k] for k in keep], self.g_observed[keep]
+        new._index_data()
+        return new
+
+    def _copy(self):
+        new = object.__new__(type(self))
+        new.__dict__ = dict(self.__dict__, _cached=(None, None))
+        return new
+
+    def prediction_error(self, i, x, match=None):
+        r = self.residual(x, match)
+        for rows in self.groups:
+            if i in rows:                       # undo the part that datum i has in the shift
+                w = self.sigma[rows] ** -2
+                share = float(self.sigma[i] ** -2 / w.sum())
+                return float(r[i] / (1 - share)) if len(rows) > 1 else np.nan
+        return float(r[i])
+
+    # ------------------------------------------------------------ reporting
+    def spread(self, r, dof):
+        d = r[:len(self.energies)] * self.sigma
+        if not len(d):
+            return np.nan, np.nan
+        total = float(d @ d)
+        return (math.sqrt(total / len(d)),
+                math.sqrt(total / dof) if dof > 0 and not self.g else np.nan)
+
+    def sets(self, r):
+        n = len(self.energies)
+        if not self.g:
+            return {}
+        return {"levels": (float(r[:n] @ r[:n]), n),
+                "g values": (float(r[n:] @ r[n:]), len(self.g))}
+
+    def rows(self, x, match=None):
+        match = self.match(x) if match is None else match
+        r = self.residual(x, match) * self.units
+        n = len(self.energies)
+        out = []
+        if self.zero is not None:
+            out.append({"label": f"{self.zero.label} (zero)", "observed": 0.0, "calculated": 0.0,
+                        "difference": 0.0, "irrep": match[0][0]})
+        for label, e, d, key in zip(self.labels, self.energies, r, match[1]):
+            out.append({"label": label, "observed": float(e), "calculated": float(e + d),
+                        "difference": float(d), "irrep": key[0]})
+        for label, g, d in zip(self.labels[n:], self.g_observed, r[n:]):
+            out.append({"label": label, "observed": float(g), "calculated": float(g + d),
+                        "difference": float(d), "irrep": None})
+        return out
+
+    def equivalents(self, x):
+        params = self.params(x)
+        free_ion_names = self.hamiltonian.ion.configuration.scalar_names
+        cf = {n: v for n, v in params.items() if n not in free_ion_names and v}
+        if not cf:
+            return []
+        rest = {n: v for n, v in params.items() if n in free_ion_names}
+        return [rest | turned for turned, _ in equivalent_solutions(cf, self.hamiltonian.group)[1:]]
+
+    def warnings(self, x, match=None):
+        out = []
+        scheme = self.solve(x)
+        reference, index = self._indices(scheme.irreps, match or self.match(x))
+        if reference:
+            out.append(f"The calculated ground level is not the observed one: {reference} level(s) "
+                       "lie below the level at zero.")
+        if scheme.truncation_error is not None and len(index):
+            error = float(np.max(scheme.truncation_error[index]))
+            out.append(f"The truncated basis shifts the fitted levels by up to about {error:.2g} "
+                       "cm^-1.")
+        return out
+
+    def advice(self, x, directions, match=None):
+        """Unobserved levels, and g values, that change along the open directions."""
+        scheme = self.solve(x, vectors=True)
+        slopes = self.hamiltonian.jacobian(self.params(x), self.vary) @ self.matrix
+        reference, index = self._indices(scheme.irreps, match or self.match(x))
+        used = set(index.tolist()) | ({reference} if reference is not None else set())
+        slopes = slopes - (slopes[index].mean(axis=0) if reference is None and len(index)
+                           else slopes[reference or 0])
+        rest = np.array([i for i in range(len(scheme)) if i not in used], int)
+        top = 1.5 * max(self.energies.max(initial=0.0), 100.0)
+        near = rest[scheme.relative[rest] <= top]
+        help_ = []
+        for group in (near, rest):
+            moves = np.abs(slopes[group] @ directions.T).max(axis=1, initial=0.0)
+            best = [int(group[k]) for k in np.argsort(-moves)[:3] if moves[k] > 1e-3]
+            if best:
+                help_.append("the unobserved level(s) near " + ", ".join(
+                    f"{scheme.relative[i]:.0f} cm^-1 ({scheme.irreps[i]})" for i in sorted(best)))
+                break
+        i = reference or 0
+        if scheme.degeneracy[i] == 2 and not any(v.level is self.zero for v in self.g):
+            move = np.einsum("dp,pab->dab", directions, self.g_slopes(scheme, i))
+            if np.abs(move).max() > 1e-6:
+                help_.append("the g values of the lowest level")
+        if not help_:
+            return "No level or ground-state g value would settle this; fix or tie a parameter."
+        return f"What depends on them: {'; '.join(help_)}." if len(directions) > 1 else (
+            f"What depends on it: {'; '.join(help_)}.")
+
+
+def _keys(irreps) -> list[tuple[str, int]]:
+    """(irrep, position among the levels of this irrep) of every level."""
+    count: dict = {}
+    out = []
+    for name in irreps:
+        out.append((name, count.get(name, 0)))
+        count[name] = out[-1][1] + 1
+    return out
+
+
+def _g_component(tensor, value: _GValue) -> tuple[float, np.ndarray]:
+    """Calculated |g| of a datum and the direction it belongs to."""
+    if value.rank is not None:
+        return float(tensor.values[value.rank]), tensor.axes[:, value.rank]
+    n = np.array(value.direction)
+    return tensor.along(n), n / np.linalg.norm(n)
+
+
+# ------------------------------------------------------------------------------ default bounds
+
+def _centre(ion: Ion, name: str) -> float:
+    """Typical value: the LaF3 set of Carnall et al. for free-ion parameters, 0 otherwise."""
+    if name not in ion.configuration.scalar_names:
+        return 0.0
+    try:
+        published = free_ion(ion.name)
+    except ValueError:
+        return 0.0
+    # M^k and P^k have the same size for all variants of their operators
+    return next((v for n, v in published.items() if n.split("_")[0] == name.split("_")[0]), 0.0)
+
+
+def _default_bounds(h: Hamiltonian, levels: list[Level], name: str, start: float | None
+                    ) -> tuple[float, float]:
+    """See :class:`LevelFit`, "Default bounds"; nan if there is no rule."""
+    ion = h.ion
+    if name in ion.configuration.scalar_names:
+        centre = _centre(ion, name) if start is None else start
+        if not centre:
+            return np.nan, np.nan
+        width = 0.2 if name[0] == "F" or name == "zeta" else 1.0
+        return centre - width * abs(centre), centre + width * abs(centre)
+    limit = _WIDEST.get(ion.shell_name, _WIDEST_D)
+    operator = h.operator(name)
+    observed: dict = {}
+    for lev in levels:
+        observed.setdefault(lev.multiplet, []).append(lev.energy)
+    for label, energies in observed.items():
+        if len(energies) < 2 or (label is None and ion.basis != "multiplet"):
+            continue
+        try:
+            states = ion.states_of(label)
+        except ValueError:                                 # a label this basis does not have
+            continue
+        block = operator[states, states]
+        dim = block.shape[0]
+        square = float(np.sum(np.abs(block.data) ** 2)) / dim
+        if square < 1e-12:
+            continue
+        total = h.group.stark_count((dim - 1) / 2) if h.group else (dim + 1) // 2
+        widest = np.ptp(energies) * max(total - 1, 1) / (len(energies) - 1)
+        limit = min(limit, 2 * (widest / 2) / math.sqrt(square)) if widest > 0 else limit
+    return -limit, limit
+
+
+# ------------------------------------------------------------------------------ the public class
+
+class LevelFit:
+    """Least-squares fit of a crystal-field Hamiltonian to observed levels.
+
+    Parameters
+    ----------
+    ion : :class:`~starkfield.ion.Ion`, or its name for the full l^n basis.
+    levels : ``{"4I15/2": [0, 17, 28, None], ...}`` in cm^-1, or a list of energies if no
+        multiplets are known. Entries can be numbers, None/nan (not observed), :class:`Level` or
+        dicts with its fields. The position in the list has no meaning: levels are assigned to the
+        calculated ones with the lowest total chi2.
+    group : point group of the site, or None. Ties required by it are built in.
+    free : names of the parameters to fit.
+    fixed : all other non-zero parameters: a dict, ``CrystalField``, or a sequence of these.
+    ties : linear relations ``{"M2": {"M0": 0.56}}``, i.e. M2 = 0.56 M0, to free or fixed
+        parameters.
+    bounds : name -> (lo, hi) for free parameters.
+    sigma : standard deviation (cm^-1) of levels without one of their own.
+    offset : what the energies are measured from.
+        ``"ground"``: the lowest level. An observed level at exactly 0 defines the zero and is not
+        a datum; its labels still say which calculated level is the zero.
+        ``"common"``: one fitted shift. ``"multiplet"``: one fitted shift per multiplet (only
+        splittings count). ``None``: calculated absolute energies.
+    truncate : see :class:`~starkfield.hamiltonian.Hamiltonian`.
+
+    Default bounds
+    --------------
+    To first order the B^k_q contribute independently to the variance of a multiplet,
+    B^2 tr(O^2)/(2J+1) <= variance <= (splitting/2)^2 (Popoviciu), with O the derivative of H. This
+    gives |B| <= (splitting/2) / sqrt(tr(O^2)/(2J+1)). The bound is that of the most restrictive
+    multiplet, times 2 for J-mixing and intermediate coupling; for a multiplet with missing levels
+    the splitting is scaled up by (levels - 1)/(observed - 1). Without a usable multiplet it is a
+    generous order of magnitude for the shell. F^k and zeta: 20 % around the start value or the
+    LaF3 value of Carnall et al. (1989); other free-ion parameters 100 %. ``result.bounds`` holds
+    the box; a solution at a bound gives a warning.
+    """
+
+    def __init__(self, ion: Ion | str, levels, group: PointGroup | str | None = None, *,
+                 free: Sequence[str], fixed=None,
+                 ties: Mapping[str, Mapping[str, float]] | None = None,
+                 bounds: Mapping[str, tuple[float, float]] | None = None, sigma: float = 1.0,
+                 offset: str | None = "ground", truncate: float | None = None):
+        if offset not in OFFSETS:
+            raise ValueError(f"offset must be 'ground', 'common', 'multiplet' or None, "
+                             f"not {offset!r}")
+        ion = Ion(ion) if isinstance(ion, str) else ion
+        self.hamiltonian = h = Hamiltonian(ion, group, truncate=truncate)
+        observed = _read_levels(levels, sigma)
+        names, constant = list(free), h.resolve(fixed or {})
+        tied = self._check(names, fixed, constant, ties or {})
+        self._user_bounds = dict(bounds or {})
+        if unknown := set(self._user_bounds) - set(names):
+            raise ValueError(f"bounds for parameters that are not free: {sorted(unknown)}")
+        self._observed = observed
+        self.problem = _LevelProblem(h, observed, offset, names, constant, tied)
+        self._set_bounds(self.problem, None)
+
+    def _check(self, names, fixed, constant, ties) -> dict[str, tuple[float, np.ndarray]]:
+        """Validate the parameter lists; ties as {name: (constant part, coefficients of x)}."""
+        if not names or len(set(names)) < len(names):
+            raise ValueError("free must be a list of different parameter names")
+        if "E0" in names:
+            raise ValueError("E0 is the common shift: use offset='common' instead of fitting it")
+        group = self.hamiltonian.group
+        kmax = 2 * self.hamiltonian.ion.l
+        by_group = group.constraints(kmax) if group else {}
+        for name in (*names, *ties):
+            if name in by_group:
+                raise ValueError(f"{name} is tied by {group.name} to {', '.join(by_group[name])}")
+            self.hamiltonian.resolve({name: 1.0})          # unknown or forbidden names raise here
+        given = set(constant) | (set(fixed) if isinstance(fixed, Mapping) else set())
+        twice = (given & set(names)) | (given & set(ties)) | (set(names) & set(ties))
+        if twice:
+            raise ValueError(f"given twice (free, fixed or tied): {', '.join(sorted(twice))}")
+        out: dict = {}
+
+        def value(name, path=()):
+            """(constant part, coefficients) of a parameter, following chains of ties."""
+            if name in names:
+                return 0.0, np.eye(len(names))[names.index(name)]
+            if name in ties:
+                if name in path:
+                    raise ValueError(f"circular ties: {' -> '.join((*path, name))}")
+                parts = [(c, *value(other, (*path, name))) for other, c in ties[name].items()]
+                return (sum(c * b for c, b, _ in parts),
+                        sum((c * row for c, _, row in parts), np.zeros(len(names))))
+            if name not in given:
+                raise ValueError(f"a tie refers to {name}, which is neither free nor fixed")
+            return constant.get(name, 0.0), np.zeros(len(names))
+
+        for name in ties:
+            out[name] = value(name)
+        return out
+
+    def _set_bounds(self, p: _LevelProblem, start: Mapping[str, float] | None) -> None:
+        """Bounds given by the user, else the default ones; ``start`` None: may still be unknown."""
+        box = []
+        for n in p.names:
+            lo, hi = self._user_bounds.get(n) or _default_bounds(
+                self.hamiltonian, self._observed, n, (start or {}).get(n))
+            if np.isnan(lo):
+                if start is not None:
+                    raise ValueError(f"no default bounds for {n}: give its bounds or a start value")
+            elif not lo < hi:
+                raise ValueError(f"bounds of {n} need lo < hi")
+            box.append((float(lo), float(hi)))
+        p.lo, p.hi = np.array(box).T
+
+    # ------------------------------------------------------------ fitting
+    def fit(self, method: str = "multistart", start: Mapping[str, float] | None = None,
+            seed: int = 0, n_starts: int = 50, callback: Callable | None = None,
+            **options) -> FitResult:
+        """Fit and return a :class:`~starkfield.fit.result.FitResult`.
+
+        method : ``"multistart"``: Sobol points in the bounds (``n_screen``, default 1024), the
+            ``n_starts`` best refined. ``"lm"``: local fit from ``start``. ``"de"`` (differential
+            evolution), ``"basinhopping"`` (``n_starts`` hops), ``"annealing"``: scipy's
+            optimisers; ``options`` are passed on. ``"stages"``: free-ion parameters from ``start``
+            first, then the crystal field by multistart, then all together. Every method ends in
+            the same least-squares refinement with the analytic Jacobian, repeated until the
+            assignment stays the same. One start in ten or fewer may reach the best minimum, so
+            many are needed.
+        start : start values by name; required in full for "lm", otherwise an extra starting point
+            in which missing entries are the middle of the bounds.
+        callback : called as callback(step, done, total, lowest chi2).
+        """
+        problem = self.problem._copy()                      # results keep their own bounds
+        x0 = self._start(problem, start, method)
+        kind = np.array([n in self.hamiltonian.ion.configuration.scalar_names
+                         for n in problem.names])
+        found = search(problem, method, x0, seed, n_starts, callback, kind, **options)
+        return analyse(problem, found)
+
+    def _start(self, p, start, method) -> np.ndarray | None:
+        if start is None:
+            self._set_bounds(p, {})
+            return None
+        if unknown := set(start) - set(p.names):
+            raise ValueError(f"start values for parameters that are not free: {sorted(unknown)}")
+        if method == "lm" and (missing := set(p.names) - set(start)):
+            raise ValueError(f"method='lm' needs start values for {', '.join(sorted(missing))}")
+        self._set_bounds(p, start)
+        x = np.array([start.get(n, (a + b) / 2) for n, a, b in zip(p.names, p.lo, p.hi)], float)
+        out = [n for n, v, a, b in zip(p.names, x, p.lo, p.hi) if not a <= v <= b]
+        if out:
+            raise ValueError(f"start outside the bounds: {', '.join(out)}")
+        return x
+
+    # ------------------------------------------------------------ joint fits
+    @property
+    def n_offsets(self) -> int:
+        """Fitted shifts hidden in :meth:`__call__`; counted by
+        :func:`starkfield.fit.general.fit`."""
+        return self.problem.n_offsets
+
+    def __call__(self, params: Mapping[str, float]) -> np.ndarray:
+        """Weighted residuals (calculated - observed)/sigma at ``params``, with the best assignment.
+
+        Only the free parameters are read. This makes a LevelFit one of the data sets of a joint
+        fit, see :func:`starkfield.fit.general.joint`.
+        """
+        missing = [n for n in self.problem.names if n not in params]
+        if missing:
+            raise ValueError(f"missing parameters: {', '.join(missing)}")
+        return self.problem.residual(np.array([params[n] for n in self.problem.names], float))
+
+    # ------------------------------------------------------------ certificate
+    def certify(self, result: FitResult | None = None, box=None, **options) -> FitResult:
+        """Prove how good a fit is, by :func:`starkfield.fit.certify.certify`.
+
+        The certificate is for the data, bounds (or ``box``) and assignment of ``result`` (default:
+        a new ``fit()``) and is stored in the returned result. If the search finds a better fit,
+        that one is returned, with a certificate for its assignment. A level without an irrep keeps
+        its number in the whole spectrum. With ``offset="ground"`` the energies count from the lowest
+        calculated level, also where that has another irrep than the label of the observed ground
+        level. ``options``: rel_tol, near, max_seconds ... Not available with g values.
+        """
+        result = self.fit() if result is None else result
+        for _ in range(4):                          # a new assignment needs a new certificate
+            problem, match = result.problem, result.match
+            names = problem.names
+            limits = result.bounds | dict(box or {})
+            lo, hi = np.array([limits[n] for n in names], float).T
+            cert = certify(self._certificate_input(result), (lo, hi), x0=np.clip(result.x, lo, hi),
+                           names=names, **options)
+            local = refine(problem, cert.x)
+            if not is_better(local.chi2, result.chi2):
+                break
+            better = analyse(problem, Search(local, [(local, 1)], result.refined, result.method, [
+                "The certified search found a better minimum than the fit before it."]))
+            better.minima += result.minima
+            result = better
+            if local.match == match:
+                break
+        else:
+            result.warnings.append("The assignment kept changing; the certificate is for "
+                                   "an earlier one.")
+        result.certificate = cert
+        return result
+
+    def _certificate_input(self, result: FitResult) -> list[LevelProblem]:
+        p, match = result.problem, result.match
+        if p.g:
+            raise ValueError("a certificate covers energies only, not g values")
+        scheme = p.solve(result.x)
+        reference, index = p._indices(scheme.irreps, match)
+        if reference:
+            raise ValueError("no certificate: the calculated ground level is not the observed one")
+        parts = self.hamiltonian.blocks(p.vary, p.constant)
+        number = {b.irrep: i for i, b in enumerate(parts)}
+        blocks = []
+        for b in parts:
+            shift = np.tensordot(p.base, b.derivatives, 1)
+            blocks.append(Block(b.constant + shift, np.tensordot(p.matrix.T, b.derivatives, 1),
+                                b.degeneracy, b.repeat))
+        # a level is counted within its irrep if the label was observed, else in the whole spectrum
+        labelled = [lev.irrep is not None for lev in p.levels]
+        irreps = [number[key[0]] if known else None for key, known in zip(match[1], labelled)]
+        positions = [key[1] if known else int(i)
+                     for key, known, i in zip(match[1], labelled, index)]
+        kind = {"ground": "ground", None: "fixed"}.get(p.offset, "free")
+        return [LevelProblem(blocks, p.energies[rows], p.sigma[rows] ** -2,
+                             [positions[j] for j in rows], [irreps[j] for j in rows], kind)
+                for rows in (p.groups or [np.arange(len(p.energies))])]
