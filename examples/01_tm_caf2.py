@@ -85,31 +85,31 @@ def main(plot=None):
     exact = sum(m.chi2 < 1e-6 for m in loose.minima)
 
     unseen2 = level(multiplets["2F7/2"].solve(two.values), UNSEEN)
-    best = three.scheme()
-    unseen3 = level(best, UNSEEN)
+    unseen3 = level(three.scheme(), UNSEEN)
+    informative = sum(map(len, lines3.values())) - 1     # the level at zero has no residual
     out = {
+        "informative": informative, "dof": informative - len(three.values),
         "lambda": lam, "mu": mu, **three.values, "unseen_two": unseen2, "unseen_full": unseen3,
         "certified_two": proof.finished and proof.gap < 1e-6 and len(proof.regions) == 1,
         "certified_full": (three.certificate.finished and three.certificate.gap < 1e-6
                            and len(three.certificate.regions) == 1),
-        "exact_fits_without_irreps": int(exact),
-    }
-    published_unseen = 32 * published["lambda"] - 48 * published["mu"]
+        "exact_fits_without_irreps": int(exact)}
     print(f"""
                               published      ours
 lambda (cm^-1)                {published['lambda']:9.2f} {lam:9.2f}
 mu (cm^-1)                    {published['mu']:9.2f} {mu:9.2f}
-E1/2, no J mixing (cm^-1)     {published_unseen:9.1f} {unseen2:9.1f}
+E1/2, no J mixing (cm^-1)     {32 * published['lambda'] - 48 * published['mu']:9.1f} {unseen2:9.1f}
 E1/2, with J mixing (cm^-1)           - {unseen3:9.1f}
 The fourfold level is at {splits['2F7/2']:.1f} cm^-1: the two models put E1/2 on opposite sides.
 Both reproduce the three lines exactly, so the data cannot choose between them.
+Full model: {informative} informative levels, {out['dof']} degrees of freedom.
 Without irreps: {out['exact_fits_without_irreps']} different exact fits of the full model.""")
     if plot:
         import matplotlib.pyplot as plt
-
         from starkfield.plot import plot_levels
         figure, ax = plt.subplots()
-        plot_levels(best, observed={"2F7/2": [0, splits["2F7/2"]]}, multiplets=["2F7/2"], ax=ax)
+        seen = {"2F7/2": [0, splits["2F7/2"]]}
+        plot_levels(three.scheme(), observed=seen, multiplets=["2F7/2"], ax=ax)
         figure.savefig(plot, dpi=150)
     return out
 

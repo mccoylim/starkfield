@@ -12,8 +12,8 @@ reason and, if there is one, another way.
 | [YouZhiSan](https://github.com/QiDawei98/YouZhiSan) | commit 583c4f2 (November 2026) | fits of optical levels, multiplet by multiplet; Python |
 
 starkfield owes much to them: tests compare its numbers with PyCrystalField and qlanth. YouZhiSan
-builds on PyCrystalField, so what it inherits is not repeated. Its column rests on its guide and
-interface.
+builds on PyCrystalField, so what it inherits is not repeated. The columns rest on the source code of
+the three programs.
 
 Function names in the starkfield column leave out the leading `starkfield.`; names in brackets are
 arguments. Tests are in the folder `tests`.
@@ -34,7 +34,7 @@ arguments. Tests are in the folder `tests`.
 | Shells more than half full | per multiplet | `HoleElectronConjugation` | per multiplet | `shell.Shell`, `freeion.hole_conjugate` | `test_shell.py::test_hole_rules_against_direct_construction`, `test_freeion.py::test_hole_conjugation` |
 | Stevens operators | `StevensOp`, `LS_StevensOp` | no | through PyCrystalField | `field.stevens_operator`, `field.tesseral_polynomial` | `test_field.py::test_stevens_operators_against_hutchings`, `test_field.py::test_tesseral_polynomials` |
 | Stevens factors alpha, beta, gamma, excited multiplets included | ground multiplets (`theta`), ground terms (`LStheta`) | no | tables for ground and excited terms | `ion.Ion.stevens_factors` (computed for every multiplet) | `test_ion.py::test_stevens_factors`, `test_ion.py::test_half_filled_and_excited_factors` |
-| A user's own Stevens factors | no | no | a second table (`alt_Thet`) | `field.convert` (`theta=`) | `test_field.py::test_every_factor_goes_with_its_own_rank`, `test_parity.py::test_multiplets_with_their_own_factors_are_fitted_together` |
+| A user's own Stevens factors | no | no | no: a second built-in table (`ALT_THET`) | `field.convert` (`theta=`) | `test_field.py::test_every_factor_goes_with_its_own_rank`, `test_parity.py::test_multiplets_with_their_own_factors_are_fitted_together` |
 
 ## Symmetry and conventions
 
@@ -73,7 +73,7 @@ arguments. Tests are in the folder `tests`.
 | Feature | PyCrystalField | qlanth | YouZhiSan | starkfield | Test |
 |---|---|---|---|---|---|
 | Crystal field from given parameters | `CFLevels.Bdict`, `CFLevels.newCoeff` | `CrystalField` | `HAM_Eigen` | `hamiltonian.Hamiltonian.solve` | `test_hamiltonian.py::test_multiplet_basis_against_pycrystalfield`, `test_hamiltonian.py::test_levels_against_dieke` |
-| A user's own operator or matrix | `CFLevels.Hamiltonian` | no | no | `hamiltonian.Hamiltonian` (`extra=`) | `test_spin_dependent.py::test_blocks_agree_with_the_dense_matrix`, `test_spin_dependent.py::test_extra_operators_are_checked` |
+| A user's own operator or matrix | `CFLevels.Hamiltonian` | no option (the returned matrix is a Mathematica array) | no | `hamiltonian.Hamiltonian` (`extra=`) | `test_spin_dependent.py::test_blocks_agree_with_the_dense_matrix`, `test_spin_dependent.py::test_extra_operators_are_checked` |
 | Electrostatic and spin-orbit interaction | spin-orbit in one term (`LS_CFLevels`) | `Electrostatic`, `SpinOrbit` | no | `shell.Shell.scalar` | `test_shell.py::test_electrostatic_energies`, `test_shell.py::test_spin_orbit_lande_rule` |
 | Configuration interaction alpha, beta, gamma | no | `ElectrostaticConfigInteraction`, `CasimirG2`, `CasimirSO7` | no | `shell.Shell.scalar` | `test_shell.py::test_free_ion_hamiltonian_against_dieke`, `test_freeion.py::test_orthogonal_parameters` |
 | Three-body operators T^i | no | `ThreeBodyTables` | no | `shell.Shell.scalar` | `test_shell.py::test_three_body_operators_are_orthogonal`, `test_shell.py::test_term_tables_against_qlanth` |
@@ -143,12 +143,12 @@ arguments. Tests are in the folder `tests`.
 | Fit of levels of several multiplets | no | `ClassicalFit` | yes, without mixing between multiplets | `fit.levels.LevelFit` | `test_fit_levels.py::test_planted_erbium_without_a_start`, `test_fit_levels.py::test_planted_parameters_without_a_start` |
 | Fit in orthogonal parameters | no | `MostlyOrthogonalFit` | no | `fit.general.fit` with `freeion.from_orthogonal` in the residual. Without bounds and with the whole set free the best fit is the same as in F^k, alpha, beta, gamma, T2; otherwise it is not | `test_general_fit.py::test_fit_in_orthogonal_parameters` |
 | Fit of any data with a user's cost | `CFLevels.fitdata`, `makeFitFunction` | no | no | `fit.general.fit`, `fit.general.joint` | `test_general_fit.py::test_orbital_reduction_from_susceptibility_and_joint_fit` |
-| Global search | `fitdata_GlobalOpt` (basin hopping) | no | basin hopping, annealing and random starts | `fit.levels.LevelFit.fit` (multistart and others; `fit.certify.certify` gives a lower bound of chi2 over the box) | `test_fit_levels.py::test_other_searches`, `test_certify.py::test_minimum_equals_best_of_many_local_fits` |
-| Search for a set time, on all processor cores | no | no | `MCTIME` | `fit.levels.LevelFit.fit` (`max_seconds=`, `workers=`; it ends earlier when `n_starts` are done) | `test_general_fit.py::test_time_limit_of_a_search`, `test_general_fit.py::test_two_workers_give_the_result_of_one`, `test_fit_levels.py::test_workers_and_time_limit_of_level_fits` |
-| Fixed parameters, ratios and ties | fixed values, in `makeFitFunction` | `Constrainer`, `caseConstraints` | no | `fit.levels.LevelFit` (`fixed=`, `ties=`), `freeion.apply_ratios` | `test_fit_levels.py::test_ties_to_free_and_fixed_parameters`, `test_freeion.py::test_ratio_rules` |
-| Bounds | no | no | `BOUNDS` | `fit.levels.LevelFit` (`bounds=`) | `test_fit_levels.py::test_bound_is_reported` |
+| Global search | `fitdata_GlobalOpt` (basin hopping) | `SimulatedAnnealingSolver`, in `qalculations.m` (Er and Nd, within 1 % of a stored solution read from a fixed path) | random starts, then basin hopping and annealing | `fit.levels.LevelFit.fit` (multistart and others; `fit.certify.certify` gives a lower bound of chi2 over the box) | `test_fit_levels.py::test_other_searches`, `test_certify.py::test_minimum_equals_best_of_many_local_fits` |
+| Search for a set time, on all processor cores | no | `maxTimeInMin` of `SimulatedAnnealingSolver` (one core, limits as above) | `MCTIME` times the random first stage; basin hopping and annealing then run to their end | `fit.levels.LevelFit.fit` (`max_seconds=`, `workers=`; it ends earlier when `n_starts` are done) | `test_general_fit.py::test_time_limit_of_a_search`, `test_general_fit.py::test_two_workers_give_the_result_of_one`, `test_fit_levels.py::test_workers_and_time_limit_of_level_fits` |
+| Fixed parameters, ratios and ties | fixed values, in `makeFitFunction` | `constraints` (replacement rules) of `ClassicalFit`; `caseConstraints` holds those for LaF3 | cubic ties only; a parameter not listed is zero | `fit.levels.LevelFit` (`fixed=`, `ties=`), `freeion.apply_ratios` | `test_fit_levels.py::test_ties_to_free_and_fixed_parameters`, `test_freeion.py::test_ratio_rules` |
+| Bounds | no | `Constrainer` gives ranges, which no function of the package calls; `ClassicalFit` and `MostlyOrthogonalFit` take none; `SimulatedAnnealingSolver` stays within 1 % of its start; `FreeIonSolver` has fixed lower limits | `BOUNDS` | `fit.levels.LevelFit` (`bounds=`) | `test_fit_levels.py::test_bound_is_reported` |
 | Assignment of observed to calculated levels, missing levels, labels | no | `FlowMatching`, `GreedyMatching`, `energyAndLabelCostFunTemplate` | sorted energies, `None` for a missing one | `fit.assign.assign_levels` | `test_assign.py::test_matches_brute_force`, `test_fit_levels.py::test_missing_level_is_found`, `test_fit_levels.py::test_irrep_labels_change_the_assignment` |
-| Common shift of the energies | no | option `AddConstantShift` of `ClassicalFit` | shift per multiplet | `fit.levels.LevelFit` (`offset=`) | `test_assign.py::test_complete_levels_with_a_common_shift`, `test_assign.py::test_offset_per_multiplet_and_missing_levels`, `test_general_fit.py::test_orbital_reduction_from_susceptibility_and_joint_fit` |
+| Common shift of the energies | no | option `AddConstantShift` of `ClassicalFit` | no: energies are counted from the first observed level of each multiplet | `fit.levels.LevelFit` (`offset=`) | `test_assign.py::test_complete_levels_with_a_common_shift`, `test_assign.py::test_offset_per_multiplet_and_missing_levels`, `test_general_fit.py::test_orbital_reduction_from_susceptibility_and_joint_fit` |
 | Errors of fitted parameters | not part of the package | `EllipsoidBoundingBox`, in `ClassicalFit` | no | `fit.result.FitResult.errors`, `fit.uncertainty.profile`, `fit.uncertainty.bootstrap`, `fit.uncertainty.mcmc` | `test_uncertainty.py::test_level_fit_all_methods_agree`, `test_uncertainty.py::test_coverage_and_cramer_rao_bound` |
 | Report: parameters, observed and calculated levels | parameters and chi2 | yes | yes | `fit.result.FitResult.summary`, `fit.result.FitResult.table` | `test_fit_levels.py::test_reports` |
 | Progress of a running fit | no | `ProgressNotebook` | no | `fit.levels.LevelFit.fit` (`callback=`) | `test_fit_levels.py::test_reports` |
@@ -182,10 +182,13 @@ arguments. Tests are in the folder `tests`.
 These points matter when you compare numbers. They were read in the source of the versions above, and
 later versions may differ.
 
-- **PyCrystalField, neutron intensities of complex states.** `transitionIntensity` and
-  `neutronSpectrum` use the real part of the eigenvectors. That is exact when the Hamiltonian is real,
-  as it is without parameters of negative m. For lower symmetries the intensities then depend on the
-  choice of axes; starkfield uses the complex vectors (`test_neutron.py::test_complex_field`).
+- **PyCrystalField, neutron intensities of complex states.** In the one-multiplet class `CFLevels`,
+  `transitionIntensity`, `neutronSpectrum`, `normalizedNeutronSpectrum`, the two methods ending in
+  `_customLineshape` and, through them, the two ending in `2D` use the real part of the eigenvectors.
+  That is exact when the Hamiltonian is real, as it is without parameters of negative m. For lower
+  symmetries the intensities then depend on the choice of axes; starkfield uses the complex vectors
+  (`test_neutron.py::test_complex_field`). In the one-term class `LS_CFLevels`, `neutronSpectrum` and
+  `normalizedNeutronSpectrum` use the complex vectors, but keep only the 12 lowest states.
 - **PyCrystalField, Debye-Waller factor.** The spectra that take a mean-square displacement u^2
   multiply by exp(+Q^2 u^2/3). The usual factor for the intensity is exp(-Q^2 u^2/3). starkfield uses
   exp(-Q^2 `msd`), where `msd` is the displacement along one axis, u^2/3
@@ -198,3 +201,7 @@ later versions may differ.
   from.
 - **YouZhiSan, multiplets.** Each multiplet is fitted on its own, without mixing between multiplets.
   starkfield mixes all states by default. Use `Ion(..., basis="multiplet")` to compare the two.
+- **YouZhiSan, zero of each multiplet.** No shift is fitted. Observed energies are counted from the
+  first observed level of the multiplet, and calculated ones from the level at the same position, so
+  the error of that one level enters every other difference. starkfield can fit a shift per multiplet
+  (`offset="multiplet"`), which treats all levels alike.

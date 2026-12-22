@@ -140,9 +140,11 @@
  "notes": [
   "arXiv preprint (v2): no journal version was found on arXiv or Crossref on 2026-12-21.",
   "Experimental levels: +-1 cm^-1 (laser) or +-0.1 cm^-1 (FTIR), not marked per level.",
-  "The fit weights the two g values 3000 times more than a level; 2H11/2 is left out.",
+  "The crystal-field fit (sec. 5.2, p. 9) uses 34 levels and the two ground-state g values, the chi^2 of the g values weighted 3000 times higher; 2H11/2 is left out of it.",
+  "The intensity fit (sec. 5.3.1, p. 13) minimises the sum of |(experimental - calculated)/(experimental + calculated)|^2. A fit of |experimental - calculated|^2 was also made: 'the sign of A^2_10 became negative'. The number of lines is not stated.",
   "n_parameters counts the values printed with an uncertainty in Table 3; no rms printed.",
   "Only the p = 0 intensity parameters are given (p = 3 and 6 are not fitted).",
+  "Finding: from the printed parameters our multiplet centres lie 5 to 18 cm^-1 below Table 2 (13 to 49 with the corrected magnetic operators); splittings agree to 0.7 and 2.2. Cause not found.",
   "Table 4 (and Sec. 5.2) g columns are kept as printed, but they seem to be exchanged: g5,6 doublets have g_perp = 0 by symmetry and are printed with g_par = 0. With the printed parameters Z1 has g = 2.34 along C3 and 8.95 across it.",
   "g4 is listed as E1/2 and g5,6 as 1E3/2+2E3/2; F1-F5 marked * in the energy column and f values marked * were left out of the fit (excluded_from_fit, 0-based).",
   "The oscillator strengths are scaled so that Z1-Y1 equals the calculated magnetic dipole value."

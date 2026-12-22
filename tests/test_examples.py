@@ -35,6 +35,7 @@ def test_tm_caf2():
     close(r["unseen_two"], 544.7, 1)
     close(r["unseen_full"], 608.6, 1)
     assert r["certified_two"] and r["certified_full"]
+    assert (r["informative"], r["dof"]) == (3, 0)    # the level used as zero has no residual
     assert r["exact_fits_without_irreps"] == 6
 
 
@@ -70,9 +71,13 @@ def check_liyf4(r):
         row = r[key]
         close([row["level_rms"], row["g_rms"], row["g_z1"], row["g_perp"]], [level, g, z1, perp])
         assert row["ground_ok"] == (key != "D2d with g")
+    # three multiplets with one level each and a free centre say nothing: 15 informative levels
+    assert (r["n_levels"], r["informative"]) == (18, 15)
+    assert (r["D2d"]["dof"], r["S4"]["dof"]) == (8, 7)    # 15 - 2 centres - 5 or 6 parameters
+    close([r[key]["informative_rms"] for key in table], [5.38, 2.95, 0.44, 4.47, 1.57])
     close(r["karayianis_g_rms"], 1.31)
     close(r["s4_g_rms_same"], 0.68)
-    close(r["D2d"]["minima"], [(2.69, 1.11), (3.73, 0.55)])
+    close(r["D2d"]["minima"], [(2.95, 1.11), (4.08, 0.55)])   # rms over 15 levels
     close(r["S4"]["values"]["B64i"], 141, 0)
 
 
@@ -87,6 +92,8 @@ def test_er_liyf4_full():
 
 def check_yvo4(r):
     close([r["published_rms"], r["near_rms"], r["best_rms"]], [7.05, 6.93, 6.88])
+    # no multiplet has a single observed level: all 58 inform; 13 centres and 5 parameters
+    assert (r["n_levels"], r["informative"], r["dof"]) == (58, 58, 40)
     close([value for value, _ in r["close"]], [6.88, 6.90, 6.93])
     close([r["best"]["B20"], r["best"]["B40"]], [-192.1, 208.0], 1)
     close([[params["B20"], params["B40"]] for _, params in r["close"]],
@@ -117,6 +124,8 @@ def test_cawo4():
     close([er["published_rms"], er["certified_rms"], er["mixed_rms"]], [10.32, 4.64, 6.33])
     close([nd["loo_rms"], er["loo_rms"]], [6.6, 20.7], 1)
     assert nd["finished"] and er["finished"]
+    assert (nd["n"], nd["informative"], nd["dof"]) == (24, 24, 15)
+    assert (er["n"], er["informative"], er["dof"]) == (14, 14, 5)
     assert (nd["regions"], er["regions"]) == (2, 2)
     assert (len(nd["close"]), len(er["close"])) == (1, 2)
     close([er["close"][0]["B40"], er["close"][1]["B40"]], [130, -227], 0)
@@ -127,17 +136,26 @@ def test_cawo4():
 
 def test_er_caf2_intensity():
     r = run("06_er_caf2_intensity")
-    for name, lines, bound, best, published in (
-            ("equal", 22, 1.39e7, 2.201e7, 2.288e8), ("sqrt(f)", 22, 5820, 8828, 1.620e4),
-            ("relative", 22, 32.53, 45.11, 57.14), ("equal, short", 17, 1.811e6, 2.002e6, 1.150e7)):
+    # the paper's own objective, sum of ((meas - calc)/(meas + calc))^2 (sec. 5.3.1)
+    paper, summed = r["paper"], r["paper, F4+F5 summed"]
+    assert (paper["lines"], summed["lines"]) == (23, 22)
+    assert paper["bound"] is None and summed["bound"] is None     # not quadratic in f
+    close([paper["published_chi2"], paper["local"], paper["best"]], [2.035, 2.035, 2.021], 3)
+    assert np.max(np.abs(paper["local_A"] - r["published"])) < 4.5      # the fit is reproduced
+    close([summed["published_chi2"], summed["local"], summed["best"]], [1.846, 1.824, 1.798], 3)
+    close(summed["local_A"], [497, 160, -182, -132, 83, -189], 0)
+    close(summed["minima"][:3], [1.798, 1.817, 1.824], 3)
+    for name, bound, best, published in (("equal", 1.0753e8, 1.0850e8, 3.2356e8),
+                                         ("equal, F4+F5 summed", 1.390e7, 2.201e7, 2.288e8)):
         row = r[name]
-        assert (row["lines"], row["rank"]) == (lines, 4)
+        assert row["rank"] == 4
         np.testing.assert_allclose([row["bound"], row["best"], row["published_chi2"]],
                                    [bound, best, published], rtol=3e-3)
         assert row["bound"] <= row["best"] < row["published_chi2"]
-    assert r["printed_vs_ours"] < 0.025
-    cases = ("equal", "sqrt(f)", "relative", "equal, short")
-    close([r[name]["A"][0] for name in cases], [438, 60, 196, 466], 0)
+        assert row["local_A"][0] > 0 > row["local_A"][1]       # A230 changes sign, A210 does not
+    assert r["printed_vs_ours, F4+F5 summed"] < 0.025     # their f from their A, as ours
+    close(r["printed_vs_ours"], 0.067)        # line by line: F4 and F5 of 2H11/2 mix
+    assert r["twin_off"] < 1e-9              # reflected A give the same f on every line
 
 
 def test_ho_liyf4():
@@ -158,7 +176,8 @@ def test_yb171():
         np.testing.assert_allclose(ours, printed, rtol=0, atol=0.0055, err_msg=f"{host} {state}")
     close(r["odmr"]["I"], [-0.1, 0.1, -3.4, -3.3], 1)
     assert max(np.abs(r["odmr"]["II"])) < 0.85
-    close([r["yvo4_ground"]["ours"], r["yvo4_ground"]["closed"]], [10.71, 10.71])
+    # the paper gives g_par < 0; with the other sign this would be 10.71
+    close([r["yvo4_ground"]["ours"], r["yvo4_ground"]["closed"]], [10.70, 10.70])
     close(r["yvo4_excited"], 0.366, 3)
     close(sorted(row[1] for row in r["clocks"]["I"]), [7.22, 7.22, 10.19, 17.41, 17.41, 24.62])
     close(sorted(row[1] for row in r["clocks"]["II"]), [1.30, 1.32, 10.95, 12.26, 12.27, 13.58])

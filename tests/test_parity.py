@@ -29,7 +29,7 @@ from starkfield.radial import radial_integrals
 #       ThreeJay 642, ReducedV1k 654, FtoE 803, EtoF 817, Electrostatic 829, BasisLSJMJ 903,
 #       BasisLSJ 926, CFPExpander 999, SpinOrbit 1219, ThreeBodyTables 1371, SpinSpin 1829,
 #       SOOandECSO 1875, MagneticInteractions 1921, ChenDeltas 1925, CrystalField 2084,
-#       CrystalFieldForm 2253, CasimirG2 2302, CasimirSO7 2328,
+#       CrystalFieldForm 2253, CasimirG2 2302, CasimirSO7 2328,  Zeeman terms 2668-2673,
 #       ElectrostaticConfigInteraction 2337, JJBlockMatrix 2365, EffectiveHamiltonian 2495,
 #       IncludeZeeman 2502, FreeHam 2877, LevelSolver 3019, MagDipLineStrength 3250,
 #       MagDipoleRates 3294, GroundMagDipoleOscillatorStrength 3339, UkOperator 3364,
@@ -60,8 +60,12 @@ from starkfield.radial import radial_integrals
 #   pcf_lib/LatticeClass.py: lattice 3
 #   pcf_lib/plotLigands.py: plotPCF 5
 #   Kernel/fittings.m: caseConstraints 36, paramsChengLiYF4 543, ProgressNotebook 673,
-#       energyAndLabelCostFunTemplate 794, Constrainer 843, ClassicalFit 909, AddConstantShift 992,
-#       MostlyOrthogonalFit 1584
+#       energyAndLabelCostFunTemplate 794, Constrainer 843 (no call in Kernel or the scripts),
+#       ClassicalFit 909 and 1053 (constraints), its FindMinimum 1445 (no bounds),
+#       AddConstantShift 992, MostlyOrthogonalFit 1584, its FindMinimum 2269 (no bounds),
+#       FreeIonSolver 2430, its lower limits 2500-2508
+#   qalculations.m: SimulatedAnnealingSolver 2615-2881 (stored solution from a fixed path, cost
+#       function for Er 2646 and Nd 2661, NMinimize under TimeConstrained 2775)
 #   Kernel/misc.m: RoundValueWithUncertainty 149, ExportToH5 220, HelperNotebook 238,
 #       ToPythonSymPyExpression 267, ToPythonSparseFunction 281, HamTeX 332,
 #       EllipsoidBoundingBox 390
@@ -71,19 +75,26 @@ from starkfield.radial import radial_integrals
 #   pcf_lib/PhononCEFlib.py: CEF_Phon_obj 62, normalizedCEFNeutronSpectrum 82,
 #       PhononNeutronSpectrum 108, CEF_Phon_obj.fitdata 133, DFT_phonon_CEF 192
 #   pcf_lib/CreateFitFunction.py: makeFitFunction 7
+#   No bounds: CFLevels.fitdata and fitdata_GlobalOpt call scipy without them (PCF.py 959-1010)
 #
 # "Where results can differ":
-#   eigenvectors.real: PCF.py 438, 447, 451, 492, 496, 524, 528, 555, 559.
+#   eigenvectors.real in CFLevels: PCF.py 438, 447, 451, 492, 496, 524, 528, 555, 559; the 2D
+#       methods 581-597 call these spectra.
+#   LS_CFLevels: complex vectors, 12 states, PCF.py 1623-1626 and 1672-1675.
 #   exp(+Q^2 u^2/3): PCF.py 585, 594, 1656.
 #   phonon space of two states: pcf_lib/PhononCEFlib.py 22-26; real part of Jy: 38.
 #   "Orthogonal" not implemented: Kernel/qlanth.m 2517, 2721; documented at 2685.
 # Errors of parameters in qlanth: Kernel/fittings.m 1528-1546, 2352-2356.
 #
-# YouZhiSan, commit 583c4f2227a91d148a2275d11e50776546189ec6 (AGPL-3.0). Read in README.md and
-# docs/YouZhiSan_guide.tex: PCM_Ar 89, PCM_Eigen 106, HAM_Eigen 150, input file 364-399, alt_Thet
-# 428, MCTIME 389, BOUNDS 388, None for a missing level 399, own field for each multiplet: appendix
-# "Theory". The kinds of search, the tied cubic parameters, the level count and the plot come from a
-# separate list of its features, not from the guide.
+# YouZhiSan, commit 583c4f2227a91d148a2275d11e50776546189ec6 (AGPL-3.0; read, not copied).
+#   YZS_fit.py: energies from the first observed level 423-441, BOUNDS 111 and 496-507, tied cubic
+#       parameters 520-541, one worker per core 544-556, final Powell step 565-577
+#   YZS_lib.py: built-in second table of factors 143, level count 221, sum of squares 1091-1139,
+#       worker 1144 (MCTIME bounds its random loop 1176 only; basin hopping 1222 and annealing 1239
+#       follow), plot 1261
+#   docs/YouZhiSan_guide.tex: MCTIME 389, input file 364-399; the appendix "Theory" says that each
+#       multiplet has its own field
+#   The literature data are the 14 folders of test/ named after publications.
 
 ROOT = Path(__file__).resolve().parents[1]
 

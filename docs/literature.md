@@ -1,23 +1,24 @@
 # Published crystal-field analyses, repeated with starkfield
 
-Each case is a script in `examples/`. It runs alone and prints the numbers quoted here:
-`python examples/<name>.py`. Data and their sources (DOI, table, page) are in `examples/literature/`.
+Each case is a script in `examples/`. It runs alone and prints the numbers quoted here: `python
+examples/<name>.py`. Data and their sources (DOI, table, page) are in `examples/literature/`.
 `tests/test_examples.py` checks these numbers (`pytest -m slow` for the long ones).
 
 Words used below. "rms" is the unweighted root-mean-square level residual in cm^-1. "certified"
 means the best fit of this model, data and assignment inside the stated parameter box; it does not
 mean the model is physically right. "best found" means the lowest minimum from many local fits, with
-no proof that none is lower.
+no proof that none is lower. "informative" levels leave out those that a free zero or a free
+multiplet centre reproduces exactly; "dof" is informative levels minus centres and parameters.
 
 | Case | Paper | What is compared | Published | Ours | Verdict |
 |---|---|---|---|---|---|
-| 1 Tm2+:CaF2 | Kiss 1962 | two cubic parameters | lambda 18.7, mu 1.08 cm^-1 | 18.65, 1.09; certified | same |
+| 1 Tm2+:CaF2 | Kiss 1962 | two cubic parameters | lambda 18.7, mu 1.08 cm^-1 | 18.65, 1.09; certified in +-4000 cm^-1 | same |
 | 2 Yb3+:YAG | Buchanan 1967 | seven levels, then three g | no parameters compared | 4 open combinations; with g, 2 | levels do not fix the field |
-| 3 Er3+:LiYF4 | Kulpa 1975 data | level rms; rms of 11 g_par | 2016 set: 4.91; 2.25 | S4 fit to these levels: 0.40; 0.62 | closer, and g predicted; the 2016 set was not fitted to these data |
+| 3 Er3+:LiYF4 | Kulpa 1975 data | rms of 15 informative levels; rms of 11 g_par | 2016 set: 5.38; 2.25 | S4 fit to these levels: 0.44; 0.62 | closer, and g predicted; the 2016 set was not fitted to these data |
 | 4 Er3+:YVO4 | Capobianco 1997 | rms, 58 levels | 7.05 (printed set, our code) | 6.88 best found | too close to prefer |
-| 5 Nd3+:CaWO4 | Gualtieri 1971 | rms, 24 levels | 9.51 | 9.44 certified; 3.85 with J mixing | their set is nearly the best of their model; J mixing matters |
-| 5 Er3+:CaWO4 | Gualtieri 1971 | rms, 14 levels | 10.32 (rebuilt model; they print 7.19) | 4.64 rebuilt; 6.33 with J mixing | data do not fix the field |
-| 6 Er3+:CaF2 | Moull 2024 (preprint) | misfit of 22 f values, four weightings | printed A | 10 to 79 % of the printed set's misfit | printed A not the best; paper's weights unknown |
+| 5 Nd3+:CaWO4 | Gualtieri 1971 | rms, 24 levels | 9.51 (their set, our code; they print 9.4) | 9.44 certified in +-2500 cm^-1; 3.85 with J mixing | their set is nearly the best of their model; J mixing matters |
+| 5 Er3+:CaWO4 | Gualtieri 1971 | rms, 14 levels | 10.32 (rebuilt model; they print 7.19) | 4.64 rebuilt, certified in +-2500 cm^-1; 6.33 with J mixing | data do not fix the field |
+| 6 Er3+:CaF2 | Moull 2024 (preprint) | the paper's own objective, 23 f values | printed A: 2.035 | 2.035 from the printed A; 2.021 best found | their fit comes out; other A fit about as well |
 | 7 Ho3+:LiYF4 | Matmon 2016 | rms of 13 hyperfine spacings | 0.063 | 0.064, hyperfine constant not used | equal |
 | 8 171Yb3+ | Kindem 2018, Tiranov 2018 | zero-field spacings, ODMR lines | printed | reproduced; two lines 3.4 MHz off | consistency check |
 | 9 Yb2Ti2O7, neutrons | Gaudet 2015 (preprint) | levels, wavefunctions, g_z and g_perp | g 1.85, 3.62 | 1.99, 3.75, also from their wavefunctions | levels agree; printed g do not follow |
@@ -28,11 +29,13 @@ have the same data and the same number of crystal-field parameters.
 ## 1. Tm2+ in CaF2 (`01_tm_caf2.py`)
 
 Three lines, two splittings. With Kiss's two-parameter model (no J mixing) the fit is exact and the
-certificate says there is no second solution in the box +-4000 cm^-1. With J mixing and zeta free the
-three lines are again reproduced exactly (zeta 2513.4, B40 -1510.7, B60 435.6). The two models put
-the unobserved E1/2 level at 544.7 and 608.6 cm^-1, on opposite sides of the fourfold level at
-555.8, so these data cannot say which is right. Without the representation labels the full model has
-6 different exact fits.
+certificate says there is no second solution in the box |B40|, |B60| <= 4000 cm^-1. With J mixing
+and zeta free the three lines are again reproduced exactly (zeta 2513.4, B40 -1510.7, B60 435.6): 3
+informative levels for 3 parameters, so no degrees of freedom. That certificate holds for zeta
+2000-3000, |B40| <= 3047 and |B60| <= 5000 cm^-1, where the observed ground level is the calculated
+one. The two models put the unobserved E1/2 level at 544.7 and 608.6 cm^-1, on opposite sides of the
+fourfold level at 555.8, so these data cannot say which is right. Without the representation labels
+the full model has 6 different exact fits.
 
 ## 2. Yb3+ in Y3Al5O12 (`02_yb_garnet.py`, `--full`)
 
@@ -48,82 +51,116 @@ fits of the 1967 companion paper were not read and are not compared.
 
 ## 3. Er3+ in LiYF4 (`03_er_liyf4.py`, `--full`)
 
-| | level rms | g rms (11 g_par) | Z1 g_par (3.137) | Z1 g_perp (8.10) |
-|---|---|---|---|---|
-| 2016 set, not fitted to these data | 4.91 | 2.25 | 8.44 | 4.47 |
-| D2d (5 parameters), levels only | 2.69 | 1.11 | 3.90 | 7.99 |
-| S4 (6 parameters), levels only | 0.40 | 0.62 | 2.57 | 8.31 |
-| D2d, levels and g | 4.08 | 0.24 | 3.34 | 8.09 |
-| S4, levels and g | 1.43 | 0.12 | 3.24 | 8.14 |
+| | rms, 18 levels | rms, 15 informative | g rms (11 g_par) | Z1 g_par (3.137) | Z1 g_perp (8.10) |
+|---|---|---|---|---|---|
+| 2016 set, not fitted to these data | 4.91 | 5.38 | 2.25 | 8.44 | 4.47 |
+| D2d (5 parameters), levels only | 2.69 | 2.95 | 1.11 | 3.90 | 7.99 |
+| S4 (6 parameters), levels only | 0.40 | 0.44 | 0.62 | 2.57 | 8.31 |
+| D2d, levels and g | 4.08 | 4.47 | 0.24 | 3.34 | 8.09 |
+| S4, levels and g | 1.43 | 1.57 | 0.12 | 3.24 | 8.14 |
 
-In the two "levels only" rows the g values were in neither the fit nor a prior, so they are
-predictions; the representation labels of the levels, which the paper assigns, are used. Each
-multiplet's centre is free in all rows and the free-ion part is taken from the 2016 set. The extra S4 parameter (B64i = 141 cm^-1) lowers the level rms from 2.69 to 0.40. It does not
-show that S4 always predicts g better: the second-best D2d minimum of the levels (rms 3.73) has g rms
-0.55. The best D2d fit of levels and g puts a level other than the observed one lowest. On the 9
-doublets for which the paper lists N. Karayianis's calculated g, his rms is 1.31 and ours (S4, levels
-only) 0.68; he fitted another group's levels, and we do not know what else he used. Signs of g were
-not compared. The 2016 paper (Cheng et al.) was not read: its numbers come from qlanth, and we do not
+4I11/2, 4F9/2 and 4S3/2 have one level each, which their free centre reproduces exactly. So 15
+levels inform, and the level fits have 8 (D2d) and 7 (S4) degrees of freedom. In the two "levels
+only" rows the g values were in neither the fit nor a prior, so they are predictions; the
+representation labels of the levels, which the paper assigns, are used. Each multiplet's centre is
+free in all rows and the free-ion part is taken from the 2016 set. The extra S4 parameter (B64i =
+141 cm^-1) lowers the level rms from 2.95 to 0.44. It does not show that S4 always predicts g
+better: the second-best D2d minimum of the levels (rms 4.08) has g rms 0.55. The best D2d fit of
+levels and g puts a level other than the observed one lowest. On the 9 doublets for which the paper
+lists N. Karayianis's calculated g, his rms is 1.31 and ours (S4, levels only) 0.68; he fitted
+spin-orbit and crystal-field parameters to another group's 4I levels (p. 1317). Signs of g were not
+compared. The 2016 paper (Cheng et al.) was not read: its numbers come from qlanth, and we do not
 know which data it was fitted to. Its Z2 and Z3 are at 6.0 and 6.9 cm^-1 (observed 17.25, 28.97).
 
 ## 4. Er3+ in YVO4 (`04_er_yvo4.py`, `--full`)
 
-The paper prints an rms of 6.71; with its parameters our calculation gives 7.05 (J mixing differs
-slightly). Starting from its set a local fit reaches 6.93. From many starts there are three minima,
-6.88, 6.90 and 6.93, with B20 between -192 and -222 and B40 between 186 and 224 cm^-1; 400 starts
-find nothing lower. The differences are too small to prefer one, and errors scaled by chi2/dof are 24
-to 39 cm^-1. Leaving one level out, the fit predicts it with an rms of 10.1, against 6.88 in the fit.
-The measured ground g_par, g_perp (3.544, 7.085, Ranon 1968 as quoted later) are not given by the
-printed set (6.26, 5.71) or by the level fit (6.01, 5.81). With g in the fit they are nearly reached
-(3.57, 7.13) at a level rms of 8.75.
+The paper prints an rms of 6.71 for 59 levels and does not define it; the calculated values of its
+Table 3 give 6.75 over the 58 rows (6.70 if divided by 59). With its parameters our calculation
+gives 7.05 (J mixing differs slightly). Every multiplet with data has at least two levels, so all 58
+inform: 40 degrees of freedom. Starting from its set a local fit reaches 6.93. From many starts
+there are three minima, 6.88, 6.90 and 6.93, with B20 between -192 and -222 and B40 between 186 and
+224 cm^-1; 400 starts find nothing lower. The differences are too small to prefer one, and errors
+scaled by chi2/dof are 24 to 39 cm^-1. Leaving one level out, the fit predicts it with an rms of
+10.1, against 6.88 in the fit. The measured ground g_par, g_perp (3.544, 7.085, Ranon 1968 as quoted
+later) are not given by the printed set (6.26, 5.71) or by the level fit (6.01, 5.81). With g in the
+fit they are nearly reached (3.57, 7.13) at a level rms of 8.75.
 
 ## 5. Nd3+ and Er3+ in CaWO4 (`05_cawo4.py`)
 
-The authors fitted without J mixing. For Nd (set B) our rebuilt model reproduces their residuals
-(9.51, they print 9.4), and the certified minimum for the printed representations, 9.44, is next to
-their set (B44, B64 with both signs reversed give the same levels). So their set is within
-0.07 cm^-1 in rms of the best that model can do. The same five parameters with J mixing give 3.85, and leaving one level out, 6.6.
+The authors fitted without J mixing, minimising the unweighted sum of squares from each multiplet's
+centre of gravity (p. 1541). For Nd (set B) our rebuilt model reproduces their residuals (9.51; the
+printed rows of Table II give 9.54, the paper states 9.4). The certified minimum for the printed
+representations in |B^k_q| <= 2500 cm^-1, 9.44 (15 degrees of freedom), is next to their set (B44,
+B64 with both signs reversed give the same levels). So their set is within 0.07 cm^-1 in rms of the
+best that model can do. The same five parameters with J mixing give 3.85, and leaving one level out,
+6.6.
 
-For Er the authors' wavefunctions are not printed, and with ours their set D gives 10.32, not 7.19:
-the rebuilt model is not theirs, and the certified 4.64 does not test their fit. With J mixing there
-are two minima within 1 % (B40 = 130 or -227 cm^-1) and the leave-one-out rms is 20.7: these 14
-levels do not determine the field.
+For Er the authors' wavefunctions are not printed, and with ours their set D gives 10.32, not 7.19
+(the rows of Table IV give 6.87): the rebuilt model is not theirs, and the certified 4.64 (same box,
+and the certificate finds nothing lower outside it; 5 degrees of freedom) does not test their fit.
+With J mixing there are two minima within 1 % (B40 = 130 or -227 cm^-1) and the leave-one-out rms is
+20.7: these 14 levels do not determine the field.
 
 ## 6. Er3+ in CaF2, transition intensities (`06_er_caf2_intensity.py`)
 
-f is quadratic in the six A^lambda_tp, so replacing A A^T by a positive matrix gives a convex fit and
-a lower bound for every possible A. Sums of squared weighted misfits:
+The paper's intensity fit minimises the sum of |(measured - calculated)/(measured + calculated)|^2
+over the oscillator strengths (sec. 5.3.1, p. 13). It does not say how many lines; Table 2 has 23
+that are measured and not marked as left out.
 
-| error assigned to each f (1e-10) | lines | bound | best found | printed A |
+| objective | lines | bound | best found | printed A |
 |---|---|---|---|---|
-| equal | 22 | 1.39e7 | 2.201e7 | 2.288e8 |
-| sqrt(f + 100) | 22 | 5820 | 8828 | 1.620e4 |
-| 0.2 f + 100 | 22 | 32.53 | 45.11 | 57.14 |
-| equal, without 2H11/2 and 4F7/2 | 17 | 1.811e6 | 2.002e6 | 1.150e7 |
+| the paper's ratio | 23 | none | 2.021 | 2.035 |
+| the paper's ratio, F4 + F5 summed | 22 | none | 1.798 | 1.846 |
+| equal weights, sum of (measured - calculated)^2 | 23 | 1.075e8 | 1.085e8 | 3.236e8 |
+| equal weights, F4 + F5 summed | 22 | 1.390e7 | 2.201e7 | 2.288e8 |
 
-The matrix comes out with rank 4, so the bound is not reached and the best fit is not certified. The
-printed A are above the best found under all four weightings, but the paper does not state its
-weights and may have fitted differently prepared data. The fitted A change strongly with the weights
-(A210 from 60 to 466 in 1e-12 cm), so no single set should be preferred on this evidence. Our f from
-the printed A agree with the printed calculation within 2 % (as a fraction of f + 50e-10), with F4
-and F5 of 2H11/2 summed. This is an arXiv preprint; no journal version was found.
+With 23 lines a local fit from the printed A ends at (489, 114, -190, -134, 74, -197), within 4 of
+the printed (486, 110, -189, -133, 74, -197) in 1e-12 cm: the printed set is a minimum of the
+paper's own objective. It is not the lowest found (2.021), and further minima lie at 2.047 and
+2.088, with quite different A. F4 and F5 of 2H11/2 have the same representation and mix, so we also
+fit their sum: the local fit from the printed A then moves to (497, 160, -182, -132, 83, -189),
+inside the printed errors (1.824), and the lowest minima are 1.798, 1.817 and 1.824. The ratio is
+not quadratic in f, so there is no convex bound and "best found" is not certified. With equal
+weights there is one (A A^T relaxed to a positive matrix); it comes out with rank 4 and is not
+reached.
+
+With |measured - calculated|^2 the paper says "the sign of A^2_10 became negative". Our
+equal-weight fit from the printed A keeps A210 positive and turns A230 negative (-61; -95 with F4 +
+F5 summed). A230 (110 +- 93) is the one with the large uncertainty, A210 (486 +- 61) is not, so the
+sentence may mean A^2_30; that is our reading.
+
+Every set has a twin that gives the same f on every line: each pair (A_lambda-1,0, A_lambda+1,0)
+reflected, which changes the sign of the dipole along C3 against the dipole across it. The twin of
+the printed set is (205, 454, -153, -173, -191, 89). These intensities cannot choose between them.
+Our f from the printed A agree with the printed calculation within 2 % (as a fraction of f + 50e-10)
+with F4 and F5 summed; taken singly these two differ by 7 and 5 %. This is an arXiv preprint; no
+journal version was found.
+
+Two things in it do not follow from its printed parameters. Our multiplet centres lie 5 to 18 cm^-1
+below its calculated ones (Table 2, p. 10) in all seven excited multiplets with the Carnall (`_cw`)
+operator tables, 13 to 49 with the corrected magnetic operators, while the splittings agree to 0.7
+and 2.2 cm^-1; the cause is not known (no change of a single printed free-ion parameter removes it).
+And the g_par and g_perp headings of Table 4 (p. 12) seem exchanged: it prints g_par = 0 for the
+gamma_5,6 doublets, where symmetry makes g_perp vanish.
 
 ## 7. Ho3+ in LiYF4, hyperfine structure (`07_ho_liyf4.py`)
 
 Both calculations use the same crystal field, fitted elsewhere to LiHoF4 data. Ours takes a_l from a
-tabulated <r^-3> and the nuclear moment instead of the printed constant. Over 13 measured spacings the
-rms is 0.064 cm^-1 against 0.063; for 5I8 and 5I7 it is 0.015 against 0.016. In 5I6, 5I5 and 5F5, whose
-levels lie close together, both miss several spacings by a factor of two or more. The script also gives the fields along c where
-electro-nuclear levels of the ground doublet cross (every 22.6 mT); the paper has no field data.
+tabulated <r^-3> and the nuclear moment instead of the printed constant. Over 13 measured spacings
+the rms is 0.064 cm^-1 against 0.063; for 5I8 and 5I7 it is 0.015 against 0.016. In 5I6, 5I5 and
+5F5, whose levels lie close together, both miss several spacings by a factor of two or more. The
+script also gives the fields along c where electro-nuclear levels of the ground doublet cross (every
+22.6 mT); the paper has no field data.
 
 ## 8. 171Yb3+ in YVO4 and Y2SiO5, zero field (`08_yb171.py`)
 
 The printed spin Hamiltonians give the printed spacings to 5 MHz or better. Seven of nine measured
 ODMR lines agree within 0.8 MHz; two lines of Y2SiO5 site I are 3.4 and 3.3 MHz off, more than the
-quoted linewidths. The tensors came from measurements of these kinds, so this checks transcription
-and conventions, not predictive power. The script also lists the second field derivative of each
-zero-field transition (10.71 MHz/mT^2 for the 0.675 GHz transition of YVO4 along c, equal to the
-closed form). No published values for these were compared.
+quoted linewidths. The tensors come from EPR (ground state of YVO4) and from spectroscopy like that
+compared here, so this checks transcription and conventions, not predictive power. The script also
+lists the second field derivative of each zero-field transition: 10.70 MHz/mT^2 for the 0.675 GHz
+transition of YVO4 along c, equal to the closed form, with g_par < 0 as the paper gives it (the
+other sign would give 10.71). No published values for these were compared.
 
 ## 9. Yb3+ in Yb2Ti2O7, neutron spectra (`09_yb2ti2o7_neutron.py`)
 
@@ -135,6 +172,22 @@ wavefunction weights that differ from Table II by at most 0.0004. The g values i
 the three excitations (117.2, 412.2, 78.5 mb/sr per ion at Q -> 0, 5 K) and chi T (5 K: 1.343 along
 x, 0.376 along the local [111]; 300 K: 2.419, 0.930 emu K/mol). The paper shows the spectra only as
 figures, so these are not compared and nothing is refitted.
+
+## What the papers say about their own fits
+
+| Paper | Objective and weights | Data counted | rms | Where |
+|---|---|---|---|---|
+| Kiss 1962 | none: two parameters from two splittings | 2 splittings | none | p. 720 |
+| Buchanan 1967 | no fit here (left to paper II); levels carry an "approx error", which we use as weights | 7 levels | none | p. 251; Fig. 5, p. 249 |
+| Kulpa 1975 | no fit of its own; quotes Karayianis's least-squares fit | - | none | p. 1317; Table 2, p. 1320 |
+| Capobianco 1997 | least squares; weights and centres not stated | 59 in the text, 58 in Table 3 | 6.71, not defined | sec. 4.2, p. 335; Table 3 |
+| Gualtieri 1971 | unweighted sum of squares from centres of gravity; no J mixing | 24 of 26 (Nd), 14 (Er) | sqrt(sum/N); 9.4, 10.7, 7.19 | p. 1541 |
+| Moull 2024 | crystal field: chi^2, g values 3000 times a level; intensity: the ratio above | 34 levels and 2 g; lines not counted | none printed | secs. 5.2 and 5.3.1, pp. 9 and 13 |
+| Matmon 2016 | crystal field not fitted here (from their ref. 2, neutron data of LiHoF4) | - | none | p. 205132-3 |
+| Kindem 2018 | excited-state tensors fitted to absorption spectra; ground state from earlier EPR | - | none | pp. 024404-4, -5 |
+| Tiranov 2018 | A eigenvalues from ODMR and hole burning; orientations fitted to spectra in a field; g from earlier work | - | none | pp. 195110-5 to -7 |
+| Gaudet 2015 | chi^2 between calculated and measured S(Q, w) | one Q-integrated cut at 5 K | none | preprint pp. 3-5 |
+| Burdick 2003 | standard deviation weighted by the experimental intensity | intensities not printed | eq. (7) | p. 911 |
 
 ## Not done
 

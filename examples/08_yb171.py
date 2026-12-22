@@ -6,9 +6,9 @@ print spin Hamiltonians H = mu_B B.g.S + I.A.S - mu_N g_n B.I and zero-field lev
 
 We build those Hamiltonians, compare the spacings and the measured ODMR lines, and take the second
 derivative of each transition frequency with field (the first one vanishes at a ZEFOZ point).
-For the YVO4 ground state the paper prints no g matrix, only an electron splitting rate of
-85 GHz/T along c, so there the field is along c only. The printed tensors were determined from
-measurements of these kinds: agreement checks the transcription and conventions, not a prediction.
+For the YVO4 ground state Kindem prints no g matrix, only g_par < 0 and an electron splitting rate
+of 85 GHz/T along c, so there the field is along c only. The tensors come from EPR (YVO4 ground
+state) and from spectroscopy like that compared here: a check of transcription and conventions.
 
     python examples/08_yb171.py
 """
@@ -35,7 +35,7 @@ def yvo4(data, state):
     g = data["g_values"][state]
     if g is None:
         rate = hyperfine["electron_splitting_rate_GHz_per_T"][state]
-        g_par, g_perp = rate / MU_B_GHZ, 0.0
+        g_par, g_perp = -rate / MU_B_GHZ, 0.0                   # the paper: g_par < 0
     else:
         g_par, g_perp = g["par"][0], g["perp"][0]
     return SpinSystem.from_tensors(g=np.diag([g_perp, g_perp, g_par]), A=np.diag([perp, perp, par]),
@@ -76,7 +76,7 @@ def main():
     a_perp = abs(float(np.ravel(kindem["hyperfine"]["A_GHz"]["ground"]["perp"])[0]))
     rate = kindem["hyperfine"]["electron_splitting_rate_GHz_per_T"]["ground"]
     out["yvo4_ground"] = {"ours": kindem_ground.curvature[2, 2] / 1000,
-                          "closed": (rate + kindem["hyperfine"]["g_n"] * 7.6226e-3) ** 2
+                          "closed": (-rate + kindem["hyperfine"]["g_n"] * 7.6226e-3) ** 2
                           / a_perp / 1000}
     print(f"  YVO4 ground, {kindem_ground.frequency:.3f} GHz, B along c: "
           f"{out['yvo4_ground']['ours']:.2f} (closed form (g_par mu_B + g_n mu_N)^2 / A_perp: "

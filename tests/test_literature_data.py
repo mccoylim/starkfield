@@ -616,6 +616,27 @@ def test_moull_multiplet_centres():
         assert ours.mean() == pytest.approx(np.mean(theirs) - z1, abs=1.0), label
 
 
+def test_moull_centre_offsets_as_documented():
+    """The size of that finding, with both sets of magnetic operators (docs/literature.md, 6)."""
+    data, cw = moull()
+    free = {k: v for k, v in data["free_ion"]["values"].items() if k != "E_avg"}
+    m0, p2, ratio = free.pop("M0"), free.pop("P2"), data["free_ion"]["ratios"]
+    free |= {"M0": m0, "M2": m0 * ratio["M2/M0"], "M4": m0 * ratio["M4/M0"],
+             "P2": p2, "P4": p2 * ratio["P4/P2"], "P6": p2 * ratio["P6/P2"]}
+    corrected = Hamiltonian(ion("Er3+"), PointGroup("C3v")).solve(
+        {**free, **data["parameters"]["values"]})
+    z1 = data["published_calculated"]["4I15/2"][0]
+    for scheme, low, high, split in ((cw, -17.5, -4.9, 0.65), (corrected, -49.2, -13.2, 2.2)):
+        offsets, worst = [], 0.0
+        for label, theirs in data["published_calculated"].items():
+            multiplet = scheme.multiplet(data["starkfield_labels"].get(label, label))
+            ours, theirs = multiplet.energies - scheme.energies[0], np.array(theirs) - z1
+            offsets.append(ours.mean() - theirs.mean())
+            worst = max(worst, np.abs(ours - theirs - offsets[-1]).max())
+        assert (min(offsets[1:]), max(offsets[1:])) == pytest.approx((low, high), abs=0.06)
+        assert worst == pytest.approx(split, abs=0.06)
+
+
 def test_moull_g_values():
     """All 15 doublets to the printed 0.01, with the two columns of Table 4 exchanged.
 

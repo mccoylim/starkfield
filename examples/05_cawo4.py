@@ -71,7 +71,8 @@ def main():
         published = (data["parameter_sets"]["B"] if key == "nd" else data["parameters"])["values"]
         levels = {m: rows for m, rows in data["levels"].items() if m not in skip}
         problems = no_j_mixing(Ion(name), levels)
-        n = sum(len(p.energies) for p in problems)
+        seen = [sum(not np.isnan(e) for e in p.energies) for p in problems]
+        n, informative = sum(seen), sum(k for k in seen if k > 1)
         proof = certify(problems, (-2500, 2500), names=NAMES, near=0.02)
 
         observed = {m: [{"energy": r[0], "irrep": IRREP[r[2]]} for r in rows]
@@ -83,7 +84,8 @@ def main():
                  if m.chi2 < 1.02 * mixed.chi2]
         theirs = np.sqrt(chi2_of(problems, published) / n)
         out[key] = r = {
-            "n": n, "published": published, "published_rms": theirs,
+            "n": n, "informative": informative, "published": published, "published_rms": theirs,
+            "dof": informative - sum(k > 1 for k in seen) - len(NAMES),
             "certified_rms": np.sqrt(proof.chi2 / n), "certified": dict(zip(NAMES, proof.x)),
             "finished": proof.finished, "gap": proof.gap, "regions": len(proof.regions),
             "mixed_rms": mixed.rms, "mixed": {k: mixed.values[k] for k in NAMES},
@@ -93,15 +95,16 @@ def main():
         def row(values):
             return "  ".join(f"{values[k]:7.0f}" for k in NAMES)
 
-        print(f"\n{name} in CaWO4, {n} levels, rms in cm^-1")
+        print(f"\n{name} in CaWO4, {n} levels ({r['dof']} degrees of freedom), rms in cm^-1")
         print(f"{'':36}{'rms':>6}  " + "  ".join(f"{k:>7}" for k in NAMES))
         print(f"{'published set, no J mixing':36}{r['published_rms']:6.2f}  {row(published)}")
         print(f"{'certified minimum, no J mixing':36}{r['certified_rms']:6.2f}  "
               f"{row(r['certified'])}")
         print(f"{'refit with J mixing':36}{r['mixed_rms']:6.2f}  {row(r['mixed'])}")
         print(f"{'  errors (scaled by chi2/dof)':44}{row(r['errors'])}")
-        print(f"Certificate: finished {proof.finished}, {len(proof.regions)} regions within 2 % "
-              "(B44, B64 and -B44, -B64 give the same levels).")
+        print(f"Certificate, search box |B^k_q| <= 2500 cm^-1: finished {proof.finished}, "
+              f"{len(proof.regions)} regions within 2 %\n(B44, B64 and -B44, -B64 give the same "
+              "levels).")
         print(f"J-mixed refit: minima within 1 % in rms: {len(close)}; leave-one-out rms "
               f"{loo.rms:.1f}.")
         for other in close[1:]:

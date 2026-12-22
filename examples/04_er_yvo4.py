@@ -62,7 +62,10 @@ def main(plot=None, full=False):
     both = min(tries, key=lambda r: r.chi2)
 
     at_published = Hamiltonian(Ion("Er3+"), "D2d").solve({**free, **published})
-    out = {"n_levels": best.n_data, "published_rms": rms(published), "near_rms": near.rms,
+    seen = [sum(v["energy"] is not None for v in rows) for rows in levels.values()]
+    informative = sum(n for n in seen if n > 1)     # one level and a free centre says nothing
+    out = {"informative": informative, "dof": informative - sum(n > 1 for n in seen) - len(names),
+           "n_levels": best.n_data, "published_rms": rms(published), "near_rms": near.rms,
            "best_rms": best.rms, "best": {n: best.values[n] for n in names},
            "errors": {n: best.scaled_errors[n] for n in names}, "close": close,
            "loo_rms": loo.rms, "loo_spread": np.ptp(loo.values, axis=0),
@@ -80,6 +83,7 @@ def main(plot=None, full=False):
         print(f"{f'minimum {k + 1} of many starts':30}{value:6.2f}  {row(params)}")
     print(f"{'errors (scaled by chi2/dof)':38}{row(out['errors'])}")
     print(f"{'levels and ground g':30}{out['joint_level_rms']:6.2f}  {row(both.values)}")
+    print(f"{informative} informative levels, {out['dof']} degrees of freedom.")
     print(f"\nLeave one level out ({best.n_data} fits): rms of the prediction {loo.rms:.1f} cm^-1; "
           f"the rms of the fit is {best.rms:.2f}.")
     print(f"Ground g_par, g_perp: measured {measured['g_par']}, {measured['g_perp']}; published "
