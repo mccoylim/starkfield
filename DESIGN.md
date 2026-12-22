@@ -50,6 +50,10 @@ uncertainties and, where the mathematics allows it, a certificate of optimality.
 - Shells more than half full use the tables of the conjugate shell with the standard sign rules
   (zeta, C^k_q, T_i change sign; F^k, alpha, beta, gamma, M^k, P^k, L, S do not; a one-body double
   tensor w^(kappa k) takes (-1)^(kappa+k+1)), so published parameters for n > 7 can be used as printed.
+  Exception: T2 for n > 7 is -T2 plus a multiple of the F^k operator e3, as in dieke and qlanth.
+- Magnetic operators come in named variants. `M0 M2 M4 P2 P4 P6` are correct; `M0_soo`, `M0_ss` are the
+  spin-other-orbit and spin-spin parts; `M0_cw ... P6_cw` are the old Crosswhite tables with their known
+  errors, needed only to reproduce fits made with them (Carnall 1989). Literature sets use the names they need.
 
 ## Modules and public API
 
