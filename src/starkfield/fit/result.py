@@ -21,6 +21,7 @@ __all__ = ["FitResult", "Identifiability", "Optimality"]
 
 #: Relative singular value of the column-scaled Jacobian below which a direction is undetermined.
 RANK_TOL = 1e-6
+MORE_STARTS = "more starts (n_starts) may find a better one."
 
 
 @dataclass
@@ -171,6 +172,15 @@ class FitResult:
         """Do the data determine all free parameters (dof >= 0 and no undetermined combination)?"""
         return self.dof >= 0 and not self.identifiability.undetermined
 
+    @property
+    def certified(self) -> bool:
+        """Has a finished certificate shown that no parameters give a lower chi2?"""
+        cert = self.certificate
+        if cert is None or not cert.finished:
+            return False
+        tolerance = max(cert.rel_tol * self.chi2, cert.abs_tol) + CHI2_TOL * (1 + self.chi2)
+        return bool(self.chi2 - cert.lower_bound <= tolerance)
+
     def table(self) -> list[dict]:
         """One dict per datum: label, observed, calculated, difference (calc. - obs.), irrep."""
         return self.problem.rows(self.x, self.match)
@@ -190,8 +200,9 @@ class FitResult:
     def _best_fit(self) -> str:
         wrong = getattr(self.problem, "contradiction", lambda *_: "")(self.x, self.match)
         text = f"{wrong} " if wrong else ""
-        text += (f"chi2 = {self.chi2:.6g}, {self.n_data} data, dof = {self.dof}, "
-                 f"rms = {self.rms:.4g}")
+        text += f"chi2 = {self.chi2:.6g}, {self.n_data} data, dof = {self.dof}"
+        if np.isfinite(self.rms):
+            text += f", rms = {self.rms:.4g}"
         if np.isfinite(self.sigma):
             text += f", sigma = {self.sigma:.4g}"
         text += f"; method '{self.method}'"
@@ -212,8 +223,7 @@ class FitResult:
                 where = "inside the box " + ", ".join(
                     f"{a:.6g} <= {n} <= {b:.6g}" for n, a, b in zip(self.free, cert.lo, cert.hi))
             gap = self.chi2 - cert.lower_bound
-            tolerance = max(cert.rel_tol * self.chi2, cert.abs_tol) + CHI2_TOL * (1 + self.chi2)
-            if cert.finished and gap <= tolerance:
+            if self.certified:
                 text = (f"certified {where}: for this assignment no parameters give chi2 below "
                         f"{cert.lower_bound:.6g}.")
             else:
@@ -230,17 +240,18 @@ class FitResult:
 
     def _parameters(self) -> str:
         if self.determined:
-            if self.dof == 0:
-                return ("as many data as unknowns: the errors rest on the given sigmas alone, and "
-                        "the fit cannot test the model.")
             held = self.optimality.active
+            text = f"{', '.join(held)}: at a bound, no error bar. " if held else ""
+            if self.dof == 0:
+                text += "As many data as unknowns: the fit cannot test the model"
+                return text + (", and the errors rest on the given sigmas alone."
+                               if len(held) < len(self.x) else ".")
             if not held:
                 return "all determined to first order by the data."
-            text = f"{', '.join(held)}: at a bound, no error bar."
             if len(held) < len(self.x):
-                text += (" The others are determined to first order by the data for these fixed "
+                text += ("The others are determined to first order by the data for these fixed "
                          "values.")
-            return text
+            return text.rstrip()
         ident = self.identifiability
         open_ = len(ident.undetermined)
         count = (f"{self.n_data} independent data for {len(self.x) + self.n_offsets} unknowns. "
@@ -285,10 +296,15 @@ class FitResult:
         errors = self.errors
         for name, value in self.values.items():
             error = errors[name]
-            shown = _number(error, 1) if np.isfinite(error) else "--"
-            lines.append(rf"{name.replace('_', chr(92) + '_')} & {value:.1f} & {shown} \\")
+            digits = 1                                      # two significant digits of the error
+            if np.isfinite(error) and error > 0:
+                digits = max(1 - int(f"{error:.1e}".split("e")[1]), 0)
+            shown = _number(error, digits) if np.isfinite(error) else "--"
+            number = f"{value:.{digits}f}" if np.isfinite(error) else f"{value:.4g}"
+            lines.append(rf"{name.replace('_', chr(92) + '_')} & {number} & {shown} \\")
         lines += [r"\hline", rf"$\chi^2$ / dof & {self.chi2:.3g} / {self.dof} & \\",
-                  rf"rms & {self.rms:.3g} & \\", r"\hline", r"\end{tabular}"]
+                  *([rf"rms & {self.rms:.3g} & \\"] if np.isfinite(self.rms) else []),
+                  r"\hline", r"\end{tabular}"]
         return "\n".join(lines)
 
     def to_dict(self) -> dict:
@@ -376,12 +392,65 @@ def _echelon(rows: np.ndarray) -> np.ndarray:
     return rows
 
 
-def identify(problem: Problem, x: np.ndarray, match, jacobian: np.ndarray) -> Identifiability:
-    length, s, _, null = scaled_svd(jacobian)
+def first_order(problem: Problem, x: np.ndarray, match, r: np.ndarray, jacobian: np.ndarray
+                ) -> np.ndarray:
+    """The Jacobian, with zeros for parameters whose first-order effect means nothing.
+
+    Near B44 = 0 the levels change with B44^2; the slope is then not exactly zero, and its inverse
+    is an absurd error bar. So go along the stated error of each parameter (others readjusted), or
+    as far as the bounds allow. If the residuals change there by more than 10 times what J
+    predicts, the slope of that parameter is set to zero.
+    """
+    jacobian = jacobian.copy()
+    for _ in x:
+        length, s, vt, null = scaled_svd(jacobian)
+        if len(null):
+            keep = np.linalg.norm(jacobian, axis=0) > 0
+            if len(null) > np.sum(~keep):                   # other combinations are open anyway
+                break
+        else:
+            keep = np.ones(len(x), bool)
+        if not keep.any():
+            break
+        length, s, vt, _ = scaled_svd(jacobian[:, keep])
+        covariance = np.zeros((len(x), len(x)))
+        covariance[np.ix_(keep, keep)] = (vt.T / s**2) @ vt / np.outer(length, length)
+        excess = [_curvature(problem, x, match, r, jacobian, covariance[:, j]
+                             / math.sqrt(covariance[j, j])) if keep[j] else 0.0
+                  for j in range(len(x))]
+        worst = int(np.argmax(excess))
+        if excess[worst] <= 10:
+            break
+        jacobian[:, worst] = 0.0
+    return jacobian
+
+
+def _curvature(problem: Problem, x, match, r, jacobian, d) -> float:
+    """(Change of r - linear prediction) / linear prediction for the step d, |J d| = 1, shortened
+    to stay inside the bounds; the longer of the two sides."""
+    room = [np.min(np.where(side * d > 0, problem.hi - x, x - problem.lo)[d != 0]
+                   / np.abs(d[d != 0])) for side in (1, -1)]
+    side = 1 if room[0] >= room[1] else -1
+    t = side * min(1.0, float(max(room)))
+    try:
+        change = np.linalg.norm(problem.residual(x + t * d, match) - r - t * (jacobian @ d))
+    except ValueError:                                      # a function without a value there
+        return 0.0
+    return float(change / abs(t)) if t and change > 1e-3 else 0.0
+
+
+def identify(problem: Problem, x: np.ndarray, match, jacobian: np.ndarray, active: np.ndarray
+             ) -> Identifiability:
+    """What the data determine, with the parameters at a bound held there."""
+    inside = np.flatnonzero(~active)
+    if not len(inside):
+        return Identifiability(np.zeros(0), [])
+    length, s, _, null = scaled_svd(jacobian[:, inside])
     relative = s / s[0] if s[0] > 0 else s
     if not len(null):
         return Identifiability(relative, [])
-    directions = _echelon(null) / length
+    directions = np.zeros((len(null), len(x)))
+    directions[:, inside] = _echelon(null) / length
     directions /= np.abs(directions).max(axis=1, keepdims=True)
     named = [{n: float(v) for n, v in zip(problem.names, d) if v} for d in directions]
     acts = [_acts(problem, x, match, jacobian, d) for d in directions]
@@ -410,12 +479,20 @@ def _acts(problem: Problem, x: np.ndarray, match, jacobian: np.ndarray, d: np.nd
     return False
 
 
-def _at_bound(problem: Problem, x: np.ndarray, gradient: np.ndarray) -> np.ndarray:
-    """Parameters at a bound that chi2 would like to cross."""
-    width = problem.hi - problem.lo
-    near = np.where(np.isfinite(width), 1e-5 * width, 1e-6 * np.abs(x))
+def _at_bound(problem: Problem, x: np.ndarray, jacobian: np.ndarray, r: np.ndarray) -> np.ndarray:
+    """Parameters at a bound that chi2 would like to cross.
+
+    "At" is measured by the data, not by the width of the box: the distance is below 1e-6 of the
+    standard deviation, or of the step beyond the bound that would minimise chi2.
+    """
+    length = np.linalg.norm(jacobian, axis=0)
+    seen = length > 1e-12 * length.max(initial=0.0)
+    size = np.where(seen, length, 1.0)
+    slope = np.where(seen, jacobian.T @ r / size, 0.0)
+    near = np.where(seen, 1e-6 * np.maximum(1.0, np.abs(slope)) / size, 0.0)
+    near = np.minimum(near, 1e-6 * (problem.hi - problem.lo))
     low, high = x - problem.lo <= near, problem.hi - x <= near
-    return (low & (gradient >= 0)) | (high & (gradient <= 0))
+    return (low & (slope >= 0)) | (high & (slope <= 0))
 
 
 def optimality(problem: Problem, x: np.ndarray, match, r: np.ndarray, jacobian: np.ndarray
@@ -424,7 +501,7 @@ def optimality(problem: Problem, x: np.ndarray, match, r: np.ndarray, jacobian: 
     length = np.linalg.norm(jacobian, axis=0)
     length = np.where(length > 1e-12 * length.max(initial=0.0), length, 1.0)
     gradient = 2 * jacobian.T @ r / length
-    active = _at_bound(problem, x, gradient)
+    active = _at_bound(problem, x, jacobian, r)
     inside = np.flatnonzero(~active)
     names = [problem.names[i] for i in np.flatnonzero(active)]
     if not len(inside):
@@ -435,7 +512,7 @@ def optimality(problem: Problem, x: np.ndarray, match, r: np.ndarray, jacobian: 
 
     hessian = np.empty((len(inside), len(inside)))
     for column, j in enumerate(inside):
-        h = 1e-4 * (abs(x[j]) or min(1.0, 1 / length[j]))
+        h = 1e-4 * max(abs(x[j]), min(1.0, 1 / length[j]))
         up, down = x.copy(), x.copy()
         up[j], down[j] = min(x[j] + h, problem.hi[j]), max(x[j] - h, problem.lo[j])
         hessian[:, column] = (slope(up) - slope(down)) / (up[j] - down[j])
@@ -448,18 +525,18 @@ def analyse(problem: Problem, found: Search) -> FitResult:
     """Statistics of the best solution of a search."""
     best: Local = found.best
     x, match = best.x, best.match
-    r, jacobian = problem.residual(x, match), problem.jacobian(x, match)
+    r = problem.residual(x, match)
+    jacobian = first_order(problem, x, match, r, problem.jacobian(x, match))
     chi2 = float(r @ r)
     dof = len(r) - len(x) - problem.n_offsets
     local, active = optimality(problem, x, match, r, jacobian)
-    ident = identify(problem, x, match, jacobian)
+    ident = identify(problem, x, match, jacobian, active)
     covariance = covariance_matrix(jacobian, dof, active)
     rms, sigma = problem.spread(r, dof)
     minima = [Minimum(problem.all_params(s.x), s.chi2, n) for s, n in found.minima]
     warnings = _warnings(best, chi2, dof, local, ident, covariance, minima, problem.names)
     if found.refined >= 10 and minima[0].found == 1:
-        warnings.append(f"Only one of {found.refined} starts reached this minimum; more starts "
-                        "(n_starts) may find a better one.")
+        warnings.append(f"Only one of {found.refined} starts reached this minimum; {MORE_STARTS}")
     warnings += found.notes + problem.warnings(x, match)
     return FitResult(problem, match, found.method, x, problem.all_params(x), covariance, chi2,
                      len(r), problem.n_offsets, float(rms), float(sigma), local, ident, minima,
@@ -475,7 +552,7 @@ def _warnings(best, chi2, dof, local, ident, covariance, minima, names) -> list[
     elif dof > 0 and chi2 / dof > 2:
         out.append(f"chi2/dof = {chi2 / dof:.3g}: the sigmas are too small or the model is "
                    "incomplete; the errors from the sigmas are then too small.")
-    if not ident.undetermined and len(names) > 1 and ident.singular_values[-1] < 1e-3:
+    if not ident.undetermined and np.min(ident.singular_values, initial=1.0) < 1e-3:
         out.append("One combination of parameters is determined only very weakly; the linear error "
                    "bars may be poor, use the profile likelihood.")
     if local.active:

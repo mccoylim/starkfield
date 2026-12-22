@@ -22,15 +22,22 @@ can imitate projected out, W keeping its rank. So (J^T J)^-1 is the block for x 
 of the joint fit of x, W, background and gains, and J^T r is the exact gradient. The numbers of
 independent intensities, background coefficients and gains are ``n_offsets`` and reduce the degrees
 of freedom. A combination of intensities counts if changing it by the size of W changes chi2 by
-more than 1.
+more than chi2 per pixel, whatever the scale of the sigmas.
 
 **Correlated pixels.** The errors are right only if ``sigma`` and ``correlation`` of the map
 describe its noise. The noise is assumed Gaussian, independent between fields, with correlation
 rho^|i-j| between pixels i and j of one spectrum. Each residual is replaced by the part that its
-neighbour does not predict, (r_i - rho r_{i-1}) / sqrt(1 - rho^2), which makes N pixels N
-independent data. A smooth line shape then counts as if there were only N (1 - rho)/(1 + rho)
-independent pixels. The fit warns if the remaining residuals of neighbours are correlated: rho is
-too small, or the model is incomplete.
+neighbour does not predict, (r_i - rho r_{i-1}) / sqrt(1 - rho^2), or with rho^k if the last valid
+pixel is k steps away. This makes N pixels N independent data. A smooth line shape then counts as
+if there were only N (1 - rho)/(1 + rho) independent pixels. The fit warns if the remaining
+residuals of neighbours are correlated: rho is wrong, or the model is incomplete.
+
+**Limits.** The factor nu of absorption, nu^3 of emission, and stimulated emission are left out.
+They are constant over a narrow window at an energy far above k_B T; the fit warns otherwise. W has
+N^2 real numbers for N pairs of states. Time reversal leaves N(N + 1)/2 if the light is linearly
+polarised or unpolarised and the transition purely electric or purely magnetic dipole. This is not
+used: the surplus numbers cost precision, not correctness. There is no dark offset in transmission,
+and no gain together with a saturating detector.
 """
 from __future__ import annotations
 
@@ -39,29 +46,25 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 
 import numpy as np
-from scipy import constants as sc
-from scipy.linalg import cho_factor, cho_solve
 from scipy.special import wofz
 
-from ..constants import C_SI, E_SI, G_S, GHZ, H_SI, K_B, MU_B
+from ..constants import K_B
 from ..field import unit_factor
 from ..hamiltonian import Hamiltonian
-from ..hyperfine import Isotope, _couplings, isotope
-from ..magnetism import g_tensor
+from ..hyperfine import Isotope, isotope
 from ..optical import to_wavenumber
 from ..radial import radial_integrals
 from ._core import Problem, search
+from ._field_states import _TENSOR, _electronuclear, _Ion, _Side, _ZeroField
+from .intensity import _by_block, _features, _hermitian_basis, _psd_gap, _solve_psd, _tangent
 from .levels import LevelFit
 from .result import FitResult, analyse
 
 __all__ = ["FieldMap", "Transition", "GValue", "Gap", "InFieldFit", "MapReport"]
 
-#: e^2 / (12 m_e) in cm^-1 T^-2 angstrom^-2.
-_DIAMAGNETIC = E_SI**2 / (12 * sc.m_e) * 1e-20 / (H_SI * C_SI * 100)
 _FIELD_UNITS = {"T": 1.0, "mT": 1e-3, "G": 1e-4, "rad": 1.0, "deg": math.pi / 180}
 _ORBITAL = ("k_par", "k_perp")
 _NONE = Isotope("no nuclear spin", 0.0, 0.0)
-_TENSOR = {"Pxx": (0, 0), "Pyy": (1, 1), "Pzz": (2, 2), "Pxy": (0, 1), "Pxz": (0, 2), "Pyz": (1, 2)}
 #: Bounds that hold without being asked for.
 _LIMITS = {"gauss": (0, np.inf), "lorentz": (0, np.inf), "strain": (0, np.inf), "T": (1e-3, np.inf),
            "pumping": (0, 1), "saturation": (1e-12, np.inf), "abundance": (0, np.inf),
@@ -141,7 +144,9 @@ class FieldMap:
     direction : (theta, phi) in radians, or a 3-vector, of the field in the crystal frame; for a
         rotation the direction at angle zero.
     sites : 3 x 3 rotations R of sites that are symmetry images of the first one: the field acts on
-        site R as R^T B does on the first. Default: one site. A rotation about any other axis is a
+        site R as R^T B does on the first. Default: one site. An improper operation counts as
+        its proper part -R, because fields and magnetic moments are axial vectors: an inversion
+        image responds like the original. A rotation about any other axis is a
         ``"phi"`` scan with sites=[R], R turning the crystal into the frame of the rotation.
     shared_operator : all sites have the same transition operator, with relative weights
         ``weight1``, ``weight2``... (default 1). Otherwise each site has its own, as polarised light
@@ -157,17 +162,20 @@ class FieldMap:
     background : degree of a polynomial in the photon energy for each field, or None.
     gains : fit a relative gain for each field (mean 1; linear response only).
     sigma : standard deviation of a pixel, a number or an array like ``intensity``. Default:
-        estimated from the differences of neighbours, which assumes lines wider than a pixel.
+        estimated from the differences of neighbours, which assumes smooth spectra. Lines a few
+        pixels wide or lines all over the window make it 10 to 30 % too large.
     correlation : rho of neighbouring pixels of a spectrum, see the module docstring.
 
     Parameters of a map, in cm^-1, T, K and radians, as ``"<name>.<parameter>"``
     -----------------------------------------------------------------------
     ``gauss``, ``lorentz`` : FWHM of the two parts of a Voigt profile (at least one is needed).
     ``T`` : temperature. ``nu0``, ``nu1``... or ``offset`` : positions, see ``absolute``.
-    ``strain`` : adds strain * (shift of the line from its zero-field position) to the Gaussian
-    width in quadrature (spread of g). ``pumping`` : 0 thermal populations, 1 equal populations of
-    the initial group. ``scale``, ``B0`` : true field = scale (field - B0). ``B`` : field of a
-    rotation (T). ``theta``, ``phi`` : direction; ``weight<s>``, ``saturation``: see above.
+    ``strain`` : relative spread of g. It adds strain * (magnetic part of the photon energy) to the
+    Gaussian width in quadrature; without level mixing this part is the shift from zero field. Its
+    effect starts with strain^2, so a fit that starts at 0 is started at 0.05. ``pumping`` : 0
+    thermal populations, 1 equal populations of the initial group. ``scale``, ``B0`` : true field =
+    scale (field - B0). ``B`` : field of a rotation (T). ``theta``, ``phi`` : direction;
+    ``weight<s>``, ``saturation``: see above.
     """
 
     spectral: np.ndarray
@@ -222,6 +230,7 @@ class FieldMap:
         if any(r.shape != (3, 3) or not np.allclose(r @ r.T, np.eye(3), atol=1e-6)
                for r in self.sites):
             raise ValueError("sites must be 3 x 3 rotation matrices")
+        self.sites = [r * np.sign(np.linalg.det(r)) for r in self.sites]      # axial vectors
         if self.sigma is None:
             d = np.diff(self.intensity, axis=0)
             spread = 1.4826 * np.nanmedian(np.abs(d - np.nanmedian(d)))       # 1.4826 MAD: normal
@@ -266,205 +275,6 @@ class FieldMap:
         return np.array([B @ r for r in self.sites])                          # (R^T B)_a = B_b R_ba
 
 
-# ------------------------------------------------------------------------------ states
-
-@dataclass(eq=False)
-class _Manifold:
-    """Zero-field states |p> of some multiplets, and H(B) between them (cm^-1).
-
-    H(B) = H0 + sum_a B_a Z_a + sum_ab B_a B_b H2_ab; ``ranks[i]`` are the positions of the states
-    of level i. ``error``: size of the couplings that second order leaves out, per T^2.
-    """
-
-    vectors: np.ndarray
-    H0: np.ndarray
-    Z: np.ndarray
-    H2: np.ndarray
-    ranks: list
-    error: float
-
-    def group(self, levels) -> tuple[np.ndarray, float]:
-        """Zero-field states of these levels in the basis |p>, and their mean energy.
-
-        The basis inside the group is the one closest to the vectors |p>, so that it changes
-        smoothly with the parameters.
-        """
-        ranks = self.positions(levels)
-        e, v = np.linalg.eigh(self.H0)
-        u, _, wh = np.linalg.svd(v[np.ix_(ranks, ranks)])
-        return v[:, ranks] @ (u @ wh).conj().T, float(e[ranks].mean())
-
-    def positions(self, levels) -> np.ndarray:
-        if levels is None:
-            return np.arange(len(self.H0))
-        if max(levels) >= len(self.ranks):
-            raise ValueError(f"level {max(levels)} does not exist: the manifold has only "
-                             f"{len(self.ranks)} levels")
-        return np.concatenate([self.ranks[i] for i in levels])
-
-    def in_field(self, B: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-        """(energies (n_B, m), eigenvectors (n_B, m, m)) at the fields (n_B, 3)."""
-        m = len(self.H0)
-        square = (B[:, :, None] * B[:, None, :]).reshape(len(B), 9)
-        h = (B @ self.Z.reshape(3, -1) + square @ self.H2.reshape(9, -1)).reshape(-1, m, m)
-        return np.linalg.eigh(self.H0 + h)
-
-
-class _ZeroField:
-    """Zero-field solution of one parameter set, and its manifolds."""
-
-    def __init__(self, model: _Ion, scheme, values: dict):
-        self.model, self.scheme = model, scheme
-        self.moments = [values["k_par" if a == "z" else "k_perp"] * model.ion.operator("L" + a)
-                        + G_S * model.ion.operator("S" + a) for a in "xyz"]      # -mu_a / mu_B
-        self.states = scheme.states
-        self.manifolds = {key: self._manifold(key) for key in model.keys}
-
-    def _manifold(self, key) -> _Manifold:
-        scheme, starts = self.scheme, np.r_[0, np.cumsum(self.scheme.degeneracy)]
-        labels = key if isinstance(key, tuple) else (key,)
-        levels = (np.arange(len(scheme)) if key is None else
-                  np.unique(np.concatenate([scheme.multiplet(n).indices for n in labels])))
-        inside = np.concatenate([np.arange(starts[i], starts[i + 1]) for i in levels])
-        outside = np.setdiff1d(np.arange(len(self.states)), inside)
-        v, rest = scheme.vectors[:, inside], scheme.vectors[:, outside]
-        images = np.array([MU_B * (m @ v) for m in self.moments])
-        across = rest.conj().T @ images                                       # <q|Z_a|p>
-        gap = self.states[inside] - self.states[outside][:, None]
-        gap = np.where(np.abs(gap) < 1e-6, np.inf, gap)
-        h2 = np.array([[(a / gap).conj().T @ b + a.conj().T @ (b / gap) for b in across]
-                       for a in across]) / 2
-        r2 = self.model.r2
-        if r2:
-            h2 = h2 - _DIAMAGNETIC * r2 * np.array(
-                [[v.conj().T @ (q @ v) for q in row] for row in self.model.quadrupole])
-        error = float(np.max(np.abs(across / gap), initial=0.0)) ** 2
-        sizes = np.r_[0, np.cumsum(scheme.degeneracy[levels])]
-        ranks = [np.arange(a, b) for a, b in zip(sizes, sizes[1:])]
-        return _Manifold(v, np.diag(self.states[inside]), v.conj().T @ images, h2, ranks, error)
-
-    def moved(self, name: str, step: float) -> _ZeroField:
-        """The same for parameter ``name`` changed by ``step``, by first-order perturbation theory.
-
-        The states |p> take up their first-order admixtures, H0 its matrix elements between the |p>.
-        The error is of second order in the step and cancels in a central difference; the change of
-        the small second-order field terms is neglected.
-        """
-        operator, everything = self.model.hamiltonian.operator(name), self.scheme.vectors
-        out = {}
-        for key, m in self.manifolds.items():
-            elements = everything.conj().T @ (operator @ m.vectors)           # <n|dH/dp|p>
-            energies = np.diag(m.H0).real
-            gap = energies - self.states[:, None]
-            overlap = np.sum(np.abs(everything.conj().T @ m.vectors) ** 2, axis=1) > 0.5
-            gap[overlap] = np.inf                                       # n inside the manifold
-            v = m.vectors + step * (everything @ (elements / np.where(gap == 0, np.inf, gap)))
-            h0 = m.H0 + step * (m.vectors.conj().T @ (operator @ m.vectors))
-            z = np.array([MU_B * (v.conj().T @ (o @ v)) for o in self.moments])
-            out[key] = replace(m, vectors=v, H0=h0, Z=z)
-        new = object.__new__(_ZeroField)
-        new.__dict__ = dict(self.__dict__, manifolds=out)
-        return new
-
-    def g_value(self, datum: GValue) -> float:
-        manifold = self.manifolds[datum.level[0]]
-        states, _ = manifold.group(datum.level[1])
-        if states.shape[1] != 2:
-            raise ValueError(f"g value of {datum.level}: the level is not a doublet")
-        return g_tensor(states.conj().T @ (manifold.Z / MU_B) @ states).along(datum.direction)
-
-    def gap(self, datum: Gap) -> float:
-        low, high = (self.manifolds[m].group(i)[1] for m, i in (datum.lower, datum.upper))
-        return high - low
-
-
-class _Ion:
-    """Everything about the ion that does not depend on the parameters."""
-
-    def __init__(self, hamiltonian: Hamiltonian, keys, r2: float, species, neighbours: int):
-        self.hamiltonian, self.ion, self.keys, self.r2 = hamiltonian, hamiltonian.ion, keys, r2
-        self.species, self.neighbours = species, neighbours
-        self.quadrupole = _cartesian_quadrupole(self.ion)
-        self._nuclei: dict = {}
-
-    def solve(self, values: dict) -> _ZeroField:
-        known = self.hamiltonian._known
-        scheme = self.hamiltonian.solve({n: v for n, v in values.items() if n in known})
-        return _ZeroField(self, scheme, values)
-
-    def nuclear(self, nucleus: Isotope, values: dict, scheme):
-        """Couplings (GHz) of :mod:`starkfield.hyperfine` for the parameters of this isotope."""
-        p = {n.split(".")[1]: v for n, v in values.items() if n.startswith(nucleus.name + ".")}
-        key = (nucleus.name, *sorted(i for i in p.items() if i[0] not in ("abundance", "shift")))
-        if key not in self._nuclei:
-            tensor = np.zeros((3, 3))
-            for n, (a, b) in _TENSOR.items():
-                tensor[a, b] = tensor[b, a] = p[n]
-            if len(self._nuclei) > 20:
-                self._nuclei.clear()
-            self._nuclei[key] = _couplings(scheme, nucleus, r3=p.get("r3"), kappa=p["kappa"],
-                                           R_Q=p["R_Q"], lattice=tensor)
-        return self._nuclei[key]
-
-
-def _cartesian_quadrupole(ion) -> list:
-    """[[sum_i (3 r_a r_b - delta_ab)/2]] for unit vectors r_i, from the tensors C^2_q (sparse)."""
-    c = {q: ion.C(2, q) for q in range(-2, 3)}
-    s = math.sqrt(3 / 8)
-    twofold = s * (c[2] + c[-2])                                              # 3 (x^2 - y^2) / 4
-    xx, yy = twofold - c[0] / 2, -twofold - c[0] / 2
-    xy = -1j * s * (c[2] - c[-2])
-    xz, yz = s * (c[-1] - c[1]), 1j * s * (c[1] + c[-1])
-    return [[xx, xy, xz], [xy, yy, yz], [xz, yz, c[0]]]
-
-
-@dataclass(eq=False)
-class _Side:
-    """States on one side of a transition: energies (n_B, n) (cm^-1), coefficients (n_B, m, d_I, n)
-    in the basis |p> x |m_I>, overlaps (n_B, n_group, d_I, n) with the group, mean energy of the
-    group, and the electronic energies (n_B, rest) of the manifold that are not among them."""
-
-    energies: np.ndarray
-    states: np.ndarray
-    overlap: np.ndarray
-    centre: float
-    rest: np.ndarray
-
-
-def _electronuclear(ion: _Ion, zero: _ZeroField, key, levels, B, nucleus: Isotope, values) -> _Side:
-    """Electronic states in the field, then the nuclear terms between those near the group."""
-    manifold = zero.manifolds[key]
-    reference, centre = manifold.group(levels)
-    e, v = manifold.in_field(B)
-    d = round(2 * nucleus.I) + 1
-    if d == 1:
-        near, states = np.arange(e.shape[1]), v[:, :, None, :]
-        energies = e
-    else:
-        last = len(manifold.ranks) - 1
-        lo, hi = (0, last) if levels is None else (max(min(levels) - ion.neighbours, 0),
-                                                   min(max(levels) + ion.neighbours, last))
-        near = manifold.positions(range(lo, hi + 1))
-        c = ion.nuclear(nucleus, values, zero.scheme)
-        inner = v[:, :, near]
-        n = len(near)
-        h = np.zeros((len(B), n, d, n, d), complex)
-        for electron, nuclear in c.terms:
-            part = manifold.vectors.conj().T @ (electron @ manifold.vectors)
-            h += np.multiply.outer(inner.conj().transpose(0, 2, 1) @ part @ inner,
-                                   nuclear).transpose(0, 1, 3, 2, 4)
-        own = c.nuclear + np.tensordot(B, c.nuclear_zeeman, 1)                # (n_B, d, d)
-        i = np.arange(n)
-        h[:, i, :, i, :] += own
-        h = h.reshape(len(B), n * d, n * d) * GHZ
-        i = np.arange(n * d)
-        h[:, i, i] += np.repeat(e[:, near], d, axis=1)
-        energies, w = np.linalg.eigh(h)
-        states = (inner @ w.reshape(len(B), n, -1)).reshape(len(B), -1, d, n * d)
-    overlap = np.tensordot(reference.conj(), states, (0, 1)).transpose(1, 0, 2, 3)
-    return _Side(energies, states, overlap, centre, np.delete(e, near, axis=1))
-
-
 # ------------------------------------------------------------------------------ line shape
 
 def _profile(x, gauss, lorentz, voigt: bool, slopes: bool = False) -> list[np.ndarray]:
@@ -493,115 +303,6 @@ def _profile(x, gauss, lorentz, voigt: bool, slopes: bool = False) -> list[np.nd
     return [p, -dw.real * norm / s, -(p + (z * dw).real * norm) / s * by_s, -dw.imag * norm / s / 2]
 
 
-# ------------------------------------------------------------------------------ intensities
-
-def _hermitian_basis(sizes) -> np.ndarray:
-    """Orthonormal basis of the block-diagonal Hermitian matrices, shape (sum n^2, N, N): per block
-    the diagonal, then the real, then the imaginary part of each pair (as in :func:`_features`)."""
-    total, out = sum(sizes), []
-    for n, start in zip(sizes, np.cumsum([0, *sizes])):
-        rows, cols = (i + start for i in np.triu_indices(n, 1))
-        e = np.zeros((n * n, total, total), complex)
-        e[np.arange(n), start + np.arange(n), start + np.arange(n)] = 1
-        pairs = np.arange(len(rows))
-        for offset, value in ((n, math.sqrt(0.5)), (n + len(rows), 1j * math.sqrt(0.5))):
-            e[offset + pairs, rows, cols] = value
-            e[offset + pairs, cols, rows] = np.conj(value)
-        out.append(e)
-    return np.concatenate(out)
-
-
-def _features(u: np.ndarray) -> np.ndarray:
-    """Coefficients of u u^+ in :func:`_hermitian_basis`: u^+ W u = features . coefficients of W."""
-    j, k = np.triu_indices(u.shape[-1], 1)
-    pair = math.sqrt(2) * u[..., j] * u[..., k].conj()
-    return np.concatenate([np.abs(u) ** 2, pair.real, pair.imag], axis=-1)
-
-
-def _solve_psd(gram: np.ndarray, h: np.ndarray, sizes, size: float):
-    """min_W v.G.v - 2 h.v over W = sum v_k E_k >= 0; returns (v, duality gap).
-
-    ``size`` : the constant |b|^2 that makes the cost |A v - b|^2. A primal-dual interior-point
-    method (S. Boyd and L. Vandenberghe, *Convex Optimization*, 2004, chapter 11): W Z = mu 1 is
-    followed to mu = 0, Z = G v - h being the multiplier of W >= 0. It needs 10-20 steps whatever
-    the condition of G, where the first-order method of :func:`~starkfield.fit.intensity.psd_fit`
-    can need 1e5, and it ends in the interior of the set of solutions: W has the largest rank that
-    they allow.
-    The global minimum is at most ``gap`` below: cost(W*) >= cost(W) - 2 tr(W Z).
-    """
-    basis = _hermitian_basis(sizes)
-    n, flat = basis.shape[1], basis.reshape(len(basis), -1)
-    scale = np.concatenate([np.full(k, math.sqrt(max(part.mean(), 1e-300)))       # one per block
-                            for k, part in _by_block(np.diag(gram), sizes)])
-    y = math.sqrt(size) if size > 0 else 1.0
-    # the tiny ridge bounds parts of W that no pixel sees
-    g, h = gram / np.outer(scale, scale) + 1e-13 * np.eye(len(gram)), h / (scale * y)
-
-    def matrix(v):
-        return np.tensordot(v, basis, 1)
-
-    def vector(m):
-        return (flat.conj() @ m.ravel()).real
-
-    def room(m, dm):
-        """Largest step that keeps m + step dm positive, at most 1."""
-        inverse = np.linalg.inv(np.linalg.cholesky(m))
-        lowest = np.linalg.eigvalsh(inverse @ dm @ inverse.conj().T)[0]
-        return min(1.0, -0.995 / lowest) if lowest < 0 else 1.0
-
-    w = z = np.eye(n, dtype=complex)
-    v = vector(w)
-    best = v, np.inf
-    for _ in range(60):
-        dual = g @ v - h - vector(z)
-        mu = np.trace(w @ z).real / n
-        gap = 2 * n * mu + 2 * np.linalg.norm(dual) * np.linalg.norm(v)
-        if gap < best[1]:
-            best = v, gap
-        if gap < 1e-14 or gap > 1e3 * best[1]:
-            break
-        try:
-            inverse = np.linalg.inv(w)
-            k = (flat.conj() @ (z @ basis @ inverse).reshape(len(basis), -1).T).real
-            factor = cho_factor(g + (k + k.T) / 2)
-
-            def step(target):
-                dv = cho_solve(factor, target - dual)
-                return dv, matrix(dv), matrix(g @ dv + dual)
-
-            _, dw, dz = step(-vector(z))                                      # aim at mu = 0
-            a = min(room(w, dw), room(z, dz))
-            aim = mu * (np.trace((w + a * dw) @ (z + a * dz)).real / (n * mu)) ** 3
-            second = dz @ dw @ inverse
-            dv, dw, dz = step(vector(aim * inverse - z - (second + second.conj().T) / 2))
-            a = min(room(w, dw), room(z, dz))
-        except np.linalg.LinAlgError:                                         # rounding: at the end
-            break
-        v = v + a * dv
-        w, z = matrix(v), z + a * dz
-        z = (z + z.conj().T) / 2
-    return best[0] * y / scale, best[1] * y**2
-
-
-def _tangent(v: np.ndarray, sizes) -> np.ndarray:
-    """Projector (on coefficient vectors) on the changes of W that keep the rank of each block."""
-    out = np.eye(len(v))
-    for (n, part), end in zip(_by_block(v, sizes), np.cumsum([k * k for k in sizes])):
-        basis = _hermitian_basis([math.isqrt(n)])
-        e, q = np.linalg.eigh(np.tensordot(part, basis, 1))
-        empty = q[:, e <= 1e-6 * max(e[-1], 0.0)]
-        outside = empty @ empty.conj().T
-        lost = basis.reshape(n, -1).conj() @ (outside @ basis @ outside).reshape(n, -1).T
-        out[end - n:end, end - n:end] -= lost.real
-    return out
-
-
-def _by_block(v: np.ndarray, sizes) -> list[tuple[int, np.ndarray]]:
-    """(number, coefficients) of each block of order n: n^2 numbers."""
-    ends = np.cumsum([0, *(n * n for n in sizes)])
-    return [(int(b - a), v[a:b]) for a, b in zip(ends, ends[1:])]
-
-
 # ------------------------------------------------------------------------------ one map
 
 @dataclass(eq=False)
@@ -618,10 +319,13 @@ class _Lines:
 
     def each_field(self, nu: np.ndarray, voigt: bool, slopes: bool = False):
         """(index of the field, active lines, their profiles on the axis nu) for every field."""
-        for b, use in enumerate(self.active):
-            use = np.flatnonzero(use)
-            yield b, use, _profile(nu - self.nu[b, use, None], self.gauss[b, use, None],
-                                   self.lorentz, voigt, slopes)
+        for b in range(len(self.active)):
+            yield b, *self.at(b, nu, voigt, slopes)
+
+    def at(self, b: int, nu: np.ndarray, voigt: bool, slopes: bool = False):
+        use = np.flatnonzero(self.active[b])
+        return use, _profile(nu - self.nu[b, use, None], self.gauss[b, use, None],
+                             self.lorentz, voigt, slopes)
 
     def components(self, nu: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
         """Spectra (n_B, n, n_nu) and features (n_B, n, L) with n = min(n_l, L): the lines, or if
@@ -644,7 +348,8 @@ class _Solution:
     ``profiles`` : (n_B, n, n_nu) spectra of ``_Lines.components`` as they enter the residual
     (weighted, whitened, free of background). ``nuisance`` : (n_B, n, K) their amounts for each
     change that W and the gains allow; ``inverse`` : pseudo-inverse of its normal matrix, of rank
-    ``rank``.
+    ``rank``. ``n_gains`` : gains that the data determine. ``normal`` : the convex problem that W
+    solves, for its duality gap, or None.
     """
 
     lines: _Lines
@@ -659,7 +364,13 @@ class _Solution:
     nuisance: np.ndarray
     inverse: np.ndarray
     rank: int
-    gap: float
+    n_gains: int
+    normal: tuple | None
+
+    @property
+    def gap(self) -> float:
+        """Bound on chi2 - (minimum over all W >= 0); nan if that problem is not convex."""
+        return np.nan if self.normal is None else _psd_gap(*self.normal, self.v)
 
 
 class _MapModel:
@@ -671,13 +382,16 @@ class _MapModel:
         self.valid = np.isfinite(y)
         sigma = np.asarray(data.sigma, float)
         self.sigma = np.broadcast_to(sigma.T if sigma.ndim == 2 else sigma, y.shape)
-        # whitening: own weight, and weight of the previous pixel of the same spectrum
-        follows = np.zeros_like(self.valid)
-        follows[:, 1:] = self.valid[:, 1:] & self.valid[:, :-1]
-        rho = np.where(follows, data.correlation, 0.0)
+        # whitening: own weight, and weight of the last valid pixel of the same spectrum
+        n, i = len(data.nu), np.arange(len(data.nu))
+        last = np.maximum.accumulate(np.where(self.valid, i, -1), axis=1)
+        last = np.concatenate([np.full((len(y), 1), -1), last[:, :-1]], axis=1)
+        rho = np.where(self.valid & (last >= 0), data.correlation ** (i - last), 0.0)
         own = np.where(self.valid, 1 / np.sqrt(1 - rho**2), 0.0)
-        self.own = own / self.sigma
-        self.previous = (own * rho)[:, 1:] / self.sigma[:, :-1] if data.correlation else None
+        self.own, self.last = own / self.sigma, np.maximum(last, 0)
+        self.previous = (own * rho / np.take_along_axis(self.sigma, self.last, 1)
+                         if data.correlation else None)
+        self.straight = bool(np.all(last == np.where(i, i - 1, -1))) and n > 1
         self.raw = np.where(self.valid, y, 0.0)
         self.y = self.white(self.raw)
         t = 2 * (data.nu - data.nu.min()) / max(np.ptp(data.nu), 1e-300) - 1
@@ -697,14 +411,27 @@ class _MapModel:
 
     def white(self, a: np.ndarray, middle: bool = False) -> np.ndarray:
         """Weighted, decorrelated copy of a (n_B, n_nu), or with ``middle`` (n_B, any, n_nu)."""
-        own, previous = self.own, self.previous
+        own, previous, last = self.own, self.previous, self.last
         if middle:
-            own = own[:, None]
+            own, last = own[:, None], last[:, None]
             previous = None if previous is None else previous[:, None]
+        if previous is None:
+            return a * own
         out = a * own
-        if previous is not None:
-            out[..., 1:] -= previous * a[..., :-1]
-        return out
+        if self.straight:                                                     # no missing pixels
+            out[..., 1:] -= previous[..., 1:] * a[..., :-1]
+            return out
+        return out - previous * np.take_along_axis(a, np.broadcast_to(last, a.shape), -1)
+
+    def coloured(self, e: np.ndarray) -> np.ndarray:
+        """Noise of the map, (n_B, n_nu) in units of the data, from independent normal numbers e."""
+        rho, out = self.map.correlation, np.array(e, float)
+        for spectrum, valid in zip(out, self.valid):
+            pixels = np.flatnonzero(valid)
+            for i, j in zip(pixels, pixels[1:]) if rho else ():
+                known = rho ** int(j - i)
+                spectrum[j] = known * spectrum[i] + math.sqrt(1 - known**2) * spectrum[j]
+        return out * self.sigma
 
     # -------------------------------------------------------- lines
     def sides(self, zero: _ZeroField, values) -> dict:
@@ -716,7 +443,8 @@ class _MapModel:
                     for key, levels in (transition.initial, transition.final):
                         if (s, key, levels, nucleus.name) not in out:
                             out[s, key, levels, nucleus.name] = _electronuclear(
-                                self.ion, zero, key, levels, B, nucleus, values)
+                                self.ion, zero, key, levels, B, nucleus, values,
+                                self.value(values, "strain") != 0)
         return out
 
     def lines(self, zero, sides, values, sizes, keep: list | None = None) -> tuple[_Lines, list]:
@@ -742,17 +470,20 @@ class _MapModel:
                     if done is not None:
                         a, b = next(done)
                     else:
-                        a, b = self.select(i, f, population, sign, base, base + centre, values)
+                        a, b = self.select(i, f, population, sign, base, values)
                     chosen.append((a, b))
                     position = base + sign * (f.energies[:, b] - i.energies[:, a])
-                    strain = self.value(values, "strain") * (position - base - centre)
-                    width = np.sqrt(self.value(values, "gauss") ** 2 + strain**2)
+                    strain = self.value(values, "strain")
+                    if strain:
+                        strain = strain * (f.magnetic[:, b] - i.magnetic[:, a])
+                    width = np.sqrt(self.value(values, "gauss") ** 2 + strain**2
+                                    + np.zeros_like(position))
                     if transition.intensity == "md":
                         part = self.magnetic(zero, transition, rotation, i, f, a, b)[..., None]
                     else:
                         u = np.einsum("btml,bsml->blts", f.overlap[..., b].conj(),
                                       i.overlap[..., a], optimize=True)
-                        u = u.reshape(*u.shape[:2], -1)
+                        u = u.reshape(*u.shape[:2], u.shape[2] * u.shape[3])
                         part = (_features(u) if transition.intensity == "operator"
                                 else np.sum(np.abs(u) ** 2, axis=-1)[..., None])
                     full = np.zeros((*position.shape, ends[-1]))
@@ -776,7 +507,7 @@ class _MapModel:
         equal = np.sum(np.abs(side.overlap) ** 2, axis=(1, 2)) / (d * side.overlap.shape[1])
         return (1 - pumping) * thermal / total[:, None] + pumping * equal
 
-    def select(self, i: _Side, f: _Side, population, sign, base, zero_field, values):
+    def select(self, i: _Side, f: _Side, population, sign, base, values):
         """Pairs (a, b) that reach ``cutoff`` of the strongest at some field inside the window."""
         n_b, n_f, d, n = f.overlap.shape
         u = (f.overlap.conj().transpose(0, 3, 1, 2).reshape(n_b, n * n_f, d)
@@ -784,11 +515,19 @@ class _MapModel:
         strength = np.sum(np.abs(u.reshape(n_b, n, n_f, i.overlap.shape[1], -1)) ** 2, axis=(2, 3))
         strength *= population[:, None, :]
         nu = base + sign * (f.energies[:, :, None] - i.energies[:, None, :])
-        reach = (4 * np.hypot(self.value(values, "gauss"),
-                              self.value(values, "strain") * (nu - zero_field))
-                 + 50 * self.value(values, "lorentz"))
+        strain = self.value(values, "strain")
+        if strain:
+            strain = strain * (f.magnetic[:, :, None] - i.magnetic[:, None, :])
+        reach = 4 * np.hypot(self.value(values, "gauss"), strain) + 50 * self.value(values,
+                                                                                    "lorentz")
         inside = (nu > self.map.nu.min() - reach) & (nu < self.map.nu.max() + reach)
         strong = strength > self.cutoff * strength.max()
+        # which of several degenerate states carries a line is arbitrary: keep all of them
+        for at in np.flatnonzero([np.any(np.diff(e) < 1e-6) or np.any(np.diff(g) < 1e-6)
+                                  for e, g in zip(i.energies, f.energies)]):
+            lines = np.r_[-np.inf, np.sort(nu[at][strong[at]]), np.inf]
+            k = np.searchsorted(lines, nu[at])
+            strong[at] |= np.minimum(nu[at] - lines[k - 1], lines[k] - nu[at]) < 1e-6
         b, a = np.nonzero(np.any(inside & strong, axis=0))
         return a, b
 
@@ -850,7 +589,8 @@ class _MapModel:
             overlaps = weighted @ weighted.transpose(0, 2, 1)                 # (n_B, n, n)
             grams = f.transpose(0, 2, 1) @ (overlaps @ f)                     # (n_B, L, L)
             hs = (f.transpose(0, 2, 1) @ (weighted @ target[..., None]))[..., 0]
-            new, gains, gap = self._intensities(grams, hs, sizes, float(np.sum(target**2)))
+            constant = float(np.sum(target**2))
+            new, gains = self._intensities(grams, hs, sizes, constant)
             fit = ((gains[:, None] * (f @ new))[:, None] @ profile)[:, 0]
             fit = fit + self._background(slope, fit, a, value)
             if linear:
@@ -868,10 +608,14 @@ class _MapModel:
                 break
         tangent, size = self._freedom(f, v, gains, sizes)
         gram = np.tensordot(tangent, overlaps @ tangent, ((0, 1), (0, 1)))
-        inverse, rank = _pseudo_inverse(gram, size)
-        exact = linear and not self.map.gains
-        return _Solution(lines, keep, v, gains, a, self.white(self.response(a, s)[0]) - self.y,
-                         slope, back, weighted, tangent, inverse, rank, gap if exact else np.nan)
+        residual = self.white(self.response(a, s)[0]) - self.y
+        inverse, rank = _pseudo_inverse(gram, size, np.sum(residual**2) / max(self.n_data, 1))
+        own = np.diag(gram)[len(v):] * size[len(v):]
+        n_gains = int(np.sum(own > 1e-12 * own.max(initial=0.0)))
+        convex = linear and not self.map.gains
+        return _Solution(lines, keep, v, gains, a, residual, slope, back, weighted, tangent,
+                         inverse, rank, n_gains,
+                         (grams.sum(axis=0), hs.sum(axis=0), sizes, constant) if convex else None)
 
     def _without_background(self, profile, a, value, slope):
         """Weighted profiles and target of the problem linearised at the absorbance a, with the
@@ -885,30 +629,35 @@ class _MapModel:
 
     def _freedom(self, f, v, gains, sizes):
         """Changes (n_B, n, K) of the line areas that W and the gains allow, and the typical size of
-        each of the K coefficients."""
+        each of the K coefficients. A gain at its lower limit 0 is held there."""
         tangent = f @ _tangent(v, sizes) * gains[:, None, None]
         size = np.concatenate([np.full(n, np.linalg.norm(part)) for n, part in _by_block(v, sizes)])
         if self.map.gains:
             n = len(gains)
             own = np.zeros((*f.shape[:2], n))
             own[np.arange(n), :, np.arange(n)] = f @ v
-            tangent, size = np.concatenate([tangent, own], axis=2), np.r_[size, np.ones(n)]
+            tangent, size = np.concatenate([tangent, own], axis=2), np.r_[size, gains > 0]
         return tangent, size
 
-    def _intensities(self, grams, hs, sizes, size):
-        """Coefficients of W, gains of the spectra (mean 1) and duality gap of the linear problem;
-        ``grams``, ``hs``: normal equations of each spectrum. W and the gains alternate."""
+    def _intensities(self, grams, hs, sizes, constant):
+        """Coefficients of W and gains >= 0 of the spectra (mean 1, and 1 for a spectrum without
+        lines) for the linear problem; ``grams``, ``hs``: normal equations of each spectrum. W and
+        the gains alternate."""
         gains = np.ones(len(grams))
         for _ in range(500):
-            v, gap = _solve_psd(np.tensordot(gains**2, grams, 1), gains @ hs, sizes, size)
+            v = _solve_psd(np.tensordot(gains**2, grams, 1), gains @ hs, sizes, constant)
             if not self.map.gains:
                 break
             square = np.einsum("bkl,k,l->b", grams, v, v)
-            new = np.where(square > 1e-12 * square.max(), hs @ v / np.maximum(square, 1e-300), 1)
-            last, gains = gains, new / new.mean()
+            used = square > 1e-12 * square.max()
+            if not used.any():
+                break
+            new = np.maximum(hs @ v / np.where(used, square, 1.0), 0.0)
+            new = np.where(used, new / new[used].mean(), 1.0)
+            last, gains = gains, new
             if np.max(np.abs(gains - last)) < 1e-10:
                 break
-        return v, gains, gap
+        return v, gains
 
     def _background(self, slope, fit, a, value):
         """Background (in absorbance) that goes with the line part ``fit``: linear least squares."""
@@ -941,6 +690,8 @@ class _MapModel:
             parts = np.array(parts).transpose(1, 0, 2, 3)                     # (4, n, n_B, n_l)
             for b, use, shapes in lines.each_field(self.map.nu, voigt, slopes=True):
                 rates[moving, b] = sum(part[:, b, use] @ p for part, p in zip(parts, shapes))
+            for k in moving:
+                self._regular_rates(rates[k], lines, v, *changes[k][0], voigt)
             rates *= solution.slope * solution.gains[:, None]
         columns = []
         for rate, (_, direct) in zip(rates, changes):
@@ -954,20 +705,45 @@ class _MapModel:
             columns.append(d[self.valid])
         return np.array(columns).T
 
+    def _regular_rates(self, rate, lines, v, up, down, h, voigt) -> None:
+        """Replace d(spectrum)/dx where states cross or are degenerate, e.g. at B = 0.
+
+        There the lines, sorted by energy, have no derivative at x: the states that belong to them
+        change discontinuously, and |B| has a cusp. Their sum is smooth. Its central difference is
+        sum (up - down of the area) x (mean profile) + (mean area) x (up - down of the profile),
+        with the profiles at the mean of the positions at x + h and x - h.
+        """
+        mean = [(p + q) / 2 for p, q in ((up.features, down.features), (up.nu, down.nu),
+                                         (up.gauss, down.gauss))]
+        area, nu, gauss = mean[0] @ v, mean[1], mean[2]
+        here = lines.features @ v
+        width = np.min(lines.gauss, initial=np.inf) + lines.lorentz
+        jump = ((np.abs(area - here) > 1e-6 * np.abs(here).max(initial=0.0))
+                | (np.abs(nu - lines.nu) > 1e-6 * width)) & lines.active
+        between = replace(lines, nu=nu, gauss=gauss, lorentz=(up.lorentz + down.lorentz) / 2)
+        for b in np.flatnonzero(jump.any(axis=1)):
+            use, (p, *slopes) = between.at(b, self.map.nu, voigt, slopes=True)
+            rate[b] = ((up.features - down.features)[b, use] @ v) @ p / (2 * h)
+            changes = (up.nu - down.nu, up.gauss - down.gauss,
+                       np.full_like(nu, up.lorentz - down.lorentz))
+            for change, slope in zip(changes, slopes):
+                rate[b] += (area * change)[b, use] @ slope / (2 * h)
+
     def eliminated(self, solution: _Solution) -> int:
         """Number of independent intensities, background coefficients and gains."""
         counts = np.minimum(self.valid.sum(axis=1), len(self.polynomials))
         return solution.rank + int(counts.sum())
 
 
-def _pseudo_inverse(gram: np.ndarray, size: np.ndarray) -> tuple[np.ndarray, int]:
+def _pseudo_inverse(gram: np.ndarray, size: np.ndarray, noise: float) -> tuple[np.ndarray, int]:
     """Pseudo-inverse and rank of the normal matrix of the nuisance parameters, of typical ``size``.
 
-    A combination that changes chi2 by less than 1 when it changes by its full size is left out: the
-    data say nothing about it, and W >= 0 already limits it to about that size.
+    A combination that changes chi2 by less than ``noise`` = chi2 per pixel when it changes by its
+    full size is left out: the data say nothing about it, and W >= 0 already limits it to about that
+    size. For correct sigmas ``noise`` is 1; its actual value makes the choice independent of them.
     """
     e, q = np.linalg.eigh(gram * np.outer(size, size))
-    good = e > max(1.0, 1e-13 * e[-1])
+    good = e > max(noise, 1e-13 * e[-1])
     q = q[:, good] * size[:, None]
     return (q / e[good]) @ q.T, int(good.sum())
 
@@ -1059,7 +835,7 @@ class _Problem(Problem):
             in_ion = name in self.ion.hamiltonian._known
             h = _STEP if in_ion else _STEP * max(1.0, abs(values[name]))
             moved = [values | {name: values[name] + d} for d in (h, -h)]
-            zeros = [self._moved_zero(zero, name, d, v) for d, v in zip((h, -h), moved)]
+            zeros = self._moved_zero(zero, name, (h, -h), moved)
             if self.extras and shared:
                 up, down = (self._calculated(z) for z in zeros)
                 extras[:, column] = (up - down) / (2 * h) / self.spread_
@@ -1072,10 +848,10 @@ class _Problem(Problem):
     def _is_ion(self, name) -> bool:
         return name in self.ion.hamiltonian._known or name in _ORBITAL
 
-    def _moved_zero(self, zero, name, step, values):
+    def _moved_zero(self, zero, name, steps, moved) -> list[_ZeroField]:
         if name in self.ion.hamiltonian._known:
-            return zero.moved(name, step)
-        return _ZeroField(self.ion, zero.scheme, values) if name in _ORBITAL else zero
+            return zero.moved(name, steps)
+        return [_ZeroField(self.ion, zero.scheme, v) if name in _ORBITAL else zero for v in moved]
 
     def _map_change(self, m: _MapModel, sides, solution, name, h, moved, zeros):
         """What :meth:`_MapModel.derivative` needs for one parameter."""
@@ -1110,6 +886,20 @@ class _Problem(Problem):
             copy.__dict__ = dict(m.__dict__, y=m.y.copy())
             copy.y[m.valid] -= delta[start:stop]
             new.maps.append(copy)
+        return new
+
+    def simulated(self, x, match, noise) -> _Problem:
+        """The problem with other data: those calculated at x plus ``noise``, independent normal
+        numbers. For the maps these become noise of the raw pixels, with its correlation."""
+        values, _, solved = self.evaluate(x)
+        new = self.shifted(-self.residual(x, match) - noise)
+        for at, m, copy, (_, s) in zip(list(self._slices().values())[-len(self.maps):], self.maps,
+                                       new.maps, solved):
+            e = np.zeros_like(m.raw)
+            e[m.valid] = noise[at]
+            model = m.response(s.absorbance, m._saturation(values))[0]
+            copy.raw = np.where(m.valid, model + m.coloured(e), 0.0)
+            copy.y = copy.white(copy.raw)
         return new
 
     def without(self, i):
@@ -1149,21 +939,33 @@ class _Problem(Problem):
         return out
 
     def warnings(self, x, match=None):
-        _, zero, solved = self.evaluate(x)
+        values, zero, solved = self.evaluate(x)
         out = [] if self.levels is None else self.levels.warnings(self._level_x(x), match)
-        for m, (_, s) in zip(self.maps, solved):
+        for m, (sides, s) in zip(self.maps, solved):
             name, rho = m.map.name, _neighbour_correlation(s.residual, m.valid)
             if rho > max(0.05, 5 / math.sqrt(m.n_data)):
                 out.append(f"{name}: neighbouring residuals are correlated ({rho:.2f}). The noise "
                            "is correlated (set 'correlation') or the model is incomplete; the "
                            "errors are too small.")
-            if s.gap > 1e-3 * (1 + np.sum(s.residual**2)):
+            if rho < -max(0.05, 5 / math.sqrt(m.n_data)):
+                out.append(f"{name}: neighbouring residuals are anticorrelated ({rho:.2f}): "
+                           "'correlation' is too large.")
+            if len(s.lines.nu.T) == 0:
+                out.append(f"{name}: no line lies in the window.")
+            if np.inf > s.gap > 1e-3 * (1 + np.sum(s.residual**2)):
                 out.append(f"{name}: the intensities may not be optimal (chi2 gap {s.gap:.2g}).")
             top = max(np.sum(B**2, axis=-1).max() for B in m.map.fields(self.values(x)))
             used = {k for t in m.map.transitions for k, _ in (t.initial, t.final)}
-            if max(zero.manifolds[k].error for k in used) * top > 0.01:
+            if top > 0 and max(zero.manifolds[k].error for k in used) * top > 0.01:
                 out.append(f"{name}: the field mixes a manifold strongly with other multiplets; "
                            "name them together as a tuple in the Transition.")
+            energy = min(abs(sides[(0, *t.final, n.name)].centre
+                             - sides[(0, *t.initial, n.name)].centre)
+                         for t in m.map.transitions for n in self.ion.species)
+            if np.ptp(m.map.nu) > 0.1 * energy or energy < 5 * K_B * m.value(values, "T"):
+                out.append(f"{name}: the window is wide, or k_B T large, compared with the photon "
+                           "energy. The factors nu (absorption) and nu^3 (emission) and stimulated "
+                           "emission are not in the model and change the intensities.")
         return out
 
 
@@ -1194,12 +996,13 @@ class MapReport:
     """A fitted map. Arrays have the shape and order of ``FieldMap.intensity``.
 
     model : calculated intensity. chi2, n_data : of its pixels. r_squared : 1 - (residual sum of
-    squares)/(sum of squares about the mean of each field). operators : W of each (site, transition)
-    in ``blocks``, up to a unitary change of the zero-field states of the groups; its eigenvalues do
-    not depend on that. n_intensities : independent numbers in them. gap : chi2 is at most this much
-    above the minimum over all W >= 0 (nan with gains or a nonlinear detector, where the problem is
-    not convex). correlation : of neighbouring normalised residuals, 0 for a good fit. gains : per
-    field. n_effective : pixels that count for features wider than the noise correlation.
+    squares)/(sum of squares about the mean of each field). operators : W of each (site,
+    transition) in ``blocks``, up to a unitary change of the zero-field states of the groups; its
+    eigenvalues do not depend on that. n_intensities : independent numbers in them. gap : chi2 is
+    at most this much above the minimum over all W >= 0; inf if no bound was found, nan with gains
+    or a nonlinear detector, where the problem is not convex. correlation : of neighbouring
+    normalised residuals, 0 for a good fit. gains : per field. n_effective : pixels that count for
+    features wider than the noise correlation.
     """
 
     name: str
@@ -1389,6 +1192,9 @@ class InFieldFit:
             outside = np.flatnonzero((x0 < problem.lo) | (x0 > problem.hi))
             raise ValueError("start outside the bounds: "
                              + ", ".join(problem.names[i] for i in outside))
+        for i, n in enumerate(problem.names):
+            if n.endswith(".strain") and x0[i] == 0:                          # a stationary point
+                x0[i] = min(0.05, problem.hi[i] / 2)
         found = search(problem, method, x0, seed, n_starts, callback, **options)
         done = object.__new__(_Problem)
         done.__dict__ = dict(problem.__dict__)
@@ -1432,7 +1238,7 @@ class InFieldFit:
             out.append(MapReport(
                 m.map.name, model.T, float(r @ r), m.n_data, m.n_data * (1 - rho) / (1 + rho),
                 float(1 - np.sum((m.raw - model)[m.valid] ** 2) / total), list(m.blocks), operators,
-                s.rank - (len(s.gains) - 1 if m.map.gains else 0), s.gap, s.gains,
+                s.rank - max(s.n_gains - 1, 0), s.gap, s.gains,
                 _neighbour_correlation(s.residual, m.valid)))
         return out
 

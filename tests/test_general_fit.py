@@ -11,6 +11,7 @@ from starkfield import Hamiltonian, Ion, LevelFit
 from starkfield.environment import Environment
 from starkfield.fit import _core
 from starkfield.fit.general import fit, joint
+from starkfield.fit.result import covariance_matrix, identify
 from starkfield.freeion import crystal_field, free_ion, from_orthogonal, to_orthogonal
 from starkfield.ligand_field import point_charge_matrix
 from starkfield.magnetism import susceptibility
@@ -191,3 +192,77 @@ def test_fit_in_orthogonal_parameters():
     gamma, gammap = planted.pop("gamma"), start.pop("gammap")
     held, held_primed = best(dict, planted, gamma=gamma), best(primed, start, gammap=gammap)
     assert abs(held.chi2 - held_primed.chi2) > 0.01
+
+
+def test_bounds_far_away_do_not_take_the_error_bars():
+    """The error bars of a minimum inside the box do not depend on the width of the box."""
+    t = np.linspace(0, 6, 40)
+    y = 5 * np.exp(-t / 2) + 0.02 * np.random.default_rng(1).normal(size=40)
+
+    def residual(p):
+        return (p["A"] * np.exp(-t / p["tau"]) - y) / 0.02
+    free = fit(residual, ["A", "tau"], {"A": 4.0, "tau": 1.5})
+    for top in (10.0, 1e6, np.inf):
+        boxed = fit(residual, ["A", "tau"], {"A": 4.0, "tau": 1.5},
+                    {"A": (0, top), "tau": (1e-3, top)})
+        assert boxed.optimality.active == []
+        assert boxed.errors == pytest.approx(free.errors, rel=1e-5)
+
+
+@pytest.mark.parametrize("top", [1.0, 1e6, np.inf])
+def test_active_bound_is_found_in_any_box(top):
+    """y = 1 - 0.02 t with slope >= 0: the slope stops at 0 and the constant is the mean."""
+    result = fit(lambda p: (p["c"] + p["a"] * LINE_T - 1 + 0.02 * LINE_T) / 0.02, ["c", "a"],
+                 {"c": 0.9, "a": 0.5}, {"a": (0, top)})
+    assert result.optimality.active == ["a"] and result.optimality.is_minimum()
+    assert np.isnan(result.errors["a"])
+    assert result.errors["c"] == pytest.approx(0.02 / 3)
+
+
+@pytest.mark.parametrize("scale", [1.0, 1e-10, 1e4])
+@pytest.mark.parametrize("start", [0.0, 1e-20, 1e-12, -1e-7])
+def test_error_bars_of_a_parameter_that_starts_near_zero(start, scale):
+    """Closed form of a straight line, in any unit of the slope."""
+    def residual(p):
+        return (p["c"] + p["a"] / scale * LINE_T - 1.0) / 0.1
+    result = fit(residual, ["c", "a"], {"c": 1.0, "a": start * scale})
+    sxx = np.sum((LINE_T - LINE_T.mean()) ** 2)
+    assert result.errors["a"] / scale == pytest.approx(0.1 / np.sqrt(sxx), rel=1e-6)
+    assert result.optimality.is_minimum() and result.determined
+
+
+def test_parameter_that_acts_only_in_second_order():
+    """r depends on b^2: near b = 0 the slope 2 b is no basis for an error bar, far away it is."""
+    t = LINE_T - LINE_T.mean()
+    for b, known in ((0.0, False), (1e-6, False), (1e-3, False), (2.0, True)):
+        def residual(p, b=b):
+            return (p["a"] + p["b"] ** 2 * t - 1.0 - b**2 * t) / 0.1
+        result = fit(residual, ["a", "b"], {"a": 1.0, "b": b})
+        assert result.determined is known
+        assert np.isfinite(result.errors["b"]) == known
+        if not known:
+            assert "first-order effect" in result.summary()
+
+
+def test_summary_names_an_active_bound_also_without_spare_data():
+    result = fit(lambda p: np.array([p["a"] - 1.0, p["b"] + 1.0]), ["a", "b"],
+                 {"a": 0.0, "b": 1.0}, {"b": (0, 5)})
+    text = result.statements()["parameters"]
+    assert result.dof == 0 and "b: at a bound" in text and "cannot test" in text
+
+
+def test_collinear_parameter_at_a_bound_is_held():
+    """Only a + b acts; with b held at its bound, a is determined, for covariance and text alike."""
+    result = fit(lambda p: (p["a"] + p["b"] - 1.0) * LINE_T, ["a", "b"], {"a": 1.0, "b": 0.5})
+    assert not result.determined
+    jacobian = np.column_stack([LINE_T, LINE_T])
+    for held in ([False, False], [False, True]):
+        active = np.array(held)
+        ident = identify(result.problem, result.x, None, jacobian, active)
+        error = covariance_matrix(jacobian, 7, active)[0, 0]
+        assert np.isfinite(error) == (not ident.undetermined) == held[1]
+
+
+def test_latex_shows_two_digits_of_the_error():
+    result = fit(lambda p: (p["a"] - 0.0027 + 1e-4 * LINE_T) / 3e-4, ["a"], {"a": 0.0})
+    assert r"a & 0.00250 & 0.00010 " in result.to_latex()

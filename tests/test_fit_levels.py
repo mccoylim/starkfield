@@ -685,3 +685,57 @@ def test_g_slopes_do_not_depend_on_the_energy_scale():
         assert np.abs(slopes(1.0, i)).max() > 1e-4
         assert slopes(1.0, i) == pytest.approx(np.array(numeric), abs=1e-8)
         assert slopes(1e-9, i) == pytest.approx(slopes(1.0, i), rel=1e-8, abs=1e-11)
+
+
+@pytest.mark.parametrize("start", [0.0, 1e-5, 1e-2])
+def test_parameter_with_a_quadratic_effect_has_no_linear_error(start):
+    """Yb3+ in an axial field: the levels change with B44^2, at 20 cm^-1 by only half a cm^-1."""
+    p = {"zeta": 2900.0, "B20": 250.0, "B40": -400.0, "B44": 0.0, "B60": 300.0, "B64": 0.0}
+    ion = Ion("Yb3+")
+    data = simulate(Hamiltonian(ion, "D2d"), p, ("2F7/2", "2F5/2"))
+    free = ["B20", "B40", "B44", "B60"]
+    fit = LevelFit(ion, data, "D2d", free=free, fixed={"zeta": 2900.0, "B64": 0.0})
+    result = fit.fit("lm", {n: p[n] for n in free} | {"B44": start})
+    assert not result.determined and np.isnan(result.errors["B44"])
+    assert "B44 has no first-order effect" in result.summary()
+    limits = profile(result, "B44")
+    assert limits.upper == pytest.approx(-limits.lower, rel=1e-3)
+    # at the limit chi2 with the others held must exceed the threshold: they can only lower it
+    x = result.x + (np.array(free) == "B44") * limits.upper
+    assert fit.problem.chi2(x) > limits.delta
+    x = result.x + (np.array(free) == "B44") * limits.upper / 5
+    assert fit.problem.chi2(x) < limits.delta
+
+
+def test_level_fit_without_data_is_refused():
+    fit = LevelFit("Yb3+", [0.0], "D2d", free=["B20"], fixed={"zeta": 2900.0})
+    with pytest.raises(ValueError, match="no data"):
+        fit.fit("lm", {"B20": 100.0})
+
+
+def test_fit_of_g_values_alone_has_no_rms():
+    fit = LevelFit("Yb3+", [Level(0.0, g={"z": 1.0, "x": 3.0}, g_sigma=0.1)], "D2d", free=["B20"],
+                   fixed={"zeta": 2900.0, "B40": -400.0, "B60": 300.0})
+    text = fit.fit("lm", {"B20": 100.0})
+    assert "nan" not in text.statements()["best_fit"] and "nan" not in text.to_latex()
+
+
+def test_certified_fit_does_not_ask_for_more_starts():
+    """A certificate replaces what the summary says about the number of starts."""
+    p = {"B20": 200.0, "B40": -500.0, "B44": -800.0, "B60": -30.0, "B64": -300.0}
+    ion = Ion("Yb3+", basis="multiplet")
+    data = simulate(Hamiltonian(ion, "D2d"), p, ("2F7/2",))
+    fit = LevelFit(ion, data, "D2d", free=["B20", "B40"],
+                   fixed={n: p[n] for n in ("B44", "B60", "B64")})
+    good = fit.fit(n_starts=20)
+    good.warnings.append("Only one of 20 starts reached this minimum; more starts (n_starts) may "
+                         "find a better one.")
+    side = max(good.minima, key=lambda m: m.chi2)
+    assert side.chi2 > good.chi2 + 1
+    poor = fit.fit("lm", {n: side.params[n] for n in fit.problem.names})
+    poor.refined = 20
+    for result in (fit.certify(good), fit.certify(poor)):
+        text = result.summary()
+        assert result.certified and result.chi2 == pytest.approx(good.chi2, abs=1e-6)
+        assert "more starts" not in text
+    assert "of 20 starts" not in text and "method 'certify'" in text

@@ -155,7 +155,10 @@ def _refits(fit: FitResult, noise) -> tuple[list, int]:
     r = fit.problem.residual(fit.x, fit.match)
     done, failed = [], 0
     for row in noise:
-        problem = fit.problem.shifted(-r - row)         # r + delta = -noise at the best fit
+        if hasattr(fit.problem, "simulated"):           # knows where the noise enters
+            problem = fit.problem.simulated(fit.x, fit.match, row)
+        else:
+            problem = fit.problem.shifted(-r - row)     # r + delta = -noise at the best fit
         try:
             done.append((problem, refine(problem, fit.x)))
         except ValueError as error:
@@ -280,8 +283,8 @@ def coverage(fit: FitResult, n: int = 300, level: float = 0.68, seed: int = 0) -
 
 def _covariance(problem: Problem, local, dof: int) -> np.ndarray:
     jacobian = problem.jacobian(local.x, local.match)
-    gradient = jacobian.T @ problem.residual(local.x, local.match)
-    return covariance_matrix(jacobian, dof, _at_bound(problem, local.x, gradient))
+    r = problem.residual(local.x, local.match)
+    return covariance_matrix(jacobian, dof, _at_bound(problem, local.x, jacobian, r))
 
 
 # ------------------------------------------------------------------------------ MCMC

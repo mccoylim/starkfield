@@ -9,10 +9,12 @@ the reported ``gap`` bounds how far the result is above the global minimum. It c
 """
 from __future__ import annotations
 
+import math
 from collections.abc import Sequence
 from dataclasses import dataclass
 
 import numpy as np
+from scipy.linalg import cho_factor, cho_solve
 from scipy.optimize import nnls
 
 __all__ = ["LinearFit", "PSDFit", "linear_fit", "psd_fit"]
@@ -339,3 +341,173 @@ def _strictly_positive(ops) -> np.ndarray | None:
             return None
         p = p - np.clip(p @ step / length, 0.0, 1.0) * step
     return None
+
+
+# ---------------------------------------------------------------------------- many, ill-conditioned
+
+def _hermitian_basis(sizes) -> np.ndarray:
+    """Orthonormal basis of the block-diagonal Hermitian matrices, shape (sum n^2, N, N): per block
+    the diagonal, then the real, then the imaginary part of each pair (as in :func:`_features`)."""
+    total, out = sum(sizes), []
+    for n, start in zip(sizes, np.cumsum([0, *sizes])):
+        rows, cols = (i + start for i in np.triu_indices(n, 1))
+        e = np.zeros((n * n, total, total), complex)
+        e[np.arange(n), start + np.arange(n), start + np.arange(n)] = 1
+        pairs = np.arange(len(rows))
+        for offset, value in ((n, math.sqrt(0.5)), (n + len(rows), 1j * math.sqrt(0.5))):
+            e[offset + pairs, rows, cols] = value
+            e[offset + pairs, cols, rows] = np.conj(value)
+        out.append(e)
+    return np.concatenate(out)
+
+
+def _features(u: np.ndarray) -> np.ndarray:
+    """Coefficients of u u^+ in :func:`_hermitian_basis`: u^+ W u = features . coefficients of W."""
+    j, k = np.triu_indices(u.shape[-1], 1)
+    pair = math.sqrt(2) * u[..., j] * u[..., k].conj()
+    return np.concatenate([np.abs(u) ** 2, pair.real, pair.imag], axis=-1)
+
+
+def _solve_psd(gram: np.ndarray, h: np.ndarray, sizes, size: float) -> np.ndarray:
+    """Minimum of |A v - b|^2 over W = sum v_k E_k >= 0 from gram = A^T A, h = A^T b, size = |b|^2.
+
+    E_k: :func:`_hermitian_basis` of blocks of the orders ``sizes``. A primal-dual interior-point
+    method (S. Boyd and L. Vandenberghe, *Convex Optimization*, 2004, chapter 11): W Z = mu 1 is
+    followed to mu = 0, Z = G v - h being the multiplier of W >= 0. It needs 10-20 steps whatever
+    the condition of G, where :func:`psd_fit` can need 1e5, and it ends in the interior of the set
+    of solutions: W has the largest rank that they allow. :func:`_psd_gap` bounds the error.
+    """
+    seen, scale = _congruence(gram, sizes)
+    out = np.zeros(len(h))
+    if not seen.any() or size <= 0:
+        return out
+    basis = _hermitian_basis(sizes)
+    n, flat = basis.shape[1], basis.reshape(len(basis), -1)
+    y = math.sqrt(size)
+    # a coefficient that no datum sees has a unit row here and stays at 0; the tiny ridge keeps
+    # the other directions that the data hardly see bounded
+    g = np.where(np.outer(seen, seen), gram / np.outer(scale, scale), 0.0)
+    g[np.diag_indices(len(g))] += np.where(seen, 1e-14, 1.0)
+    h = np.where(seen, h / (scale * y), 0.0)
+
+    def matrix(v):
+        return np.tensordot(v, basis, 1)
+
+    def vector(m):
+        return (flat.conj() @ m.ravel()).real
+
+    def room(m, dm):
+        """Largest step that keeps m + step dm positive, at most 1."""
+        inverse = np.linalg.inv(np.linalg.cholesky(m))
+        lowest = np.linalg.eigvalsh(inverse @ dm @ inverse.conj().T)[0]
+        return min(1.0, -0.995 / lowest) if lowest < 0 else 1.0
+
+    w = z = np.eye(n, dtype=complex)
+    v = vector(w)
+    best = v, np.inf
+    for _ in range(60):
+        dual = g @ v - h - vector(z)
+        mu = np.trace(w @ z).real / n
+        error = 2 * n * mu + 2 * np.linalg.norm(dual) * np.linalg.norm(v)
+        if error < best[1]:
+            best = v, error
+        if error < 1e-14 or error > 1e3 * best[1]:
+            break
+        try:
+            inverse = np.linalg.inv(w)
+            k = (flat.conj() @ (z @ basis @ inverse).reshape(len(basis), -1).T).real
+            factor = cho_factor(g + (k + k.T) / 2)
+
+            def step(target):
+                dv = cho_solve(factor, target - dual)
+                return dv, matrix(dv), matrix(g @ dv + dual)
+
+            _, dw, dz = step(-vector(z))                                      # aim at mu = 0
+            a = min(room(w, dw), room(z, dz))
+            aim = mu * (np.trace((w + a * dw) @ (z + a * dz)).real / (n * mu)) ** 3
+            second = dz @ dw @ inverse
+            dv, dw, dz = step(vector(aim * inverse - z - (second + second.conj().T) / 2))
+            a = min(room(w, dw), room(z, dz))
+        except np.linalg.LinAlgError:                                         # rounding: at the end
+            break
+        v = v + a * dv
+        w, z = matrix(v), z + a * dz
+        z = (z + z.conj().T) / 2
+    out[seen] = best[0][seen] * y / scale[seen]
+    return out
+
+
+def _congruence(gram: np.ndarray, sizes) -> tuple[np.ndarray, np.ndarray]:
+    """(mask of the coefficients that the data see, their scales d_j d_k).
+
+    W -> D W D with a diagonal D keeps W >= 0 and gives every state the same weight in the data. A
+    state 1e-24 times weaker than the strongest one is rounding and counts as not seen.
+    """
+    power, seen, scale = np.sqrt(np.maximum(np.diag(gram), 0.0)), [], []
+    states = [part[:math.isqrt(n)] for n, part in _by_block(power, sizes)]
+    floor = 1e-24 * max((float(s.max()) for s in states), default=0.0)
+    for s in states:
+        d = np.sqrt(np.where(s > floor, s, 1.0))
+        rows, cols = np.triu_indices(len(s), 1)
+        pairs, both = d[rows] * d[cols], (s[rows] > floor) & (s[cols] > floor)
+        scale += [d**2, pairs, pairs]
+        seen += [s > floor, both, both]
+    return np.concatenate(seen), np.concatenate(scale)
+
+
+def _psd_gap(gram: np.ndarray, h: np.ndarray, sizes, size: float, v: np.ndarray) -> float:
+    """How far |A v - b|^2 can be above its minimum over all W >= 0; inf if nothing is proved.
+
+    Every u with G u - h >= 0 (as a matrix) gives the lower bound |b|^2 - u.G.u: it is the dual
+    value of y = b - A u. Here u = v + mu t, where G t >= 1 and mu makes up for what v lacks. No t
+    exists if some W >= 0 leaves the data unchanged; states that no datum sees are left out first.
+    """
+    seen, scale = _congruence(gram, sizes)
+    if not seen.any() or size <= 0:
+        return 0.0 if not v[seen].any() else np.inf
+    orders = [int(part[:math.isqrt(n)].sum()) for n, part in _by_block(seen, sizes)]
+    g = (gram / np.outer(scale, scale))[np.ix_(seen, seen)]
+    h, v = (h / scale)[seen], (v * scale)[seen]
+    orders = [n for n in orders if n]
+    basis = [_hermitian_basis([n]) for n in orders]
+    ends = np.cumsum([0, *(n * n for n in orders)])
+
+    def lowest(u):
+        return min(np.linalg.eigvalsh(np.tensordot(u[a:b], e, 1))[0]
+                   for a, b, e in zip(ends, ends[1:], basis))
+
+    rounding = 8 * len(g) * _EPS * np.linalg.norm(g)
+    e, q = np.linalg.eigh(g)
+    good = e > rounding
+    rows = np.sqrt(e[good])[:, None] * q[:, good].T                            # A up to a rotation
+    y = _strictly_positive([np.tensordot(rows[:, a:b], m, 1)
+                            for a, b, m in zip(ends, ends[1:], basis)])
+    if y is None:
+        return np.inf
+    t = q[:, good] @ (y / np.sqrt(e[good]))
+    least = lowest(g @ t) - rounding * np.linalg.norm(t)
+    if least <= 0:
+        return np.inf
+    lack = -lowest(g @ v - h) + rounding * np.linalg.norm(v) + 8 * _EPS * np.linalg.norm(h)
+    u = v + max(lack, 0.0) / least * t
+    terms = v @ g @ v, -2 * h @ v, u @ g @ u
+    return max(float(sum(terms)), 0.0) + rounding * float(v @ v + u @ u) + 8 * _EPS * size
+
+
+def _tangent(v: np.ndarray, sizes) -> np.ndarray:
+    """Projector (on coefficient vectors) on the changes of W that keep the rank of each block."""
+    out = np.eye(len(v))
+    for (n, part), end in zip(_by_block(v, sizes), np.cumsum([k * k for k in sizes])):
+        basis = _hermitian_basis([math.isqrt(n)])
+        e, q = np.linalg.eigh(np.tensordot(part, basis, 1))
+        empty = q[:, e <= 1e-6 * max(e[-1], 0.0)]
+        outside = empty @ empty.conj().T
+        lost = basis.reshape(n, -1).conj() @ (outside @ basis @ outside).reshape(n, -1).T
+        out[end - n:end, end - n:end] -= lost.real
+    return out
+
+
+def _by_block(v: np.ndarray, sizes) -> list[tuple[int, np.ndarray]]:
+    """(number, coefficients) of each block of order n: n^2 numbers."""
+    ends = np.cumsum([0, *(n * n for n in sizes)])
+    return [(int(b - a), v[a:b]) for a, b in zip(ends, ends[1:])]

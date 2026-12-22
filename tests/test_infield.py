@@ -11,7 +11,7 @@ from starkfield import Hamiltonian, Ion
 from starkfield.constants import A0_ANGSTROM, G_S, GHZ, K_B, MU_B
 from starkfield.fit import infield
 from starkfield.fit.infield import FieldMap, Gap, GValue, InFieldFit, Transition
-from starkfield.fit.intensity import psd_fit
+from starkfield.fit.intensity import _hermitian_basis
 from starkfield.fit.uncertainty import bootstrap, coverage, leave_one_out, profile
 from starkfield.hyperfine import _MAGNETIC, Isotope, _couplings
 from starkfield.optical import from_wavenumber, voigt
@@ -206,7 +206,7 @@ def test_a_line_counts_the_same_in_any_basis_of_its_doublets(yb):
     for s in (scheme, replace(scheme, vectors=vectors)):
         zero = infield._ZeroField(fit._ion, s, values)
         solution = m.solve(zero, m.sides(zero, values), values)
-        w = np.tensordot(solution.v, infield._hermitian_basis([4]), 1)
+        w = np.tensordot(solution.v, _hermitian_basis([4]), 1)
         turned.append((solution.residual, np.linalg.eigvalsh(w), w))
     assert np.allclose(turned[0][0], turned[1][0], atol=1e-5)
     assert np.sum(turned[0][0] ** 2) == pytest.approx(np.sum(turned[1][0] ** 2), rel=1e-10)
@@ -266,21 +266,46 @@ def test_emission_is_the_reverse_absorption(yb):
     assert np.abs(y - direct).max() < 2e-3 * direct.max()
 
 
-def test_strain_broadens_in_proportion_to_the_shift(yb):
-    """Second moment of the high-field line pattern at pumping = 1 grows by the extra variance."""
-    p = {**YB, **SHAPE, "m.nu0": 0.0, "m.pumping": 1.0}
-    nu = np.linspace(-40, 40, 2001)
-    data = blank(nu, np.array([0.0, 5.0]),
-                 Transition(("2F7/2", 0), ("2F5/2", 0), intensity="uniform"))
-    fit = InFieldFit(yb, data, p, free=["B20"], r2=0, cutoff=0)
-    plain, broad = (fit.simulate({"m.strain": s})[0].intensity for s in (0.0, 0.1))
-    assert np.allclose(plain[:, 0], broad[:, 0])
-    area = plain[:, 1].sum()
-    assert broad[:, 1].sum() == pytest.approx(area)
-    # sum of the squared shifts = second moment of the pattern without the line width
-    shift2 = nu**2 @ plain[:, 1] / area - 0.6**2 / (8 * np.log(2))
-    extra = nu**2 @ (broad[:, 1] - plain[:, 1]) / area
-    assert extra == pytest.approx(0.1**2 * shift2 / (8 * np.log(2)), rel=1e-6)
+def test_strain_broadens_in_proportion_to_the_zeeman_energy(yb):
+    """Every line of a group of two levels against <b|H_Z|b> - <a|H_Z|a> of the full Hamiltonian;
+    at zero field nothing is broadened."""
+    upper = Transition(("2F7/2", 0), ("2F5/2", (0, 1)))
+    data = blank(np.linspace(-400, 400, 401), np.array([0.0, 1.0]), upper)
+    fit = InFieldFit(yb, data, {**YB, **SHAPE, "m.strain": 0.1}, free=["B20"], r2=0, cutoff=0)
+    values, zero, solved = fit.problem.evaluate(fit._vector(None))
+    lines = solved[0][1].lines
+    B = data.fields(values)[0]
+    assert np.allclose(lines.gauss[0], 0.6)
+    e, v = np.linalg.eigh(yb.matrix(YB, B=B[1]))
+    zeeman = yb.matrix(YB, B=B[1]) - yb.matrix(YB)
+    energy = np.einsum("pi,pq,qi->i", v.conj(), zeeman, v).real
+    shift = (energy[8:, None] - energy[:8]).ravel()
+    position = (e[8:, None] - e[:8]).ravel()
+    e0 = yb.solve(YB).states
+    found = lines.nu[1] - 0.3 + (e0[8:12].mean() - e0[:2].mean())
+    at = np.abs(found[:, None] - position).argmin(axis=1)
+    assert np.allclose(found, position[at], atol=2e-3)
+    assert np.allclose(lines.gauss[1], np.hypot(0.6, 0.1 * shift[at]), rtol=2e-3)
+
+
+def test_strain_started_at_zero_is_found(yb):
+    """Its effect starts with strain^2: zero is a stationary point of chi2."""
+    fit, truth = planted(yb, "strain")
+    start = {**fit._start, "m.strain": 0.0}
+    result = fit.fit(start=start)
+    assert abs(result.values["m.strain"] - truth["m.strain"]) < 4 * result.errors["m.strain"]
+
+
+def test_improper_sites_act_on_axial_vectors(yb):
+    """An inversion image responds like the original; a mirror plane like the two-fold axis."""
+    p = {**YB, **SHAPE}
+    line = Transition(("2F7/2", 0), ("2F5/2", 0), intensity="md", polarization=[[1, 1j, 0]])
+
+    def spectrum(*sites):
+        return InFieldFit(yb, blank(transitions=line, sites=sites), p, free=["B20"]).simulate()[
+            0].intensity
+    assert np.allclose(spectrum(np.eye(3), -np.eye(3)), 2 * spectrum(np.eye(3)))
+    assert np.allclose(spectrum(-TWO_FOLD), spectrum(TWO_FOLD))
 
 
 # -------------------------------------------------------------- line shape and solver
@@ -304,41 +329,26 @@ def test_profile_and_its_slopes(gauss, lorentz):
                            atol=1e-6)
 
 
-def test_interior_point_solver_against_the_first_order_one():
-    """Same minimum as ``psd_fit``, a valid lower bound, and unreachable data."""
-    rng = np.random.default_rng(3)
-    for sizes in ([3], [2, 4]):
-        u = [rng.normal(size=(60, n)) + 1j * rng.normal(size=(60, n)) for n in sizes]
-        b = rng.normal(size=60) + 0.5
-        a = np.concatenate([infield._features(x) for x in u], axis=1)
-        v, gap = infield._solve_psd(a.T @ a, a.T @ b, sizes, b @ b)
-        other = psd_fit([x[:, :, None] * x[:, None, :].conj() for x in u], b, tol=1e-10)
-        cost = np.sum((a @ v - b) ** 2)
-        assert cost == pytest.approx(2 * other.cost, rel=1e-6)
-        assert 0 <= gap < 1e-8 * (b @ b)
-        w = np.tensordot(v, infield._hermitian_basis(sizes), 1)
-        assert np.linalg.eigvalsh(w)[0] > -1e-9 * np.abs(w).max()
-    a = np.abs(a)
-    v, _ = infield._solve_psd(a.T @ a, -a.T @ np.ones(60), sizes, 60.0)       # negative data
-    assert np.abs(a[:, :sizes[0]] @ v[:sizes[0]]).max() < 1e-4
-
-
 def test_whitening_makes_the_noise_white(yb):
-    """The transformation maps the covariance s_i s_j rho^|i-j| to the unit matrix, and restarts
-    after a missing pixel (a slight loss of information, not a bias)."""
+    """The transformation maps the covariance s_i s_j rho^|i-j| of the valid pixels to the unit
+    matrix, also across missing ones, and simulated noise has that covariance."""
     n, rho = 12, 0.7
-    sigma = np.linspace(1, 2, n)[:, None] * np.ones((1, 2))
-    y = np.zeros((n, 2))
-    y[5, 1] = np.nan
-    data = FieldMap(np.arange(n), [0, 1], y, LINE, sigma=sigma, correlation=rho)
+    sigma = np.linspace(1, 2, n)[:, None] * np.ones((1, 3))
+    y = np.zeros((n, 3))
+    y[5, 1] = y[[0, 3, 4, 5, 9, 11], 2] = np.nan
+    data = FieldMap(np.arange(n), [0, 1, 2], y, LINE, sigma=sigma, correlation=rho)
     model = infield._MapModel(InFieldFit(yb, blank(), {**YB, **SHAPE}, free=["B20"])._ion, data, 0)
-    white = model.white(np.broadcast_to(np.eye(n), (2, n, n)), True).transpose(0, 2, 1)
+    unit = np.broadcast_to(np.eye(n), (3, n, n))
+    white = model.white(unit, True).transpose(0, 2, 1)
+    colour = np.array([model.coloured(np.tile(e, (3, 1))) for e in np.eye(n)]).transpose(1, 2, 0)
     i = np.arange(n)
     noise = np.outer(sigma[:, 0], sigma[:, 0]) * rho ** np.abs(i[:, None] - i)
-    assert np.allclose(white[0] @ noise @ white[0].T, np.eye(n))
-    second = white[1] @ noise @ white[1].T
-    assert np.allclose(np.diag(second), np.arange(n) != 5)
-    assert np.allclose(second[:5, :5], np.eye(5)) and np.allclose(second[6:, 6:], np.eye(6))
+    for b in range(3):
+        k = np.flatnonzero(model.valid[b])
+        whitened = white[b] @ noise @ white[b].T
+        assert np.allclose(whitened[np.ix_(k, k)], np.eye(len(k)))
+        c = colour[b][np.ix_(k, k)]
+        assert np.allclose(c @ c.T, noise[np.ix_(k, k)])
 
 
 # -------------------------------------------------------------- recovery, feature by feature
@@ -377,6 +387,7 @@ CASES = {
                   "direction": (0, 0.2)}, {"m.B": 5.0}, {"m.B": 0.1, "m.nu0": 0.05}),
     "correlated": ({"correlation": 0.6}, {}, {"m.nu0": 0.05, "m.gauss": 0.1, "B20": 8}),
     "missing pixels": ({}, {}, {"m.nu0": 0.05, "m.gauss": 0.1, "B20": 8}),
+    "correlated, missing": ({"correlation": 0.6}, {}, {"m.nu0": 0.05, "m.gauss": 0.1, "B20": 8}),
     "isotopes": ({"spectral": np.linspace(-6, 6, 241), "field": np.linspace(0, 4, 7),
                   "transitions": UNIFORM},
                  {"m.gauss": 0.15, "odd.r3": 13.0, "odd.shift": 0.05, "odd.abundance": 0.3},
@@ -407,8 +418,8 @@ def planted(yb, name, noise=0.02, seed=0):
         if data.gains:
             y *= np.linspace(0.8, 1.2, y.shape[1])
         y += y.max() * ramp(np.linspace(-1, 1, len(y)))[:, None] * rng.normal(size=y.shape[1])
-    if name == "missing pixels":
-        y[rng.random(y.shape) < 0.2] = np.nan
+    if "missing" in name:
+        y[rng.random(y.shape) < 0.25] = np.nan
         y[:, 4] = np.nan
     data = replace(data, intensity=y)
     known = {n: ideal._start[n] for n in steps}
@@ -461,6 +472,118 @@ def test_jacobian_by_differences(yb, name):
         # J leaves out r-dependent terms: (relative change of the scale) x noise
         error = np.linalg.norm(j[:, k] - numeric) / np.linalg.norm(numeric)
         assert error < 0.03, fit.problem.names[k]
+
+
+def chi2_slopes(fit, steps):
+    """(J^T r, numerical derivative of chi2/2) at the start values."""
+    p, x = fit.problem, fit._vector(None)
+    numeric = [(np.sum(p.residual(x + e) ** 2) - np.sum(p.residual(x - e) ** 2)) / (4 * h)
+               for h, e in zip(steps, np.diag(steps))]
+    return p.jacobian(x).T @ p.residual(x), np.array(numeric)
+
+
+@pytest.mark.parametrize("direction", [(0.0, 0.0), (0.6, 0.3)])
+@pytest.mark.parametrize("group", ["D2d", "C2"])
+def test_gradient_of_a_line_between_singlets(group, direction):
+    """Singlets have no first-order Zeeman effect: everything comes from the second order."""
+    field = {"B20": 300.0, "B40": -400.0, "B44": 600.0, "B60": 100.0, "B64": 50.0}
+    if group == "C2":
+        field |= {"B22": 80.0, "B42": 100.0, "B42i": -60.0, "B44i": 90.0}
+    h = Hamiltonian(Ion("Eu3+", basis="term"), group)
+    p = {"zeta": 1330.0, **field, "m.nu0": 0.1, "m.gauss": 0.6, "m.T": 6.0}
+    scheme = h.solve({"zeta": 1330.0, **field})
+    upper = [k for k, i in enumerate(scheme.multiplet("7F1").indices) if scheme.degeneracy[i] == 1]
+    data = blank(np.linspace(-3, 3, 121), np.linspace(0, 12, 7),
+                 Transition(("7F0", 0), ("7F1", upper[0])), direction=direction)
+    free = ["zeta", *(["B20", "B22", "B42i"] if group == "C2" else ["B20", "B44"])]
+    data = InFieldFit(h, data, p, free=free).simulate(operators=channels(h.ion, 1, 5),
+                                                      noise=0.02)[0]
+    shifted = p | {n: p[n] + (30.0 if n != "zeta" else 25.0) for n in free}
+    slope, numeric = chi2_slopes(InFieldFit(h, data, shifted, free=free), np.full(len(free), 1.0))
+    assert np.abs(numeric).max() > 1
+    assert np.allclose(slope, numeric, rtol=1e-3, atol=1e-3 * np.abs(numeric).max())
+
+
+@pytest.mark.parametrize("case", ["operator", "circular md", "nuclear spin", "zero field only"])
+def test_gradient_where_states_are_degenerate(yb, case):
+    """A spectrum at B = 0 in the map: the sorted levels have a cusp there, the spectrum not."""
+    line, options = LINE, {}
+    p = {**YB, **SHAPE}
+    if case == "circular md":
+        line = Transition(("2F7/2", 0), ("2F5/2", 0), intensity="md", polarization=[[1, 1j, 0]])
+    if case in ("nuclear spin", "zero field only"):
+        options = {"isotopes": [Isotope("odd", 1.5, 0.5, 0, 1.0)]}
+        p["odd.r3"] = 13.0
+    fields = np.array([0.0] if case == "zero field only" else [0.0, 1.0, 3.0])
+    data = blank(field=fields, transitions=line, direction=(0.0, 0.0) if "md" in case else TILTED)
+    free = ["m.B0", "B20", "k_perp"]
+    data = InFieldFit(yb, data, p, free=free, **options).simulate(
+        operators=channels(yb.ion, 1, 5), noise=0.02)[0]
+    fit = InFieldFit(yb, data, {**p, "m.nu0": 0.35, "B20": 262.0}, free=free, **options)
+    slope, numeric = chi2_slopes(fit, np.array([2e-4, 0.1, 1e-3]))
+    size = 1e-3 * np.abs(numeric).max() + (0.5 if case == "zero field only" else 0.0)
+    assert np.allclose(slope, numeric, rtol=1e-3, atol=size)
+
+
+def test_no_line_in_the_window(yb):
+    """The residual is that of the background alone, and a global search can start there."""
+    p = {**YB, **SHAPE}
+    data = InFieldFit(yb, blank(), p, free=["m.nu0"]).simulate(noise=0.05)[0]
+    fit = InFieldFit(yb, data, {**p, "m.nu0": 100.0}, free=["m.nu0"], bounds={"m.nu0": (-150, 150)})
+    y = data.intensity
+    assert np.sum(fit.residual() ** 2) == pytest.approx(
+        np.sum((y - y.mean(axis=0)) ** 2) / data.sigma**2)
+    assert np.all(fit.problem.jacobian(fit._vector(None)) == 0)
+    assert any("no line" in w for w in fit.problem.warnings(fit._vector(None)))
+    found = fit.fit("multistart", n_starts=6, n_screen=256)
+    assert found.values["m.nu0"] == pytest.approx(0.3, abs=4 * found.errors["m.nu0"])
+
+
+def test_the_scale_of_sigma_does_not_change_the_count(yb):
+    """With all sigmas wrong by 1000 the fit counts the same intensities; errors scale."""
+    fit, _ = planted(yb, "background")
+    a = fit.fit()
+    for factor in (1e3, 1e-3):
+        data = replace(fit.maps[0], sigma=fit.maps[0].sigma * factor)
+        b = InFieldFit(yb, data, {**YB, **SHAPE, **fit._start}, free=a.free).fit()
+        assert b.n_offsets == a.n_offsets
+        assert b.scaled_errors["B20"] == pytest.approx(a.scaled_errors["B20"], rel=1e-4)
+
+
+def test_gains_of_empty_and_inverted_spectra(yb):
+    """A gain cannot be negative, and a spectrum without data counts no gain."""
+    p = {**YB, **SHAPE}
+    data = InFieldFit(yb, blank(transitions=UNIFORM, gains=True), p, free=["B20"]).simulate(
+        noise=0.01)[0]
+    y = data.intensity.copy()
+    y[:, 3], y[:, [5, 6]] = -y[:, 3], np.nan
+    fit = InFieldFit(yb, replace(data, intensity=y), p, free=["m.nu0"])
+    report = fit.report()[0]
+    assert report.gains[3] == 0 and np.all(np.delete(report.gains, 3) > 0.9)
+    assert report.n_intensities == 1
+    assert fit.n_offsets == 1 + 11 + 9                  # scale, backgrounds, 10 gains of mean 1
+
+
+def test_warnings_of_the_map(yb):
+    """Photon energy, accidental degeneracy, and a correlation that is set too large."""
+    p = {**YB, **SHAPE}
+    x = np.array([250.0])
+
+    def warned(data, **values):
+        return " ".join(InFieldFit(yb, data, p | values, free=["B20"]).problem.warnings(x))
+    data = InFieldFit(yb, blank(), p, free=["B20"]).simulate(noise=0.05)[0]
+    assert not warned(data)
+    assert "anticorrelated" in warned(replace(data, correlation=0.5))
+    inside = Transition(("2F7/2", 0), ("2F7/2", 1))
+    far_infrared = InFieldFit(yb, blank(transitions=inside), p, free=["B20"]).simulate(
+        noise=0.05)[0]
+    assert "stimulated" in warned(far_infrared)
+    # two multiplets that meet: the field couples them at first order
+    ion = Hamiltonian(Ion("Yb3+"), None)
+    line = Transition(("2F7/2", 0), ("2F5/2", 0))
+    fit = InFieldFit(ion, blank(transitions=line), {"zeta": 1e-9, "B20": 1.0, **SHAPE},
+                     free=["B20"])
+    assert any("mixes a manifold" in w for w in fit.problem.warnings(np.array([1.0])))
 
 
 def test_gains_are_recovered(yb):
@@ -620,9 +743,10 @@ def test_profile_and_bootstrap_agree_with_the_error_bars(yb):
 
 
 @pytest.mark.slow
-@pytest.mark.parametrize("name", ["background", "correlated", "strain"])
+@pytest.mark.parametrize("name", ["background", "correlated, missing", "strain"])
 def test_coverage_of_the_error_bars(yb, name):
-    """68 % intervals hold the truth in 68 % of 200 simulated experiments."""
+    """68 % intervals hold the truth in 68 % of 200 simulated experiments, with the noise added
+    to the raw pixels."""
     result = planted(yb, name)[0].fit()
     c = coverage(result, n=200)
     assert c.failed == 0

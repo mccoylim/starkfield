@@ -147,15 +147,27 @@ class Held(Problem):
 
 
 def central_difference(fun: Callable, x: np.ndarray, lo, hi) -> np.ndarray:
-    """dF/dx by central differences, one-sided at a bound."""
+    """dF/dx by central differences, one-sided at a bound; F in units of its standard deviation.
+
+    The step is 6e-6 of the parameter. Near zero that says nothing about the scale on which F
+    changes, so a step that changes F by less than 1e-6 grows until it does, up to 1 % of the
+    bounds or of max(|x|, 1).
+    """
     x = np.asarray(x, float)
-    width = np.where(np.isfinite(hi - lo), hi - lo, 0.0)
     columns = []
     for j in range(len(x)):
-        h = 6e-6 * (max(abs(x[j]), 1e-2 * width[j]) or 1.0)
+        width = min(hi[j] - lo[j], max(abs(x[j]), 1.0))
+        h = 6e-6 * abs(x[j]) if abs(x[j]) > 1e-15 * width else 1e-20 * width
         up, down = x.copy(), x.copy()
-        up[j], down[j] = min(x[j] + h, hi[j]), max(x[j] - h, lo[j])
-        columns.append((np.asarray(fun(up)) - np.asarray(fun(down))) / (up[j] - down[j]))
+        while True:
+            up[j], down[j] = min(x[j] + h, hi[j]), max(x[j] - h, lo[j])
+            above, below = np.asarray(fun(up)), np.asarray(fun(down))
+            change = np.max(np.abs(above - below), initial=0.0)
+            enough = 1e-6 + 1e-10 * np.max(np.abs(above), initial=0.0)
+            if not change < enough or h >= 1e-2 * width:
+                break
+            h = min(100 * h, 1e-2 * width)
+        columns.append((above - below) / (up[j] - down[j]))
     return np.array(columns).T
 
 

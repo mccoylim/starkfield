@@ -31,7 +31,7 @@ from ..symmetry import PointGroup
 from ._core import Problem, Search, central_difference, refine, search
 from .assign import assign_levels, ordered_assignment
 from .certify import Block, LevelProblem, certify
-from .result import FitResult, analyse, is_better
+from .result import MORE_STARTS, FitResult, analyse, is_better
 
 __all__ = ["Level", "LevelFit", "FitResult"]
 
@@ -815,6 +815,8 @@ class LevelFit:
         return analyse(problem, found)
 
     def _start(self, p, start, method) -> np.ndarray | None:
+        if not p.n_data:
+            raise ValueError("no data: with offset='ground' the level at 0 only defines the zero")
         if start is None:
             self._set_bounds(p, {})
             return None
@@ -823,7 +825,8 @@ class LevelFit:
         if method == "lm" and (missing := set(p.names) - set(start)):
             raise ValueError(f"method='lm' needs start values for {', '.join(sorted(missing))}")
         self._set_bounds(p, start)
-        x = np.array([start.get(n, (a + b) / 2) for n, a, b in zip(p.names, p.lo, p.hi)], float)
+        x = np.array([start[n] if n in start else (a + b) / 2
+                      for n, a, b in zip(p.names, p.lo, p.hi)], float)
         out = [n for n, v, a, b in zip(p.names, x, p.lo, p.hi) if not a <= v <= b]
         if out:
             raise ValueError(f"start outside the bounds: {', '.join(out)}")
@@ -880,8 +883,7 @@ class LevelFit:
             before = result
             if is_better(local.chi2, result.chi2):
                 note = "The certified search found a better minimum than the fit before it."
-                result = analyse(problem, Search(local, [(local, 1)], before.refined, before.method,
-                                                 [note]))
+                result = analyse(problem, Search(local, [(local, 1)], 1, "certify", [note]))
                 result.minima += before.minima
             if _same_levels(result, before):
                 break
@@ -896,6 +898,8 @@ class LevelFit:
             cert.condition = ("It covers only parameters for which the level observed at zero is "
                               "the calculated ground level.")
         result.certificate = cert
+        if result.certified:
+            result.warnings = [w for w in result.warnings if not w.endswith(MORE_STARTS)]
         return result
 
     def _certificate_input(self, result: FitResult) -> list[LevelProblem]:

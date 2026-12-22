@@ -3,7 +3,8 @@ import numpy as np
 import pytest
 from scipy.optimize import least_squares, minimize
 
-from starkfield.fit.intensity import linear_fit, psd_fit
+from starkfield.fit.intensity import (_features, _hermitian_basis, _psd_gap, _solve_psd, linear_fit,
+                                      psd_fit)
 
 
 def hermitian(rng, m, n, real, positive=False):
@@ -179,3 +180,58 @@ def test_gap_of_a_nearly_singular_design():
     assert fit.chi2 - fit.gap <= 1e-12
     wide = linear_fit(np.ones((1, 3)), [2.0])
     assert wide.chi2 < 1e-20 and len(wide.undetermined) == 2 and np.isinf(wide.errors).all()
+
+
+# ------------------------------------------------------------------- interior-point solver
+
+def test_interior_point_solver_against_the_first_order_one():
+    """Same minimum as ``psd_fit``, a valid lower bound, and unreachable data."""
+    rng = np.random.default_rng(3)
+    for sizes in ([3], [2, 4]):
+        u = [rng.normal(size=(60, n)) + 1j * rng.normal(size=(60, n)) for n in sizes]
+        b = rng.normal(size=60) + 0.5
+        a = np.concatenate([_features(x) for x in u], axis=1)
+        v = _solve_psd(a.T @ a, a.T @ b, sizes, b @ b)
+        gap = _psd_gap(a.T @ a, a.T @ b, sizes, b @ b, v)
+        other = psd_fit([x[:, :, None] * x[:, None, :].conj() for x in u], b, tol=1e-10)
+        cost = np.sum((a @ v - b) ** 2)
+        assert cost == pytest.approx(2 * other.cost, rel=1e-6)
+        assert 0 <= gap < 1e-8 * (b @ b)
+        w = np.tensordot(v, _hermitian_basis(sizes), 1)
+        assert np.linalg.eigvalsh(w)[0] > -1e-9 * np.abs(w).max()
+    a = np.abs(a)
+    v = _solve_psd(a.T @ a, -a.T @ np.ones(60), sizes, 60.0)       # negative data
+    assert np.abs(a[:, :sizes[0]] @ v[:sizes[0]]).max() < 1e-4
+
+
+def test_gap_of_the_interior_point_solver_is_a_bound():
+    """Ill-conditioned problems with a known minimum: data of a planted W >= 0, partly with one more
+    datum that no W changes. The gap must cover the true error of any v with W >= 0."""
+    a = np.array([[1, 0, 0, 0], [1, 1e-7, 0, 0]])
+    g, h = a.T @ a, a.T @ [1.0, 2.0]                         # W = diag(1, 1e7) reaches the data
+    v = _solve_psd(g, h, [2], 5.0)
+    assert np.sum((a @ v - [1, 2]) ** 2) < 1e-12 and _psd_gap(g, h, [2], 5.0, v) < 1e-9
+    assert _psd_gap(g, h, [2], 5.0, np.array([1.5, 0, 0, 0])) >= 0.5
+    assert not _solve_psd(np.zeros((4, 4)), np.zeros(4), [2], 1.0).any()
+    rng, finite = np.random.default_rng(8), 0
+    for trial in range(60):
+        n = int(rng.integers(2, 5))
+        u = rng.normal(size=(40, n)) + 1j * rng.normal(size=(40, n))
+        u = u * 10.0 ** rng.uniform(-3, 0, n)                # states of very different weight
+        if trial % 2:
+            u = u @ np.linalg.qr(rng.normal(size=(n, n)))[0]
+        a = _features(u) * 10.0 ** rng.uniform(-2, 2, (40, 1))
+        d = rng.normal(size=(1, n)) + 1j * rng.normal(size=(1, n))
+        b = a @ _features(d.conj())[0]
+        least = 0.0
+        if trial % 3 == 0:                                   # a signal that no W >= 0 gives
+            a = np.vstack([a, np.zeros((1, n * n))])
+            b, least = np.append(b, -2.0), 4.0
+        g, h, size = a.T @ a, a.T @ b, b @ b
+        solved = _solve_psd(g, h, [n], size)
+        for v in (solved, 1.01 * solved, np.eye(n * n)[0]):
+            gap = _psd_gap(g, h, [n], size, v)
+            assert np.sum((a @ v - b) ** 2) - least <= gap * (1 + 1e-9), trial
+            finite += np.isfinite(gap)
+        assert np.sum((a @ solved - b) ** 2) - least < 1e-7 * size
+    assert finite > 120
