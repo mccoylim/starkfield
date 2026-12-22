@@ -1,10 +1,15 @@
 """Nuclear neutron diffraction from a crystal structure: structure factors and multiple scattering.
 
-    F(G) = sum_j occ_j b_j exp(-G^2 U_j / 2) exp(2 pi i (h x_j + k y_j + l z_j))
+    F(G) = sum_j occ_j b_j exp(-G^2 U_j / 2) exp(-2 pi i (h x_j + k y_j + l z_j)),   G = kf - ki,
 
-summed over the atoms of one unit cell (G. L. Squires, Introduction to the Theory of Thermal Neutron
-Scattering, 1978, ch. 2 and 3). A Bragg intensity is proportional to |F|^2. Bound coherent
-scattering lengths b are given by the user, for example in fm; F has the same unit.
+summed over the atoms of one unit cell: the Born amplitude for the scattering of a wave exp(i ki.r)
+into exp(i kf.r). Everywhere in this module G is the wavevector that the neutron gains. Bound
+coherent scattering lengths b are given by the user, for example in fm; F has the same unit.
+
+With these signs an absorbing nucleus has b = b' - i b'', b'' > 0, as in the tables of V. F. Sears,
+Neutron News 3(3), 26 (1992), 10.1080/10448639208218770. Crystallographers often use
+exp(+2 pi i h.x) and b' + i b'': that gives the complex conjugate F and the same |F|^2. Mixing the
+two exchanges |F(hkl)|^2 and |F(-h-k-l)|^2 in an absorbing crystal without inversion.
 """
 from __future__ import annotations
 
@@ -38,14 +43,18 @@ def _of_site(values: Mapping[str, complex], site: Site, what: str):
 
 def structure_factor(crystal: Crystal, hkl, lengths: Mapping[str, complex],
                      u_iso: Mapping[str, float] | None = None) -> np.ndarray:
-    """Nuclear structure factor F per unit cell, complex, in the unit of ``lengths``.
+    """Nuclear structure factor F(G = kf - ki) per unit cell, complex, in the unit of ``lengths``.
+
+    A measured Bragg intensity is |F|^2 times factors that are not included: the Lorentz factor, the
+    multiplicity (powders), absorption and extinction. Displacements are isotropic, and magnetic
+    scattering is left out.
 
     Parameters
     ----------
     crystal : :class:`~starkfield.cif.Crystal`; its occupancies are used.
     hkl : integers, shape (3,) or (..., 3).
     lengths : {site label or element: bound coherent scattering length}; a label takes precedence.
-        Absorbing nuclei may have complex lengths.
+        Absorbing nuclei have complex lengths b' - i b'' with b'' > 0 (see the module docstring).
     u_iso : {site label or element: mean-square displacement along G, angstrom^2} (B = 8 pi^2 U).
         None: atoms at rest.
 
@@ -65,7 +74,7 @@ def structure_factor(crystal: Crystal, hkl, lengths: Mapping[str, complex],
         b = site.occupancy * _of_site(lengths, site, "scattering length")
         if u_iso is not None:
             b = b * np.exp(-g2 * _of_site(u_iso, site, "displacement") / 2)
-        total += b * np.exp(2j * pi * (hkl @ crystal.orbit(site.label).T)).sum(axis=-1)
+        total += b * np.exp(-2j * pi * (hkl @ crystal.orbit(site.label).T)).sum(axis=-1)
     return total
 
 
@@ -98,12 +107,17 @@ def multiple_scattering(crystal: Crystal, hkl, energy: float, plane, lengths: Ma
     tolerance : largest | |ki + G1| - k |, 1/angstrom. It stands for the divergence of the beam, its
         energy width and the mosaic spread.
 
-    Returns the processes with non-zero strength, the smallest mismatch first. The strength does not
-    include the Lorentz factors, the resolution or extinction, so it ranks processes roughly.
+    Returns the processes with non-zero strength, the smallest mismatch first. The strength ranks
+    them only roughly: Lorentz factors, resolution, absorption and extinction are left out.
+    Processes of three and more steps, and the intensity that ``hkl`` itself loses to other strong
+    reflections, are not treated. The crystal has the one azimuth given by ``plane``;
+    for a scan about G call the function with a series of planes.
     """
     target = np.asarray(hkl)
     if target.shape != (3,) or not np.array_equal(target, np.rint(target)) or not target.any():
         raise ValueError("hkl must be three integers, not all zero")
+    if not tolerance >= 0:
+        raise ValueError(f"the tolerance must not be negative, got {tolerance!r}")
     target = target.astype(int)
     basis, k = reciprocal_lattice(crystal), K_1MEV * sqrt(energy)
     ki = _incident(target @ basis, np.asarray(plane, float) @ basis, k)

@@ -26,7 +26,7 @@ def read(path):
             info = json.loads(str(data["info"]))
             basis = {k[6:]: data[k].tolist() for k in data.files if k.startswith("basis.")}
             parts = {n: tuple(data[f"{n}.{x}"] for x in ("row", "col", "value"))
-                     for n in info["names"]}
+                     for n in info["names"] + info["angular_momentum"]}
     shape = (info["dim"],) * 2
     return info, basis, {n: sparse.csr_matrix((v, (r, c)), shape=shape)
                          for n, (r, c, v) in parts.items()}
@@ -52,7 +52,8 @@ def test_round_trip(tmp_path, name, group, options, suffix):
         rebuilt = rebuilt + info["mu_B"] * B[i] * (k * matrices["L" + axis]
                                                    + info["g_s"] * matrices["S" + axis])
     np.testing.assert_allclose(rebuilt.toarray(), h.matrix(params, B, k), atol=1e-9)
-    assert set(matrices) == set(params) | {v + x for v in "LS" for x in "xyz"}
+    assert info["angular_momentum"] == [v + x for v in "LS" for x in "xyz"]
+    assert set(info["names"]) == set(params) == set(matrices) - set(info["angular_momentum"])
     assert basis["level"] == h.ion.labels and len(basis["S"]) == info["dim"] == h.ion.dim
     np.testing.assert_array_equal(basis["M"], h.ion.M)
     jz = (matrices["Lz"] + matrices["Sz"]).toarray()
@@ -69,6 +70,38 @@ def test_export_of_one_parameter_set(tmp_path):
     assert info["ties"]["B44"]["B40"] == pytest.approx(sqrt(5 / 14))
     np.testing.assert_allclose(sum(v * matrices[n] for n, v in info["values"].items()).toarray(),
                                h.matrix(params), atol=1e-10)
+
+
+def test_truncation_is_stated_and_the_matrices_are_complete(tmp_path):
+    h = Hamiltonian(Ion("Pr3+"), "D2d", truncate=8000.0)
+    params = {"F2": 68878.0, "F4": 50347.0, "F6": 32901.0, "zeta": 751.7, "B20": -200.0}
+    h.export(tmp_path / "h.json", params)
+    info, _, matrices = read(tmp_path / "h.json")
+    assert info["truncate"] == 8000.0 and "not applied" in info["conventions"]["truncate"]
+    assert info["dim"] == 91 > len(h.eigenstates(params)[0])
+    np.testing.assert_allclose(sum(v * matrices[n] for n, v in params.items()).toarray(),
+                               h.matrix(params), atol=1e-9)
+
+
+@pytest.mark.parametrize("name", ["Nd3+", "Er3+"])
+def test_stated_relations_between_operators(tmp_path, name):
+    """The file says how the variants of an operator are related, and which sign f^11 carries."""
+    h = Hamiltonian(Ion(name))
+    h.export(tmp_path / "h.npz")
+    info, basis, m = read(tmp_path / "h.npz")
+    text, n = info["conventions"]["alternatives"], info["n"]
+    assert "M0 = M0_soo + M0_ss" in text and "T2 = " in text
+    for k in "024":
+        assert abs(m[f"M{k}"] - m[f"M{k}_soo"] - m[f"M{k}_ss"]).max() < 1e-12
+    # T2 = T2p + c e3, e3 made of the F^k matrices: T2 - T2p lies in their span (up to a constant)
+    span = np.array([m[x].toarray().ravel() for x in ("F2", "F4", "F6", "E0")]).T
+    rest = (m["T2"] - m["T2p"]).toarray().ravel()
+    assert np.linalg.norm(rest) > 0.1
+    assert np.linalg.norm(rest - span @ np.linalg.lstsq(span, rest, rcond=None)[0]) < 1e-9
+    # Hund: spin-orbit lowers J = L - S for n = 3 and J = L + S for n = 11, with positive zeta
+    ground = [i for i, x in enumerate(basis["level"]) if x == {3: "4I9/2", 11: "4I15/2"}[n]]
+    assert m["zeta"].diagonal()[ground].max() < 0
+    assert info["terms"]["2H2"] == {"seniority": 3, "W": [2, 1, 0], "U": [2, 1]}
 
 
 def test_unknown_suffix(tmp_path):

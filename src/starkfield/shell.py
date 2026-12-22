@@ -316,7 +316,9 @@ class Shell:
         <l^n S L||a^+||l^(n-1) S' L'> = (-1)^n sqrt(n (2S+1)(2L+1)) cfp. The signs follow the term
         states of this package, those of Nielson and Koster (1963) follow other choices.
 
-        For n > 2l + 1 (G. Racah, Phys. Rev. 63, 367 (1943), 10.1103/PhysRev.63.367)
+        For n > 2l + 1 (G. Racah, Phys. Rev. 63, 367 (1943), 10.1103/PhysRev.63.367; A. F. Starace,
+        Phys. Rev. A 27, 572 (1983), 10.1103/PhysRevA.27.572, on the phase of the half-filled shell,
+        which is misprinted in Racah's paper)
 
             cfp = (-1)^(S+S'+L+L'-l-1/2) sqrt(m (2S'+1)(2L'+1) / (n (2S+1)(2L+1)))
                   (l^m alpha' S' L' {| l^(m-1) alpha S L),   m = 4l + 3 - n.

@@ -1,7 +1,8 @@
 """Hamiltonians as plain data: matrices for other programs, and single elements as formulas.
 
-``Hamiltonian.export(path)`` writes H = sum_p p O_p, one sparse matrix O_p per independent
-parameter, with the basis and the conventions. The suffix of the path selects the format:
+``Hamiltonian.export(path)`` writes the matrices of H = sum_p p O_p, one sparse matrix O_p per
+independent parameter, those of L and S for the Zeeman term, the basis and the conventions. The
+suffix of the path selects the format:
 
 ``.npz``  numpy arrays ``<name>.row``, ``<name>.col``, ``<name>.value`` for every matrix,
           ``basis.level``, ``basis.S``, ``basis.L``, ``basis.J``, ``basis.M`` for the states, and
@@ -17,7 +18,10 @@ Mathematica, Matlab and Julia. For example in Mathematica, with d = Import["er.j
     m = d["matrices", "B20"]; SparseArray[Transpose[{m["row"], m["col"]} + 1] -> m["re"], d["dim"]]
 
 Sizes with all parameters: Er3+ (364 states) 1 MB as npz, 8 MB as json; Tb3+ (3003 states) 44 MB and
-340 MB. A truncated basis, or ``params``, makes the file smaller.
+340 MB. An :class:`~starkfield.ion.Ion` with ``basis="term"`` or ``"multiplet"``, or ``params``,
+makes the file smaller. ``Hamiltonian(truncate=...)`` does not: the truncation is a step of the
+solver that depends on the parameters, so the file holds the matrices of the whole basis, and says
+so.
 """
 from __future__ import annotations
 
@@ -36,8 +40,21 @@ __all__ = ["MatrixElement", "exact_root", "write_matrices", "matrix_element"]
 
 _ANGULAR = ("Lx", "Ly", "Lz", "Sx", "Sy", "Sz")
 CONVENTIONS = {
-    "hamiltonian": "H = sum_p p O_p + mu_B B.(k L + g_s S); O_p = matrices[p], p in cm^-1, "
-                   "B in tesla",
+    "hamiltonian": "H = sum_p p O_p + mu_B B.(k L + g_s S); O_p = matrices[p] for p in names, p in "
+                   "cm^-1; L and S are the matrices in angular_momentum, B in tesla; k is the "
+                   "orbital reduction factor, 1 unless chosen otherwise",
+    "alternatives": "names holds every operator the package knows, not one set to be used "
+                    "together: M0 = M0_soo + M0_ss (spin-other-orbit and spin-spin), also for M2 "
+                    "and M4; M0_cw ... P6_cw are the older tables with known errors, to be used "
+                    "instead of M0 ... P6 with parameters fitted with them; T2 = T2p + (n-2) "
+                    "e3/(70 sqrt 2) up to a constant, use one of the two; T11 ... T19 complete the "
+                    "orthogonal three-body operators and are absent from most published fits",
+    "more_than_half_full": "for n > 2l+1 the matrices already contain the sign changes of the "
+                           "conjugate shell: enter the parameters of the ion as published",
+    "repeated_terms": "terms of equal S L are numbered 1, 2, ... by rising seniority, then (W), "
+                      "then (U), listed in terms; pairs with equal (W)(U) are separated by U^5, a "
+                      "choice of this package",
+    "truncate": "a truncation energy (cm^-1) set in the Hamiltonian is not applied to the matrices",
     "crystal_field": "sum_k sum_{q=-k..k} B^k_q C^k_q, B^k_-q = (-1)^q conj(B^k_q), C^k_q = "
                      "sqrt(4 pi/(2k+1)) Y_kq; Bkq is the real and Bkqi the imaginary part of B^k_q",
     "states": "|alpha S L J M> with L S coupled in the order S, L -> J; Condon-Shortley phases; "
@@ -63,10 +80,13 @@ def write_matrices(h, path: str | Path, params=None) -> None:
     ion = h.ion
     names = _independent(h) if values is None else [n for n in _independent(h) if n in values]
     operators = {n: h.operator(n) for n in names} | {n: ion.operator(n) for n in _ANGULAR}
+    terms = {v.term.label: {"seniority": v.term.seniority, "W": v.term.W, "U": v.term.U}
+             for v in ion.levels}
     info = {"format": "starkfield matrices 1", "ion": ion.name, "l": ion.l, "n": ion.n,
             "basis_set": ion.basis, "group": h.group.name if h.group else None, "dim": ion.dim,
             "index_base": 0, "unit": "cm^-1", "mu_B": MU_B, "g_s": G_S, "conventions": CONVENTIONS,
-            "ties": h._ties, "names": list(operators), "values": values}
+            "terms": terms, "truncate": h.truncate, "ties": h._ties, "names": names,
+            "angular_momentum": _ANGULAR, "values": values}
     levels = [ion.levels[i] for i in ion.level_index]
     basis = {"level": ion.labels, "S": [v.S for v in levels], "L": [v.L for v in levels],
              "J": ion.J.tolist(), "M": ion.M.tolist()}

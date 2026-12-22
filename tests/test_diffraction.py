@@ -78,11 +78,35 @@ def test_friedel():
     assert np.abs(f - opposite).max() > 1
 
 
+def test_absorbing_crystal_without_inversion():
+    """The amplitude <kf| sum b delta(r - R) |ki> of plane waves, for the kf = ki + G of the module.
+
+    CdTe: Cd at (000) and Te at (1/4 1/4 1/4), both + fcc, and b = b' - i b'' with b'' > 0 for an
+    absorber, so F(111) = 4 (b_Cd + i b_Te) and F(-1-1-1) = 4 (b_Cd - i b_Te).
+    """
+    lengths = {"Cd": 4.87 - 0.70j, "Te": 5.80}
+    cdte = crystal([("Cd", p) for p in FCC] + [("Te", p) for p in shifted(FCC, (.25, .25, .25))],
+                   (6.48, 6.48, 6.48, 90, 90, 90))
+    f = structure_factor(cdte, [(1, 1, 1), (-1, -1, -1)], lengths)
+    expected = [4 * (4.87 - .70j + 5.80j), 4 * (4.87 - .70j - 5.80j)]
+    np.testing.assert_allclose(f, expected, atol=1e-12)
+    assert abs(f[0]) ** 2 < abs(f[1]) ** 2 - 200
+    lengths = {"O": 5.803, "Yb": 12.4 - 3j, "H": -3.739}
+    ki = np.array([0.7, -1.1, 2.3])
+    for hkl in [(1, 2, -1), (-1, -2, 1), (0, 3, 2)]:
+        kf = ki + hkl @ reciprocal_lattice(TRICLINIC)
+        amplitude = 0
+        for site, b in zip(TRICLINIC.sites, (0.7 * lengths["O"], lengths["Yb"], lengths["H"])):
+            r = site.frac @ TRICLINIC.lattice
+            amplitude += np.conj(np.exp(1j * kf @ r)) * b * np.exp(1j * ki @ r)
+        assert structure_factor(TRICLINIC, hkl, lengths) == pytest.approx(amplitude, abs=1e-11)
+
+
 def test_occupancy_labels_and_displacements():
     hkl, lengths = [1, 2, -1], {"O": 5.0, "Yb": 12.0, "H1": 99.0, "H2": -4.0}
     u = {"O": 0.01, "Yb": 0.004, "H": 0.03}
     g = 2 * pi * np.linalg.solve(TRICLINIC.lattice, hkl)     # a_i . G = 2 pi h_i
-    expected = sum(b * np.exp(-g @ g * w / 2) * np.exp(2j * pi * np.dot(hkl, x)) for b, w, x in [
+    expected = sum(b * np.exp(-g @ g * w / 2) * np.exp(-2j * pi * np.dot(hkl, x)) for b, w, x in [
         (3.5, .01, (.1, .2, .3)), (12, .004, (.6, .15, .8)), (-4, .03, (.45, .7, .05))])
     assert structure_factor(TRICLINIC, hkl, lengths, u) == pytest.approx(expected, abs=1e-12)
     assert structure_factor(TRICLINIC, (0, 0, 0), lengths, u) == pytest.approx(11.5)
@@ -162,5 +186,7 @@ def test_oblique_cell_and_bad_planes():
                            (((1, 1, 0), (2, 2, 0)), "parallel")]:
         with pytest.raises(ValueError, match=message):
             multiple_scattering(TRICLINIC, (1, 1, 0), 20.0, plane, lengths)
+    with pytest.raises(ValueError, match="tolerance"):
+        multiple_scattering(TRICLINIC, (1, 1, 0), 20.0, floor, lengths, tolerance=-0.1)
     with pytest.raises(ValueError, match="not all zero"):
         multiple_scattering(TRICLINIC, (0, 0, 0), 20.0, floor, lengths)

@@ -525,6 +525,7 @@ class Hamiltonian:
         The file holds dH/dp for each independent parameter p (cm^-1), L and S for the Zeeman term,
         the basis states and the conventions; see :mod:`starkfield.export` for the layout. With
         ``params`` only the matrices of its non-zero parameters are written, and their values too.
+        The matrices are those of the whole basis, also with ``truncate``.
         """
         from .export import write_matrices
         write_matrices(self, path, params)
