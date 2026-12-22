@@ -941,6 +941,41 @@ def test_re_labelled_axes_are_one_solution():
         assert fit.problem.same(x, np.array([copy.get(n, 0.0) for n in params]))
 
 
+@pytest.mark.parametrize("sigma, offset", [(None, "ground"), (1.0, "common")])
+def test_a_wrong_ground_level_is_reported_for_both_zeros(sigma, offset):
+    ion = Ion("Yb3+", basis="multiplet")
+    fixed = {"B44": 500.0, "B60": 50.0, "B64": 100.0}
+    start = {"B20": 300.0, "B40": -600.0}
+    scheme = Hamiltonian(ion, "D2d").solve(fixed | start)
+
+    def run(zero):
+        data = [Level(scheme.relative[i] - scheme.relative[zero], irrep=scheme.irreps[i],
+                      sigma=sigma if i == zero else None) for i in range(zero, 4)]
+        result = LevelFit(ion, data, "D2d", free=list(start), fixed=fixed).fit("lm", start=start)
+        assert result.offset == offset and result.chi2 < 1e-9
+        return result
+
+    text = "The calculated ground level is not the observed one: 1 level(s) lie below"
+    assert text in run(1).summary() and any(w.startswith(text) for w in run(1).warnings)
+    assert text not in run(0).summary() and not any(text in w for w in run(0).warnings)
+
+
+def test_a_zero_inside_an_excited_multiplet_is_no_wrong_ground_level():
+    data = {"2F5/2": [Level(0.0, sigma=1.0), 200.0, 400.0]}
+    result = LevelFit("Yb3+", data, "D2d", free=["B20", "B40"], fixed={"zeta": 2900.0},
+                      offset="common").fit(n_starts=4)
+    assert not any("ground level is not" in w for w in result.warnings)
+
+
+def test_a_start_where_g_is_undefined_says_so():
+    ion = Ion("Yb3+", basis="multiplet")
+    data = [Level(0.0, g={"z": 3.0}, g_sigma=0.1, irrep="E1/2"), 200.0, 300.0]
+    fit = LevelFit(ion, data, "D2d", free=["B20", "B40"])
+    with pytest.raises(ValueError, match="undefined at the start values"):
+        fit.fit("lm", start={"B20": 0.0, "B40": 0.0})
+    assert np.isfinite(fit.fit("lm", start={"B20": 1.0, "B40": 1.0}).chi2)
+
+
 def test_equal_levels_strengths_and_third_order_do_not_make_a_copy():
     """Two D2d fields of rank 4 with the same splittings, S4 and I(4,4,4), but other g values."""
     ion = Ion("Ce3+", basis="multiplet")
@@ -988,6 +1023,28 @@ def test_the_order_of_two_solutions_does_not_matter():
     problem.members = {"2F5/2": np.array([0])}              # leave the levels out of it
     problem.levels = [Level(0.0, multiplet="2F5/2")]
     assert problem.same(x, y) == problem.same(y, x)
+
+
+def test_an_extra_operator_makes_turned_fields_different():
+    """The field turns, the extra operator does not: the observed levels of 2F7/2 agree, those of
+    2F5/2 do not."""
+    ion = Ion("Yb3+")
+    upper = np.array([str(label).startswith("2F5/2") for label in ion.labels])
+    jz = ion.operator("Jz").toarray()
+    extra = {"X": np.where(np.outer(upper, upper), jz @ jz - 35 / 12 * np.eye(14), 0)}
+    fixed = {"zeta": 2900.0, "B40": 500.0, "B44": 500 * np.sqrt(5 / 14), "X": 15.0}
+    first = {"B20": 300.0, "B22": 60.0}
+    turned = rotate(first, np.array([[0, 0, 1], [1, 0, 0], [0, 1, 0]]))
+    h = Hamiltonian(ion, "D2", extra=extra)
+    one, two = (h.solve(fixed | {n: p[n] for n in first}).relative for p in (first, turned))
+    assert one[:4] == pytest.approx(two[:4], abs=0.01) and np.abs(one[4:] - two[4:]).max() > 30
+    x, y = (np.array([p[n] for n in first]) for p in (first, turned))
+
+    def problem(size):
+        return LevelFit(ion, {"2F7/2": list(one[:4])}, "D2", free=list(first),
+                        fixed=fixed | {"X": size}, extra=extra).problem
+    assert not problem(15.0).same(x, y)
+    assert problem(0.0).same(x, y)
 
 
 def test_copies_that_change_the_sign_of_an_extra_operator():

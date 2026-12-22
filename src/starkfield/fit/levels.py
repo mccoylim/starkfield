@@ -394,6 +394,10 @@ class _LevelProblem(Problem):
     def contradiction(self, x, match) -> str:
         """What is wrong with a solution whatever its chi2; it goes into the first line."""
         below = self.levels_below_zero(x, match) if self.zero is not None else 0
+        if self.offset == "common":            # here the level at 0 is a datum; it must be lowest
+            _, index = self._indices(self.solve(x).irreps, match)
+            below = min((int(i) for lev, i in zip(self.levels, index) if lev.energy == 0
+                         and 0 in self.members.get(lev.multiplet, [0])), default=0)
         return (f"The calculated ground level is not the observed one: {below} level(s) lie below "
                 "the level at zero." if below else "")
 
@@ -534,14 +538,17 @@ class _LevelProblem(Problem):
         the observed range (to 0.05 cm^-1) and the other parameters (with their sign) agree.
 
         The search can miss a rotation; then one field is listed as two solutions. Extra operators
-        are not turned: copies in which one of them changes its sign are listed separately."""
+        are not turned: copies in which one of them changes its sign are listed separately, and with
+        an extra operator that is not zero all levels of the ion must agree."""
         x, y = sorted((x, y), key=tuple)                    # the order must not matter
         a, b = self._fingerprint(x), self._fingerprint(y)
         for name, (value, allowed) in a.invariants.items():         # quick, rejects most pairs
             if abs(value - b.invariants[name][0]) > allowed:
                 return False
-        top = 1 + (max(i.max() for i in self.members.values()) if self.members
-                   and all(lev.multiplet for lev in self.levels) else len(a.levels) - 1)
+        values = self.all_params(x)
+        partial = (self.members and all(lev.multiplet for lev in self.levels)
+                   and not any(values.get(n) for n in self.hamiltonian._extra))
+        top = 1 + max(i.max() for i in self.members.values()) if partial else len(a.levels)
         if np.any(np.abs(a.levels - b.levels)[:top] >= 0.05):
             return False
         return _find_rotation(a.field, b.field, a.errors) is not None
@@ -973,6 +980,13 @@ class LevelFit:
         if other := [n for n in sorted(others) if not np.isclose(start[n], held[n], 1e-6, 1e-6)]:
             raise ValueError("start differs from the value of a fixed or tied parameter: "
                              + ", ".join(f"{n} = {start[n]:g}, here {held[n]:g}" for n in other))
+        if method == "lm" and p.g:
+            try:
+                p.residual(x)
+            except ValueError as error:
+                raise ValueError("a measured g value is undefined at the start values, where its "
+                                 "level coincides with another one; move them a little, e.g. a "
+                                 f"zero B to 1 cm^-1 ({error})") from None
         return x
 
     # ------------------------------------------------------------ joint fits

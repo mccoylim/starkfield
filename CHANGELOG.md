@@ -22,6 +22,8 @@ First version.
 - Level fits count two solutions as one only if a rotation that turns one field into the other is found.
   They assign a level that is alone with its fitted shift by its g values, and leave such levels out of
   the residual bootstrap. A certificate reports the chi2 of the reported parameters.
+- A level fit also says that the observed ground level is not the lowest calculated one if the level at
+  0 has its own sigma.
 - No function replaces a file unless `overwrite=True`, and a failed write leaves the old file.
   `fit --json` writes a file that `load_result` reads; `levels --json` states the unit of the parameters.
 - Problem files refuse decimal commas, true or false, infinite numbers, wrong types and repeated keys;

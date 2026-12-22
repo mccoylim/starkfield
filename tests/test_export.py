@@ -273,3 +273,15 @@ def test_a_failed_clean_up_keeps_the_finished_file(tmp_path, monkeypatch, overwr
     with pytest.raises(PermissionError), export.replacing(path, overwrite) as part:
         part.write_text("data")
     assert path.read_text() == "data"
+
+
+def test_a_folder_that_stays_behind_is_logged(tmp_path, monkeypatch, caplog):
+    class Stuck(tempfile.TemporaryDirectory):
+        def __exit__(self, *error):
+            self._finalizer.detach()
+
+    monkeypatch.setattr(export.tempfile, "TemporaryDirectory", Stuck)
+    with export.replacing(tmp_path / "x.txt") as part:
+        part.write_text("data")
+    assert (tmp_path / "x.txt").read_text() == "data"
+    assert "could not remove the temporary folder" in caplog.text

@@ -30,6 +30,7 @@ so.
 from __future__ import annotations
 
 import json
+import logging
 import os
 import tempfile
 from contextlib import contextmanager
@@ -42,6 +43,8 @@ import numpy as np
 
 from .constants import G_S, MU_B
 from .symmetry import parse_param
+
+log = logging.getLogger(__name__)
 
 __all__ = ["MatrixElement", "exact_root", "write_matrices", "matrix_element", "replacing"]
 
@@ -95,6 +98,8 @@ def replacing(path: str | Path, overwrite: bool = False):
             part = Path(folder) / path.name     # the same suffix: numpy would add one
             yield part
             os.replace(part, path)
+        if os.path.exists(folder):
+            log.warning("could not remove the temporary folder %s", folder)
     except BaseException as error:
         if not overwrite and path.exists() and not path.stat().st_size:
             path.unlink()                       # still the empty file from above

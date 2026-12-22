@@ -77,9 +77,10 @@ The 2016 set is that of Cheng et al., J. Rare Earths 34, 1048 (2016), with the r
 Its Er3+ parameters were fitted to 108 levels taken from other works (Table 1; sigma 12.0 cm^-1);
 Kulpa's paper is not among its references. It puts Z2 and Z3 at 6.0 and 6.9 cm^-1 (observed 17.25,
 28.97). Its large g_par of Z1 is the paper's own result: Table 3 prints g_z, g_x = 8.452, 4.376
-(measured 3.137, 8.105); ours are 8.446, 4.456, within what rounding of the printed parameters allows.
+(measured 3.137, 8.105); ours are 8.446, 4.456. The g_x differs by 0.08, more than rounding of the
+printed parameters explains if g_z agrees too (g_x >= 4.44 at g_z = 8.452); the cause is not known.
 The paper itself proposes B64 = -580 (with B20 = 344) to repair this: printed 3.062, 8.037, ours
-3.065, 8.148.
+3.065, 8.148, again with g_x higher by 0.11.
 
 ## 4. Er3+ in YVO4 (`04_er_yvo4.py`, `--full`)
 

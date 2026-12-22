@@ -127,7 +127,7 @@ WELLS = dict(names=["x", "y"], start={"x": 0.5, "y": 0.0}, method="multistart",
 def test_time_limit_of_a_search(monkeypatch):
     """A clock that advances by 1 s at each reading: read once at the begin and before each start
     but the first."""
-    monkeypatch.setattr(_core, "time", SimpleNamespace(monotonic=count().__next__))
+    monkeypatch.setattr(_core, "time", SimpleNamespace(perf_counter=count().__next__))
     result = fit(two_wells, max_seconds=4.5, **WELLS)
     assert result.refined == 5
     assert "The time limit of 4.5 s ended the search after 5 of 13 starts." in result.warnings
