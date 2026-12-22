@@ -2,13 +2,14 @@
 import json
 import re
 import sys
+from fractions import Fraction
 from math import sqrt
 
 import numpy as np
 import pytest
 from scipy import sparse
 
-from starkfield import CrystalField, Hamiltonian, Ion
+from starkfield import CrystalField, Hamiltonian, Ion, export
 from starkfield.export import exact_root
 
 CASES = [("Pr3+", "C2", {}), ("Ce3+", "Oh", {}), ("Cr3+", None, {}), ("Er3+", "D2d", {}),
@@ -112,6 +113,69 @@ def test_stated_relations_between_operators(tmp_path, name):
     ground = [i for i, x in enumerate(basis["level"]) if x == {3: "4I9/2", 11: "4I15/2"}[n]]
     assert m["zeta"].diagonal()[ground].max() < 0
     assert info["terms"]["2H2"] == {"seniority": 3, "W": [2, 1, 0], "U": [2, 1]}
+
+
+@pytest.mark.parametrize("suffix", [".npz", ".json"])
+def test_the_exported_basis_states(tmp_path, suffix):
+    """Every quantum number of the file, against its own matrices of L and S."""
+    Hamiltonian(Ion("Pr3+")).export(tmp_path / f"h{suffix}")
+    _, basis, m = read(tmp_path / f"h{suffix}")
+    for key, parts in (("S", "S"), ("L", "L"), ("J", "LS")):
+        vector = [sum(m[part + x] for part in parts) for x in "xyz"]
+        j = np.array(basis[key])
+        np.testing.assert_allclose(sum(v @ v for v in vector).toarray(), np.diag(j * (j + 1)),
+                                   atol=1e-9)
+    np.testing.assert_allclose(sum(m[part + "z"] for part in "LS").toarray(), np.diag(basis["M"]),
+                               atol=1e-12)
+    for label, S, L, J in zip(basis["level"], basis["S"], basis["L"], basis["J"]):
+        assert label.startswith(f"{int(2 * S + 1)}{'SPDFGHIKL'[int(L)]}")
+        assert label.endswith(str(Fraction(int(2 * J), 2)))
+
+
+@pytest.mark.parametrize("name", ["Lx", "Ly", "Lz", "Sx", "Sy", "Sz", "Jx", "Jy", "Jz"])
+def test_extra_operators_cannot_be_named_as_angular_momenta(name):
+    with pytest.raises(ValueError, match="name is taken"):
+        Hamiltonian(Ion("Yb3+", basis="multiplet"), extra={name: np.eye(8)})
+
+
+@pytest.mark.parametrize("suffix", [".npz", ".json", ".h5"])
+def test_an_existing_file_is_replaced_only_on_request(tmp_path, suffix):
+    if suffix == ".h5":
+        pytest.importorskip("h5py")
+    path = tmp_path / f"h{suffix}"
+    path.write_bytes(b"precious")
+    h = Hamiltonian(Ion("Ce3+"), "Oh")
+    with pytest.raises(FileExistsError):
+        h.export(path)
+    assert path.read_bytes() == b"precious"
+    h.export(path, overwrite=True)
+    assert read(path)[0]["ion"] == "Ce3+"
+    assert [p.name for p in tmp_path.iterdir()] == [path.name]
+
+
+@pytest.mark.parametrize("overwrite", [False, True])
+@pytest.mark.parametrize("suffix", [".npz", ".json", ".h5"])
+def test_a_failed_export_keeps_what_was_there(tmp_path, monkeypatch, suffix, overwrite):
+    def disk_full(part, *content):
+        part.write_bytes(b"half")
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setitem(export._WRITERS, suffix, disk_full)
+    path = tmp_path / f"h{suffix}"
+    if overwrite:
+        path.write_bytes(b"precious")
+    with pytest.raises(OSError, match="No space") as error:
+        Hamiltonian(Ion("Ce3+"), "Oh").export(path, overwrite=overwrite)
+    assert error.value.filename == str(path)
+    assert [p.name for p in tmp_path.iterdir()] == ([path.name] if overwrite else [])
+    assert not overwrite or path.read_bytes() == b"precious"
+
+
+def test_numpy_integers_are_written(tmp_path):
+    h = Hamiltonian(Ion.shell(np.int64(1), np.int64(2)), truncate=np.int64(100000))
+    h.export(tmp_path / "h.json")
+    info = read(tmp_path / "h.json")[0]
+    assert (info["l"], info["n"], info["truncate"]) == (1, 2, 100000)
 
 
 def test_unknown_suffix(tmp_path):

@@ -4,10 +4,10 @@
     python benchmarks/run.py --pcf-python OTHER/python     # PyCrystalField lives elsewhere
     python benchmarks/run.py --update                      # rewrite the tables in README.md
 
-Every program runs in processes of its own, on one thread. Levels are compared first: a case whose
-levels do not agree is not timed. Fits start from the same point, 2 % off the parameters that made
-the data, and a fit that does not return to them is marked. Times are medians; see
-``benchmarks/README.md``.
+Every program runs in processes of its own, on one thread. Levels and their derivatives are compared
+first: a case in which they do not agree is not timed. All programs fit the same data (levels made
+by starkfield) from the same point, 2 % off the parameters that made them, and a fit that does not
+return to them is marked. Times are medians; see ``benchmarks/README.md``.
 """
 from __future__ import annotations
 
@@ -48,6 +48,12 @@ CASES = [
 # Cr3+: illustrative values, not those of a particular crystal
 D_PARAMS = {"F2": 55300.0, "F4": 37800.0, "zeta": 240.0}
 D_CRYSTAL = {"B20": 1500.0, "B40": 34000.0, "B44": 20000.0}
+# The free-ion matrices that dieke's constructor makes for f^3 and f^11, by starkfield's names
+# (M and P are the Crosswhite tables); for f^13 it makes zeta only. starkfield builds the same ones.
+DIEKE_MATRICES = ("F2", "F4", "F6", "zeta", "alpha", "beta", "gamma", "T2", "T3", "T4", "T6", "T7",
+                  "T8", "M0_cw", "M2_cw", "M4_cw", "P2_cw", "P4_cw", "P6_cw")
+# allowed difference of a level derivative; dieke's tables hold only a few digits
+SLOPE_ALLOWED = {"dieke": 1e-3, "starkfield-C1": 1e-6, "pcf": 1e-6}
 
 
 # ------------------------------------------------------------------------------ measuring
@@ -113,16 +119,20 @@ class Starkfield:
         self.classes = Hamiltonian, Ion, LevelFit
         self.basis, self.ion_name, self.group = spec["basis"], spec["ion"], group
         self.names, self.free, crystal = spec["names"], spec["free"], spec["crystal"]
+        self.matrices = spec["matrices"]                # further ones, to build what dieke builds
         self.fixed = self.free | {n: v for n, v in crystal.items() if n not in self.names}
         self.truth = np.array([crystal[n] for n in self.names])
 
     def params(self, x):
         return self.fixed | dict(zip(self.names, x))
 
+    def construct(self):
+        self.ion = self.classes[1](self.ion_name, basis=self.basis)
+
     def build(self):
-        """All operator matrices: free ion, every C^k_q, L and S."""
-        ion = self.ion = self.classes[1](self.ion_name, basis=self.basis)
-        for name in self.free:
+        """The operator matrices: free ion, every C^k_q, L and S."""
+        ion = self.ion
+        for name in dict.fromkeys([*self.free, *self.matrices]):
             ion.operator(name)
         for k in range(2, 2 * ion.l + 1, 2):
             for q in range(-k, k + 1):
@@ -163,6 +173,9 @@ class Differences:
     def per_state(self, x, jacobian):
         return jacobian
 
+    def build(self):
+        pass                                        # the constructor has made all of them
+
     def prepare(self):
         pass
 
@@ -180,9 +193,12 @@ class Dieke(Differences):
         self.free = spec["free"]
         self.truth = np.array([self.crystal[n] for n in self.names])
 
-    def build(self):
-        """Its matrices as dense arrays, real where they are, so that summing them costs little."""
-        ion = self.dieke.RareEarthIon(self.n)
+    def construct(self):
+        self.ion = self.dieke.RareEarthIon(self.n)          # computes all its matrices
+
+    def dense(self):
+        """The matrices used, as dense arrays, real where they are, so that sums cost little."""
+        ion = self.ion
 
         def dense(matrix):
             m = matrix.toarray() if hasattr(matrix, "toarray") else np.asarray(matrix)
@@ -234,7 +250,7 @@ class PyCrystalFieldModel(Differences):
         return self.cef.LS_CFLevels.Bdict(dict.fromkeys(labels, 0.0), L=3, S=1.5,
                                           SpinOrbitCoupling=self.zeta / 3)
 
-    def build(self):
+    def construct(self):
         self.model = (self.term_object(self.labels) if self.basis == "term" else
                       self.cef.CFLevels.Bdict(self.ion, dict.fromkeys(self.labels, 0.0)))
 
@@ -306,12 +322,14 @@ def stevens_factors(basis, ion, names) -> dict[str, float]:
     return out
 
 
-def specification(program, case, tasks) -> dict:
+def specification(program, case, task, data=None) -> dict:
     """What a worker needs. Made here, so that no other program's process imports starkfield."""
-    basis, ion, _, names, n_data = case
+    basis, ion, programs, names, _ = case
     free, crystal = parameters(basis, ion)
+    split = "dieke" in programs
     spec = {"program": program, "basis": basis, "ion": ion, "names": list(names),
-            "n_data": n_data, "tasks": tasks, "free": free, "crystal": crystal}
+            "task": task, "data": data, "free": free, "crystal": crystal, "split": split,
+            "matrices": list(("zeta",) if ion == "Yb3+" else DIEKE_MATRICES) if split else []}
     if program == "pcf":
         spec["factors"] = stevens_factors(basis, ion, sorted(crystal))
     return spec
@@ -348,27 +366,33 @@ def environment(program) -> dict:
 
 
 def worker(spec) -> dict:
-    program, names, n_data, tasks = (spec[k] for k in ("program", "names", "n_data", "tasks"))
+    program, names, task = (spec[k] for k in ("program", "names", "task"))
     model, wall, cpu = once(lambda: make(spec))
     out = {"import": {"wall": wall, "cpu": cpu}, "peak": {"import": peak_mb()}}
-    _, wall, cpu = once(model.build)
-    out["build"] = {"wall": wall, "cpu": cpu}
+    _, wall, cpu = once(model.construct)
+    _, more_wall, more_cpu = once(model.build)
+    out["build"] = {"wall": wall + more_wall, "cpu": cpu + more_cpu}
+    if spec["split"]:                               # a case with dieke: say what takes the time
+        out["construct"] = {"wall": wall, "cpu": cpu}
+    if hasattr(model, "dense"):
+        _, wall, cpu = once(model.dense)
+        out["dense"] = {"wall": wall, "cpu": cpu}
     out["peak"]["build"] = peak_mb()
     x = model.truth
     _, wall, cpu = once(lambda: (model.prepare(), model.solve(x)))
     out["first"] = {"wall": wall, "cpu": cpu}
-    if not tasks:
+    if task == "build":
         return out
-    out["environment"] = environment(program)
     states = np.asarray(model.states(x))
-    out["states"] = states.tolist()
+    if task == "check":
+        return {"states": states.tolist(),
+                "jacobian": np.asarray(model.per_state(x, model.jacobian(x))).tolist()}
+    out["environment"] = environment(program)
     out["diag"] = timed(lambda: model.solve(x))
     out["jac"] = timed(lambda: model.jacobian(x))
     out["peak"]["levels"] = peak_mb()               # before the fits, which not all can do alike
-    out["jacobian"] = np.asarray(model.per_state(x, model.jacobian(x))).tolist()
 
-    distinct = states[::2][:n_data]                 # every case has Kramers doublets
-    data = distinct - distinct[0]
+    data = np.array(spec["data"])                   # the same levels for every program
     x0 = x * (1 + START_OFF * np.random.default_rng(0).uniform(-1, 1, len(x)))
 
     def common_fit():
@@ -412,9 +436,11 @@ def machine() -> str:
     return f"{cpu}, {os.cpu_count()} logical processors, {platform.system()} {platform.release()}"
 
 
-def run(python, program, case, tasks) -> dict:
+def run(python, program, case, task, data=None) -> dict:
+    """One process. task: "build" times the construction only, "check" returns levels and
+    derivatives, "all" times everything, fitting ``data``."""
     basis, ion = case[:2]
-    spec = json.dumps(specification(program, case, tasks))
+    spec = json.dumps(specification(program, case, task, data))
     env = os.environ | dict.fromkeys(THREADS, "1") | {"PYTHONDONTWRITEBYTECODE": "1"}
     done = subprocess.run([python, "-s", str(Path(__file__).resolve()), "--worker", spec],
                           capture_output=True, text=True, env=env)
@@ -423,12 +449,12 @@ def run(python, program, case, tasks) -> dict:
     return json.loads(done.stdout.rsplit("RESULT ", 1)[1])
 
 
-def measure(python, program, case) -> dict:
+def measure(python, program, case, data) -> dict:
     """Build in BUILD_REPEATS fresh processes; the last one also does the other tasks."""
-    runs = [run(python, program, case, False) for _ in range(BUILD_REPEATS - 1)]
-    runs.append(run(python, program, case, True))
+    runs = [run(python, program, case, "build") for _ in range(BUILD_REPEATS - 1)]
+    runs.append(run(python, program, case, "all", data))
     out = runs[-1]
-    for key in ("import", "build", "first"):
+    for key in [k for k in ("import", "construct", "build", "dense", "first") if k in out]:
         wall = [r[key]["wall"] for r in runs]
         out[key] = {"wall": float(np.median(wall)), "min": min(wall), "max": max(wall),
                     "cpu": float(np.median([r[key]["cpu"] for r in runs]))}
@@ -443,6 +469,24 @@ def agreement(program, ours, theirs) -> tuple[float, float, float]:
     allowed = 3e-3 if program == "dieke" else 1e-9 * float(np.abs(a).max() + 1e3)
     slope = float(np.abs(np.array(ours["jacobian"]) - np.array(theirs["jacobian"])).max())
     return level, allowed, slope
+
+
+def compare(python, case, programs) -> tuple[dict, list]:
+    """Levels and derivatives of all programs, before anything is timed.
+
+    Returns the differences from starkfield, the first program, and the data of the fits.
+    """
+    basis, ion, n_data = case[0], case[1], case[4]
+    ours = run(python, programs[0], case, "check")
+    found = {}
+    for program in programs[1:]:
+        level, allowed, slope = agreement(program, ours, run(python, program, case, "check"))
+        if not (level <= allowed and slope <= SLOPE_ALLOWED[program]):
+            raise RuntimeError(f"{ion} {basis} {program}: levels differ by {level:.2g}, "
+                               f"derivatives by {slope:.2g}")
+        found[program] = level, allowed, slope
+    distinct = np.array(ours["states"])[::2][:n_data]           # every case has Kramers doublets
+    return found, (distinct - distinct[0]).tolist()
 
 
 def seconds(entry, single=False) -> str:
@@ -462,7 +506,9 @@ def seconds(entry, single=False) -> str:
 
 NAMES = {"starkfield": "starkfield (D2d blocks)", "starkfield-C1": "starkfield (no symmetry)",
          "dieke": "dieke", "pcf": "PyCrystalField"}
-ROWS = [("import", "import"), ("build", "build operators"), ("first", "first levels after that"),
+ROWS = [("import", "import"), ("build", "build operators"),
+        ("construct", "... of which the constructor"), ("dense", "dense copies for numpy"),
+        ("first", "first levels after that"),
         ("diag", "one diagonalisation"), ("jac", "one Jacobian"),
         ("fit", "fit, same driver"), ("own", "fit, own routine")]
 
@@ -483,9 +529,10 @@ def report(results, environments) -> str:
         shown = [p for p in programs if p in found]
         lines += ["| task | " + " | ".join(NAMES[p] for p in shown) + " |",
                   "|---|" + "---|" * len(shown)]
+        single = ("import", "construct", "build", "dense", "first")     # one call per process
         lines += [f"| {title} | " + " | ".join(
-            seconds(found[p].get(key), key in ("import", "build", "first")) for p in shown) + " |"
-            for key, title in ROWS]
+            seconds(found[p].get(key), key in single) for p in shown) + " |"
+            for key, title in ROWS if any(key in found[p] for p in shown)]
         lines.append("| peak memory after import / build / Jacobian / fits, MB | " + " | ".join(
             "{import:.0f} / {build:.0f} / {levels:.0f} / {end:.0f}".format(**found[p]["peak"])
             for p in shown) + " |")
@@ -533,20 +580,17 @@ def main(argv=None) -> None:
         if args.only and ion != args.only:
             continue
         python = sys.executable if basis == "full" else args.pcf_python
+        present = [p for p in programs
+                   if not (p == "dieke" and not with_dieke or p == "pcf" and not with_pcf)]
+        differences, data = compare(python, case, present)
         found = {}
-        for program in programs:
-            if (program == "dieke" and not with_dieke) or (program == "pcf" and not with_pcf):
-                continue
-            found[program] = measure(python, program, case)
+        for program in present:
+            found[program] = measure(python, program, case, data)
             where = "full basis" if basis == "full" else "multiplet and term basis"
             label = NAMES[program].split(" (")[0]
             environments[f"{label}, {where} runs"] = found[program]["environment"]
-            if program != "starkfield":
-                level, allowed, _ = agreement(program, found["starkfield"], found[program])
-                if not level <= allowed:
-                    raise RuntimeError(f"{ion} {basis} {program}: levels differ by {level:.2g}")
-                found[program]["agreement"] = agreement(program, found["starkfield"],
-                                                        found[program])
+            if program in differences:
+                found[program]["agreement"] = differences[program]
             print(f"{ion} {basis} {program}: done at {time.time() - started:.0f} s",
                   file=sys.stderr, flush=True)
         results.append((case, found))

@@ -18,6 +18,7 @@ import numpy as np
 from scipy.optimize import linear_sum_assignment, minimize
 from scipy.spatial.transform import Rotation
 
+from .export import replacing
 from .radial import parse_ion
 
 log = logging.getLogger(__name__)
@@ -247,9 +248,10 @@ def _unit(v: np.ndarray) -> np.ndarray:
     return v / norm
 
 
-def _save(text: str, path: str | Path | None) -> str:
+def _save(text: str, path: str | Path | None, overwrite: bool) -> str:
     if path is not None:
-        Path(path).write_text(text, encoding="utf-8")
+        with replacing(path, overwrite) as part:
+            part.write_text(text, encoding="utf-8")
     return text
 
 
@@ -501,19 +503,23 @@ class Environment:
     def _centre(self) -> tuple[str, int]:
         return parse_ion(self.ion) if self.ion else ("X", 0)
 
-    def to_xyz(self, path: str | Path | None = None) -> str:
-        """XYZ text (ion first, ligand charge as a fifth column); written if ``path`` is given."""
+    def to_xyz(self, path: str | Path | None = None, overwrite: bool = False) -> str:
+        """XYZ text (ion first, ligand charge as a fifth column); written if ``path`` is given.
+
+        An existing file raises ``FileExistsError`` unless ``overwrite``.
+        """
         centre = self._centre()[0]
         lines = [str(len(self.vectors) + 1), f"ion {self.ion or '?'} and ligands (angstrom, e)",
                  f"{centre} 0.00000000 0.00000000 0.00000000"]
         lines += [f"{e} {v[0]:.8f} {v[1]:.8f} {v[2]:.8f} {q:g}"
                   for e, v, q in zip(self.elements, self.vectors, self.charges)]
-        return _save("\n".join(lines) + "\n", path)
+        return _save("\n".join(lines) + "\n", path, overwrite)
 
-    def to_cif(self, path: str | Path | None = None) -> str:
+    def to_cif(self, path: str | Path | None = None, overwrite: bool = False) -> str:
         """P1 CIF of the cluster in a cubic box much larger than it, ion at the centre (label M0).
 
         An unnamed ion or ligand is written as element X, which :func:`starkfield.cif.read_cif` accepts.
+        An existing file raises ``FileExistsError`` unless ``overwrite``.
         """
         box = 2 * float(self.distances.max()) + 10.0
         centre, charge = self._centre()
@@ -532,7 +538,7 @@ class Environment:
         for i, (e, q, v) in enumerate(zip(self.elements, self.charges, self.vectors), 1):
             f = 0.5 + v / box
             lines.append(f"L{i} {kinds[e, float(q)]} {f[0]:.10f} {f[1]:.10f} {f[2]:.10f}")
-        return _save("\n".join(lines) + "\n", path)
+        return _save("\n".join(lines) + "\n", path, overwrite)
 
     def plot(self, ax=None):
         """3D sketch of the ion, ligands and axes; returns the matplotlib axes."""

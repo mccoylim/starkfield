@@ -7,11 +7,11 @@ import numpy as np
 import pytest
 
 from starkfield import Hamiltonian, Ion
-from starkfield.constants import MEV
+from starkfield.constants import GHZ, K_B, MEV
 from starkfield.field import convert
 from starkfield.freeion import free_ion
 from starkfield.io import (background, load_problem, load_result, parse_problem, read_columns,
-                           read_map, save_problem, save_result, template)
+                           read_map, save_problem, save_result, template, write_text)
 
 TEXT = """
 ion Yb3+   # comment
@@ -61,6 +61,12 @@ def test_round_trip(tmp_path):
     save_problem(p, path, overwrite=True)
     assert json.loads(path.read_text(encoding="utf-8"))["unit"] == "cm^-1"
     assert parse_problem(template("json")) == parse_problem(template())
+
+
+@pytest.mark.parametrize("unit, factor", [("meV", MEV), ("GHz", GHZ), ("K", K_B)])
+def test_the_truncation_energy_has_the_unit_of_the_file(unit, factor):
+    p = parse_problem(f"ion Pr3+\nunit {unit}\ntruncate 1000\nsigma 2")
+    assert p.truncate == pytest.approx(1000 * factor) and p.sigma == pytest.approx(2 * factor)
 
 
 @pytest.mark.parametrize("convention", ["starkfield", "carnall", "ar", "stevens"])
@@ -117,6 +123,32 @@ def test_literature_set_and_cubic_ties():
     ('{"ion": "Yb3+", "levels": [{"E": 3}]}', "unknown keys of a level"),
     ('{"ion": "Yb3+", "version": 2}', "version 2"),
     ('{"ion": ', "not valid JSON"),
+    # given twice
+    ("ion Yb3+\nunit meV\nunit K", "line 3: 'unit' is given twice"),
+    ("ion Yb3+\nion Er3+", "line 2: 'ion' is given twice"),
+    ('{"ion": "Yb3+", "parameters": {"B43": 1, "B43": 2}}', "'B43' is given twice"),
+    ('{"ion": "Yb3+", "levels": [{"energy": 1, "energy": 2}]}', "'energy' is given twice"),
+    # a decimal comma
+    ("ion Yb3+\n[levels]\n2F7/2: 0 12,5 31", r"line 3: cannot read '12,5': .* \(12\.5\)"),
+    ("ion Yb3+\n[levels]\n2F7/2: 0 ,5 31", "decimals with a point"),
+    ("ion Yb3+\n[levels]\n2F7/2: 0 31+-0,5", "decimals with a point"),
+    ("ion Yb3+\nfield 0 0 1,5", "'field' must be three numbers"),
+    # booleans and numbers that are not finite
+    ('{"ion": "Yb3+", "parameters": {"B20": true}}', "parameters.B20: true is not allowed"),
+    ('{"ion": "Yb3+", "levels": [true]}', r"levels\[0\]: true is not allowed"),
+    ('{"ion": "Yb3+", "levels": [0, 1e999]}', r"levels\[1\]: inf is not allowed"),
+    ('{"ion": "Yb3+", "levels": [NaN]}', "nan is not allowed"),
+    ('{"ion": "Yb3+", "parameters": {"B20": 1' + "0" * 400 + "}}", "huge integer is not allowed"),
+    ("ion Yb3+\n[levels]\n2F7/2: 0 1e999", "inf is not allowed"),
+    ("ion Yb3+\nsigma inf", "sigma: inf is not allowed"),
+    # types
+    ("ion Yb3+\nsigma none", "'sigma' must be a number, not null"),
+    ('{"ion": "Yb3+", "k": null}', "'k' must be a number, not null"),
+    ("ion none", "'ion' must be a text"),
+    ("ion Yb3+\nconvention none", "'convention' must be a text"),
+    ('{"ion": "Yb3+", "temperature": "4"}', "'temperature' must be a number or null"),
+    ('{"ion": "Yb3+", "field": "001"}', "'field' must be three numbers"),
+    ('{"ion": "Yb3+", "free": "B20"}', "'free' must be a list"),
 ])
 def test_errors_name_the_place(text, message, tmp_path):
     path = tmp_path / "bad.txt"
@@ -124,6 +156,38 @@ def test_errors_name_the_place(text, message, tmp_path):
     with pytest.raises(ValueError, match=message) as error:
         load_problem(path)
     assert "bad.txt" in str(error.value)
+
+
+def test_commas_followed_by_a_blank_separate_levels():
+    p = parse_problem("ion Yb3+\n[levels]\n2F7/2: 0, 12.5, -, 31")
+    assert p.levels == {"2F7/2": [0, 12.5, None, 31]}
+
+
+def test_a_level_fit_refuses_a_field():
+    p = parse_problem("ion Yb3+\nbasis multiplet\nfield 0 0 8\n[parameters]\nB20 400 free\n"
+                      "[levels]\n2F7/2: 0 40 120 240")
+    with pytest.raises(ValueError, match="zero field.*starkfield.fit.infield"):
+        p.level_fit()
+    p.field = [0, 0, 0]
+    assert p.level_fit() is not None
+
+
+def test_a_changed_entry_is_used_by_the_next_solve():
+    p = parse_problem("ion Yb3+\nbasis multiplet\n[parameters]\nzeta 2376\nB20 300")
+    assert p.solve().degeneracy.sum() == 8
+    assert p.hamiltonian is p.hamiltonian                   # kept while nothing changes
+    p.ion = "Er3+"
+    assert p.solve().degeneracy.sum() == 16                 # 2J + 1 of 4I15/2
+    p.multiplet = "4I13/2"
+    assert p.solve().degeneracy.sum() == 14
+    p.basis, p.multiplet = "term", None
+    assert p.solve().degeneracy.sum() == 52                 # 4I
+    p.group = "D2d"
+    assert p.hamiltonian.group.name == "D2d"
+    p.group, p.setting = "C2v", None
+    assert p.hamiltonian.group.name == "C2v"
+    p.truncate = 100.0
+    assert p.hamiltonian.truncate == 100.0 and p.solve().degeneracy.sum() == 16
 
 
 def test_circular_ties():
@@ -138,6 +202,7 @@ def test_level_fit_gets_the_problem(monkeypatch):
     stub.LevelFit = lambda ion, levels, group, **options: (ion.name, levels, group.name, options)
     monkeypatch.setitem(sys.modules, "starkfield.fit.levels", stub)
     p = parse_problem(TEXT)
+    p.field = None                                          # level fits are done at zero field
     ion, levels, group, options = p.level_fit()
     assert (ion, group, levels) == ("Yb3+", "D2d", p.levels)
     assert options["fixed"] == {"zeta": pytest.approx(360 * MEV)}
@@ -170,6 +235,25 @@ def test_results(tmp_path):
         load_result(tmp_path / "p.json")
 
 
+@pytest.mark.parametrize("overwrite", [False, True])
+def test_a_failed_write_keeps_what_was_there(tmp_path, overwrite):
+    path = tmp_path / "result.json"
+    if overwrite:
+        path.write_text("old")
+    with pytest.raises(UnicodeEncodeError):                     # half a surrogate pair
+        save_result({"a": "\ud800"}, path, overwrite=overwrite)
+    assert [p.name for p in tmp_path.iterdir()] == (["result.json"] if overwrite else [])
+    assert not overwrite or path.read_text() == "old"
+
+
+@pytest.mark.parametrize("overwrite", [False, True])
+def test_a_write_error_names_the_file(tmp_path, overwrite):
+    path = tmp_path / "no such folder" / "a.txt"
+    with pytest.raises(FileNotFoundError) as error:
+        write_text("x", path, overwrite)
+    assert error.value.filename == str(path)
+
+
 # ---------------------------------------------------------------- spectra
 
 @pytest.mark.parametrize("text", [
@@ -189,6 +273,16 @@ def test_read_columns(tmp_path, text):
     assert error.tolist() == [1, 2, 3]
     assert read_columns(path, window=(2, 3)).tolist() == [[2.5], [20], [2]]
     assert read_columns(path, columns=(1, 0)).tolist() == [[10, 20, 30], [1.5, 2.5, 3.5]]
+
+
+@pytest.mark.parametrize("text", [
+    "Energy;I (arb.)\n1,5;10\n2,5;20\n", "E (eV)\tI (a.u.)\n1,5\t10\n2,5\t20\n",
+    "x y (a.u.)\n1,5 10\n2,5 20\n",
+])
+def test_a_dot_in_the_header_does_not_set_the_decimal_sign(tmp_path, text):
+    path = tmp_path / "data.txt"
+    path.write_text(text, encoding="utf-8")
+    assert read_columns(path).tolist() == [[1.5, 2.5], [10, 20]]
 
 
 @pytest.mark.parametrize("text, message", [
@@ -217,6 +311,16 @@ def test_read_map(tmp_path):
     np.savetxt(long, points + points[:1])
     with pytest.raises(ValueError, match="twice"):
         read_map(long)
+
+
+def test_a_map_that_is_no_grid_is_refused(tmp_path, monkeypatch):
+    path = tmp_path / "map.txt"
+    np.savetxt(path, np.c_[np.arange(10), np.arange(10), np.ones(10)])
+    assert read_map(path)[2].shape == (10, 10)                  # ten places per row: still read
+    np.savetxt(path, np.c_[np.arange(30), np.arange(30), np.ones(30)])
+    monkeypatch.setattr(np, "full", lambda *a, **k: pytest.fail("the grid was allocated"))
+    with pytest.raises(ValueError, match="30 points would need a grid of 30 x 30"):
+        read_map(path)
 
 
 def test_background():

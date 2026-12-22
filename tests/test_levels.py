@@ -174,6 +174,10 @@ def test_units_and_tables(erbium, tmp_path):
     path = tmp_path / "levels.csv"
     text = erbium.to_csv(path, unit="K")
     assert path.read_text(encoding="utf-8") == text
+    with pytest.raises(FileExistsError):
+        erbium.to_csv(path)
+    assert path.read_text(encoding="utf-8") == text
+    assert erbium.to_csv(path, overwrite=True) == path.read_text(encoding="utf-8") != text
     rows = list(csv.reader(text.splitlines()))
     assert rows[0][1] == "energy (K)" and len(rows) == len(erbium) + 1
     assert float(rows[2][1]) == pytest.approx(erbium.energies_in("K")[1])

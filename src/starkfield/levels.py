@@ -6,13 +6,13 @@ import io
 import re
 from dataclasses import dataclass, field
 from functools import cached_property
-from pathlib import Path
 from typing import TYPE_CHECKING
 
 import numpy as np
 from scipy.optimize import linear_sum_assignment
 
 from .constants import K_B
+from .export import replacing
 from .field import unit_factor
 
 if TYPE_CHECKING:
@@ -358,8 +358,11 @@ class LevelScheme:
         return "\n".join(lines)
 
     def to_csv(self, path=None, unit: str = "cm^-1", zero: str = "ground",
-               components: int = 2) -> str:
-        """CSV text; also written to ``path`` if one is given."""
+               components: int = 2, overwrite: bool = False) -> str:
+        """CSV text; also written to ``path`` if one is given.
+
+        An existing file raises ``FileExistsError`` unless ``overwrite``.
+        """
         buffer = io.StringIO()
         writer = csv.writer(buffer, lineterminator="\n")
         writer.writerow(["level", f"energy ({unit})", "degeneracy", "irrep", "multiplet",
@@ -367,7 +370,8 @@ class LevelScheme:
         writer.writerows(self._rows(unit, zero, components))
         text = buffer.getvalue()
         if path is not None:
-            Path(path).write_text(text, encoding="utf-8", newline="")
+            with replacing(path, overwrite) as part:
+                part.write_text(text, encoding="utf-8", newline="")
         return text
 
     def eigenvector_table(self, levels=None, unit: str = "cm^-1", zero: str = "ground",

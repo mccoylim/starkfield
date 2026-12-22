@@ -101,8 +101,8 @@ tables, units cm^-1/meV/K.
 `.solve(params, B=None) -> LevelScheme`, `.energies(params)`, `.jacobian(params, names)` (Hellmann-Feynman),
 `.blocks(names, fixed)` (each block as a linear function of the parameters, the input of `certify`).
 Uses the symmetry-adapted blocks; one representative per degenerate partner. `extra={name: matrix}` adds operators of the
-user, `truncate=` drops high free-ion states, `.export(path, params=None)` (`.npz`, `.h5`, `.json`) and `.symbolic(i, j)` hand the
-matrices to other programs.
+user, `truncate=` drops high free-ion states, `.export(path, params=None, overwrite=False)` (`.npz`, `.h5`, `.json`) and
+`.symbolic(i, j)` hand the matrices to other programs.
 
 `levels.py` : `LevelScheme`: `energies`, `vectors`, `degeneracy`, `irreps`, `multiplet(label)`, `composition(i)`,
 `states_of(i)`, `to_table()`, `to_latex()`, `to_csv()`, `eigenvector_table()`, `g_tensor(i)`, `truncation_error`.

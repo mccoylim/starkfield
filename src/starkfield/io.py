@@ -49,19 +49,23 @@ The same in plain text, for writing by hand (``#`` starts a comment)::
     2F5/2: 10321.2 10439.5
 
 Reading converts everything to cm^-1 and the package convention; :func:`save_problem` writes these.
+Numbers are written with a decimal point. A comma directly before a digit (``12,5``) in a level
+line is refused, and so are true, false, infinite numbers and a key or name that is given twice.
+No function here replaces a file unless ``overwrite=True``.
 """
 from __future__ import annotations
 
 import json
 import logging
 import re
+import sys
 from collections.abc import Mapping
 from dataclasses import dataclass, field, fields
-from functools import cached_property
 from pathlib import Path
 
 import numpy as np
 
+from .export import replacing
 from .field import _convention, convert, unit_factor
 from .freeion import free_ion
 from .hamiltonian import Hamiltonian
@@ -120,12 +124,19 @@ class Problem:
         if wrong := set(self.bounds) - set(self.free):
             raise ValueError(f"bounds for parameters that are not free: {', '.join(sorted(wrong))}")
 
-    @cached_property
+    @property
     def hamiltonian(self) -> Hamiltonian:
-        """The :class:`~starkfield.hamiltonian.Hamiltonian` of the ion on this site."""
-        group = PointGroup(self.group, self.setting) if self.group else None
-        return Hamiltonian(Ion(self.ion, self.basis, self.multiplet), group,
-                           truncate=self.truncate)
+        """The :class:`~starkfield.hamiltonian.Hamiltonian` of the ion on this site.
+
+        Kept until ion, basis, multiplet, group, setting or truncate change.
+        """
+        key = (self.ion, self.basis, self.multiplet, self.group, self.setting, self.truncate)
+        if getattr(self, "_built", (None,))[0] != key:
+            group = PointGroup(self.group, self.setting) if self.group else None
+            h = Hamiltonian(Ion(self.ion, self.basis, self.multiplet), group,
+                            truncate=self.truncate)
+            self._built = key, h
+        return self._built[1]
 
     def _known(self) -> dict[str, float]:
         """Values from the literature set and the file; those without a value are absent."""
@@ -155,6 +166,9 @@ class Problem:
     def level_fit(self):
         """The :class:`starkfield.fit.levels.LevelFit` of this problem."""
         from .fit.levels import LevelFit
+        if self.field is not None and np.any(self.field):
+            raise ValueError("level fits are done at zero field: remove 'field' from the problem, "
+                             "or fit spectra in a field with starkfield.fit.infield")
         if not self.free or not self.levels:
             raise ValueError("a fit needs free parameters and observed levels")
         fixed = {n: v for n, v in self._known().items() if n not in self.free}
@@ -193,9 +207,54 @@ def _translator(convention: str, ion: str, basis: str, multiplet: str | None):
     return translate
 
 
+def _refuse_odd(value, where: str = "") -> None:
+    """No entry of a problem is true or false, and every number is finite."""
+    if isinstance(value, Mapping):
+        for key, item in value.items():
+            _refuse_odd(item, f"{where}.{key}" if where else str(key))
+    elif isinstance(value, list):
+        for i, item in enumerate(value):
+            _refuse_odd(item, f"{where}[{i}]")
+    elif (isinstance(value, bool)
+          or isinstance(value, (int, float)) and not abs(value) <= sys.float_info.max):
+        shown = str(value).lower() if isinstance(value, float | bool) else "a huge integer"
+        raise ValueError(f"{where}: {shown} is not allowed; give a finite number, "
+                         "or null where nothing is known")
+
+
+def _check_types(data: Mapping) -> None:
+    """Entries whose wrong type would show only later, or not at all."""
+    def number(x):
+        return isinstance(x, (int, float))
+
+    wanted = (
+        (("sigma", "k"), "a number", number),
+        (("temperature", "truncate"), "a number or null", lambda x: x is None or number(x)),
+        (("ion", "basis", "unit", "convention"), "a text", lambda x: isinstance(x, str)),
+        (("multiplet", "group", "setting", "free_ion", "offset", "citation"), "a text or null",
+         lambda x: x is None or isinstance(x, str)),
+        (("free",), "a list of names", lambda x: isinstance(x, list)),
+        (("field",), "three numbers [Bx, By, Bz] in tesla, or null",
+         lambda x: x is None or isinstance(x, list) and len(x) == 3 and all(map(number, x))))
+    for keys, what, right in wanted:
+        for key in keys:
+            if key in data and not right(data[key]):
+                raise ValueError(f"{key!r} must be {what}, not {json.dumps(data[key])}")
+
+
+def _unique(pairs: list) -> dict:
+    """A JSON object; a key that is given twice would otherwise keep its last value."""
+    out: dict = {}
+    for key, value in pairs:
+        if key in out:
+            raise ValueError(f"{key!r} is given twice")
+        out[key] = value
+    return out
+
+
 def _scaled_level(level, scale: float):
     if level is None or isinstance(level, (int, float)):
-        return None if level is None or level != level else level * scale
+        return None if level is None else level * scale
     if not isinstance(level, Mapping):
         raise ValueError(f"a level must be a number, null or an object, not {level!r}")
     known = ("energy", "sigma", "irrep", "g", "g_sigma", "multiplet")
@@ -209,6 +268,8 @@ def _from_dict(data: Mapping) -> Problem:
     data = dict(data)
     if data.pop("format", PROBLEM) != PROBLEM:
         raise ValueError(f"not a problem file: 'format' must be {PROBLEM!r}")
+    _refuse_odd(data)
+    _check_types(data)
     if (version := data.pop("version", VERSION)) != VERSION:
         raise ValueError(f"version {version} of the problem format is not supported")
     scale = unit_factor(data.pop("unit", "cm^-1"), "cm^-1")
@@ -261,14 +322,16 @@ def _setting_line(line: str, data: dict) -> None:
     key, value = key.rstrip(":=").lower(), value.strip().lstrip(":=").strip()
     if not value:
         raise ValueError(f"no value after {key!r}")
+    if key not in ("field", *_NUMBERS, *_WORDS):
+        raise ValueError(f"unknown key {key!r}")
+    if key in data:
+        raise ValueError(f"{key!r} is given twice")
     if key == "field":
         data[key] = [float(x) for x in re.split(r"[,\s]+", value.strip("[]()"))]
     elif key in _NUMBERS:
         data[key] = None if value.lower() in _NONE else float(value)
-    elif key in _WORDS:
-        data[key] = None if value.lower() in _NONE else value
     else:
-        raise ValueError(f"unknown key {key!r}")
+        data[key] = None if value.lower() in _NONE else value
 
 
 def _parameter_line(line: str, data: dict) -> None:
@@ -305,6 +368,9 @@ def _level_line(line: str, data: dict) -> None:
     if not colon:
         raise ValueError("write 'multiplet: energies'")
     group = data["levels"].setdefault(label.strip(), [])
+    if comma := re.search(r"\S*,\d\S*", rest):
+        raise ValueError(f"cannot read {comma[0]!r}: write decimals with a point (12.5), and "
+                         "separate levels by blanks or ', '")
     for word in rest.replace(",", " ").split():
         if word.lower() in _NONE:
             group.append(None)
@@ -363,7 +429,7 @@ def parse_problem(text: str) -> Problem:
     """
     if text.lstrip("\ufeff \t\r\n").startswith("{"):
         try:
-            return _from_dict(json.loads(text.lstrip("\ufeff")))
+            return _from_dict(json.loads(text.lstrip("\ufeff"), object_pairs_hook=_unique))
         except json.JSONDecodeError as error:
             raise ValueError(f"not valid JSON: {error}") from None
         except (TypeError, AttributeError) as error:
@@ -434,9 +500,20 @@ def _plain(value):
 
 
 def write_text(text: str, path: str | Path, overwrite: bool = False) -> None:
-    """Write a file; an existing one raises ``FileExistsError`` unless ``overwrite``."""
-    with open(path, "w" if overwrite else "x", encoding="utf-8", newline="\n") as file:
-        file.write(text)
+    """Write a file; an existing one raises ``FileExistsError`` unless ``overwrite``.
+
+    A failure leaves an existing file as it was.
+    """
+    with replacing(path, overwrite) as part:
+        part.write_text(text, encoding="utf-8", newline="\n")
+
+
+def _result_text(content, **beside) -> str:
+    """The text of a result file: ``content`` under "result", ``beside`` as further keys."""
+    from . import __version__
+    record = {"format": RESULT, "version": VERSION, "starkfield": __version__, **_plain(beside),
+              "result": _plain(content)}
+    return json.dumps(record, indent=2, ensure_ascii=False) + "\n"
 
 
 def save_result(result, path: str | Path, overwrite: bool = False) -> None:
@@ -444,19 +521,16 @@ def save_result(result, path: str | Path, overwrite: bool = False) -> None:
 
     Numbers that do not exist (nan) become null. Nothing is ever appended to a file.
     """
-    from . import __version__
     content = result.to_dict() if hasattr(result, "to_dict") else result
     if not isinstance(content, Mapping):
         raise TypeError("result must be a dict or have a to_dict() method")
-    record = {"format": RESULT, "version": VERSION, "starkfield": __version__,
-              "result": _plain(content)}
-    write_text(json.dumps(record, indent=2, ensure_ascii=False) + "\n", path, overwrite)
+    write_text(_result_text(content), path, overwrite)
 
 
 def load_result(path: str | Path) -> dict:
     """The dict written by :func:`save_result`."""
     try:
-        record = json.loads(Path(path).read_text(encoding="utf-8"))
+        record = json.loads(Path(path).read_text(encoding="utf-8"), object_pairs_hook=_unique)
     except ValueError as error:
         raise ValueError(f"{path}: not valid JSON: {error}") from None
     if not isinstance(record, dict) or record.get("format") != RESULT:
@@ -489,12 +563,18 @@ def _table(path, delimiter: str | None) -> np.ndarray:
         delimiter = next((d for d in "\t;" if d in last), None)
         if delimiter is None and "," in last and all(map(_is_number, last.split(","))):
             delimiter = ","
-    decimal_comma = delimiter in ("\t", ";", None) and not any("." in s for _, s in lines[-3:])
-    rows: list = []
+    split = []
     for number, line in lines:
         words = [w.strip() for w in line.split(delimiter)] if delimiter else line.split()
         while words and not words[-1]:                              # a trailing delimiter
             words.pop()
+        split.append((number, line, words))
+    # the decimal sign is that of the rows of numbers; a header may hold any dot or comma
+    decimal_comma = delimiter in ("\t", ";", None) and not any(
+        "." in line for _, line, words in split
+        if all(w and _is_number(w.replace(",", ".")) for w in words))
+    rows: list = []
+    for number, line, words in split:
         try:
             row = [float(w.replace(",", ".") if decimal_comma else w) for w in words]
         except ValueError:
@@ -540,8 +620,9 @@ def read_map(path: str | Path, delimiter: str | None = None, layout: str = "long
     """Gridded data: (x, y, z) with z of shape (len(y), len(x)).
 
     layout "long": three columns x, y, z, one row per grid point in any order; missing points are
-    nan. "matrix": the first row holds the x axis (its first number is ignored), and every other row
-    one y value followed by its z values.
+    nan, and a grid of more than ten places per row of the file is refused. "matrix": the first row
+    holds the x axis (its first number is ignored), and every other row one y value followed by its
+    z values.
     """
     data = _table(path, delimiter)
     if layout == "matrix":
@@ -554,6 +635,9 @@ def read_map(path: str | Path, delimiter: str | None = None, layout: str = "long
     y, j = np.unique(data[:, 1], return_inverse=True)
     if len(set(zip(i, j))) < len(data):
         raise ValueError(f"{path}: a grid point is given twice")
+    if len(x) * len(y) > 10 * len(data):                      # before the memory is taken
+        raise ValueError(f"{path}: {len(data)} points would need a grid of {len(y)} x {len(x)}; "
+                         "round x and y to a common grid")
     z = np.full((len(y), len(x)), np.nan)
     z[j, i] = data[:, 2]
     if np.isnan(z).mean() > 0.5:

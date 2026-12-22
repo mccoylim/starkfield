@@ -708,13 +708,15 @@ Common tasks need no Python code. If the command \code{starkfield} is not found,
 \listing{template}
 
 \code{starkfield fit yb.txt} fits the parameters marked \code{free}, and \code{-{}-certify} tries to prove the minimum. \code{spectrum} writes a neutron or magnetic-dipole spectrum, and \code{charges file.cif -{}-n 8} a point-charge
-estimate. For long fits, \code{-{}-max-seconds} stops new starts after a time (with \code{-{}-certify} it also limits the search for the proof, 60~s by default), and \code{-{}-workers} shares the starts among processes. \code{starkfield COMMAND -h} explains the options. Use \code{-{}-json} for output that other programs read. An existing file is never replaced unless you say \code{-{}-overwrite}.
+estimate. For long fits, \code{-{}-max-seconds} stops new starts after a time (with \code{-{}-certify} it also limits the search for the proof, 60~s by default), and \code{-{}-workers} shares the starts among processes. \code{starkfield COMMAND -h} explains the options. Use \code{-{}-json} for output that other programs read; \code{fit -{}-json} writes a result file that \code{io.load\_result} reads. An existing file is never replaced unless you say \code{-{}-overwrite}.
 
 \subsection{Files and export from Python}
 
 \listing{export}
 
 \code{Problem} reads and writes the same files as the command line. It converts units and conventions on reading. \code{Hamiltonian.export} writes the matrix of every parameter for use in other programs, as \code{.npz}, \code{.json} or \code{.h5}.
+The functions that write a file refuse an existing one unless \code{overwrite=True}, and a write that fails leaves the old file as it was.
+Write numbers in a problem file with a decimal point: \code{12,5} is refused, as are \code{true}, infinite numbers and a key given twice. A problem with a \code{field} can be solved but not fitted, since level fits are done at zero field; \code{starkfield.fit.infield} fits spectra in a field.
 \code{symbolic(i, j)} prints one matrix element as a formula. \code{io.read\_columns} and \code{io.read\_map} read measured spectra and maps from text files.
 
 \subsection{Plots}

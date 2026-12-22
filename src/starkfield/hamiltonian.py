@@ -27,6 +27,7 @@ from .symmetry import PointGroup, param_name, parse_param
 __all__ = ["Hamiltonian", "BlockMatrices"]
 
 _ZEEMAN = ("_Lx", "_Ly", "_Lz", "_Sx", "_Sy", "_Sz")
+_RESERVED = ("Lx", "Ly", "Lz", "Sx", "Sy", "Sz", "Jx", "Jy", "Jz")  # not names of extra operators
 _MAX_DESIGNS = 32       # assembled operator sets kept, one per block and set of parameter names
 
 
@@ -83,8 +84,9 @@ class Hamiltonian:
         estimates, level by level, how far the truncated energy lies above the full one.
     extra : ``{name: matrix}``, further operators in the basis of the ion (dense or sparse, unit
         coefficient = 1 cm^-1), e.g. :func:`starkfield.spin_dependent.spin_dependent_operators`.
-        Their names are then parameters like any other. Each must be Hermitian, time-even and
-        invariant under the group; ``ValueError`` says which condition fails.
+        Their names are then parameters like any other (but not ``Lx`` ... ``Jz``). Each must be
+        Hermitian, time-even and invariant under the group; ``ValueError`` says which condition
+        fails.
 
     ``params`` arguments are ``dict[str, float]`` in cm^-1, a
     :class:`~starkfield.field.CrystalField`, or a sequence of these, e.g.
@@ -132,8 +134,10 @@ class Hamiltonian:
         The block solver sees only the invariant, time-even part of an operator, so anything else
         would be dropped without notice.
         """
-        if not isinstance(name, str) or name in taken or name.startswith("_"):
-            raise ValueError(f"extra operator {name!r}: the name is taken or not allowed")
+        if (not isinstance(name, str) or name in taken or name in _RESERVED
+                or name.startswith("_")):
+            raise ValueError(f"extra operator {name!r}: the name is taken or not allowed; "
+                             "choose another")
         m = sparse.csr_matrix(matrix, copy=True)
         if m.shape != (self.ion.dim, self.ion.dim):
             raise ValueError(f"extra operator {name}: shape {m.shape}, but {self.ion.name} has "
@@ -519,16 +523,17 @@ class Hamiltonian:
             out.append(np.vstack(levels))
         return np.sort(np.hstack(out), axis=1)
 
-    def export(self, path, params=None) -> None:
+    def export(self, path, params=None, overwrite: bool = False) -> None:
         """Write the matrix of every parameter to ``path``: ``.npz``, ``.h5`` or ``.json``.
 
         The file holds dH/dp for each independent parameter p (cm^-1), L and S for the Zeeman term,
         the basis states and the conventions; see :mod:`starkfield.export` for the layout. With
         ``params`` only the matrices of its non-zero parameters are written, and their values too.
-        The matrices are those of the whole basis, also with ``truncate``.
+        The matrices are those of the whole basis, also with ``truncate``. An existing file raises
+        ``FileExistsError`` unless ``overwrite``.
         """
         from .export import write_matrices
-        write_matrices(self, path, params)
+        write_matrices(self, path, params, overwrite)
 
     def symbolic(self, i: int, j: int):
         """<i|H|j> at zero field as a formula, ``(text, latex)``, linear in the parameters.

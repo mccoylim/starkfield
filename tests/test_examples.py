@@ -130,6 +130,10 @@ def test_cawo4():
     close([er["published_rms"], er["certified_rms"], er["mixed_rms"]], [10.32, 4.64, 6.33])
     close([nd["loo_rms"], er["loo_rms"]], [6.6, 20.7], 1)
     assert nd["finished"] and er["finished"]
+    # Er: the bound holds for all parameter values; Nd: only inside the box of 2500 cm^-1
+    assert er["covers_all"] and not nd["covers_all"]
+    for part in (nd, er):                                # the gap is within the 0.1 % of certify
+        assert 0 <= part["gap"] <= 1e-3 * part["n"] * part["certified_rms"] ** 2 + 1e-6
     assert (nd["n"], nd["informative"], nd["dof"]) == (24, 24, 15)
     assert (er["n"], er["informative"], er["dof"]) == (14, 14, 5)
     assert (nd["regions"], er["regions"]) == (1, 1)      # B44, B64 -> -B44, -B64 is not counted

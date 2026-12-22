@@ -14,30 +14,32 @@ in `docs/optimality.tex`. qlanth was not run: it needs Mathematica, and no licen
 
 ## Where starkfield is slower
 
-In the run below:
+In the runs below:
 
-- **First levels.** After the operators exist, the first set of levels takes 27-85 ms in starkfield,
-  which builds its symmetry blocks then. dieke needs 9-24 ms and PyCrystalField under 1 ms.
+- **First levels.** After the operators exist, the first set of levels takes 27-73 ms in starkfield,
+  which builds its symmetry blocks then. dieke needs 9-20 ms and PyCrystalField under 1 ms.
 - **Small matrices, against dieke.** For Yb3+ (14 states) one diagonalisation takes about 7 times as
-  long (184 against 28 us), and the Jacobian and the fit with the common driver about twice as long.
-- **Without a symmetry group** (Nd3+ and Er3+, 364 states), starkfield takes about twice as long as
-  dieke for one diagonalisation and 1.5 to 2 times as long for the fit with the common driver.
+  long (180 against 26 us), and the Jacobian and the fit with the common driver about twice as long.
+- **Without a symmetry group** (Nd3+ and Er3+, 364 states), starkfield takes about 2.5 times as long
+  as dieke for one diagonalisation and 1.6 to 2.3 times as long for the fit with the common driver.
 - **Against PyCrystalField** (one multiplet or term), one diagonalisation of Yb3+ and Nd3+ is 10 to
   20 % slower, and building the term-basis operators of Cr3+ takes 78 ms against 3.5 ms.
 - **`LevelFit`** takes about 100-300 ms with the D2d blocks, 15 to 80 times a bare `least_squares`
   call on the same model: it also assigns levels, computes errors and checks what the data fix.
   PyCrystalField's `fitdata` is quicker for Yb3+ (19 against 132 ms) and Nd3+ (91 against 124 ms).
 
-With the D2d blocks and 364 states, starkfield builds the operators 25 to 30 times as fast as dieke,
-diagonalises 2 to 3 times as fast, and fits with the common driver 8 to 12 times as fast. Its
-Jacobian is analytic; the other two programs have none, so differences are used for them.
+With the D2d blocks and 364 states, starkfield builds the operators about 30 times as fast as dieke,
+diagonalises nearly 3 times as fast, and fits with the common driver 8 to 11 times as fast. One
+Jacobian is analytic in starkfield; the other two programs have none, so differences are used for
+them. The fit with the common driver uses differences for every program.
 
 ## What is compared
 
-- **Same physics.** Before anything is timed, all levels of the two programs are compared. dieke's
-  tables are printed to a few digits, so it is allowed 3e-3 cm^-1; the others must agree to
-  rounding. The three-body term T7 is left out for all, because dieke's f^3 and f^11 tables have a
-  wrong entry in it.
+- **Same physics.** Before anything is timed, all levels and their derivatives with respect to the
+  fitted parameters are compared. dieke's tables are printed to a few digits, so it is allowed
+  3e-3 cm^-1 in a level and 1e-3 in a derivative; the others must agree to rounding (derivatives to
+  1e-6). The three-body term T7 is left out for all, because dieke's f^3 and f^11 tables have a wrong
+  entry in it.
 - **dieke** covers the full f^n basis. It has no derivatives and no fit. Its matrices are made dense
   and real once, then summed and passed to `numpy.linalg.eigh`.
 - **PyCrystalField** covers one multiplet (`CFLevels`) or one term with spin-orbit coupling
@@ -45,11 +47,19 @@ Jacobian is analytic; the other two programs have none, so differences are used 
 - **Fit, same driver:** the same `scipy.optimize.least_squares` call, with difference derivatives,
   around each program's levels. **Fit, own routine:** `LevelFit` (method `lm`, analytic Jacobian),
   or PyCrystalField's `fitdata` (Powell).
-- **Starts.** The data are levels made from known parameters, and the start is 2 % off them. A local
-  fit depends on its start in any program: from 10 % off, the Cr3+ term case ended in another
-  minimum for every driver except PyCrystalField's `fitdata`.
-- **Build operators** is the free-ion, C^k_q, L and S matrices. dieke's constructor also makes them
-  all. For PyCrystalField, whose functions are compiled when first used, compilation is included.
+- **Data and starts.** All programs are fitted to the same levels, made by starkfield from known
+  parameters, from a start 2 % off them. With its printed tables dieke ends about 2.5e-4 cm^-1 from
+  those parameters for Nd3+ and Er3+. A local fit depends on its start in any program: from 10 %
+  off, the Cr3+ term case ended in another minimum for every driver except PyCrystalField's `fitdata`.
+- **Build operators, full basis.** Both sides make the free-ion matrices that dieke's constructor
+  makes (for f^13 only zeta), C^k_q of ranks 2, 4 and 6 for every q, and L and S. starkfield reads
+  its reduced matrix elements from tables shipped with the package, which `tools/build_tables.py`
+  made once; dieke computes its matrices from the Crosswhite files. "Of which the constructor" is
+  `Ion(...)` against `dieke.RareEarthIon(n)`, which makes all of them at once. The dense copies that
+  `eigh` needs of dieke's matrices are listed by themselves.
+- **Build operators, one multiplet or term.** starkfield makes the free-ion operator, C^k_q and L and
+  S; PyCrystalField makes its object with the operators of the same ranks. Its functions are compiled
+  when first used, and compilation is included.
 - **Memory** is the peak of the whole process, with Python and the libraries.
 - The full-basis and the multiplet runs used different interpreters and BLAS libraries (listed
   below). Compare columns within a table, not tables with each other. Other jobs were running.
@@ -68,58 +78,64 @@ Times: median [smallest-largest] wall time, then the median CPU time in the same
 
 | task | starkfield (D2d blocks) | starkfield (no symmetry) | dieke |
 |---|---|---|---|
-| import | 591 ms [589-599], CPU 406 | 593 ms [587-630], CPU 422 | 839 ms [807-848], CPU 500 |
-| build operators | 32.6 ms [31.1-32.9] | 32.8 ms [30.7-33.5] | 323 ms [314-327], CPU 328 |
-| first levels after that | 37.1 ms [34.9-37.6] | 14.7 ms [13.7-16.1] | 8.54 ms [8.41-8.68] |
-| one diagonalisation | 184 us [179-194], CPU 178 | 146 us [141-150], CPU 144 | 27.6 us [26.7-29.5], CPU 28.9 |
-| one Jacobian | 393 us [390-408], CPU 407 | 288 us [276-298], CPU 285 | 219 us [214-223], CPU 222 |
-| fit, same driver | 4.19 ms [4.13-4.43], CPU 4.31 | 3.83 ms [3.81-3.92], CPU 3.91 | 1.95 ms [1.94-1.96], CPU 1.89 |
-| fit, own routine | 125 ms [118-126], CPU 120 | 41.4 ms [40.5-41.6], CPU 41.7 | - |
-| peak memory after import / build / Jacobian / fits, MB | 75 / 75 / 77 / 77 | 76 / 76 / 76 / 76 | 95 / 96 / 98 / 98 |
+| import | 582 ms [553-586], CPU 453 | 592 ms [582-596], CPU 422 | 762 ms [748-773], CPU 500 |
+| build operators | 31.5 ms [31-32.4] | 35.6 ms [32.6-44.3] | 307 ms [297-337], CPU 312 |
+| ... of which the constructor | 7.92 ms [7.78-8.06] | 8.34 ms [8.3-8.92] | 307 ms [297-337], CPU 312 |
+| dense copies for numpy | - | - | 305 us [283-518] |
+| first levels after that | 40.3 ms [36.3-41.1] | 15 ms [14-17.9] | 8.61 ms [7.85-9.29] |
+| one diagonalisation | 180 us [177-191], CPU 191 | 146 us [141-161], CPU 143 | 26.3 us [25.5-27.2], CPU 28 |
+| one Jacobian | 407 us [403-424], CPU 421 | 299 us [285-322], CPU 291 | 236 us [223-246], CPU 239 |
+| fit, same driver | 4.41 ms [4.29-4.47], CPU 4.39 | 3.87 ms [3.81-3.97], CPU 3.91 | 1.98 ms [1.97-2.02], CPU 2.06 |
+| fit, own routine | 135 ms [132-144], CPU 133 | 39.7 ms [39.2-40.2], CPU 40.2 | - |
+| peak memory after import / build / Jacobian / fits, MB | 76 / 76 / 77 / 78 | 77 / 77 / 77 / 78 | 95 / 97 / 99 / 99 |
 
 starkfield (no symmetry) against starkfield (D2d blocks): levels differ by at most 9.1e-12 cm^-1 (allowed 7.1e-06), derivatives by 9.7e-16.
 
 dieke against starkfield (D2d blocks): levels differ by at most 5.5e-12 cm^-1 (allowed 3.0e-03), derivatives by 5.1e-10.
 
-Largest error of a fitted parameter, cm^-1: starkfield (D2d blocks) same driver 8.9e-08; starkfield (D2d blocks) own routine 8.4e-11; starkfield (no symmetry) same driver 2.5e-07; starkfield (no symmetry) own routine 3.6e-10; dieke same driver 8.3e-11.
+Largest error of a fitted parameter, cm^-1: starkfield (D2d blocks) same driver 8.9e-08; starkfield (D2d blocks) own routine 8.4e-11; starkfield (no symmetry) same driver 2.2e-08; starkfield (no symmetry) own routine 2.9e-10; dieke same driver 3.7e-10.
 
 ### Nd3+, full basis: 364 states; fit of 5 parameters to 30 levels
 
 | task | starkfield (D2d blocks) | starkfield (no symmetry) | dieke |
 |---|---|---|---|
-| import | 606 ms [586-617], CPU 391 | 608 ms [604-643], CPU 469 | 1.05 s [0.914-1.06], CPU 0.703 |
-| build operators | 547 ms [534-559], CPU 531 | 557 ms [551-582], CPU 547 | 16.7 s [16.7-16.9], CPU 16.7 |
-| first levels after that | 70.5 ms [70.4-74.1] | 50.8 ms [50.1-51.4] | 23.5 ms [23.5-26.3] |
-| one diagonalisation | 3.44 ms [3.27-3.53], CPU 3.42 | 22.7 ms [22.2-23.9], CPU 23.4 | 10.2 ms [9.72-11.6], CPU 10.2 |
-| one Jacobian | 2.85 ms [2.8-3.04], CPU 2.86 | 36.9 ms [35.5-38.8], CPU 37.1 | 56.7 ms [54-62.6], CPU 56.2 |
-| fit, same driver | 14.5 ms [14.4-15.3], CPU 14.7 | 264 ms [263-269], CPU 266 | 180 ms [173-180], CPU 180 |
-| fit, own routine | 268 ms [260-272], CPU 250 | 1.33 s [1.33-1.35], CPU 1.33 | - |
-| peak memory after import / build / Jacobian / fits, MB | 75 / 77 / 89 / 95 | 75 / 77 / 97 / 105 | 95 / 144 / 144 / 144 |
+| import | 571 ms [570-604], CPU 438 | 569 ms [555-575], CPU 391 | 768 ms [746-788], CPU 578 |
+| build operators | 524 ms [519-549], CPU 516 | 515 ms [493-536], CPU 516 | 15.6 s [15.5-15.6], CPU 15.5 |
+| ... of which the constructor | 8.81 ms [8.35-9.61] | 9.69 ms [9.4-11.6] | 15.6 s [15.5-15.6], CPU 15.5 |
+| dense copies for numpy | - | - | 26.8 ms [24.8-29.9] |
+| first levels after that | 72.5 ms [68.2-73.3] | 48.6 ms [46.7-48.6] | 18.1 ms [16.9-18.8] |
+| one diagonalisation | 3.24 ms [3.02-3.41], CPU 3.26 | 22 ms [20.5-23], CPU 21.6 | 9.15 ms [9.05-9.62], CPU 9.16 |
+| one Jacobian | 2.77 ms [2.71-2.9], CPU 2.77 | 36 ms [35.2-36.9], CPU 35.2 | 50.9 ms [50.3-54.2], CPU 52.1 |
+| fit, same driver | 14.1 ms [13.9-14.4], CPU 13.9 | 252 ms [251-257], CPU 250 | 160 ms [153-162], CPU 164 |
+| fit, own routine | 262 ms [260-268], CPU 266 | 1.19 s [1.18-1.19], CPU 1.19 | - |
+| peak memory after import / build / Jacobian / fits, MB | 76 / 78 / 89 / 95 | 76 / 78 / 98 / 105 | 95 / 144 / 144 / 144 |
 
 starkfield (no symmetry) against starkfield (D2d blocks): levels differ by at most 1.5e-10 cm^-1 (allowed 3.8e-05), derivatives by 4.0e-14.
 
 dieke against starkfield (D2d blocks): levels differ by at most 6.0e-04 cm^-1 (allowed 3.0e-03), derivatives by 1.3e-05.
 
-Largest error of a fitted parameter, cm^-1: starkfield (D2d blocks) same driver 3.4e-09; starkfield (D2d blocks) own routine 2.0e-10; starkfield (no symmetry) same driver 8.6e-09; starkfield (no symmetry) own routine 2.8e-10; dieke same driver 9.6e-10.
+Largest error of a fitted parameter, cm^-1: starkfield (D2d blocks) same driver 3.4e-09; starkfield (D2d blocks) own routine 2.0e-10; starkfield (no symmetry) same driver 2.3e-08; starkfield (no symmetry) own routine 2.1e-10; dieke same driver 2.4e-04.
 
 ### Er3+, full basis: 364 states; fit of 5 parameters to 30 levels
 
 | task | starkfield (D2d blocks) | starkfield (no symmetry) | dieke |
 |---|---|---|---|
-| import | 775 ms [757-797], CPU 562 | 647 ms [645-653], CPU 453 | 1.04 s [0.895-1.09], CPU 0.672 |
-| build operators | 615 ms [578-650], CPU 609 | 560 ms [555-570], CPU 562 | 16 s [16-16.3], CPU 16 |
-| first levels after that | 85.1 ms [83.1-92.4] | 53.3 ms [53-69.4] | 21.4 ms [20.7-25] |
-| one diagonalisation | 4.67 ms [4.21-4.84], CPU 4.51 | 23.9 ms [23.3-24.8], CPU 24.1 | 10.1 ms [8.82-10.7], CPU 9.9 |
-| one Jacobian | 3.3 ms [3.23-3.55], CPU 3.42 | 37.9 ms [36.5-39.9], CPU 37.9 | 52.5 ms [50.9-58], CPU 53.1 |
-| fit, same driver | 19.7 ms [19.3-21.4], CPU 19.9 | 332 ms [328-341], CPU 328 | 158 ms [151-165], CPU 156 |
-| fit, own routine | 295 ms [292-299], CPU 297 | 1.37 s [1.37-1.37], CPU 1.36 | - |
-| peak memory after import / build / Jacobian / fits, MB | 74 / 77 / 89 / 95 | 75 / 77 / 97 / 105 | 95 / 139 / 139 / 139 |
+| import | 607 ms [577-642], CPU 453 | 622 ms [550-674], CPU 500 | 893 ms [799-916], CPU 562 |
+| build operators | 570 ms [519-586], CPU 562 | 576 ms [565-582], CPU 578 | 16 s [15.4-16.1], CPU 15.9 |
+| ... of which the constructor | 11.1 ms [9.21-11.7] | 11.3 ms [9.61-12.1] | 16 s [15.4-16.1], CPU 15.9 |
+| dense copies for numpy | - | - | 24.1 ms [18.9-24.4] |
+| first levels after that | 71.5 ms [68.1-76.5] | 52.7 ms [51.8-53.6] | 20.4 ms [17.5-21.7] |
+| one diagonalisation | 3.18 ms [3.05-3.43], CPU 3.16 | 23.4 ms [22.6-28], CPU 22.7 | 8.78 ms [8.54-9.29], CPU 8.62 |
+| one Jacobian | 2.92 ms [2.86-3.04], CPU 2.91 | 37.5 ms [36.7-43.5], CPU 36.5 | 47.9 ms [46.5-49.7], CPU 46.9 |
+| fit, same driver | 18.4 ms [17.8-18.4], CPU 17.9 | 340 ms [338-348], CPU 328 | 145 ms [143-148], CPU 141 |
+| fit, own routine | 280 ms [271-294], CPU 281 | 1.35 s [1.33-1.37], CPU 1.33 | - |
+| peak memory after import / build / Jacobian / fits, MB | 76 / 78 / 90 / 96 | 76 / 78 / 98 / 105 | 95 / 139 / 139 / 139 |
 
 starkfield (no symmetry) against starkfield (D2d blocks): levels differ by at most 1.5e-10 cm^-1 (allowed 5.4e-05), derivatives by 5.6e-14.
 
 dieke against starkfield (D2d blocks): levels differ by at most 8.2e-04 cm^-1 (allowed 3.0e-03), derivatives by 1.4e-06.
 
-Largest error of a fitted parameter, cm^-1: starkfield (D2d blocks) same driver 1.3e-09; starkfield (D2d blocks) own routine 6.8e-10; starkfield (no symmetry) same driver 8.0e-10; starkfield (no symmetry) own routine 7.1e-10; dieke same driver 1.0e-09.
+Largest error of a fitted parameter, cm^-1: starkfield (D2d blocks) same driver 1.3e-09; starkfield (D2d blocks) own routine 6.8e-10; starkfield (no symmetry) same driver 5.2e-10; starkfield (no symmetry) own routine 4.2e-10; dieke same driver 2.5e-04.
 
 ### Cr3+, full basis: 120 states; fit of 3 parameters to 30 levels
 
@@ -206,5 +222,6 @@ PyCrystalField against starkfield (D2d blocks): levels differ by at most 1.8e-11
 
 Largest error of a fitted parameter, cm^-1: starkfield (D2d blocks) same driver 1.1e-11; starkfield (D2d blocks) own routine 7.0e-12; PyCrystalField same driver 5.2e-11; PyCrystalField own routine 2.8e-10.
 
-The whole run took 288 s.
+The tables of Yb3+, Nd3+ and Er3+ in the full basis are from a second run of these three cases on the
+same day (228 s); the others are from the first run of all cases (288 s).
 <!-- end of results -->

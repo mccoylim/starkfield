@@ -10,15 +10,17 @@
 
 ``python -m starkfield`` does the same as ``starkfield``. Results go to the standard output, or to
 ``--out FILE``; an existing file is kept unless ``--overwrite`` is given. ``--json`` gives JSON
-instead of text. Problem files are described in :mod:`starkfield.io`. Exit codes: 0 success, 1 a
-problem with the input or the calculation (one line on the standard error), 2 wrong use of the
-command line.
+instead of text; ``fit --json`` writes a result file for :func:`starkfield.io.load_result`, with
+the problem beside the result. Problem files are described in :mod:`starkfield.io`. Exit codes:
+0 success, 1 a problem with the input or the calculation (one line on the standard error), 2 wrong
+use of the command line.
 """
 from __future__ import annotations
 
 import argparse
 import json
 import logging
+import math
 import sys
 from fractions import Fraction
 
@@ -39,6 +41,8 @@ def _json(content) -> str:
 # ---------------------------------------------------------------- commands: arguments -> text
 
 def _levels(args) -> str:
+    if args.json and (args.eigenvectors or args.latex):
+        args.usage_error("--json has its own form: leave out --eigenvectors and --latex")
     problem = files.load_problem(args.problem)
     scheme = problem.solve(**({} if args.field is None else {"B": args.field}))
     options = {"unit": args.unit, "zero": "absolute" if args.absolute else "ground"}
@@ -46,7 +50,7 @@ def _levels(args) -> str:
         rows = scheme._rows(options["unit"], options["zero"], args.components)
         names = ("level", "energy", "degeneracy", "irrep", "multiplet", "composition")
         return _json({"ion": problem.ion, "group": problem.group, "field": scheme.B,
-                      **options, "params": scheme.params,
+                      **options, "params": scheme.params, "params_unit": "cm^-1",
                       "levels": [dict(zip(names, row)) for row in rows]})
     if args.eigenvectors:
         return scheme.eigenvector_table(components=args.components, latex=args.latex, **options)
@@ -66,7 +70,7 @@ def _fit(args) -> str:
     if args.certify:
         result = fit.certify(result, **{n: v for n, v in options.items() if n == "max_seconds"})
     if args.json:
-        return _json({"problem": problem.to_dict(), "fit": result.to_dict()})
+        return files._result_text(result.to_dict(), problem=problem.to_dict()).rstrip("\n")
     return result.summary()
 
 
@@ -96,8 +100,10 @@ def _convert(args) -> str:
     params = {}
     for item in args.parameters:
         name, _, value = item.partition("=")
+        if name in params:
+            raise ValueError(f"{name} is given twice")
         try:
-            params[name] = float(value)
+            params[name] = _finite(value)
         except ValueError:
             raise ValueError(f"cannot read {item!r}; write B20=400") from None
     ion = Ion(args.ion) if args.ion else None
@@ -191,8 +197,21 @@ def _template(args) -> str:
 
 # ---------------------------------------------------------------- parser
 
+def _finite(text: str) -> float:
+    value = float(text)
+    if not math.isfinite(value):
+        raise ValueError
+    return value
+
+
+_finite.__name__ = "finite number"
+
+
 def _j(text: str) -> Fraction:
-    value = Fraction(text)
+    try:
+        value = Fraction(text)
+    except ZeroDivisionError:
+        raise ValueError from None
     if value < 0 or value.denominator not in (1, 2):
         raise ValueError
     return value
@@ -211,7 +230,7 @@ def _parser() -> argparse.ArgumentParser:
 
     def command(name, run, text):
         sub = commands.add_parser(name, help=text, description=text)
-        sub.set_defaults(run=run)
+        sub.set_defaults(run=run, usage_error=sub.error)
         sub.add_argument("--json", action="store_true", help="JSON instead of text")
         sub.add_argument("--out", metavar="FILE", help="write there, not to the standard output")
         sub.add_argument("--overwrite", action="store_true", help="replace an existing FILE")
@@ -221,7 +240,7 @@ def _parser() -> argparse.ArgumentParser:
     sub.add_argument("problem")
     sub.add_argument("--unit", default="cm^-1", help="cm^-1 (default), meV, K, GHz, THz")
     sub.add_argument("--absolute", action="store_true", help="do not subtract the lowest level")
-    sub.add_argument("--field", type=float, nargs=3, metavar=("BX", "BY", "BZ"), help="tesla")
+    sub.add_argument("--field", type=_finite, nargs=3, metavar=("BX", "BY", "BZ"), help="tesla")
     sub.add_argument("--components", type=int, default=2, help="of each state (default 2)")
     sub.add_argument("--eigenvectors", action="store_true", help="amplitudes of every state")
     sub.add_argument("--latex", action="store_true", help="LaTeX tabular")
@@ -240,7 +259,8 @@ def _parser() -> argparse.ArgumentParser:
                      help="look for a proof of the global minimum")
 
     sub = command("symmetry", _symmetry, "Allowed parameters and level counts of a point group.")
-    sub.add_argument("group", help="Schoenflies or Hermann-Mauguin, e.g. D2d or -42m")
+    sub.add_argument("group", help="Schoenflies or Hermann-Mauguin, e.g. D2d; a name that starts "
+                     "with a minus goes last, after '--': symmetry --J 7/2 -- -42m")
     sub.add_argument("--setting", help="axis setting, see starkfield.symmetry")
     sub.add_argument("--J", type=_j, nargs="+", default=[], help="e.g. 7/2 4")
     sub.add_argument("--kmax", type=int, default=6, help="6 for f (default), 4 for d electrons")
@@ -256,20 +276,22 @@ def _parser() -> argparse.ArgumentParser:
     sub.add_argument("--unit-to", default="cm^-1")
     sub.add_argument("--ion", help="for stevens: the ion, e.g. Er3+")
     sub.add_argument("--level", help="for stevens: the multiplet (default: ground), e.g. 4I13/2")
-    sub.add_argument("--rk", type=float, nargs=3, metavar=("R2", "R4", "R6"),
+    sub.add_argument("--rk", type=_finite, nargs=3, metavar=("R2", "R4", "R6"),
                      help="for the bare A_n^m: <r^2> <r^4> <r^6>")
     sub.add_argument("--group", help="check the parameters and fill in those it ties")
 
     sub = command("spectrum", _spectrum, "Neutron or magnetic-dipole optical spectrum.")
     sub.add_argument("problem")
     sub.add_argument("--kind", choices=("neutron", "absorption", "emission"), default="neutron")
-    sub.add_argument("--range", type=float, nargs=2, required=True, metavar=("LOW", "HIGH"),
+    sub.add_argument("--range", type=_finite, nargs=2, required=True, metavar=("LOW", "HIGH"),
                      help="meV for neutrons, cm^-1 for light")
     sub.add_argument("--points", type=int, default=501)
-    sub.add_argument("--temperature", type=float, help="kelvin")
-    sub.add_argument("--fwhm", type=float, required=True, help="Gaussian width, unit of --range")
-    sub.add_argument("--lorentz", type=float, default=0.0, help="Lorentzian width (neutrons), meV")
-    sub.add_argument("--Ei", type=float,
+    sub.add_argument("--temperature", type=_finite, help="kelvin")
+    sub.add_argument("--fwhm", type=_finite, required=True,
+                     help="Gaussian width, unit of --range")
+    sub.add_argument("--lorentz", type=_finite, default=0.0,
+                     help="Lorentzian width (neutrons), meV")
+    sub.add_argument("--Ei", type=_finite,
                      help="incident neutron energy, meV; default: no k'/k factor")
 
     sub = command("charges", _charges, "Point-charge parameters of a site in a CIF file.")
@@ -278,10 +300,12 @@ def _parser() -> argparse.ArgumentParser:
     sub.add_argument("--ion", help="replace it by another ion, e.g. Er3+")
     near = sub.add_mutually_exclusive_group()
     near.add_argument("--n", type=int, help="number of nearest ligands")
-    near.add_argument("--rmax", type=float, help="all ligands within this distance (angstrom)")
+    near.add_argument("--rmax", type=_finite, help="all ligands within this distance (angstrom)")
     sub.add_argument("--axes", choices=("symmetry", "inertia", "shape"), default="symmetry")
-    sub.add_argument("--z", type=float, nargs=3, metavar=("U", "V", "W"), help="lattice direction")
-    sub.add_argument("--y", type=float, nargs=3, metavar=("U", "V", "W"), help="lattice direction")
+    sub.add_argument("--z", type=_finite, nargs=3, metavar=("U", "V", "W"),
+                     help="lattice direction")
+    sub.add_argument("--y", type=_finite, nargs=3, metavar=("U", "V", "W"),
+                     help="lattice direction")
     sub.add_argument("--bare", action="store_true", help="no shielding of <r^k>")
 
     command("template", _template, "Print an example problem file.")

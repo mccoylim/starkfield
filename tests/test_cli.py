@@ -10,7 +10,7 @@ import pytest
 
 from starkfield import PointGroup
 from starkfield.cli import main
-from starkfield.io import load_problem, template
+from starkfield.io import load_problem, load_result, template
 
 CIF = Path(__file__).parent / "data" / "yb2ti2o7.cif"
 
@@ -36,6 +36,8 @@ def test_levels(capsys, problem):
     assert data["levels"][0]["multiplet"] == "2F7/2"
     _, out, _ = run(capsys, "levels", problem)
     assert out.rstrip("\n") == expected.to_table()
+    assert data["unit"] == "meV" and data["params_unit"] == "cm^-1"
+    assert data["params"]["B20"] == 400                     # not converted with the energies
     assert "tabular" in run(capsys, "levels", problem, "--latex", "--eigenvectors")[1]
     split = json.loads(run(capsys, "levels", problem, "--json", "--field", 0, 0, 5)[1])
     assert len(split["levels"]) == 14
@@ -52,7 +54,7 @@ def test_out_is_never_overwritten_silently(capsys, problem, tmp_path):
     assert sorted(p.name for p in tmp_path.iterdir()) == ["levels.txt", "yb.txt"]
 
 
-def test_fit_with_a_stand_in(capsys, problem, monkeypatch):
+def test_fit_with_a_stand_in(capsys, problem, tmp_path, monkeypatch):
     calls = {}
 
     class Result:
@@ -90,8 +92,10 @@ def test_fit_with_a_stand_in(capsys, problem, monkeypatch):
     assert calls["certify"] == {"max_seconds": 600}
     assert calls["fixed"] == {"B60": -23, "B64": -512} and calls["bounds"] == {"B44": (-3000, 0)}
     data = json.loads(run(capsys, "fit", problem, "--json")[1])
-    assert data["fit"] == {"chi2": 1.5, "errors": {"B20": None}}
+    assert data["result"] == {"chi2": 1.5, "errors": {"B20": None}}
     assert data["problem"]["ion"] == "Yb3+"
+    run(capsys, "fit", problem, "--json", "--out", tmp_path / "fit.json")
+    assert load_result(tmp_path / "fit.json") == data["result"]
 
 
 def test_fit_options_reach_the_search(problem):
@@ -101,7 +105,7 @@ def test_fit_options_reach_the_search(problem):
                               capture_output=True, text=True)
     one, two = (program("--starts", "4", "--json", "--workers", n) for n in "12")
     assert one.returncode == two.returncode == 0, two.stderr
-    a, b = (json.loads(done.stdout)["fit"] for done in (one, two))
+    a, b = (json.loads(done.stdout)["result"] for done in (one, two))
     assert a["chi2"] == pytest.approx(b["chi2"]) and a["values"] == pytest.approx(b["values"])
     short = program("--starts", "50", "--max-seconds", "1e-9")
     assert "time limit" in short.stdout and "1 of" in short.stdout
@@ -186,6 +190,63 @@ def test_errors(capsys, tmp_path):
     with pytest.raises(SystemExit) as exit_:
         main(["levels"])
     assert exit_.value.code == 2
+
+
+@pytest.mark.parametrize("argv", [
+    ["levels", "PROBLEM", "--json", "--eigenvectors"],
+    ["levels", "PROBLEM", "--json", "--latex"],
+    ["levels", "PROBLEM", "--field", "0", "0", "nan"],
+    ["symmetry", "D2d", "--J", "1/0"],
+    ["spectrum", "PROBLEM", "--range", "0", "inf", "--fwhm", "1", "--temperature", "4"],
+    ["spectrum", "PROBLEM", "--range", "0", "9", "--fwhm", "nan", "--temperature", "4"],
+    ["spectrum", "PROBLEM", "--range", "0", "9", "--fwhm", "1", "--temperature", "inf"],
+])
+def test_wrong_use(capsys, problem, argv):
+    with pytest.raises(SystemExit) as exit_:
+        main([problem if a == "PROBLEM" else a for a in argv])
+    out, err = capsys.readouterr()
+    assert exit_.value.code == 2 and out == "" and "error:" in err
+
+
+@pytest.mark.parametrize("argv, message", [
+    (["convert", "B20=1", "B20=300"], "B20 is given twice"),
+    (["convert", "B20=inf"], "cannot read 'B20=inf'"),
+])
+def test_wrong_parameters(capsys, argv, message):
+    code, out, err = run(capsys, *argv)
+    assert code == 1 and out == "" and message in err
+
+
+@pytest.mark.parametrize("extra, message", [
+    ('"k": null', "'k' must be a number"),
+    ('"field": [0, 0, 8], "free": ["B20"], "levels": [0, 1]', "starkfield.fit.infield"),
+])
+def test_problems_that_cannot_be_used(capsys, tmp_path, extra, message):
+    path = tmp_path / "p.json"
+    path.write_text('{"ion": "Yb3+", "basis": "multiplet", "parameters": {"B20": 1}, %s}' % extra)
+    code, out, err = run(capsys, "fit", path)
+    assert code == 1 and message in err and len(err.splitlines()) == 1
+
+
+def test_symmetry_of_a_name_with_a_minus(capsys):
+    out = run(capsys, "symmetry", "--J", "7/2", "--", "-42m")[1]
+    assert out.startswith("D2d (-42m)") and "J = 7/2: 4 levels" in out
+    with pytest.raises(SystemExit):
+        main(["symmetry", "-h"])
+    assert "symmetry --J 7/2 -- -42m" in " ".join(capsys.readouterr().out.split())
+
+
+def test_width_of_an_optical_line(capsys, problem):
+    """--fwhm is the full width at half maximum of the line that is drawn."""
+    def spectrum(low, high):
+        data = json.loads(run(capsys, "spectrum", problem, "--kind", "absorption", "--range", low,
+                              high, "--points", 4001, "--fwhm", 5, "--temperature", 4, "--json")[1])
+        return np.array(data["x"]), np.array(data["y"])
+    x, y = spectrum(10000, 11000)
+    centre = x[y.argmax()]
+    x, y = spectrum(centre - 10, centre + 10)
+    above = x[y >= y.max() / 2]
+    assert above[-1] - above[0] == pytest.approx(5, abs=0.05)
 
 
 @pytest.mark.parametrize("module", ["starkfield", "starkfield.cli"])

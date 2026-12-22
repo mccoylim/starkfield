@@ -181,6 +181,10 @@ def test_export_round_trip(tmp_path):
         assert point_charge_field(again)[name] == pytest.approx(value, rel=1e-6, abs=1e-6)
     lines = env.to_xyz(tmp_path / "env.xyz").splitlines()
     assert lines[0] == "9" and lines[2].startswith("Yb 0.0") and len(lines) == 11
+    for write, name in ((env.to_cif, "env.cif"), (env.to_xyz, "env.xyz")):
+        with pytest.raises(FileExistsError):
+            write(tmp_path / name)
+        assert write(tmp_path / name, overwrite=True) == (tmp_path / name).read_text(encoding="utf-8")
 
 
 def test_plot():

@@ -14,6 +14,8 @@ suffix of the path selects the format:
           matrix is complex. Any JSON reader opens it, such as Import in Mathematica,
           jsondecode in Matlab and the package JSON in Julia.
 
+An existing file is kept, and ``FileExistsError`` raised, unless ``overwrite=True``.
+
 All non-zero elements are stored, both triangles. Row and column numbers start at 0: add 1 in
 Mathematica, Matlab and Julia. For example in Mathematica, with d = Import["er.json", "RawJSON"]:
 
@@ -28,6 +30,9 @@ so.
 from __future__ import annotations
 
 import json
+import os
+import tempfile
+from contextlib import contextmanager
 from fractions import Fraction
 from math import isqrt
 from pathlib import Path
@@ -38,7 +43,7 @@ import numpy as np
 from .constants import G_S, MU_B
 from .symmetry import parse_param
 
-__all__ = ["MatrixElement", "exact_root", "write_matrices", "matrix_element"]
+__all__ = ["MatrixElement", "exact_root", "write_matrices", "matrix_element", "replacing"]
 
 _ANGULAR = ("Lx", "Ly", "Lz", "Sx", "Sy", "Sz")
 CONVENTIONS = {
@@ -73,7 +78,31 @@ def _independent(h) -> list[str]:
     return [*h.ion.configuration.scalar_names, *field, *h._extra]
 
 
-def write_matrices(h, path: str | Path, params=None) -> None:
+@contextmanager
+def replacing(path: str | Path, overwrite: bool = False):
+    """Yield a temporary path that takes the place of ``path`` if the block succeeds.
+
+    An existing file raises ``FileExistsError`` unless ``overwrite``. A failure leaves it as it was.
+    Every file of :meth:`~starkfield.hamiltonian.Hamiltonian.export` and :mod:`starkfield.io` is
+    written through this.
+    """
+    path = Path(path)
+    if not overwrite:
+        open(path, "xb").close()                # claims the name, also against other processes
+    try:
+        with tempfile.TemporaryDirectory(dir=path.parent, prefix=".tmp-") as folder:
+            part = Path(folder) / path.name     # the same suffix: numpy would add one
+            yield part
+            os.replace(part, path)
+    except BaseException as error:
+        if not overwrite:
+            path.unlink(missing_ok=True)
+        if isinstance(error, OSError) and error.errno:  # name the file, not the temporary one
+            raise OSError(error.errno, error.strerror, str(path)) from None
+        raise
+
+
+def write_matrices(h, path: str | Path, params=None, overwrite: bool = False) -> None:
     """See :meth:`starkfield.hamiltonian.Hamiltonian.export`."""
     path = Path(path)
     if path.suffix not in _WRITERS:
@@ -84,15 +113,18 @@ def write_matrices(h, path: str | Path, params=None) -> None:
     operators = {n: h.operator(n) for n in names} | {n: ion.operator(n) for n in _ANGULAR}
     terms = {v.term.label: {"seniority": v.term.seniority, "W": v.term.W, "U": v.term.U}
              for v in ion.levels}
-    info = {"format": "starkfield matrices 1", "ion": ion.name, "l": ion.l, "n": ion.n,
+    info = {"format": "starkfield matrices 1", "ion": ion.name, "l": int(ion.l), "n": int(ion.n),
             "basis_set": ion.basis, "group": h.group.name if h.group else None, "dim": ion.dim,
             "index_base": 0, "unit": "cm^-1", "mu_B": MU_B, "g_s": G_S, "conventions": CONVENTIONS,
-            "terms": terms, "truncate": h.truncate, "ties": h._ties, "names": names,
+            "terms": terms,
+            "truncate": None if h.truncate is None else float(h.truncate), "ties": h._ties,
+            "names": names,
             "angular_momentum": _ANGULAR, "values": values}
     levels = [ion.levels[i] for i in ion.level_index]
     basis = {"level": ion.labels, "S": [v.S for v in levels], "L": [v.L for v in levels],
              "J": ion.J.tolist(), "M": ion.M.tolist()}
-    _WRITERS[path.suffix](path, info, basis, operators)
+    with replacing(path, overwrite) as part:
+        _WRITERS[path.suffix](part, info, basis, operators)
 
 
 def _arrays(info: dict, basis: dict, operators: dict) -> dict[str, np.ndarray]:

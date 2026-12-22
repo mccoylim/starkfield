@@ -83,11 +83,13 @@ def main():
         close = [{k: m.params[k] for k in NAMES} for m in mixed.minima
                  if m.chi2 < 1.02 * mixed.chi2]
         theirs = np.sqrt(chi2_of(problems, published) / n)
+        regions = None if proof.regions is None else len(proof.regions)    # None: not finished
         out[key] = r = {
             "n": n, "informative": informative, "published": published, "published_rms": theirs,
             "dof": informative - sum(k > 1 for k in seen) - len(NAMES),
             "certified_rms": np.sqrt(proof.chi2 / n), "certified": dict(zip(NAMES, proof.x)),
-            "finished": proof.finished, "gap": proof.gap, "regions": len(proof.regions),
+            "finished": proof.finished, "covers_all": proof.covers_all, "gap": proof.gap,
+            "regions": regions,
             "mixed_rms": mixed.rms, "mixed": {k: mixed.values[k] for k in NAMES},
             "errors": {k: mixed.scaled_errors[k] for k in NAMES}, "close": close,
             "loo_rms": loo.rms}
@@ -98,13 +100,15 @@ def main():
         print(f"\n{name} in CaWO4, {n} levels ({r['dof']} degrees of freedom), rms in cm^-1")
         print(f"{'':36}{'rms':>6}  " + "  ".join(f"{k:>7}" for k in NAMES))
         print(f"{'published set, no J mixing':36}{r['published_rms']:6.2f}  {row(published)}")
-        print(f"{'certified minimum, no J mixing':36}{r['certified_rms']:6.2f}  "
+        best = "certified minimum" if proof.finished else "uncertified best"
+        print(f"{best + ', no J mixing':36}{r['certified_rms']:6.2f}  "
               f"{row(r['certified'])}")
         print(f"{'refit with J mixing':36}{r['mixed_rms']:6.2f}  {row(r['mixed'])}")
-        print(f"{'  errors (scaled by chi2/dof)':44}{row(r['errors'])}")
+        print(f"{'  errors (scaled by sqrt(chi2/dof))':44}{row(r['errors'])}")
         print(f"Certificate, search box |B^k_q| <= 2500 cm^-1: finished {proof.finished}, "
-              f"regions within 2 %: {len(proof.regions)}\n(not counting -B44, -B64, which give the "
-              "same levels).")
+              f"covers all parameter values {proof.covers_all},\ngap in chi2 {proof.gap:.3g}, "
+              f"regions within 2 %: {'not listed' if regions is None else regions} "
+              "(not counting -B44, -B64, which give the same levels).")
         print(f"J-mixed refit: minima within 1 % in rms: {len(close)}; leave-one-out rms "
               f"{loo.rms:.1f}.")
         for other in close[1:]:
