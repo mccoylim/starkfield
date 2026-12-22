@@ -38,6 +38,9 @@ from functools import lru_cache
 from math import factorial, gcd, lcm, pi, sqrt
 
 import numpy as np
+from scipy.linalg import block_diag
+from scipy.ndimage import maximum_filter
+from scipy.spatial.transform import Rotation
 
 from . import constants
 from ._rotations import (
@@ -390,6 +393,70 @@ def _third_order(params: Params, errors: dict[int, float]) -> dict[tuple, tuple[
         value = np.einsum("abc,a,b,c->", table, a, b, c).real
         out[ranks] = float(value), float(first + higher)
     return out
+
+
+@lru_cache(maxsize=None)
+def _turning(ranks: tuple[int, ...]) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """For the B^k_q of ``ranks`` in one vector: q, the matrices Jx, Jy, Jz, and D(Ry(beta)) for 25
+    angles beta from 0 to pi."""
+    spins = np.array([block_diag(*[spin_matrices(k)[a] for k in ranks]) for a in range(3)])
+    tilts = np.array([block_diag(*[wigner_d_rotation(k, euler_matrix(0, beta, 0)) for k in ranks])
+                      for beta in np.linspace(0, pi, 25)])
+    return np.diag(spins[2]).real.astype(int), spins, tilts
+
+
+@np.errstate(under="ignore")
+def _find_rotation(a: Params, b: Params, errors: dict[int, float]) -> np.ndarray | None:
+    """A rotation matrix R that turns the field ``a`` into ``b``, or None if none was found.
+
+    It turns one into the other if |D^k(R) a^k - b^k| <= sqrt(2k+1) errors[k] for every rank k of
+    ``errors``, as if the strengths S_k had these errors. None does not prove that there is no R.
+
+    The overlap sum_k <b^k, D^k(R) a^k>, each rank in units of its allowed difference, is computed
+    on a grid of 7.5 degrees in the Euler angles (it is a Fourier series in two of them).
+    Gauss-Newton steps then reduce the difference from each maximum of the grid, highest first.
+    """
+    ranks = tuple(sorted(errors))
+    if not ranks:
+        return np.eye(3)
+    q, spins, tilts = _turning(ranks)
+    allowed = np.concatenate([np.full(2 * k + 1, sqrt(2 * k + 1) * errors[k]) for k in ranks])
+    x, y = (np.concatenate([_full_vector(field, k) for k in ranks]) / allowed
+            for field in (_to_complex(a, "starkfield"), _to_complex(b, "starkfield")))
+    first = np.flatnonzero(np.diff(q, prepend=q[0] + 1) < 1)            # where each rank begins
+
+    def agree(v):
+        return np.all(np.add.reduceat(np.abs(v - y) ** 2, first, axis=-1) <= 1, axis=-1)
+
+    if agree(x):
+        return np.eye(3)
+    n = 48                                          # steps of alpha and gamma
+    series = np.zeros((len(tilts), n, n), complex)
+    np.add.at(series, (slice(None), q[:, None] % n, q % n), y.conj()[:, None] * tilts * x)
+    overlap = np.fft.fft2(series).real
+    # a point of the grid is within 8.4 degrees of R, so its overlap is at least 0.64 |b|^2
+    peaks = np.argwhere((overlap == maximum_filter(overlap, 3, mode=("nearest", "wrap", "wrap")))
+                        & (overlap > 0.6 * np.linalg.norm(y) ** 2))
+    peaks = peaks[np.argsort(-overlap[tuple(peaks.T)], kind="stable")]
+    for part in np.split(peaks, range(32, len(peaks), 32)):
+        beta, alpha, gamma = part.T * np.array([[pi / (len(tilts) - 1)], [2 * pi / n], [2 * pi / n]])
+        turn = Rotation.from_euler("ZYZ", np.transpose([alpha, beta, gamma]))
+        v = np.exp(-1j * np.outer(gamma, q)) * x
+        v = np.exp(-1j * np.outer(alpha, q)) * np.einsum("nij,nj->ni", tilts[part[:, 0]], v)
+        for _ in range(12):
+            if (good := agree(v)).any():
+                return turn[int(good.argmax())].as_matrix()
+            slope = -1j * np.einsum("aij,nj->nai", spins, v)             # dv/d(angle about x, y, z)
+            normal = np.einsum("nai,nbi->nab", slope.conj(), slope).real
+            right = np.einsum("nai,ni->na", slope.conj(), y - v).real
+            step = np.einsum("nab,nb->na", np.linalg.pinv(normal, 1e-9, hermitian=True), right)
+            step /= np.maximum(1, np.linalg.norm(step, axis=1, keepdims=True) / 0.3)
+            turn = Rotation.from_rotvec(step) * turn
+            generator, term = -1j * np.einsum("na,aij->nij", step, spins), v
+            for i in range(1, 19):                                      # v = exp(generator) v
+                term = np.einsum("nij,nj->ni", generator, term) / i
+                v = v + term
+    return None
 
 
 def rescale(params: Params, ion_from=None, ion_to=None, *, rk_from, rk_to,

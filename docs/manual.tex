@@ -405,7 +405,7 @@ minima in \code{result.minima}. The methods \code{"de"}, \code{"basinhopping"} a
 If free-ion parameters are fitted too, use \code{"stages"} with start values for them.
 
 Solutions that differ only by a rotation of the axes are counted as one. Different parameter sets are listed separately, even if they give exactly the same levels; a warning then says how many fit equally well and that the data do not
-decide between them. Two sets count as rotations of each other if their levels, the field strength of each rank, the signed third-order invariants of the field and the other parameters agree. Rotated sets always pass this test; that no other sets pass it is not proved. A multistart need not find all of them: \code{certify(..., near=0.0)} shows every region that contains one.
+decide between them. Two sets count as one only if the program has found a rotation that turns one field into the other. In each rank the two fields may then differ as much as an error of 1~cm$^{-1}$ plus 0.1\,\% in the field strength allows. The levels and the other parameters must agree too. The search for the rotation can fail; the same field is then listed twice. Extra operators are compared with their sign and are not rotated, so copies in which one of them changes its sign are also listed separately. A multistart need not find all of them: \code{certify(..., near=0.0)} shows every region that contains one.
 
 \subsection{Certified fits}
 \label{sec:certified}

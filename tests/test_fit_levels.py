@@ -5,13 +5,16 @@ import json
 import numpy as np
 import pytest
 from scipy.optimize import minimize
+from scipy.spatial.transform import Rotation
 
 from starkfield import Hamiltonian, Ion, LevelFit, free_ion
+from starkfield.field import CrystalField, rotate, strength
 from starkfield.fit import general
 from starkfield.fit.levels import Level
 from starkfield.fit.uncertainty import coverage, leave_one_out, profile
 from starkfield.freeion import crystal_field, ions
 from starkfield.spin_dependent import spin_dependent_operators
+from starkfield.symmetry import PointGroup
 
 GROUP = {"LiYF4": "D2d", "LaF3": "C2v"}
 
@@ -938,6 +941,71 @@ def test_re_labelled_axes_are_one_solution():
         assert fit.problem.same(x, np.array([copy.get(n, 0.0) for n in params]))
 
 
+def test_equal_levels_strengths_and_third_order_do_not_make_a_copy():
+    """Two D2d fields of rank 4 with the same splittings, S4 and I(4,4,4), but other g values."""
+    ion = Ion("Ce3+", basis="multiplet")
+    h = Hamiltonian(ion, "D2d")
+    one, two = {"B40": 1000.0, "B44": 790.5694}, {"B40": 1285.3571, "B44": 546.7436}
+    assert h.solve(one).relative == pytest.approx(h.solve(two).relative, abs=1e-3)
+    assert h.solve(one).g_tensor(0).values == pytest.approx([1.063, 1.587, 1.587], abs=1e-3)
+    assert h.solve(two).g_tensor(0).values == pytest.approx([1.193, 1.193, 1.825], abs=1e-3)
+    result = LevelFit(ion, list(h.solve(one).relative), "D2d", free=["B40", "B44"]).fit(n_starts=20)
+    found = sorted((m.params["B40"], abs(m.params["B44"])) for m in result.minima)
+    assert np.array(found) == pytest.approx(np.array([list(one.values()), list(two.values())]),
+                                            abs=1e-2)
+    assert any("no turn of the axes was found" in w for w in result.warnings)
+
+
+@pytest.mark.parametrize("group", ["C1", "C2", "C3", "S4", "D2", "D2d", "C3v", "Oh"])
+def test_a_field_in_any_axes_is_one_solution(group):
+    """Random fields of a group turned at random, so that the axes of a cubic field are tilted."""
+    rng = np.random.default_rng(sum(map(ord, group)))
+    names = PointGroup("C1").allowed_parameters(6)
+    problem = LevelFit(Ion("Yb3+", basis="multiplet"), [0.0, 10.0], free=names,
+                       offset="common").problem
+    site = PointGroup(group)
+    free = [n for n in site.allowed_parameters(6) if n not in site.constraints(6)]
+
+    def point(params):
+        return np.array([params.get(n, 0.0) for n in names])
+
+    for _ in range(5):
+        field = CrystalField({n: 300 * rng.normal() for n in free}, group).params
+        x, y = (point(rotate(field, Rotation.random(random_state=rng).as_matrix()))
+                for _ in range(2))
+        assert problem.same(x, y) and problem.same(y, x)
+        other = {n: rng.normal() for n in names}            # equal strengths, another field
+        old, new = strength(field), strength(other)
+        z = point({n: v * old.get(f"S{n[1]}", 0.0) / new[f"S{n[1]}"] for n, v in other.items()})
+        assert not problem.same(x, z) and not problem.same(z, x)
+
+
+def test_the_order_of_two_solutions_does_not_matter():
+    """Strengths Nv of 0 and 1.0005 cm^-1: the errors allowed for them are 1 and 1.001."""
+    problem = LevelFit(Ion("Ce3+", basis="multiplet"), [0.0, 10.0], "D2d", free=["B20"],
+                       offset="common").problem
+    x, y = np.array([0.0]), np.array([1.0005 * np.sqrt(5 / (4 * np.pi))])
+    problem.members = {"2F5/2": np.array([0])}              # leave the levels out of it
+    problem.levels = [Level(0.0, multiplet="2F5/2")]
+    assert problem.same(x, y) == problem.same(y, x)
+
+
+def test_copies_that_change_the_sign_of_an_extra_operator():
+    """They are listed separately, and the warning says that they can be copies."""
+    ion = Ion("Yb3+")
+    extra = {"W54_4": spin_dependent_operators(ion, "D2d", ranks=(4,))["W54_4"]}
+    x = {"B44": 800.0, "W54_4": 50.0}
+    fixed = {"zeta": 2900.0, "B20": 200.0, "B40": -500.0}
+    data = simulate(Hamiltonian(ion, "D2d", extra=extra), fixed | x, ["2F7/2", "2F5/2"])
+    fit = LevelFit(ion, data, "D2d", free=list(x), fixed=fixed, extra=extra)
+    turned = np.array([-800.0, -50.0])                      # by 45 degrees about z
+    assert fit.problem.chi2(turned) < 1e-12
+    assert not fit.problem.same(np.array(list(x.values())), turned)
+    result = fit.fit(n_starts=20)
+    said = [w for w in result.warnings if "fit equally well" in w]
+    assert len(said) == 1 and "some can be copies of each other" in said[0]
+
+
 # ------------------------------------------------------------------ a level alone with its shift
 
 @pytest.mark.parametrize("irrep", [None, "E7/2u"])
@@ -965,3 +1033,56 @@ def test_g_values_choose_the_level_that_is_alone_with_its_shift(irrep):
         (g - s.g_tensor(other).along([0, 0, 1])) / 0.05]))
     if irrep is None:
         assert moved.match(result.x)[1][-1] != result.match[1][-1]
+
+
+CUBIC = {"B20": 0.0, "B40": 500.0, "B44": np.sqrt(5 / 14) * 500}        # two doublets coincide
+
+
+def level_with_g(scheme, name, index):
+    return {"energy": float(scheme.energies[index] - scheme.energies[0]),
+            "irrep": scheme.irreps[index], "multiplet": name, "g_sigma": 0.05,
+            "g": {"z": float(scheme.g_tensor(index).along([0, 0, 1]))}}
+
+
+def test_a_start_where_other_candidates_coincide():
+    """The level alone with its shift is E1/2; at the start another E1/2 meets the E3/2 level."""
+    s = Hamiltonian(Ion("Yb3+"), "D2d").solve({"zeta": 2900.0, **CUBIC, "B20": 60.0})
+    ground, excited = s.multiplet("2F7/2"), s.multiplet("2F5/2")
+    index = [i for i in excited.indices if s.irreps[i].startswith("E1/2")][-1]
+    data = {"2F7/2": list(ground.energies - s.energies[0]),
+            "2F5/2": [level_with_g(s, "2F5/2", index)]}
+    fit = LevelFit("Yb3+", data, "D2d", free=list(CUBIC), fixed={"zeta": 2900.0},
+                   offset="multiplet")
+    assert fit.fit("lm", start=CUBIC).chi2 < 1e-12
+
+
+def test_candidates_without_a_g_tensor_are_left_out():
+    """Without a group the doublets that coincide cannot be told apart, so they have no g."""
+    h = Hamiltonian(Ion("Yb3+"))
+    s = h.solve({"zeta": 2900.0, **CUBIC})
+    ground, excited = s.multiplet("2F7/2"), s.multiplet("2F5/2")
+    alone = [i for i in excited.indices if np.sum(np.abs(s.energies - s.energies[i]) < 1e-6) == 1]
+    assert len(excited.indices) == 3 and len(alone) == 1
+    datum = {**level_with_g(s, "2F5/2", alone[0]), "irrep": None}
+    datum["energy"] -= 100.0                                # nearer to the two that coincide
+    data = {"2F7/2": list(ground.energies - s.energies[0]), "2F5/2": [datum]}
+    fit = LevelFit("Yb3+", data, free=list(CUBIC), fixed={"zeta": 2900.0}, offset="multiplet")
+    x = np.array(list(CUBIC.values()))
+    keys = fit.problem.match(x)[1]
+    assert keys[-1][1] == alone[0] and fit.problem.chi2(x) < 1e-12
+
+
+@pytest.mark.parametrize("method", ["lm", "multistart"])
+def test_a_fit_may_end_where_levels_with_g_values_coincide(method):
+    """The bound B20 <= 0 stops the fit at the cubic field, where two doublets coincide."""
+    ratio = CUBIC["B44"] / CUBIC["B40"]
+    s = Hamiltonian(Ion("Yb3+"), "D2d").solve({"zeta": 2900.0, **CUBIC, "B20": 60.0})
+    index = s.multiplet("2F5/2").indices[1]
+    data = [level_with_g(s, "2F5/2", i) if i == index else {
+        "energy": float(s.energies[i] - s.energies[0]), "multiplet": name}
+            for name in ("2F7/2", "2F5/2") for i in s.multiplet(name).indices]
+    fit = LevelFit("Yb3+", data, "D2d", free=["B20", "B40"], ties={"B44": {"B40": ratio}},
+                   fixed={"zeta": 2900.0}, bounds={"B20": (-500.0, 0.0)})
+    result = fit.fit(method, start={"B20": -30.0, "B40": 450.0}, n_starts=5)
+    assert result.values["B20"] == pytest.approx(0, abs=1e-6)
+    assert result.optimality.active == ["B20"]

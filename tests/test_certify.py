@@ -879,3 +879,19 @@ def test_chi2_belongs_to_the_copy_that_is_reported():
     there = float(model.cost(model.sums(cert.x[None], False)[0])[0])
     assert cert.chi2 == pytest.approx(there, rel=1e-9)
     assert cert.lower_bound <= cert.chi2
+
+
+def test_domain_belongs_to_the_copy_that_is_reported():
+    """Folding raises chi2 a little here; the region searched must hold every fit up to that."""
+    u = np.linalg.qr(np.random.default_rng(0).normal(size=(3, 3)))[0]
+    h1 = np.array([[0.0, 1, 0], [1, 0, 0], [0, 0, 0]])
+    h0 = np.diag([0.0, 0, 1e4]) - 1e-9 * h1
+    problem = LevelProblem([(u @ h0 @ u.T, (u @ h1 @ u.T)[None])], [-4.001, 4.001, 1e4 + 1],
+                           [1e6, 1e6, 1.0], offset="fixed")
+    cert = certify(problem, x0=[[-4.0]], starts=0, abs_tol=0.0)
+    model = module._Model([problem])
+    chi2, other = model.cost(model.sums(np.array([cert.x, -cert.x]), False)[0])
+    assert cert.covers_all and cert.symmetries and cert.x[0] > 0 and chi2 > other
+    assert cert.chi2 == chi2
+    region = module._all_parameter_box(model, [problem], np.sqrt(chi2))
+    assert cert.lo[0] <= region[0][0] and cert.hi[0] >= region[1][0]

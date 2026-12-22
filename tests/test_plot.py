@@ -9,6 +9,7 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt                                        # noqa: E402
 
 from starkfield import Hamiltonian, Ion, free_ion                      # noqa: E402
+from starkfield.fit.levels import Level                                # noqa: E402
 from starkfield.freeion import crystal_field                           # noqa: E402
 from starkfield.hyperfine import SpinSystem                            # noqa: E402
 from starkfield.magnetism import zeeman_levels                         # noqa: E402
@@ -299,3 +300,16 @@ def test_map_with_one_row_or_column():
         assert np.array_equal(mesh.get_array().reshape(z.shape), z)
     corners = plot_map([1, 2, 4], [0, 1], np.zeros((2, 3))).collections[0].get_coordinates()
     assert corners[0, :, 0].tolist() == [0.5, 1.5, 3.0, 5.0]
+
+
+def test_levels_as_array_or_level_objects(erbium):
+    *_, scheme = erbium
+    texts = [t.get_text() for t in plot_levels(scheme, [0.0, 17.0, 6535.0]).texts]
+    assert [t.get_text() for t in plot_levels(scheme, np.array([0.0, 17.0, 6535.0])).texts] == texts
+    objects = [Level(0.0), Level(17.0, multiplet="4I15/2"), Level(None), Level(6535.0)]
+    assert [t.get_text() for t in plot_levels(scheme, objects).texts] == texts
+    grouped = {"4I15/2": np.array([0.0, 17.0]), "4I13/2": [Level(6535.0)]}
+    assert [t.get_text() for t in plot_levels(scheme, grouped).texts] == texts
+    # the label of a level counts, not only its energy
+    labelled = plot_levels(scheme, [Level(6700.0, multiplet="4I15/2")])
+    assert "4I13/2" not in [t.get_text() for t in labelled.texts]

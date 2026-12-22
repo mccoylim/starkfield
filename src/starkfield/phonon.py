@@ -119,7 +119,8 @@ class VibronicModel:
             raise ValueError("solve with vectors=True for a vibronic model")
         self.scheme = electronic
         modes = [m if isinstance(m, Mode) else Mode(*m) for m in modes]
-        self.modes = [replace(m, coupling=deepcopy(m.coupling)) for m in modes]
+        self.modes = [replace(m, coupling=dict(m.coupling) if isinstance(m.coupling, Mapping)
+                              else deepcopy(m.coupling)) for m in modes]
         if not self.modes or any(not (np.isfinite(m.energy) and m.energy > 0) for m in self.modes):
             raise ValueError("give at least one mode, each with a positive energy")
         number = [n_quanta] * len(self.modes) if np.ndim(n_quanta) == 0 else list(n_quanta)

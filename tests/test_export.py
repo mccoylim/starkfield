@@ -2,6 +2,7 @@
 import json
 import re
 import sys
+import tempfile
 from fractions import Fraction
 from math import sqrt
 
@@ -257,3 +258,18 @@ def test_hdf5_without_h5py(tmp_path, monkeypatch):
     with pytest.raises(ImportError, match="needs the package h5py"):
         Hamiltonian(Ion("Ce3+"), "Oh").export(tmp_path / "h.h5")
     assert not list(tmp_path.iterdir())
+
+
+@pytest.mark.parametrize("overwrite", [False, True])
+def test_a_failed_clean_up_keeps_the_finished_file(tmp_path, monkeypatch, overwrite):
+    """E.g. a virus scanner that still holds the temporary folder, or Ctrl-C at that moment."""
+    class Busy(tempfile.TemporaryDirectory):
+        def __exit__(self, *error):
+            super().__exit__(*error)
+            raise PermissionError(13, "busy")
+
+    monkeypatch.setattr(export.tempfile, "TemporaryDirectory", Busy)
+    path = tmp_path / "x.txt"
+    with pytest.raises(PermissionError), export.replacing(path, overwrite) as part:
+        part.write_text("data")
+    assert path.read_text() == "data"

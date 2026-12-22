@@ -90,13 +90,14 @@ def replacing(path: str | Path, overwrite: bool = False):
     if not overwrite:
         open(path, "xb").close()                # claims the name, also against other processes
     try:
-        with tempfile.TemporaryDirectory(dir=path.parent, prefix=".tmp-") as folder:
+        with tempfile.TemporaryDirectory(dir=path.parent, prefix=".tmp-",
+                                         ignore_cleanup_errors=True) as folder:
             part = Path(folder) / path.name     # the same suffix: numpy would add one
             yield part
             os.replace(part, path)
     except BaseException as error:
-        if not overwrite:
-            path.unlink(missing_ok=True)
+        if not overwrite and path.exists() and not path.stat().st_size:
+            path.unlink()                       # still the empty file from above
         if isinstance(error, OSError) and error.errno:  # name the file, not the temporary one
             raise OSError(error.errno, error.strerror, str(path)) from None
         raise

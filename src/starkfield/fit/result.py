@@ -547,7 +547,8 @@ def analyse(problem: Problem, found: Search) -> FitResult:
     covariance = covariance_matrix(jacobian, dof, active)
     rms, sigma = problem.spread(r, dof)
     minima = [Minimum(problem.all_params(s.x), s.chi2, n) for s, n in found.minima]
-    warnings = _warnings(best, chi2, dof, local, ident, covariance, minima, problem.names)
+    warnings = _warnings(best, chi2, dof, local, ident, covariance, minima, problem.names,
+                         problem.relation)
     if found.refined >= 10 and sum(m.found for m in minima if not is_better(chi2, m.chi2)) == 1:
         warnings.append(f"Only one of {found.refined} starts reached this minimum; {MORE_STARTS}")
     warnings += found.notes + problem.warnings(x, match)
@@ -557,7 +558,8 @@ def analyse(problem: Problem, found: Search) -> FitResult:
                      problem.equivalents(x), problem.sets(r), warnings)
 
 
-def _warnings(best, chi2, dof, local, ident, covariance, minima, names) -> list[str]:
+def _warnings(best, chi2, dof, local, ident, covariance, minima, names, relation
+              ) -> list[str]:
     out = []
     if dof < 0:
         out.append(f"The fit is under-determined (dof = {dof}); a small chi2 means nothing here.")
@@ -577,9 +579,8 @@ def _warnings(best, chi2, dof, local, ident, covariance, minima, names) -> list[
                    "assignments meet.")
     equal = [m for m in minima if not is_better(chi2, m.chi2)]
     if len(equal) > 1:
-        out.append(f"{len(equal)} different parameter sets fit equally well, and they are not "
-                   "copies of each other with other axes: the data do not decide between them; see "
-                   ".minima.")
+        out.append(f"{len(equal)} different parameter sets fit equally well, and {relation}: the "
+                   "data do not decide between them; see .minima.")
     rivals = [m for m in minima[len(equal):] if m.chi2 - chi2 <= 4]
     if rivals and dof >= 0 and not ident.undetermined:
         out.append(f"{len(rivals)} other minimum/minima lie within 4 of the best chi2, so the "

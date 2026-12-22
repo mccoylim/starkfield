@@ -1,6 +1,7 @@
 """Vibronic coupling: closed forms, perturbation theory, sum rules, displacement derivatives."""
 import tracemalloc
 from math import exp, factorial, sqrt
+from types import MappingProxyType
 
 import numpy as np
 import pytest
@@ -644,3 +645,14 @@ def test_phonons_are_checked(name, value, message):
     Phonons(**good)
     with pytest.raises(ValueError, match=message):
         Phonons(**good | {name: value})
+
+
+def test_coupling_as_a_read_only_mapping():
+    scheme = Hamiltonian(Ion("Ce3+", basis="multiplet"), "D2d").solve({"B20": 300.0})
+    values = {"B20": 10.0}
+    view = VibronicModel(scheme, [Mode(100.0, MappingProxyType(values))])
+    plain = VibronicModel(scheme, [Mode(100.0, dict(values))])
+    before = view.matrix()
+    values["B20"] = 99.0                                    # the model has its own copy
+    np.testing.assert_array_equal(view.matrix(), before)
+    np.testing.assert_array_equal(view.energies, plain.energies)

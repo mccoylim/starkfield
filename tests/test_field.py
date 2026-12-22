@@ -14,6 +14,7 @@ from scipy.special import sph_harm_y
 
 from starkfield.angular import wigner3j, wigner_d
 from starkfield.field import (
+    _find_rotation,
     _third_order,
     CrystalField,
     convert,
@@ -577,3 +578,17 @@ def test_third_order_allowed_difference_covers_the_allowed_errors():
                  for n, v in params.items()}
         a, b = _third_order(params, errors), _third_order(moved, errors)
         assert all(abs(b[k][0] - value) <= allowed for k, (value, allowed) in a.items())
+
+
+def test_rotation_between_two_fields():
+    """The matrix that is returned turns one field into the other; no matrix for another field."""
+    a = {"B20": 200.0, "B22": 90.0, "B40": -400.0, "B43": 150.0, "B60": 80.0, "B65i": 120.0}
+    b = rotate(a, (0.4, 1.1, -2.0))
+    errors = {2: 0.01, 4: 0.01, 6: 0.01}
+    turned = rotate(a, _find_rotation(a, b, errors))
+    for name in {*turned, *b}:
+        assert turned.get(name, 0.0) == pytest.approx(b.get(name, 0.0), abs=0.05)
+    np.testing.assert_array_equal(_find_rotation(a, a, errors), np.eye(3))
+    assert _find_rotation(a, {n: -v for n, v in b.items()}, errors) is None
+    assert _find_rotation({"B40": 1000.0, "B44": 790.5694}, {"B40": 1285.3571, "B44": 546.7436},
+                          {4: 2.0}) is None

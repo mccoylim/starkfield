@@ -21,12 +21,12 @@ from dataclasses import dataclass, replace
 
 import numpy as np
 
-from ..field import _third_order, equivalent_solutions, strength
+from ..field import _find_rotation, _third_order, equivalent_solutions, strength
 from ..freeion import free_ion
 from ..hamiltonian import Hamiltonian
 from ..ion import Ion
 from ..levels import equal_groups
-from ..magnetism import zeeman_operators
+from ..magnetism import g_tensor, zeeman_operators
 from ..symmetry import PointGroup
 from ._core import Problem, Search, central_difference, refine, search
 from .assign import assign_levels, ordered_assignment
@@ -158,6 +158,17 @@ def _read_g(level: Level) -> list[_GValue]:
     return out
 
 
+@dataclass(frozen=True)
+class _Fingerprint:
+    """One solution, for the comparison with others: the B^k_q, {rank: error allowed in S_k},
+    {name: (a number that no rotation changes, difference allowed)}, levels above the lowest."""
+
+    field: dict
+    errors: dict
+    invariants: dict
+    levels: np.ndarray
+
+
 class _LevelProblem(Problem):
     """chi2 of observed levels as a function of the free parameters.
 
@@ -192,6 +203,7 @@ class _LevelProblem(Problem):
         self._index_data()
         self._reference_scheme()
         self._cached = (None, None)
+        self._fingerprints: dict = {}
         self._blocks = None
         moving = set(self.vary) & set(hamiltonian.ion.configuration.scalar_names)
         # with truncation the retained basis follows the free-ion parameters
@@ -342,14 +354,16 @@ class _LevelProblem(Problem):
             data = [k for k, v in enumerate(self.g) if v.level is level]
             found = [i for i in open_ if level.irrep in (None, scheme.irreps[i])
                      and level.multiplet in (None, owner[i]) and scheme.degeneracy[i] == 2]
-            if not data or not found:
-                continue
-
-            def misfit(i):
-                tensor = scheme.g_tensor(i)
-                return sum(((_g_component(tensor, self.g[k])[0] - self.g_observed[k])
-                            / self.g[k].sigma) ** 2 for k in data)
-            index[j] = min(found, key=misfit)
+            misfit = {}
+            for i in found if data else ():
+                try:
+                    tensor = _g_tensor(scheme, i)
+                except ValueError:              # it coincides with another level: no g of its own
+                    continue
+                misfit[i] = sum(((_g_component(tensor, self.g[k])[0] - self.g_observed[k])
+                                 / self.g[k].sigma) ** 2 for k in data)
+            if misfit:
+                index[j] = min(misfit, key=misfit.get)
 
     def _ground(self, scheme, owner) -> int:
         """Lowest level that agrees with the labels of the observed level at zero."""
@@ -405,7 +419,7 @@ class _LevelProblem(Problem):
         g = []
         for value in self.g:
             i = self._g_level(value, reference, index)
-            tensors.setdefault(i, scheme.g_tensor(i))
+            tensors.setdefault(i, _g_tensor(scheme, i))
             g.append(_g_component(tensors[i], value)[0])
         return np.concatenate([r, (np.array(g) - self.g_observed) / self.units[len(r):]])
 
@@ -430,7 +444,7 @@ class _LevelProblem(Problem):
         for value in self.g:
             i = self._g_level(value, reference, index)
             if i not in done:
-                done[i] = scheme.g_tensor(i), self.g_slopes(scheme, i)
+                done[i] = _g_tensor(scheme, i), self.g_slopes(scheme, i)
             tensor, slope = done[i]
             size, n = _g_component(tensor, value)
             rows.append(np.einsum("a,pab,b->p", n, slope, n) / (2 * max(size, 1e-9)))
@@ -515,29 +529,45 @@ class _LevelProblem(Problem):
         return np.sum(w * (d - shift) ** 2, axis=0)
 
     def same(self, x, y):
-        """The same field up to a rotation of the axes: equal levels in the observed range and equal
-        numbers that no rotation changes (field strength of each rank, signed third-order
-        invariants, other parameters with their sign). Equal levels alone are not enough: different
-        fields can have them. A rotated copy passes this test. That only rotated copies pass it is
-        not proved, since there are invariants of higher order."""
-        a, b = self._invariants(x), self._invariants(y)
-        if any(abs(value - b[name][0]) > allowed for name, (value, allowed) in a.items()):
-            return False
-        a, b = self.solve(x).energies, self.solve(y).energies
-        top = 1 + (max(i.max() for i in self.members.values()) if self.members
-                   and all(lev.multiplet for lev in self.levels) else len(a) - 1)
-        return bool(np.all(np.abs((a - a[0]) - (b - b[0]))[:top] < 0.05))
+        """The same field up to a rotation of the axes. True only if a rotation was found that turns
+        one field into the other, each S_k with an error of 1 cm^-1 + 0.1 %, and if the levels in
+        the observed range (to 0.05 cm^-1) and the other parameters (with their sign) agree.
 
-    def _invariants(self, x) -> dict[object, tuple[float, float]]:
-        """{name: (a number that no rotation of the axes changes, difference allowed in it)}."""
-        params, h = self.params(x), self.hamiltonian
-        other = {*h.ion.configuration.scalar_names, *h._extra}
-        field = {n: v for n, v in self.all_params(x).items() if n not in other}
-        strengths = strength(field)
-        values = strengths | {n: v for n, v in params.items() if n in other}
-        out = {n: (v, 1 + 1e-3 * abs(v)) for n, v in values.items()}
-        errors = {int(n[1:]): 1 + 1e-3 * v for n, v in strengths.items() if n[1:].isdigit()}
-        return out | _third_order(field, errors)
+        The search can miss a rotation; then one field is listed as two solutions. Extra operators
+        are not turned: copies in which one of them changes its sign are listed separately."""
+        x, y = sorted((x, y), key=tuple)                    # the order must not matter
+        a, b = self._fingerprint(x), self._fingerprint(y)
+        for name, (value, allowed) in a.invariants.items():         # quick, rejects most pairs
+            if abs(value - b.invariants[name][0]) > allowed:
+                return False
+        top = 1 + (max(i.max() for i in self.members.values()) if self.members
+                   and all(lev.multiplet for lev in self.levels) else len(a.levels) - 1)
+        if np.any(np.abs(a.levels - b.levels)[:top] >= 0.05):
+            return False
+        return _find_rotation(a.field, b.field, a.errors) is not None
+
+    @property
+    def relation(self) -> str:
+        if set(self.vary) & set(self.hamiltonian._extra):
+            return ("some can be copies of each other with other axes, because extra operators are "
+                    "compared with their sign")
+        return "no turn of the axes was found that makes them copies of each other"
+
+    def _fingerprint(self, x) -> _Fingerprint:
+        """What :meth:`same` compares, computed once for every x."""
+        key = np.asarray(x, float).tobytes()
+        if key not in self._fingerprints:
+            params, h = self.params(x), self.hamiltonian
+            other = {*h.ion.configuration.scalar_names, *h._extra}
+            field = {n: v for n, v in self.all_params(x).items() if n not in other}
+            strengths = strength(field)
+            values = strengths | {n: v for n, v in params.items() if n in other}
+            errors = {int(n[1:]): 1 + 1e-3 * v for n, v in strengths.items() if n[1:].isdigit()}
+            invariants = {n: (v, 1 + 1e-3 * abs(v)) for n, v in values.items()}
+            energies = self.solve(x).energies
+            self._fingerprints[key] = _Fingerprint(
+                field, errors, invariants | _third_order(field, errors), energies - energies[0])
+        return self._fingerprints[key]
 
     # ------------------------------------------------------------ other data
     def shifted(self, delta):
@@ -564,7 +594,7 @@ class _LevelProblem(Problem):
 
     def _copy(self):
         new = object.__new__(type(self))
-        new.__dict__ = dict(self.__dict__, _cached=(None, None))
+        new.__dict__ = dict(self.__dict__, _cached=(None, None), _fingerprints={})
         return new
 
     def prediction_error(self, i, x, match=None):
@@ -685,6 +715,22 @@ def _keys(irreps) -> list[tuple[str, int]]:
         out.append((name, count.get(name, 0)))
         count[name] = out[-1][1] + 1
     return out
+
+
+def _g_tensor(scheme, i: int):
+    """g tensor of a doublet, also where a doublet of another irrep has the same energy.
+
+    There ``scheme.g_tensor`` refuses it. But the irreps keep the states apart, and g goes smoothly
+    through the crossing, so a fit may pass it or end there (B20 = 0 beside a cubic B40, B44).
+    """
+    group = equal_groups(scheme.energies)
+    same = group == group[i]
+    if scheme.degeneracy[i] != 2 or sum(np.array(scheme.irreps)[same] == scheme.irreps[i]) > 1:
+        return scheme.g_tensor(i)                           # raises an error that says why
+    states = scheme.states_of(i)
+    return g_tensor([states.conj().T @ (op @ states)
+                     for op in zeeman_operators(scheme.ion, scheme.k)],
+                    kramers=scheme.ion.n % 2 == 1)
 
 
 def _g_component(tensor, value: _GValue) -> tuple[float, np.ndarray]:

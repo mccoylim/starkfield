@@ -77,6 +77,11 @@ class Problem:
         """Do two solutions with equal chi2 describe the same minimum?"""
         return bool(np.all(np.abs(x - y) <= 1e-3 * np.maximum(np.abs(x), np.abs(y)) + 1e-12))
 
+    @property
+    def relation(self) -> str:
+        """What :meth:`same` says about solutions that are listed separately."""
+        return "they differ in more than rounding"
+
     def shifted(self, delta: np.ndarray) -> Problem:
         """The same problem with other data, such that the residual becomes r + delta."""
         raise NotImplementedError
@@ -256,7 +261,7 @@ def search(problem: Problem, method: str, start: np.ndarray | None, seed: int, n
     "multistart" and "stages" know ``n_screen`` (number of Sobol points), ``max_seconds`` (no new
     start after this time) and ``workers`` (processes that share the starts).
     """
-    begin = time.monotonic()
+    begin = time.perf_counter()
     if method not in METHODS:
         raise ValueError(f"method must be one of {', '.join(METHODS)}, not {method!r}")
     if n_starts < 1:
@@ -354,7 +359,7 @@ def _collect(problem: Problem, points, method: str, callback, begin: float = 0.0
     No start begins later than ``max_seconds`` after ``begin``, except the first one.
     """
     found, failure, done, lowest = {}, None, 0, np.inf
-    in_time = lambda: max_seconds is None or time.monotonic() - begin < max_seconds  # noqa: E731
+    in_time = lambda: max_seconds is None or time.perf_counter() - begin < max_seconds  # noqa: E731
     run = _in_turn if min(workers, len(points)) == 1 else _in_parallel
     for i, outcome in run(problem, points, len(points) > 2, in_time, workers):
         done += 1

@@ -101,8 +101,15 @@ def _spread(y, distance: float) -> np.ndarray:
 
 # ---------------------------------------------------------------- level diagram
 
+def _part(level, name: str, default=None):
+    """``name`` of an observed level given as a dict or a ``Level``; ``default`` for a number."""
+    if isinstance(level, Mapping):
+        return level.get(name)
+    return getattr(level, name, default)
+
+
 def _observed_energies(levels) -> list[float]:
-    values = [level.get("energy") if isinstance(level, Mapping) else level for level in levels]
+    values = [_part(level, "energy", level) for level in levels]
     return [float(v) for v in values if v is not None and np.isfinite(v)]
 
 
@@ -112,10 +119,10 @@ def _by_multiplet(scheme, observed) -> dict[str, list[float]]:
     if isinstance(observed, Mapping):
         return {scheme.multiplet(k).label: _observed_energies(v) for k, v in observed.items()}
     multiplets, out = scheme.multiplets(), {}
-    for level in observed or ():
+    for level in () if observed is None else observed:
         for e in _observed_energies([level]):
             absolute = scheme.energies[0] + e
-            name = level.get("multiplet") if isinstance(level, Mapping) else None
+            name = _part(level, "multiplet")
             found = scheme.multiplet(name) if name else min(multiplets, key=lambda m: max(
                 m.energies.min() - absolute, absolute - m.energies.max(), 0.0))
             out.setdefault(found.label, []).append(e)
@@ -132,14 +139,15 @@ def _band_scale(spans, least, room: float) -> float:
     return low
 
 
-def plot_levels(scheme, observed: Mapping | list | None = None, multiplets=None,
+def plot_levels(scheme, observed: Mapping | list | np.ndarray | None = None, multiplets=None,
                 unit: str = "cm^-1", ax=None):
     """Level diagram, one band per multiplet, with the empty energy ranges between them cut out.
 
     scheme : :class:`~starkfield.levels.LevelScheme` with eigenvectors.
     observed : ``{"4I15/2": [0, 17, None, ...]}`` in cm^-1 above the ground level, drawn on the left
-        (the ``levels`` of a :class:`starkfield.io.Problem` can be given as they are). In a flat
-        list each level is drawn in the multiplet whose calculated levels are nearest.
+        (the ``levels`` of a :class:`starkfield.io.Problem` can be given as they are). Entries can
+        be numbers, dicts or :class:`~starkfield.fit.levels.Level`. In a flat list or array each
+        level is drawn in the multiplet whose calculated levels are nearest.
     multiplets : labels to show; default those observed, otherwise the lowest three.
 
     All bands have the same energy scale. Numbers that would overlap are moved apart and joined to

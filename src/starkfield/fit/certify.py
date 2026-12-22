@@ -989,7 +989,8 @@ def certify(problems: LevelProblem | Sequence[LevelProblem], box=None, *, x0=Non
         turned = next((x * s for s in (1, *signs) if np.all((x * s)[pivots] >= 0)), x)
         if np.any(turned != x):            # its own chi2: a symmetry may hold only to rounding
             x, chi2 = turned, float(model.cost(model.sums(turned[None], False)[0])[0])
-    else:
+            domain = _domain(model, problems, box, chi2 + abs_tol, x, signs, dropped)
+    if not domain.folded:
         signs, source = [], ""
     result = _search(model, domain.start, domain.hi, metric, x, chi2, rel=rel_tol, atol=abs_tol,
                      min_size=0.0, deadline=clock + max_seconds, **limits)
