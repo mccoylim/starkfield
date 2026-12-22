@@ -1,4 +1,5 @@
 """Hyperfine module: determinants, closed forms, classical electrostatics and published data."""
+import logging
 from itertools import combinations
 
 import numpy as np
@@ -563,3 +564,156 @@ def test_zefoz_low_symmetry():
                 up, down = (np.diff(system.levels(p.B + x * axis)[6:8])[0] for x in (h, -h))
                 return (up - down) / (2 * h)
             assert abs(4 * slope(1e-6) - slope(2e-6)) / 3 < 1e-5         # Richardson
+    # time reversal: every point has its partner at -B
+    assert all(any(np.allclose(p.B, -q.B, atol=1e-7) for q in points) for p in points)
+
+
+# ---------------------------------------------------------------- quadratic Zeeman splitting
+
+E_DOUBLET = {"B20": 500.0, "B40": -100.0, "B44": 400.0}
+
+
+def test_quadratic_splitting_of_a_non_kramers_doublet():
+    """Pr3+ E doublet of D4, field normal to the axis: g is zero there and the splitting grows as
+    B^2. Without a nucleus the spin Hamiltonian has to give that of the crystal-field levels."""
+    h = Hamiltonian(Ion("Pr3+", basis="multiplet"), "D4")
+    scheme = h.solve(E_DOUBLET)
+    level = scheme.degeneracy.tolist().index(2)
+    model = spin_hamiltonian(scheme, level, hf.Isotope("none", 0, 0.0))
+    assert model.residual == pytest.approx((0, 0, 0), abs=1e-9)
+    for direction in ([1, 0, 0], [1, 1, 0], [0.8, 0.3, 0.0]):
+        for b, error in ((0.1, 1e-4), (2.0, 5e-3)):           # the next term is of order B^4
+            field = b * np.array(direction, float)
+            states = h.solve(E_DOUBLET, B=field).states
+            near = np.sort(np.abs(states - scheme.energies[level]).argsort()[:2])
+            exact = np.ptp(states[near]) / GHZ
+            assert np.ptp(model.system().levels(field)) == pytest.approx(exact, rel=error)
+    assert np.ptp(model.system().levels([2.0, 0, 0])) == pytest.approx(2.06, abs=0.01)
+    y = model.quadratic_spin
+    assert y == pytest.approx(y.transpose(1, 0, 2)) and "Y = " in repr(model)
+    assert np.abs(y[:, :, 2]).max() < 1e-12 * np.abs(y).max()       # S_z is odd in time
+
+
+def test_quadratic_splitting_with_a_nucleus():
+    """The tensors stay within ``residual`` of the second-order levels, also at 2 T."""
+    scheme = Hamiltonian(Ion("Pr3+", basis="multiplet"), "D4").solve(E_DOUBLET)
+    level = scheme.degeneracy.tolist().index(2)
+    model = spin_hamiltonian(scheme, level, "141Pr")
+    assert model.residual[2] < 1e-9
+    for field in ([0.5, 0, 0], [2.0, 0, 0], [1.4, 1.4, 0], [0.3, 0.2, 1.0]):
+        folded = hyperfine_levels(scheme, "141Pr", (level,), field).energies
+        ours = model.system().levels(field)
+        bound = model.residual[0] + model.residual[1] * np.abs(field).sum()
+        difference = (folded - folded.mean()) - (ours - ours.mean())
+        assert np.abs(difference).max() < bound
+
+
+def test_quadratic_splitting_of_a_pair_of_singlets():
+    """169Tm3+ with r3 = 0: levels of the tensors and of the second-order system are the same."""
+    params = {"B20": 10.0, "B22": 3.0, "B21i": 2.0, "B44": 7.0}
+    scheme = Hamiltonian(Ion("Tm3+", basis="multiplet")).solve(params)
+    model = spin_hamiltonian(scheme, (0, 1), "169Tm", r3=0.0)
+    for field in ([0.01, 0, 0], [0.02, -0.01, 0.03]):
+        folded = hyperfine_levels(scheme, "169Tm", (0, 1), field, r3=0.0).energies
+        assert relative(model.system().levels(field)) == pytest.approx(relative(folded), abs=1e-8)
+        without = SpinSystem.from_tensors(model.g, model.A, 0.5, model.Q, model.g_n,
+                                          model.splitting, model.quadratic).levels(field)
+        assert np.abs(relative(without) - relative(folded)).max() > 1e-6
+
+
+def test_no_quadratic_splitting_of_a_kramers_doublet():
+    """B B S is odd in time."""
+    model = spin_hamiltonian(scheme_of("Er3+", "multiplet"), 0, "167Er")
+    assert np.abs(model.quadratic_spin).max() < 1e-9 * np.abs(model.quadratic).max()
+    assert "Y = " not in repr(model)
+    single = spin_hamiltonian(scheme_of("Pr3+", "multiplet"), 0, "141Pr")
+    assert single.quadratic_spin is None and len(single.residual) == 3
+
+
+# ---------------------------------------------------------------- crossings, signs, truncation
+
+def test_truncated_follows_a_clean_crossing():
+    """With B20 alone and B along z, |M> are the eigenstates: E = E_M + g_J mu_B B M, also after
+    the levels of the group have crossed others."""
+    ion = Ion("Er3+", basis="multiplet")
+    scheme = Hamiltonian(ion, "D2d").solve({"B20": 1.0})
+    m = abs(scheme.composition(0, 1)[0][1])
+    fields = np.array([0.001, 0.05, 0.2, 1.0])
+    out = hyperfine_levels(scheme, "166Er", (0,), np.outer(fields, [0, 0, 1.0]), "truncated")
+    zeeman = ion.lande_g() * MU_B * m * fields / GHZ
+    assert out.energies == pytest.approx(np.outer(zeeman, [-1, 1]), rel=1e-9)
+    # the hyperfine coupling of 167Er is larger than the gap of 0.0076 cm^-1 to the next level
+    with pytest.raises(ValueError, match="mixes strongly"):
+        hyperfine_levels(scheme, "167Er", (0,), [0, 0, 0.05], "truncated")
+    with pytest.raises(ValueError, match="mixes strongly"):
+        hyperfine_levels(scheme, "166Er", (0,), [1.0, 0, 0], "truncated")
+
+
+def test_no_sign_for_a_doublet_without_determinant():
+    """B20 < 0: |+-M> has g = 2 g_J M along z only, except |+-1/2>. det g = 0, so g_zz >= 0."""
+    ion = Ion("Er3+", basis="multiplet")
+    scheme = Hamiltonian(ion, "D2d").solve({"B20": -500.0})
+    for i in range(len(scheme)):
+        m = abs(scheme.composition(i, 1)[0][1])
+        g = spin_hamiltonian(scheme, i, "166Er").g
+        assert g[2, 2] == pytest.approx(2 * ion.lande_g() * m, rel=1e-9)
+        if m > 0.5:
+            assert np.abs(g - np.diag([0, 0, g[2, 2]])).max() < 1e-6
+
+
+def test_truncated_scheme_has_no_zero_error(caplog):
+    ion, params = Ion("Yb3+"), {"zeta": 2900.0, "B20": 300.0, "B44": 500.0}
+    with caplog.at_level(logging.WARNING, "starkfield"):
+        whole = hyperfine_levels(Hamiltonian(ion, "D2d").solve(params), "171Yb", method="full")
+        assert whole.growth == whole.remainder == 0 and not caplog.records
+        cut = Hamiltonian(ion, "D2d", truncate=10.0).solve(params)
+        part = hyperfine_levels(cut, "171Yb", method="full")
+    assert part.growth is None and part.remainder is None
+    assert "6 of 14 states are missing" in caplog.text
+    assert np.abs(relative(part.energies) - relative(whole.energies)).max() > 1e-5
+
+
+def test_derivatives_exist_for_any_resolved_splitting():
+    """g mu_B B with B = 1e-10 T is below 1e-8 GHz, but exact."""
+    system = SpinSystem.from_tensors(g=2 * np.eye(3))
+    line = system.transition(0, 1, [0, 0, 1e-10])
+    assert line.gradient == pytest.approx([0, 0, 2 * MU_B / GHZ], rel=1e-12)
+
+
+def test_bad_tensors_and_isotopes():
+    for spin in (0.3, -0.5, np.nan):
+        with pytest.raises(ValueError, match="nuclear spin"):
+            SpinSystem.from_tensors(I=spin)
+        with pytest.raises(ValueError, match="nuclear spin"):
+            hf.Isotope("x", spin, 1.0)
+    q = np.zeros((3, 3))
+    q[0, 1] = 1.0
+    for options, message in ((dict(Q=q), "symmetric"), (dict(Q=np.eye(3) * 1j), "real"),
+                             (dict(A=np.full((3, 3), np.nan)), "finite"),
+                             (dict(g=np.eye(2)), "shape"), (dict(splitting=[1.0, 2.0]), "shape")):
+        with pytest.raises(ValueError, match=message):
+            SpinSystem.from_tensors(I=1.0, **options)
+    with pytest.raises(ValueError, match="finite"):
+        hf.Isotope("x", 0.5, np.nan)
+    with pytest.raises(ValueError, match="3-vector"):
+        SpinSystem.from_tensors(g=np.eye(3)).levels([0, np.inf, 0])
+
+
+def test_zefoz_partner():
+    """The analytic pair +-b0 (see test_zefoz_analytic) from a single start. If H0 holds a constant
+    field, the points are not a pair and none is invented."""
+    coupling, g, g_n = 0.01, 2.0, 400.0
+    a, b = g * MU_B / GHZ, g_n * MU_N / GHZ
+    system = SpinSystem.from_tensors(g * np.eye(3), coupling * np.eye(3), 0.5, g_n=g_n)
+    b0 = coupling * (a - b) / (2 * (a + b) * np.sqrt(a * b))
+    seen = []
+    for lower in range(3):
+        for upper in range(lower + 1, 4):
+            points = find_zefoz(system, lower, upper, 3 * b0, [[0, 0, 1]], starts=3)
+            fields = np.sort([p.B[2] for p in points])
+            assert fields == pytest.approx(-fields[::-1], abs=1e-9)
+            seen += fields.tolist()
+            offset = SpinSystem(system.H0 + 0.3 * b0 * system.H1[2], system.H1)
+            for p in find_zefoz(offset, lower, upper, 3 * b0, [[0, 0, 1]], starts=3):
+                assert np.linalg.norm(offset.transition(lower, upper, p.B).gradient) < 1e-6
+    assert np.abs(np.array(seen) - b0).min() < 1e-6 * b0

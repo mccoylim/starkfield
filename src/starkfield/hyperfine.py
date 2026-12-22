@@ -23,6 +23,7 @@ second derivatives in GHz/T^2 = kHz/mT^2. ``constants.GHZ`` converts to cm^-1.
 from __future__ import annotations
 
 import json
+import logging
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from functools import lru_cache
@@ -35,11 +36,14 @@ from scipy.linalg import eigh
 from scipy.optimize import least_squares
 
 from .constants import A0_ANGSTROM, C_SI, E_SI, GHZ, H_SI, MU_0, MU_B, MU_B_SI, MU_N
+from .levels import finite_vector, rounding
 from .magnetism import zeeman_operators
 from .radial import radial_integrals
 from .shell import reduced_c
 
 __all__ = ["isotope", "hyperfine_levels", "spin_hamiltonian", "SpinSystem", "find_zefoz"]
+
+log = logging.getLogger(__name__)
 
 _BOHR3 = (A0_ANGSTROM * 1e-10) ** 3                                          # m^3
 #: a_l / (g_n <r^-3>) in GHz, <r^-3> in a0^-3.
@@ -48,7 +52,6 @@ _MAGNETIC = MU_0 / (4 * pi) * 2 * MU_B_SI * (MU_N / GHZ) / _BOHR3
 _ELECTRIC = E_SI**2 * MU_0 * C_SI**2 / (4 * pi) * 1e-28 / _BOHR3 / H_SI / 1e9
 _BARN_ANGSTROM2 = 1e-8
 _MU_B, _MU_N = MU_B / GHZ, MU_N / GHZ                                        # GHz/T
-_DEGENERATE = 1e-8                                                           # GHz
 
 # <r^-3> of the trivalent lanthanides in a0^-3: B. R. Judd and I. Lindgren, report UCRL-9188 (1960),
 # Table VI (https://escholarship.org/uc/item/3vt5s5p2); the report became Phys. Rev. 122, 1802
@@ -70,6 +73,11 @@ class Isotope:
     mu: float
     Q: float = 0.0
     abundance: float = 0.0
+
+    def __post_init__(self):
+        _check_spin(self.I)
+        if not (np.isfinite(self.mu) and np.isfinite(self.Q)):
+            raise ValueError("mu and Q must be finite")
 
     @property
     def g_n(self) -> float:
@@ -93,6 +101,23 @@ def isotope(name: str) -> Isotope:
     if name not in _isotopes():
         raise ValueError(f"unknown isotope {name!r}; available: {', '.join(_isotopes())}")
     return _isotopes()[name]
+
+
+def _check_spin(j) -> None:
+    if not (np.isfinite(j) and j >= 0 and float(2 * j).is_integer()):
+        raise ValueError(f"a nuclear spin is 0, 1/2, 1, 3/2, ..., not {j}")
+
+
+def _tensor(value, name: str, shape=(3, 3)) -> np.ndarray:
+    """A real tensor of finite numbers, zero for None."""
+    if value is None:
+        return np.zeros(shape)
+    if np.iscomplexobj(value):
+        raise ValueError(f"{name} must be real")
+    tensor = np.asarray(value, float)
+    if tensor.shape != shape or not np.isfinite(tensor).all():
+        raise ValueError(f"{name} must be finite and of shape {shape}")
+    return tensor
 
 
 def _spin(j: float) -> np.ndarray:
@@ -229,32 +254,41 @@ class SpinSystem:
 
     @classmethod
     def from_tensors(cls, g=None, A=None, I: float = 0.0, Q=None, g_n=0.0, splitting=None,
-                     quadratic=None) -> SpinSystem:
-        """H = mu_B B.g.S + D.S + I.A.S + I.Q.I - mu_N B.g_n.I + B.X.B, effective spin S = 1/2.
+                     quadratic=None, quadratic_spin=None) -> SpinSystem:
+        """H = mu_B B.g.S + D.S + I.A.S + I.Q.I - mu_N B.g_n.I + B.X.B + B.Y.B.S, S = 1/2.
 
         First index of g (field) and A (nuclear spin): laboratory axes; second: axes of S.
-        A, Q, splitting D (a vector) in GHz; g_n is a number or a tensor; X in GHz/T^2.
-        ``g=None`` with A and D also None is an electronic singlet. States are |m_S> x |m_I>,
-        m ascending. Papers that write S.A.I use the transposed A.
+        A, Q (symmetric), splitting D (a vector) in GHz; g_n is a number or a tensor; ``quadratic`` X
+        (3, 3) and ``quadratic_spin`` Y (3, 3, 3) in GHz/T^2, the term being
+        sum_abc B_a B_b Y_abc S_c. ``g=None`` with A, D and Y also None is an electronic singlet.
+        States are |m_S> x |m_I>, m ascending. Papers that write S.A.I use the transposed A.
 
         >>> yb = SpinSystem.from_tensors(g=2 * np.eye(3), A=3.0 * np.eye(3), I=0.5)
         >>> yb.levels().round(6).tolist()
         [-2.25, 0.75, 0.75, 0.75]
         """
-        singlet = g is None and A is None and splitting is None
+        _check_spin(I)
+        singlet = all(t is None for t in (g, A, splitting, quadratic_spin))
         s = np.zeros((3, 1, 1)) if singlet else _spin(0.5)
         nuclear = _spin(I)
         one_s, one_i = np.eye(s.shape[1]), np.eye(nuclear.shape[1])
-        g, A, Q, X = (np.zeros((3, 3)) if t is None else np.asarray(t, float)
-                      for t in (g, A, Q, quadratic))
-        g_n = np.asarray(g_n) * np.eye(3) if np.ndim(g_n) == 0 else np.asarray(g_n, float)
-        d = np.zeros(3) if splitting is None else np.asarray(splitting, float)
+        g, A, Q = _tensor(g, "g"), _tensor(A, "A"), _tensor(Q, "Q")
+        if np.abs(Q - Q.T).max() > 1e-6 * np.abs(Q).max():
+            raise ValueError("Q must be symmetric")
+        g_n = _tensor(g_n * np.eye(3) if np.ndim(g_n) == 0 else g_n, "g_n")
+        d = _tensor(splitting, "splitting", (3,))
         h0 = (np.kron(np.tensordot(d, s, 1), one_i)
               + sum(np.kron(np.tensordot(A[a], s, 1), nuclear[a]) for a in range(3))
               + np.kron(one_s, np.einsum("ab,aij,bjk->ik", Q, nuclear, nuclear)))
         h1 = [_MU_B * np.kron(np.tensordot(g[a], s, 1), one_i)
               - _MU_N * np.kron(one_s, np.tensordot(g_n[a], nuclear, 1)) for a in range(3)]
-        h2 = None if quadratic is None else np.multiply.outer((X + X.T) / 2, np.eye(len(h0)))
+        h2 = None
+        if quadratic is not None or quadratic_spin is not None:
+            X = _tensor(quadratic, "quadratic")
+            Y = _tensor(quadratic_spin, "quadratic_spin", (3, 3, 3))
+            h2 = (np.multiply.outer(X, np.eye(len(h0)))
+                  + np.array([[np.kron(np.tensordot(y, s, 1), one_i) for y in row] for row in Y]))
+            h2 = (h2 + h2.transpose(1, 0, 2, 3)) / 2
         return cls(h0, h1, h2)
 
     def hamiltonian(self, B=(0.0, 0.0, 0.0)) -> np.ndarray:
@@ -286,7 +320,7 @@ class SpinSystem:
     def _derivatives(self, n, B, energies, vectors):
         gap = energies[n] - energies
         gap[n] = np.inf
-        if np.abs(gap).min() < _DEGENERATE:
+        if np.abs(gap).min() <= rounding(energies):
             raise ValueError(f"level {n} is degenerate at B = {B} T; its derivatives are undefined")
         state = vectors[:, n]
         images = np.array([h @ state for h in self.H1])
@@ -301,10 +335,7 @@ class SpinSystem:
 
 
 def _field(B) -> np.ndarray:
-    B = np.asarray(B, float)
-    if B.shape != (3,):
-        raise ValueError("B must be a vector (Bx, By, Bz) in tesla")
-    return B
+    return finite_vector(B, "B (tesla)")
 
 
 # ---------------------------------------------------------------- levels of an ion
@@ -321,7 +352,10 @@ class HyperfineLevels:
         doubled, after removing the mean change of the group (an optical, not a hyperfine, shift).
     ``remainder`` : the same for all levels left out, estimated by second-order perturbation. This
         is the better error estimate; ``growth`` misses contributions from far levels.
-    Both are 0 for "full" and None for "second-order".
+    Both are 0 for "full" and None for "second-order". They compare with all levels of the scheme. If
+    the scheme was itself truncated (``Hamiltonian(..., truncate=...)``), they do not contain the
+    effect of the missing levels: both are then None for "full", and a warning is logged for every
+    method.
     """
 
     isotope: Isotope
@@ -357,7 +391,8 @@ def hyperfine_levels(scheme, isotope, levels: Sequence[int] = (0,), B=(0.0, 0.0,
         second-order perturbation in the hyperfine and Zeeman terms (pseudo-quadrupole, enhanced
         nuclear Zeeman and quadratic Zeeman effects). "truncated" diagonalises the group and the
         ``extra`` levels nearest in energy, and reports the convergence. "full" keeps every
-        level (2912 states for 167Er with basis="full").
+        level of the scheme (2912 states for 167Er with basis="full"); exact only if the scheme was
+        not truncated.
     r3 : <r^-3> in a0^-3. Default: Judd and Lindgren's values for the trivalent lanthanides.
     kappa : core polarisation, H = a_l (N - kappa S).I.
     R_Q : Sternheimer factor of the open-shell quadrupole term.
@@ -384,6 +419,8 @@ def hyperfine_levels(scheme, isotope, levels: Sequence[int] = (0,), B=(0.0, 0.0,
         space = _nearest(scheme, group, count)
         system, energies, remainder = _in_space(scheme, group, space, couplings, fields)
         growth = 0.0
+        if method == "full" and _missing_states(scheme):
+            growth = remainder = None                          # not known, and not zero
         if len(space) < len(scheme):
             larger = _nearest(scheme, group, len(group) + 2 * max(int(extra), 1))
             growth = _spread(_in_space(scheme, group, larger, couplings, fields)[1] - energies)
@@ -398,7 +435,16 @@ def _prepare(scheme, name, options) -> tuple[Isotope, _Couplings]:
     if nucleus.name in _isotopes() and scheme.ion.name[0].isupper():
         if nucleus.name.lstrip("0123456789") != scheme.ion.name.rstrip("+0123456789"):
             raise ValueError(f"{nucleus.name} is not an isotope of {scheme.ion.name}")
+    if _missing_states(scheme):
+        log.warning("the level scheme was truncated: %d of %d states are missing, and their effect "
+                    "on the hyperfine levels is neither included nor part of the reported errors",
+                    _missing_states(scheme), scheme.ion.dim)
     return nucleus, _couplings(scheme, nucleus, **options)
+
+
+def _missing_states(scheme) -> int:
+    """States of the ion basis that the scheme does not hold, because it was truncated."""
+    return scheme.ion.dim - int(np.sum(scheme.degeneracy))
 
 
 def _group(scheme, levels) -> list[int]:
@@ -450,21 +496,38 @@ def _in_space(scheme, group, space, couplings, fields):
     n_i = len(couplings.nuclear)
     owner = np.repeat(np.repeat(space, scheme.degeneracy[space]), n_i)
     inside = np.isin(owner, group)
-    span = [int(i) for i in np.flatnonzero(inside)[[0, -1]]]
     left_out = set(range(len(scheme))) - set(space)
     outer, e_out = _states(scheme, sorted(left_out))
     energies, shifts = [], []
     for b in fields:
-        found, states = eigh(system.hamiltonian(b), subset_by_index=span, overwrite_a=True)
-        weight = np.sum(np.abs(states[inside]) ** 2, axis=0)
-        chosen = np.sort(np.argsort(-weight, kind="stable")[:inside.sum()])
-        if weight[chosen].min() < 0.5:
+        found, states, chosen = _of_group(system.hamiltonian(b), inside)
+        if chosen is None:
             raise ValueError(f"at B = {b} T the group mixes strongly with other crystal-field "
                              "levels; include them in the group")
         energies.append(found[chosen])
         shifts.append(_left_out(vectors, outer, e_out - zero, couplings, b, found[chosen],
                                 states[:, chosen]))
     return system, np.array(energies), _spread(np.array(shifts))
+
+
+def _of_group(h, inside):
+    """(energies, vectors, chosen): the eigenstates with most weight in the ``inside`` rows.
+
+    ``chosen`` is None if one of them has less than half of its weight there. The states at the
+    positions of the group without a field are tried first. The weights of all eigenstates add up to
+    the size of the group, which bounds the weight of any other state; if one of them could belong
+    to the group, because levels have crossed, all states are computed.
+    """
+    size = int(inside.sum())
+    span = [int(i) for i in np.flatnonzero(inside)[[0, -1]]]
+    for subset in (span, None):
+        energies, vectors = eigh(h, subset_by_index=subset)
+        weight = np.sum(np.abs(vectors[inside]) ** 2, axis=0)
+        chosen = np.sort(np.argsort(-weight, kind="stable")[:size])
+        least = weight[chosen].min()
+        if least > 0.5 and size - weight[chosen].sum() < least:
+            return energies, vectors, chosen
+    return energies, vectors, chosen if least > 0.5 else None
 
 
 def _left_out(vectors, outer, e_out, couplings, B, energies, states) -> np.ndarray:
@@ -518,14 +581,19 @@ def _second_order_system(scheme, group, couplings: _Couplings) -> SpinSystem:
 
 @dataclass(frozen=True, eq=False)
 class SpinHamiltonian:
-    """H = mu_B B.g.S + D.S + I.A.S + I.Q.I - mu_N B.g_n.I + B.X.B + constant, S = 1/2.
+    """H = mu_B B.g.S + D.S + I.A.S + I.Q.I - mu_N B.g_n.I + B.X.B + B.Y.B.S + constant, S = 1/2.
 
     A, Q (symmetric, traceless) and D (``splitting``) in GHz, X (``quadratic``) in GHz/T^2.
-    First index of g and A: laboratory (crystal-field) axes; second: axes of the effective spin.
-    For a singlet g, A and D are None.
+    B.Y.B.S = sum_abc B_a B_b Y_abc S_c with Y (``quadratic_spin``) in GHz/T^2 is the quadratic
+    Zeeman splitting. Time reversal forbids it for a Kramers doublet, but it is the leading effect
+    of a field normal to the axis of g of a non-Kramers doublet or pair.
+    First index of g and A: laboratory (crystal-field) axes; last index of g, A and Y: axes of the
+    effective spin. For a singlet g, A, D and Y are None.
 
     ``residual`` : what this form leaves out of the second-order effective Hamiltonian, as the
-    largest eigenvalue at B = 0 (GHz) and per tesla (GHz/T).
+    largest eigenvalue at B = 0 (GHz), per tesla (GHz/T) and per tesla squared (GHz/T^2), the last
+    two for the worst field components. For an even number of electrons the first two include terms
+    like S_x I_a I_b and B_a I_b S_x, which have no place in the tensors above.
     """
 
     I: float
@@ -535,7 +603,8 @@ class SpinHamiltonian:
     g_n: np.ndarray
     splitting: np.ndarray | None
     quadratic: np.ndarray
-    residual: tuple[float, float]
+    quadratic_spin: np.ndarray | None
+    residual: tuple[float, float, float]
 
     def __repr__(self) -> str:
         def text(tensor, scale=1.0):
@@ -547,13 +616,18 @@ class SpinHamiltonian:
             lines += [f"  g = {text(self.g)}", f"  A = {text(self.A, 1e3)} MHz",
                       f"  D = {text([self.splitting], 1e3)} MHz"]
         lines += [f"  Q = {text(self.Q, 1e3)} MHz", f"  g_n = {text(self.g_n)}",
-                  "  residual {:.2g} MHz, {:.2g} MHz/T)".format(*(1e3 * x for x in self.residual))]
+                  f"  X = {text(self.quadratic, 1e3)} MHz/T^2"]
+        if self.g is not None and np.abs(self.quadratic_spin).max() > 1e-9:
+            lines += ["  Y = " + ", ".join(f"S{c} {text(self.quadratic_spin[:, :, i], 1e3)}"
+                                           for i, c in enumerate("xyz")) + " MHz/T^2"]
+        lines += ["  residual {:.2g} MHz, {:.2g} MHz/T, {:.2g} MHz/T^2)".format(
+            *(1e3 * x for x in self.residual))]
         return "\n".join(lines)
 
     def system(self) -> SpinSystem:
         """The :class:`SpinSystem` of these tensors: levels, transitions, ZEFOZ search."""
         return SpinSystem.from_tensors(self.g, self.A, self.I, self.Q, self.g_n, self.splitting,
-                                       self.quadratic)
+                                       self.quadratic, self.quadratic_spin)
 
 
 def spin_hamiltonian(scheme, level: int | tuple[int, int], isotope, *, r3: float | None = None,
@@ -564,13 +638,15 @@ def spin_hamiltonian(scheme, level: int | tuple[int, int], isotope, *, r3: float
     ``level`` is a level index, or two indices of close singlets. The other arguments are those of
     :func:`hyperfine_levels`. All other crystal-field levels enter to second order: Q includes the
     pseudo-quadrupole term and g_n the enhancement by the second-order hyperfine-Zeeman term.
+    X and Y are the quadratic Zeeman shift and splitting.
 
-    Conventions. H = mu_B B.g.S + I.A.S + I.Q.I - mu_N B.g_n.I (+ D.S for two singlets). The
+    Conventions. H as in :class:`SpinHamiltonian`; D is zero except for two singlets. The
     axes of S are not observable: only g g^T, A g^T, A A^T and, for Kramers doublets, det g are.
     They are fixed as follows.
 
     - Kramers doublet: g is symmetric. If det g > 0 its principal values are positive; if
-      det g < 0 the one that differs most from the other two is negative (all three if equal).
+      det g < 0 the one that differs most from the other two is negative (all three if equal). If a
+      principal value is 0, so is det g, no sign is observable and none is negative.
     - Even number of electrons: g has one non-zero column; S_z is along it, and D along S_x.
     """
     options = dict(r3=r3, kappa=kappa, R_Q=R_Q, gamma_inf=gamma_inf, lattice=lattice)
@@ -583,7 +659,8 @@ def spin_hamiltonian(scheme, level: int | tuple[int, int], isotope, *, r3: float
     if size == 2:
         frame = _spin_frame(fitted.g, fitted.splitting, scheme.ion.n % 2 == 1)
         fitted = replace(fitted, g=fitted.g @ frame, A=fitted.A @ frame,
-                         splitting=frame.T @ fitted.splitting)
+                         splitting=frame.T @ fitted.splitting,
+                         quadratic_spin=fitted.quadratic_spin @ frame)
     return fitted
 
 
@@ -600,7 +677,7 @@ def _project(system: SpinSystem, size: int, I: float) -> SpinHamiltonian:
         return np.array([[entry(a, b) for b in range(3)] for a in range(3)])
 
     g_n = quadrupole = np.zeros((3, 3))
-    g = coupling = splitting = None
+    g = coupling = splitting = bend = None
     if I:
         g_n = tensor(lambda a, b: trace(one_s, nuclear[b], system.H1[a])) / (-_MU_N * size * norm)
     if I >= 1:
@@ -614,13 +691,17 @@ def _project(system: SpinSystem, size: int, I: float) -> SpinHamiltonian:
         splitting = np.array([trace(x, one_i, system.H0) for x in s]) * 2 / n_i
         coupling = (tensor(lambda a, b: trace(s[b], nuclear[a], system.H0)) * 2 / norm
                     if I else np.zeros((3, 3)))
+        bend = np.array([[[trace(x, one_i, h) for x in s] for h in row]
+                         for row in system.H2]) * 2 / n_i
     chi = tensor(lambda a, b: trace(one_s, one_i, system.H2[a, b])) / (size * n_i)
-    out = SpinHamiltonian(I, g, coupling, quadrupole, g_n, splitting, chi, (0.0, 0.0))
+    out = SpinHamiltonian(I, g, coupling, quadrupole, g_n, splitting, chi, bend,
+                          (0.0, 0.0, 0.0))
     model = out.system()
     mean = np.trace(system.H0).real / system.dim * np.eye(system.dim)
     static = np.linalg.norm(system.H0 - mean - model.H0, 2)
     slope = max(np.linalg.norm(a - b, 2) for a, b in zip(system.H1, model.H1))
-    return replace(out, residual=(float(static), float(slope)))
+    curve = np.linalg.norm(system.H2 - model.H2, 2, axis=(2, 3)).max()
+    return replace(out, residual=(float(static), float(slope), float(curve)))
 
 
 def _spin_frame(g: np.ndarray, splitting: np.ndarray, kramers: bool) -> np.ndarray:
@@ -630,7 +711,9 @@ def _spin_frame(g: np.ndarray, splitting: np.ndarray, kramers: bool) -> np.ndarr
         sign = np.ones(3)
         if np.linalg.det(u @ vt) < 0:
             isotropic = s[0] - s[2] < 1e-6 * s[0]
-            sign[slice(None) if isotropic else 0 if s[0] - s[1] > s[1] - s[2] else 2] = -1
+            planar = s[2] < 1e-9 * s[0]                          # det g = 0: turn the zero value
+            unique = 0 if s[0] - s[1] > s[1] - s[2] and not planar else 2
+            sign[slice(None) if isotropic else unique] = -1
         return vt.T @ np.diag(sign) @ u.T
     z = vt[0]
     x = splitting - (splitting @ z) * z
@@ -656,7 +739,9 @@ def find_zefoz(system: SpinSystem, lower: int, upper: int, b_max: float, directi
     tolerance : largest |gradient| accepted, GHz/T (= MHz/mT).
 
     Returns :class:`Transition` objects by ascending largest curvature; ``.sensitivity(dB)``
-    estimates the shift for a field fluctuation dB. B and -B are both listed. In an axial system
+    estimates the shift for a field fluctuation dB. If -B is such a point too, both are listed;
+    this is checked, because time reversal guarantees it only for the Hamiltonian of a real ion, not
+    for any matrices given to :class:`SpinSystem`. In an axial system
     the points may form a ring, of which only samples are returned. Levels are numbered by
     energy, so a transition changes its identity at a true level crossing.
     """
@@ -670,10 +755,14 @@ def find_zefoz(system: SpinSystem, lower: int, upper: int, b_max: float, directi
             fit = least_squares(lambda x: at(tuple(x)).gradient, x0,
                                 jac=lambda x: at(tuple(x)).curvature @ axes.T,
                                 bounds=(-b_max, b_max), xtol=1e-15, ftol=1e-15, gtol=1e-15)
-            point = at(tuple(fit.x))
         except ValueError:                      # ran into a level crossing: no derivatives there
             continue
-        new = all(np.linalg.norm(point.B - p.B) > 1e-6 * b_max for p in found)
-        if new and np.linalg.norm(point.gradient) < tolerance:
-            found.append(point)
+        for x in (fit.x, -fit.x):
+            try:
+                point = at(tuple(x))
+            except ValueError:
+                continue
+            new = all(np.linalg.norm(point.B - p.B) > 1e-6 * b_max for p in found)
+            if new and np.linalg.norm(point.gradient) < tolerance:
+                found.append(point)
     return sorted(found, key=lambda p: np.abs(np.linalg.eigvalsh(p.curvature)).max())

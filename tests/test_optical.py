@@ -8,12 +8,14 @@ References
        reprinted in italics in Table II of [DZ].
 [DZ]   C. M. Dodson, R. Zia, Phys. Rev. B 86, 125102 (2012) (arXiv:1208.2642).
 """
+import logging
+
 import numpy as np
 import pytest
 from scipy import constants as sc
 from scipy import sparse
 
-from starkfield import Ion, PointGroup, free_ion
+from starkfield import Hamiltonian, Ion, PointGroup, free_ion
 from starkfield._rotations import su2_from_rotation, wigner_d_su2
 from starkfield.constants import G_S, K_B, MU_B
 from starkfield.optical import (
@@ -34,6 +36,7 @@ from starkfield.optical import (
     omega_parameters,
     oscillator_strength,
     to_wavenumber,
+    voigt,
 )
 
 
@@ -154,12 +157,12 @@ def test_sum_over_states_gives_reduced_elements_and_judd_ofelt(free):
     t = Transitions(er.ion, energies, vectors, A=A)
     s_ed, s_md = t.line_strength(slice(0, 16), slice(16, 30))
     assert s_md == pytest.approx(er.s_md[0, 1], rel=1e-10)
-    assert s_ed == pytest.approx(er.s_ed(omega_parameters(A))[0, 1], rel=1e-10)
+    assert s_ed == pytest.approx(er.s_ed(omega_parameters(A))[0, 1], rel=1e-10, abs=0)
     # multiplet oscillator strength = average over the initial states of the state-to-state ones
     f_states = 8 * np.pi**2 * sc.m_e * sc.c * np.diff(er.energies[:2])[0] * 100 / sc.h
     f_states *= t.intensity("isotropic")[16:, :16].sum() / 16 * 1e-4
     f_ed, f_md = oscillator_strength(er.energies[1] - er.energies[0], s_ed, s_md, 16)
-    assert f_states == pytest.approx(f_ed + f_md, rel=1e-10)
+    assert f_states == pytest.approx(f_ed + f_md, rel=1e-10, abs=0)
 
 
 @pytest.fixture(scope="module")
@@ -253,7 +256,7 @@ def test_intensity_parameter_counts():
 def test_wrong_symmetry_is_rejected():
     ion = Ion("Er3+", basis="term")
     check_intensity(random_intensity("D2d"), "D2d")
-    for bad in ({"A232": 1e-10}, {"A212": 1e-10}, {"A222i": 1e-10, "A232i": 0.0, "A231": 1e-10}):
+    for bad in ({"A232": 1e-10}, {"A211": 1e-10}, {"A222i": 1e-10, "A232i": 0.0, "A231": 1e-10}):
         with pytest.raises(ValueError, match="site symmetry"):
             dipole_operator(ion, bad, "D2d")
     with pytest.raises(ValueError, match="no such"):
@@ -368,7 +371,7 @@ def test_spectrum_area(d2d, shape, fwhm):
     x = np.arange(lines.energy.min() - 1000, lines.energy.max() + 1000, 0.02)
     y = absorption_spectrum(lines, x, T=20.0, fwhm=fwhm, shape=shape)
     assert np.trapezoid(y, x) == pytest.approx(
-        integrated_cross_section(lines.weighted(20.0)).sum(), rel=1e-3)
+        integrated_cross_section(lines.weighted(20.0)).sum(), rel=1e-3, abs=0)
     y_nm = absorption_spectrum(lines, from_wavenumber(x[::500], "nm"), 20.0, fwhm, shape,
                                unit="nm")
     np.testing.assert_allclose(y_nm, y[::500], rtol=1e-6, atol=1e-30)
@@ -425,3 +428,166 @@ def test_level_scheme_adapter():
     t = Transitions(scheme)
     np.testing.assert_allclose(t.energies, scheme.states)
     assert len(t.lines()) == len(scheme) * (len(scheme) - 1) / 2
+
+
+# ------------------------------------------------------------ populations and parts of levels
+
+@pytest.fixture(scope="module")
+def yb_scheme():
+    return Hamiltonian(Ion("Yb3+"), "D2d").solve({"zeta": 2900.0, "B20": 300.0, "B44": -500.0})
+
+
+@pytest.mark.parametrize("T", [0.0, 1e-9, 1e-6, 5.0, 300.0])
+@pytest.mark.parametrize("kind", ["absorption", "emission"])
+def test_weights_do_not_depend_on_the_grouping(T, kind):
+    """1e-6 T splits the ground doublet by about 5e-7 cm^-1. Whatever ``tol``, the total is
+    sum_i p_i sum_f f_if with the population of every single state."""
+    params = {"zeta": 2900.0, "B20": 300.0}
+    t = Transitions(Hamiltonian(Ion("Yb3+")).solve(params, B=[0, 0, 1e-6]))
+    low, high = slice(0, 8), slice(8, 14)
+    initial, final = (low, high) if kind == "absorption" else (high, low)
+    e = t.energies[initial] - t.energies[initial].min()
+    p = (e == 0) if T == 0 else np.exp(-e / (K_B * T))
+    p = p / p.sum()
+    if kind == "absorption":
+        nu = t.energies[high] - t.energies[low][:, None]
+        s_md = np.sum(np.abs(t.md[:, high, low]) ** 2, axis=0).T
+        single = oscillator_strength(nu, 0, s_md)[1].sum(axis=1)
+    else:
+        single = t.rates()[high, low].sum(axis=1)
+    assert np.diff(t.energies[:2])[0] == pytest.approx(8 / 7 * MU_B * 1e-6, rel=0.02)
+    for tol in (0.0, 1e-9, 1e-6, 1e-4, 1.0):
+        lines = t.lines(kind, tol=tol, initial=initial, final=final)
+        assert lines.weighted(T).sum() == pytest.approx(p @ single, rel=1e-9, abs=0)
+
+
+def test_part_of_a_degenerate_level(yb_scheme):
+    """Either state of a Kramers doublet absorbs unpolarised light as the doublet does."""
+    t = Transitions(yb_scheme)
+    whole = t.lines(initial=[0, 1], final=slice(8, 14))
+    parts = [t.lines(initial=[i], final=slice(8, 14)) for i in (0, 1)]
+    for i, part in enumerate(parts):
+        assert part.strength == pytest.approx(whole.strength, rel=1e-9, abs=0)
+        assert set(part.g_initial) == {1} and set(part.initial) == {i}
+        # only half of the level's population takes part
+        assert part.weighted(4.0) == pytest.approx(whole.weighted(4.0) / 2, rel=1e-9, abs=0)
+    assert set(whole.g_initial) == {2}
+    # a single final state: the two of a doublet add up
+    split = [t.lines(initial=[0], final=[f]).strength.sum() for f in (8, 9)]
+    assert sum(split) == pytest.approx(t.lines(initial=[0], final=[8, 9]).strength.sum(), abs=0)
+    assert len(t.lines(initial=[0], final=[1])) == 0          # inside one level
+    assert t.lines(initial=(1e6, 2e6)).weighted(5.0).size == 0
+
+
+def test_absorption_follows_from_the_rates(yb_scheme):
+    """Integral of sigma over wavenumber = (g_u/g_l) A / (8 pi c n^2 nu^2) (Fuechtbauer-Ladenburg),
+    here from the ground doublet at T = 0 to the lowest excited doublet."""
+    t, n = Transitions(yb_scheme), 1.6
+    nu = t.energies[8] - t.energies[0]
+    rate = t.rates(n=n)[8:10, :2].sum() / 2
+    x = np.linspace(nu - 20, nu + 20, 2001)
+    y = absorption_spectrum(t, x, 0.0, fwhm=2.0, n=n, final=[8, 9])
+    c_cm = sc.c * 100
+    assert np.trapezoid(y, x) == pytest.approx(rate / (8 * np.pi * c_cm * n**2 * nu**2), rel=1e-6,
+                                               abs=0)
+
+
+# ------------------------------------------------------------ signs
+
+def test_sign_of_the_interference():
+    """Rosenfeld: a transition with rotatory strength R = Im(<i|d|f>.<f|m|i>) > 0 absorbs more
+    left circular light (positive helicity). For random orientation |E.d + (k x E).m|^2 gives
+    I(+) - I(-) = 4 R/3 (L. Rosenfeld, Z. Phys. 52, 161 (1929), 10.1007/BF01342393)."""
+    ion = Ion("Er3+", basis="term")
+    h = Hamiltonian(ion, "D3")
+    scheme = h.solve({"zeta": 2380.0, "B20": 200.0, "B40": -500.0, "B43": 600.0, "B60": 90.0})
+    A = random_intensity("D3", 2)
+    t = Transitions(scheme, A=A, group="D3")
+    v = scheme.vectors
+    length = 1.9307963e-11                          # hbar/(2 m c), cm: the moment mu_B/(e c)
+    d = np.array([-v.conj().T @ x @ v for x in dipole_operator(ion, A)])
+    m = np.array([-length * v.conj().T @ (ion.operator("L" + a) + G_S * ion.operator("S" + a)) @ v
+                  for a in "xyz"])
+    rotatory = np.imag(np.sum(d.conj() * m, axis=0))              # [f, i], <i|d|f> = conj <f|d|i>
+    axes = np.vstack([np.eye(3), -np.eye(3)])
+    measured = np.mean([t.intensity("+", k) - t.intensity("-", k) for k in axes], axis=0)
+    scale = np.abs(measured).max()
+    assert scale > 1e-3 * t.intensity().max()
+    assert np.abs(measured - 4 / 3 * rotatory).max() < 1e-6 * scale
+
+
+def test_zeeman_of_the_electric_dipole(yb_scheme):
+    """States dressed by ``zeeman`` against states solved in the oblique field, ED and MD."""
+    B, params = np.array([3.0, -2.0, 4.0]), yb_scheme.params
+    A = random_intensity("D2d", 4)
+    dressed = Transitions(yb_scheme, A=A).zeeman(B)
+    solved = Transitions(Hamiltonian(Ion("Yb3+"), "D2d").solve(params, B=B), A=A)
+    for d in (dressed.ed, dressed.md):
+        assert np.abs(d - d.conj().transpose(0, 2, 1)).max() < 1e-12 * np.abs(d).max()
+    for pol in ("isotropic", "pi", "+"):
+        a, b = dressed.intensity(pol), solved.intensity(pol)
+        assert np.abs(a - b).max() < 1e-9 * b.max()
+
+
+# ------------------------------------------------------------ arguments and limits
+
+def test_judd_ofelt_covariance_of_nearly_dependent_bands(caplog):
+    u2 = np.array([[1, 1, 0], [1, 1 + 1e-6, 0], [0, 0, 1], [0, 0, 2.0]])
+    with caplog.at_level(logging.WARNING, "starkfield"):
+        good = fit_judd_ofelt(1e4, np.ones(4) * 1e-6, np.eye(4, 3) + 0.1, 16, sigma=1e-8)
+        assert good.condition < 10 and not caplog.records
+        fit = fit_judd_ofelt(1e4, u2 @ [1.0, 2.0, 3.0] * 1e-8, u2, 16, sigma=1e-8)
+    assert fit.condition == pytest.approx(4e6, rel=0.01) and "conditioned" in caplog.text
+    # exact inverse: Omega_4 = (y2 - y1)/1e-6 for these rows
+    unit = oscillator_strength(1e4, 1e-20, 0, 16)[0]
+    assert fit.errors[1] * 1e20 == pytest.approx(np.sqrt(2) * 1e-8 / unit / 1e-6, rel=1e-6)
+    assert fit.errors[2] * 1e20 == pytest.approx(1e-8 / unit / np.sqrt(5), rel=1e-6)
+    worst = np.array([[1, 1, 0], [1, 1 + 1e-8, 0], [0, 0, 1], [0, 0, 2.0]])
+    cov = fit_judd_ofelt(1e4, np.ones(4) * 1e-6, worst, 16, sigma=1e-8).covariance
+    assert np.all(np.diag(cov) > 0)
+    assert np.linalg.eigvalsh(cov)[0] > -1e-14 * np.trace(cov)
+
+
+def test_intensity_values_are_checked():
+    for bad, message in (({"A232i": np.nan}, "finite"), ({"A232": 1e-10 + 2e-10j}, "complex")):
+        for call in (lambda a: check_intensity(a, "D2d"), omega_parameters,
+                     lambda a: expand_intensity(a, "D2d"),
+                     lambda a: dipole_operator(Ion("Yb3+"), a)):
+            with pytest.raises(ValueError, match=message):
+                call(bad)
+    for name in ("A210", "A212", "B20", "A232j"):
+        with pytest.raises(ValueError, match="no such|site symmetry"):
+            check_intensity({name: 0.0 if name != "A210" else 1.0}, "Oh")
+    with pytest.raises(ValueError, match="no such"):
+        check_intensity({"A212": 1e-10}, "D2d")
+
+
+def test_bad_arguments_and_limits(yb_scheme):
+    t = Transitions(yb_scheme)
+    for widths in ((-1.0, 0.0), (1.0, -0.5), (np.nan, 1.0), (0.0, 0.0)):
+        with pytest.raises(ValueError, match="width"):
+            voigt(0.0, *widths)
+    for options in (dict(pol="+", k=[0, 0, 0]), dict(pol=[0, 0, 0], k=[0, 0, 1]),
+                    dict(pol=[1, 0, 0], k=[0, 0, 0]), dict(pol=[1, 0, 0], k=[0, np.nan, 1])):
+        with pytest.raises(ValueError, match="zero|finite"):
+            t.lines(**options)
+    for T in (-1.0, np.nan):
+        with pytest.raises(ValueError, match="T must"):
+            t.lines().weighted(T)
+    with pytest.raises(ValueError, match="3-vector"):
+        t.zeeman([0, 0, np.nan])
+    yb = free_ion_states(Ion("Yb3+"), {"zeta": 2900.0})
+    ground = yb.radiative(0)
+    assert ground["lifetime"] == np.inf and len(ground["A_md"]) == len(ground["branching"]) == 0
+
+
+@pytest.mark.parametrize("unit", ["nm", "nm_air", "THz", "cm^-1"])
+def test_emission_per_unit_of_the_axis(yb_scheme, unit):
+    """With ``per="axis"`` the integral over the axis is the rate, whatever its unit."""
+    lines = Transitions(yb_scheme).lines("emission", initial=slice(8, 14), final=slice(0, 8))
+    ends = from_wavenumber([lines.energy.min() - 60, lines.energy.max() + 60], unit)
+    x = np.linspace(*np.sort(ends), 20001)
+    y = emission_spectrum(lines, x, 100.0, 5.0, unit=unit, per="axis")
+    assert np.trapezoid(y, x) == pytest.approx(lines.weighted(100.0).sum(), rel=1e-6)
+    with pytest.raises(ValueError, match="per"):
+        emission_spectrum(lines, x, 100.0, per="nm")

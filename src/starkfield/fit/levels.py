@@ -25,6 +25,7 @@ from ..field import equivalent_solutions
 from ..freeion import free_ion
 from ..hamiltonian import Hamiltonian
 from ..ion import Ion
+from ..levels import equal_groups
 from ..magnetism import zeeman_operators
 from ..symmetry import PointGroup
 from ._core import Problem, Search, central_difference, refine, search
@@ -392,7 +393,9 @@ class _LevelProblem(Problem):
         """
         pair, states = scheme.states_of(i), scheme.vectors
         gap = scheme.energies[i] - scheme.states
-        inverse = np.where(np.abs(gap) > 1e-6, 1 / np.where(gap == 0, 1.0, gap), 0.0)[:, None]
+        group = equal_groups(scheme.states)
+        gap[group == group[scheme.degeneracy[:i].sum()]] = np.inf       # the pair itself
+        inverse = 1 / gap[:, None]
         z = [states.conj().T @ (op @ pair) for op in zeeman_operators(self.hamiltonian.ion)]
         inside = np.array([pair.conj().T @ (states @ za) for za in z])
         inside = inside - np.trace(inside, axis1=1, axis2=2)[:, None, None] / 2 * np.eye(2)

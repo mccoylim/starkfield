@@ -29,9 +29,14 @@ the Judd-Ofelt-Axe crystal-field parameters A_tp (odd t only), often collected a
 A_tp Xi(t, lambda); the "vector crystal field" form D_q = sum B^lambda_{lq} U^lambda_l has
 B^lambda_{p+q,q} = sum_t A^lambda_tp (-1)^q <lambda p+q, 1 -q | t p>. The multiplet parameters are
 Omega_lambda = sum_{tp} |A^lambda_tp|^2 / (2 lambda + 1).
+
+Normalisation. There is no factor 1/(2t + 1) in this sum. It belongs to the other common form: with
+the relation above, Omega_lambda = (2 lambda + 1) sum_{tp} |B_{lambda t p}|^2 / (2t + 1). Convert
+published B_{lambda t p} or A_tp before using them here.
 """
 from __future__ import annotations
 
+import logging
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -44,15 +49,18 @@ from scipy.optimize import linear_sum_assignment
 from scipy.special import wofz
 
 from .angular import clebsch_gordan
-from .constants import G_S, K_B, MU_B, MU_B_SI
+from .constants import G_S, MU_B, MU_B_SI
+from .levels import equal_groups, finite_vector, populations
 from .symmetry import PointGroup, _rank_columns, _rref
 
 __all__ = ["local_field", "oscillator_strength", "einstein_a", "integrated_cross_section",
-           "quantum_efficiency", "boltzmann", "FreeIon", "free_ion_states", "JuddOfeltFit",
+           "quantum_efficiency", "FreeIon", "free_ion_states", "JuddOfeltFit",
            "fit_judd_ofelt", "intensity_basis", "expand_intensity", "check_intensity",
            "dipole_operator", "omega_parameters", "Transitions", "LineList",
            "absorption_spectrum", "emission_spectrum", "mcd_spectrum", "voigt", "lineshape",
            "air_index", "to_wavenumber", "from_wavenumber"]
+
+log = logging.getLogger(__name__)
 
 _R_E = sc.physical_constants["classical electron radius"][0]      # m
 _MD_LENGTH_CM = MU_B_SI / (sc.e * sc.c) * 100.0                   # mu_B / (e c) = hbar/(2 m c)
@@ -109,13 +117,6 @@ def quantum_efficiency(tau_measured: float, tau_radiative: float) -> float:
     return tau_measured / tau_radiative
 
 
-def boltzmann(energies, T: float) -> np.ndarray:
-    """Thermal populations of states with the given energies (cm^-1) at T (K)."""
-    e = np.asarray(energies, float) - np.min(energies)
-    w = (e < 1e-6).astype(float) if T <= 0 else np.exp(-e / (K_B * T))
-    return w / w.sum()
-
-
 # ---------------------------------------------------------------- spectral axis and line shapes
 
 def air_index(wavelength_vacuum_nm):
@@ -161,10 +162,12 @@ def from_wavenumber(nu, unit: str = "cm^-1"):
 
 def voigt(x, fwhm_gauss: float = 0.0, fwhm_lorentz: float = 0.0):
     """Unit-area Voigt profile centred at zero (either width may be zero), via wofz."""
+    if not (0 <= fwhm_gauss < np.inf and 0 <= fwhm_lorentz < np.inf):
+        raise ValueError("line widths must be finite and not negative")
     x = np.asarray(x, float)
     half = fwhm_lorentz / 2
-    if fwhm_gauss <= 0:
-        if half <= 0:
+    if fwhm_gauss == 0:
+        if half == 0:
             raise ValueError("a line needs a Gaussian or a Lorentzian width")
         return half / np.pi / (x**2 + half**2)
     sigma = fwhm_gauss / np.sqrt(8 * np.log(2))
@@ -261,16 +264,20 @@ class FreeIon:
 
         upper: level index or label; omega: (Omega_2, Omega_4, Omega_6) in cm^2; n: refractive
         index (number, or one per lower level). Returns arrays "lower", "nu" (cm^-1), "A_ed",
-        "A_md" (s^-1), "branching", and the radiative "lifetime" (s).
+        "A_md" (s^-1), "branching", and the radiative "lifetime" (s). For the ground level the
+        arrays are empty and the lifetime is infinite.
         """
         u = self.find(upper) if isinstance(upper, str) else int(upper)
-        lower = np.flatnonzero(self.energies < self.energies[u] - 1e-6)
+        group = equal_groups(self.energies)
+        lower = np.flatnonzero(group < group[u])
         nu = self.energies[u] - self.energies[lower]
         a_ed, a_md = einstein_a(nu, self.s_ed(omega)[u, lower], self.s_md[u, lower],
                                 2 * self.J[u] + 1, n, local)
         total = a_ed + a_md
+        rate = float(total.sum())
         return {"lower": lower, "nu": nu, "A_ed": a_ed, "A_md": a_md,
-                "branching": total / total.sum(), "lifetime": float(1 / total.sum())}
+                "branching": total / rate if rate else total,
+                "lifetime": 1 / rate if rate else float("inf")}
 
 
 def free_ion_states(ion, params: Mapping[str, float]) -> FreeIon:
@@ -311,13 +318,18 @@ def free_ion_states(ion, params: Mapping[str, float]) -> FreeIon:
 
 @dataclass(eq=False)
 class JuddOfeltFit:
-    """Result of :func:`fit_judd_ofelt`. omega and its covariance are in cm^2 and cm^4."""
+    """Result of :func:`fit_judd_ofelt`. omega and its covariance are in cm^2 and cm^4.
+
+    ``condition`` is the condition number of the weighted design matrix with its columns scaled to
+    unit length: relative errors of f_exp or U^2 may reach Omega multiplied by up to this factor.
+    """
 
     omega: np.ndarray
     covariance: np.ndarray
     rms: float                 #: sqrt(sum (f_exp - f_calc)^2 / (bands - 3))
     f_calc: np.ndarray         #: ED + MD
     f_md: np.ndarray
+    condition: float
 
     @property
     def errors(self) -> np.ndarray:
@@ -337,7 +349,9 @@ def fit_judd_ofelt(nu, f_exp, u2, g_lower, n=1.0, s_md=0.0, sigma=None,
     sigma : standard errors of f_exp. With them the covariance is absolute, otherwise it is
         scaled by the residual variance.
 
-    The problem is linear, so the solution is the global minimum. Nothing forces Omega >= 0.
+    The problem is linear, so the solution is the global minimum. Nothing forces Omega >= 0. A
+    warning is logged if ``condition`` exceeds 1000: tables give U^2 to three or four digits, so the
+    bands then hardly determine the three parameters separately.
     """
     f_exp = np.asarray(f_exp, float)
     u2 = np.asarray(u2, float)
@@ -349,14 +363,22 @@ def fit_judd_ofelt(nu, f_exp, u2, g_lower, n=1.0, s_md=0.0, sigma=None,
     y = (f_exp - f_md) * weights
     if np.linalg.matrix_rank(x) < 3:
         raise ValueError("these bands do not determine three Omega parameters")
-    solution = np.linalg.lstsq(x, y, rcond=None)[0]
-    cov = np.linalg.inv(x.T @ x)
+    length = np.linalg.norm(x, axis=0)
+    u, s, vt = np.linalg.svd(x / length, full_matrices=False)
+    condition = float(s[0] / s[-1])
+    if condition > 1000:
+        log.warning("Judd-Ofelt fit: badly conditioned bands (condition number %.1e), the Omega "
+                    "parameters are strongly correlated", condition)
+    inverse = vt.T / s / length[:, None]              # x^+ = inverse u^T
+    solution = inverse @ (u.T @ y)
+    cov = inverse @ inverse.T                         # a Gram matrix: no negative variances
     dof = len(f_exp) - 3
     if sigma is None:
         cov = cov * (np.sum((y - x @ solution) ** 2) / dof if dof > 0 else np.nan)
     f_calc = design @ solution + f_md
     rms = float(np.sqrt(np.sum((f_exp - f_calc) ** 2) / dof)) if dof > 0 else float("nan")
-    return JuddOfeltFit(solution * 1e-20, cov * 1e-40, rms, f_calc, np.array(f_md))
+    return JuddOfeltFit(solution * 1e-20, cov * 1e-40, rms, f_calc, np.array(f_md),
+                        condition)
 
 
 # ---------------------------------------------------------------- intensity parameters
@@ -394,6 +416,7 @@ def intensity_basis(group, l: int = 3) -> dict[str, dict[str, float]]:
 
 def expand_intensity(free: Mapping[str, float], group, l: int = 3) -> dict[str, float]:
     """All A^lambda_tp that follow from the independent ones (see :func:`intensity_basis`)."""
+    _check_values(free)
     basis = intensity_basis(group, l)
     unknown = sorted(set(free) - set(basis))
     if unknown:
@@ -407,7 +430,11 @@ def expand_intensity(free: Mapping[str, float], group, l: int = 3) -> dict[str, 
 
 
 def check_intensity(A: Mapping[str, float], group, l: int = 3) -> None:
-    """Raise ValueError if the parameters are not invariant under the site group."""
+    """Raise ValueError unless all names exist, all values are finite and real, and the parameters
+    are invariant under the site group."""
+    _check_values(A)
+    for name in A:
+        _parse_intensity(name, l)
     basis = intensity_basis(group, l)
     allowed = expand_intensity({name: A.get(name, 0.0) for name in basis}, group, l)
     scale = max((abs(v) for v in A.values()), default=0.0)
@@ -415,6 +442,15 @@ def check_intensity(A: Mapping[str, float], group, l: int = 3) -> None:
                  if abs(A.get(name, 0.0) - allowed.get(name, 0.0)) > 1e-8 * scale)
     if bad:
         raise ValueError(f"A^lambda_tp {bad} break the site symmetry; independent: {sorted(basis)}")
+
+
+def _check_values(A: Mapping[str, float]) -> None:
+    for name, value in A.items():
+        if np.iscomplexobj(value):
+            raise ValueError(f"{name} is complex; give its imaginary part as a separate real number "
+                             'with the name ending in "i", e.g. "A232i"')
+        if not np.isfinite(value):
+            raise ValueError(f"{name} must be finite")
 
 
 def _parse_intensity(name: str, l: int) -> tuple[int, int, int, bool]:
@@ -429,6 +465,7 @@ def _parse_intensity(name: str, l: int) -> tuple[int, int, int, bool]:
 
 def omega_parameters(A: Mapping[str, float], l: int = 3) -> np.ndarray:
     """(Omega_2, Omega_4, Omega_6) = sum_{t,p} |A^lambda_tp|^2 / (2 lambda + 1), in cm^2."""
+    _check_values(A)
     out = np.zeros(3)
     for name, value in A.items():
         lam, _, p, _ = _parse_intensity(name, l)
@@ -442,6 +479,7 @@ def dipole_operator(ion, A: Mapping[str, float], group=None) -> np.ndarray:
     A: {name: value in cm}, all non-zero components with p >= 0 (:func:`expand_intensity`).
     With ``group`` the parameters are checked against the site symmetry.
     """
+    _check_values(A)
     if group is not None:
         check_intensity(A, group, ion.l)
     values: dict[tuple[int, int, int], complex] = {}
@@ -492,6 +530,9 @@ def _select(energies: np.ndarray, which) -> np.ndarray:
 def _geometry(pol, k):
     """(E unit vector, k unit vector) for a named or explicit polarisation; None if isotropic."""
     x, y, z = np.eye(3)
+    if k is not None:
+        k = finite_vector(k, "k", nonzero=True)
+        k = k / np.linalg.norm(k)
     if isinstance(pol, str):
         if pol == "isotropic":
             return None
@@ -502,16 +543,18 @@ def _geometry(pol, k):
             return named[pol]
         if pol not in ("+", "-"):
             raise ValueError("pol: 'isotropic', 'pi', 'sigma', 'alpha', '+', '-' or a vector")
-        k = z if k is None else np.asarray(k, float) / np.linalg.norm(k)
+        k = z if k is None else k
         e1 = np.cross(y if abs(k[1]) < 0.9 else z, k)
         e1 /= np.linalg.norm(e1)
         e2 = np.cross(k, e1)
         e = -(e1 + 1j * e2) / np.sqrt(2) if pol == "+" else (e1 - 1j * e2) / np.sqrt(2)
         return e, k
-    e = np.asarray(pol, complex) / np.linalg.norm(pol)
+    e = np.asarray(pol, complex)
+    if e.shape != (3,) or not np.isfinite(e).all() or not e.any():
+        raise ValueError("E must be a non-zero vector of three finite numbers")
+    e = e / np.linalg.norm(e)
     if k is None:
         return e, None
-    k = np.asarray(k, float) / np.linalg.norm(k)
     if abs(k @ e) > 1e-8:
         raise ValueError("E must be perpendicular to k")
     return e, k
@@ -521,10 +564,12 @@ def _geometry(pol, k):
 class LineList:
     """Lines between (degenerate) levels.
 
-    Per line: energy (cm^-1), initial and final (first state index of each level), e_initial (cm^-1
-    above the ground state), g_initial, and strength = sum over final states, average over initial
-    states of f (absorption) or of the rate in s^-1 (emission; per steradian if polarised).
-    ``ensemble`` holds the energies (above the ground state) that share the population.
+    Per line: energy (cm^-1, between the mean energies of the two levels), initial and final (first
+    chosen state of each level), e_initial (cm^-1 above the ground state), g_initial (number of
+    chosen states in the initial level), and strength = sum over final states, average over those
+    initial states of f (absorption) or of the rate in s^-1 (emission; per steradian if polarised).
+    ``ensemble`` holds the energies (cm^-1, as computed) of the states that share the population and
+    ``by_state`` (lines, states of the ensemble), sparse, the strength from each of them.
     """
 
     kind: str
@@ -535,20 +580,20 @@ class LineList:
     g_initial: np.ndarray
     strength: np.ndarray
     ensemble: np.ndarray
+    by_state: sparse.csr_matrix
 
     def __len__(self) -> int:
         return len(self.energy)
 
     def weighted(self, T: float) -> np.ndarray:
-        """strength times the thermal population of the initial level."""
+        """Per line, the sum over initial states of population times strength.
+
+        Each state has its own Boltzmann population, also inside a level, so the result does not
+        depend on the ``tol`` that grouped the states.
+        """
         if not len(self):
             return self.strength
-        low = self.ensemble.min()
-        if T <= 0:
-            z = np.sum(self.ensemble - low < 1e-6)
-            return self.strength * self.g_initial * (self.e_initial - low < 1e-6) / z
-        z = np.sum(np.exp(-(self.ensemble - low) / (K_B * T)))
-        return self.strength * self.g_initial * np.exp(-(self.e_initial - low) / (K_B * T)) / z
+        return self.by_state @ populations(self.ensemble, T)
 
 
 class Transitions:
@@ -588,7 +633,8 @@ class Transitions:
         H = diag(E) + mu_B B.(L + g_s S) is diagonalised inside the states held here: exact if they
         span the ion basis, otherwise mixing with the missing states is neglected.
         """
-        h = np.diag(self.energies) - MU_B * np.tensordot(np.asarray(B, float), self.md, 1)
+        field = finite_vector(B, "B (tesla)")
+        h = np.diag(self.energies) - MU_B * np.tensordot(field, self.md, 1)
         energies, w = np.linalg.eigh(h)
         out = object.__new__(Transitions)
         out.ion, out.energies = self.ion, energies
@@ -609,22 +655,29 @@ class Transitions:
 
         pol: "isotropic" (orientation average: a third of the sum, no interference); "pi"
         (E || z, k || x), "sigma" (E || y, k || x), "alpha" (E || x, k || z) for a uniaxial crystal
-        with c = z; "+" or "-" (helicity about k, default z; "+" absorbs Delta M = +1); or a
-        complex E vector with its wavevector k. n: refractive index.
+        with c = z. "alpha" is linearly polarised along x. It equals unpolarised axial light only if
+        x and y are equivalent for the lines in question; else average E || x and E || y. "+" or "-"
+        (helicity about k, default z; "+" absorbs Delta M = +1); or a complex E vector with its
+        wavevector k. n: refractive index.
         """
+        every = np.arange(len(self.energies))
+        return self._intensity(every, every, pol, k, n, local)
+
+    def _intensity(self, final, initial, pol, k, n, local) -> np.ndarray:
+        """The block of :meth:`intensity` for these final and initial states."""
+        ed, md = (m[:, final[:, None], initial] for m in (self.ed, self.md))
         f_local = float(local_field(n, local))
         geometry = _geometry(pol, k)
         if geometry is None:
-            return (f_local**2 * np.sum(np.abs(self.ed) ** 2, axis=0)
-                    + (n * _MD_LENGTH_CM) ** 2 * np.sum(np.abs(self.md) ** 2, axis=0)) / 3
+            return (f_local**2 * np.sum(np.abs(ed) ** 2, axis=0)
+                    + (n * _MD_LENGTH_CM) ** 2 * np.sum(np.abs(md) ** 2, axis=0)) / 3
         e, direction = geometry
-        amplitude = f_local * np.tensordot(e, self.ed, 1)
+        amplitude = f_local * np.tensordot(e, ed, 1)
         if direction is None:
             if np.abs(self.md).max(initial=0) > 1e-12:
                 raise ValueError("give k: the magnetic-dipole amplitude depends on it")
         else:
-            amplitude = amplitude + n * _MD_LENGTH_CM * np.tensordot(np.cross(direction, e),
-                                                                     self.md, 1)
+            amplitude = amplitude + n * _MD_LENGTH_CM * np.tensordot(np.cross(direction, e), md, 1)
         return np.abs(amplitude) ** 2
 
     def rates(self, n: float = 1.0, local: str = "virtual") -> np.ndarray:
@@ -638,48 +691,58 @@ class Transitions:
     def lines(self, kind: str = "absorption", pol="isotropic", k=None, n: float = 1.0,
               local: str = "virtual", initial=None, final=None, tol: float = 1e-6,
               cutoff: float = 0.0) -> LineList:
-        """Line list; states closer than ``tol`` (cm^-1) form one level.
+        """Line list; states closer than ``tol`` (cm^-1) form one level, for the listing only.
+
+        Transitions inside a level are left out.
 
         kind "absorption": initial below final, population shared by all states. "emission":
         initial above final, population shared by the ``initial`` states (give the emitting
         manifold for photoluminescence; all states means thermal emission). Emission strengths are
         rates A (s^-1), or dA/dOmega (s^-1 sr^-1) into direction k with polarisation E.
         initial, final: None, slice, indices, mask or (low, high) window in cm^-1 above the ground
-        state. Lines with strength <= cutoff are dropped.
+        state. If only a part of a level is chosen, the line has the average over the chosen initial
+        states, ``g_initial`` is their number, and only they contribute to ``weighted``. Lines with
+        strength <= cutoff are dropped.
         """
         if kind not in ("absorption", "emission"):
             raise ValueError("kind must be 'absorption' or 'emission'")
         order = np.argsort(self.energies, kind="stable")
         energies = self.energies[order]
         level = np.r_[0, np.cumsum(np.diff(energies) > tol)]
-        g = np.bincount(level)
-        e_level = np.bincount(level, energies - energies[0]) / g
-        member = np.zeros((len(g), len(order)))
-        member[level, np.arange(len(order))] = 1
-
-        inside = [np.isin(order, _select(self.energies, s)) for s in (initial, final)]
-        # s[initial, final]. intensity() is [absorbing final, absorbing initial]; emission of a
+        i, f = (np.flatnonzero(np.isin(order, _select(self.energies, s))) for s in (initial, final))
+        # s[initial, final]. _intensity() is [absorbing final, absorbing initial]; emission of a
         # photon with (k, E) has the conjugate amplitude of its absorption, so no transpose there.
-        s = self.intensity(pol, k, n, local)[np.ix_(order, order)]
-        s = s.T if kind == "absorption" else s
-        s = s * inside[0][:, None] * inside[1][None, :]
-        s = member @ s @ member.T / g[:, None]                            # per initial state
-        difference = e_level[None, :] - e_level[:, None]
-        sign = 1 if kind == "absorption" else -1
-        nu = np.clip(sign * difference, 0, None)
         if kind == "absorption":
-            strength = (8 * np.pi**2 * sc.m_e * sc.c * nu * 100 / (sc.h * n)) * s * 1e-4
-            ensemble = energies - energies[0]
+            sign, s = 1, self._intensity(order[f], order[i], pol, k, n, local).T
+        else:
+            sign, s = -1, self._intensity(order[i], order[f], pol, k, n, local)
+        nu = np.clip(sign * (energies[f] - energies[i][:, None]), 0, None)
+        if kind == "absorption":
+            s = 8 * np.pi**2 * sc.m_e * sc.c * nu * 100 / (sc.h * n) * s * 1e-4
         else:
             pre = 2 * np.pi**2 * (nu * 100) ** 3 * n * sc.e**2 / (sc.epsilon_0 * sc.h)
             if isinstance(pol, str) and pol == "isotropic":      # 4 pi sr, two polarisations
                 pre = pre * 8 * np.pi
-            strength = pre * s * 1e-4
-            ensemble = energies[inside[0]] - energies[0]
-        i, f = np.nonzero((nu > tol) & (strength > cutoff))
-        first = order[np.r_[0, np.cumsum(g)[:-1]]]
-        return LineList(kind, nu[i, f], first[i], first[f], e_level[i], g[i], strength[i, f],
-                        ensemble)
+            s = pre * s * 1e-4
+
+        # merge the chosen states of each level: sum over final, average over initial states
+        level_i, start_i, g = np.unique(level[i], return_index=True, return_counts=True)
+        level_f, start_f, g_f = np.unique(level[f], return_index=True, return_counts=True)
+        s = np.add.reduceat(s, start_f, axis=1)
+        strength = np.add.reduceat(s, start_i, axis=0) / g[:, None]
+        e_i = np.add.reduceat(energies[i] - energies[0], start_i) / g
+        e_f = np.add.reduceat(energies[f] - energies[0], start_f) / g_f
+        a, b = np.nonzero((sign * (level_f - level_i[:, None]) > 0) & (strength > cutoff))
+
+        # the chosen initial states of every line, one after the other
+        line = np.repeat(np.arange(len(a)), g[a])
+        state = np.arange(len(line)) + (start_i[a] - np.r_[0, np.cumsum(g[a])][:-1])[line]
+        ensemble, member = (energies, i) if kind == "absorption" else (energies[i],
+                                                                       np.arange(len(i)))
+        by_state = sparse.csr_matrix((s[state, b[line]], (line, member[state])),
+                                     shape=(len(a), len(ensemble)))
+        return LineList(kind, sign * (e_f[b] - e_i[a]), order[i[start_i]][a], order[f[start_f]][b],
+                        e_i[a], g[a], strength[a, b], ensemble, by_state)
 
 
 def _broaden(lines: LineList, weights, x, fwhm, shape, eta, unit) -> np.ndarray:
@@ -707,17 +770,26 @@ def absorption_spectrum(lines, x, T: float, fwhm=1.0, shape="gaussian", eta: flo
 
 
 def emission_spectrum(lines, x, T: float, fwhm=1.0, shape="gaussian", eta: float = 0.5,
-                      unit: str = "cm^-1", **line_options) -> np.ndarray:
+                      unit: str = "cm^-1", per: str = "cm^-1", **line_options) -> np.ndarray:
     """Spontaneous photon rate per ion and per cm^-1 (s^-1 cm; also per sr if polarised).
 
     Arguments as in :func:`absorption_spectrum`. The density stays per cm^-1 whatever the unit of
-    the axis; multiply by h c nu for power.
+    the axis, so its integral over a nm axis is not the rate. ``per="axis"`` gives the density per
+    unit of the axis, multiplied by |d nu/dx| (nu^2/1e7 for nm). Multiply by h c nu for power.
     """
+    if per not in ("cm^-1", "axis"):
+        raise ValueError("per must be 'cm^-1' or 'axis'")
     if isinstance(lines, Transitions):
         lines = lines.lines("emission", **line_options)
     if lines.kind != "emission":
         raise ValueError("these are absorption lines")
-    return _broaden(lines, lines.weighted(T), x, fwhm, shape, eta, unit)
+    out = _broaden(lines, lines.weighted(T), x, fwhm, shape, eta, unit)
+    if per == "axis":
+        x = np.asarray(x, float)
+        step = 1e-5 * np.abs(x).max()
+        ends = to_wavenumber(x + step, unit), to_wavenumber(x - step, unit)
+        out = out * np.abs(ends[0] - ends[1]) / (2 * step)
+    return out
 
 
 def mcd_spectrum(transitions: Transitions, x, T: float, k=None, fwhm=1.0, shape="gaussian",

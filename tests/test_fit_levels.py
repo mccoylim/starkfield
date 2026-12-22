@@ -650,3 +650,25 @@ def test_moving_basis_has_no_certificate():
     result = fit.fit("lm", start={"zeta": 2370.0, "B20": 300.0})
     with pytest.raises(ValueError, match="fixed free-ion parameters"):
         fit.certify(result)
+
+
+def test_g_slopes_do_not_depend_on_the_energy_scale():
+    """g depends on ratios of parameters: dG/dx at parameters s x is dG/dx at x, over s."""
+    from types import SimpleNamespace
+
+    from starkfield.fit.levels import _LevelProblem
+    h = Hamiltonian(Ion("Yb3+", basis="multiplet"), "D2d")
+    names = ["B20", "B40", "B44"]
+    x = np.array([300.0, -400.0, 250.0])
+    problem = SimpleNamespace(hamiltonian=h, vary=names, matrix=np.eye(3))
+
+    def slopes(s, i):
+        return _LevelProblem.g_slopes(problem, h.solve(dict(zip(names, s * x))), i) * s
+
+    for i in range(4):
+        step = 1e-3 * np.eye(3)
+        numeric = [(h.solve(dict(zip(names, x + d))).g_tensor(i).G
+                    - h.solve(dict(zip(names, x - d))).g_tensor(i).G) / 2e-3 for d in step]
+        assert np.abs(slopes(1.0, i)).max() > 1e-4
+        assert slopes(1.0, i) == pytest.approx(np.array(numeric), abs=1e-8)
+        assert slopes(1e-9, i) == pytest.approx(slopes(1.0, i), rel=1e-8, abs=1e-11)
