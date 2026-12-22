@@ -20,11 +20,14 @@ $2w(a_i-a_j)(\lambda_{\sigma(i)}-\lambda_{\sigma(j)})\le 0$, because the first f
 the second is $\ge 0$. A finite number of swaps removes all inversions. \hfill$\square$
 
 It is therefore enough to search order-preserving assignments. The recursion
-$D(j,k)=\min\{D(j,k-1),\;D(j-1,k-1)+w(a_j-\lambda_k)^2\}$ does this exactly in $O(mn)$ operations. With unequal
+$D(j,k)=\min\{D(j,k-1),\;D(j-1,k-1)+w(a_j-\lambda_k)^2\}$ with $D(0,k)=0$ and $D(j,k)=\infty$ for $j>k$, does this exactly in $O(mn)$ operations. With unequal
 weights the exchange argument fails, so the program then solves the general linear assignment problem
 instead. If every observed level has a known symmetry label, each label is a separate problem of the same kind; if only some do, the general assignment problem is solved with the forbidden pairs excluded. A free
 common shift $c$ couples to the assignment: for $a=(0,2)$ and $\lambda=(0,10,12)$ the best choice at $c=0$ is $(0,10)$, while
-$c=10$ fits $(10,12)$ exactly. Alternating between $c$ and $\sigma$ is then only a local search, and the program says so.
+$c=10$ fits $(10,12)$ exactly. Alternating between $c$ and $\sigma$ is then only a local search.
+The program solves the joint problem exactly: for a fixed $\sigma$ the cost is a parabola in $c$ with the same leading
+coefficient $mw$ for every $\sigma$, so after subtracting it the best $\sigma$ at each $c$ follows a lower envelope of straight lines.
+In the ordered case this envelope has at most $m(n-m)+1$ pieces, which are enumerated.
 
 \subsection{The smallest possible matrices}
 \label{sec:schur}
@@ -157,10 +160,21 @@ $\lVert\lambda\rVert_g\le\lVert\Pi E\rVert_g+\lVert r\rVert_g$, and if $\chi(x)\
  \label{eq:ball}
 \end{equation}
 Every parameter set at least as good as the best one lies in this ball, so the certificate then covers \emph{all}
-parameter values and not just a chosen box. Parameters of rank $k>2J$ have $O_i=0$; they do not act on the multiplet and
-must be left out. For weights $w_k$ replace $\chi_{\text{best}}$ by $\chi_{\text{best}}/\sqrt{\min_kw_k}$. The degeneracies must be those
-of the assumed site symmetry. If a level is missing, or if the multiplet is not treated alone, the certificate holds for
-the box that you give, and the program says so.
+parameter values and not just a chosen box. For weights $w_k$ replace $\chi_{\text{best}}$ by
+$\chi_{\text{best}}/\sqrt{\min_kw_k}$. Parameters of rank $k>2J$ have $O_i=0$; they do not act on the multiplet and must be left out.
+
+The bound extends to three other cases that the program recognises:
+\begin{itemize}
+ \item \emph{Levels matched by energy order only.} In~\eqref{eq:ball} the degeneracy at each position must be known. If singlets
+  and doublets can change places as $x$ varies, use the weaker
+  $\lVert\lambda\rVert_g\le\sqrt{g_{\max}}\,(\lVert E-\bar E\rVert+\chi_{\text{best}})$, with the plain mean and norm. It holds because the $g$-weighted
+  sum of squares about its own mean is at most $g_{\max}$ times the plain one.
+ \item \emph{Interior levels not observed.} If the lowest and highest levels are observed, the total spread is at most
+  $s=E_n-E_1+\chi_{\text{best}}\sqrt{1/w_1+1/w_n}$, and Popoviciu's inequality gives $\sum_kg_k(\lambda_k-\bar\lambda_g)^2\le Ns^2/4$, $N=\sum_kg_k$.
+ \item \emph{$H_0\ne0$ or $O_i$ not orthogonal.} The same bounds hold for the traceless part of $H_0+\sum_ix_iO_i$. If the traceless parts of the
+  $O_i$ are linearly independent this is an ellipsoid in $x$.
+\end{itemize}
+In all other cases the certificate holds for the box that you give, and the program says so.
 
 \paragraph{Rounding.} Eigenvalues are computed in double precision, with an error $\delta\sim\epsilon_{\text{mach}}\lVert H\rVert$
 times a modest factor. The affine function $\ell_u$ then has an error of at most about $\delta\sum_mm\,|a_m|$. The program subtracts this
