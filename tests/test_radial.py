@@ -2,7 +2,8 @@
 import numpy as np
 import pytest
 
-from starkfield.radial import (BOHR, ions, parse_ion, radial_integrals, shell_of,
+from starkfield.constants import A0_ANGSTROM
+from starkfield.radial import (ions, parse_ion, radial_integrals, shell_of,
                                shielding_factors, spin_orbit)
 
 
@@ -29,7 +30,7 @@ def test_published_values_and_units():
     assert shielding_factors("U4+") == {}
     # Haverkort (2005) is tabulated in angstrom
     assert radial_integrals("Cu2+") == {2: 0.295, 4: 0.210}
-    assert radial_integrals("Cu2+", units="au")[4] == pytest.approx(0.210 / BOHR**4)
+    assert radial_integrals("Cu2+", units="au")[4] == pytest.approx(0.210 / A0_ANGSTROM**4)
     assert spin_orbit("Cu2+") == 829 and spin_orbit("Ti3+") == 154
     with pytest.raises(KeyError):
         radial_integrals("Ce4+")

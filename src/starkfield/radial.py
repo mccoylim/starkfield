@@ -12,9 +12,7 @@ import re
 from functools import lru_cache
 from pathlib import Path
 
-from scipy.constants import physical_constants
-
-BOHR = physical_constants["Bohr radius"][0] * 1e10  # angstrom
+from .constants import A0_ANGSTROM
 
 _DATA = Path(__file__).parent / "data" / "radial"
 
@@ -81,9 +79,9 @@ def _table() -> dict[str, dict]:
     out: dict[str, dict] = {}
     for ion, v in _read("rare_earth.csv").items():
         out[ion] = {"sigma": dict(zip((2, 4, 6), v[:3])),
-                    "r": {k: x * BOHR**k for k, x in zip((2, 4, 6), v[3:])}}
+                    "r": {k: x * A0_ANGSTROM**k for k, x in zip((2, 4, 6), v[3:])}}
     for ion, v in _read("actinide.csv").items():
-        out[ion] = {"sigma": {}, "r": {k: x * BOHR**k for k, x in zip((2, 4, 6), v)}}
+        out[ion] = {"sigma": {}, "r": {k: x * A0_ANGSTROM**k for k, x in zip((2, 4, 6), v)}}
     for ion, v in _read("transition_metal_r.csv").items():
         out[ion] = {"sigma": {}, "r": dict(zip((2, 4), v))}
     return out
@@ -111,7 +109,7 @@ def radial_integrals(ion: str, units: str = "angstrom", shielded: bool = False) 
     if units not in ("angstrom", "au"):
         raise ValueError("units must be 'angstrom' or 'au'")
     e = _entry(ion)
-    scale = {k: 1.0 if units == "angstrom" else BOHR**-k for k in e["r"]}
+    scale = {k: 1.0 if units == "angstrom" else A0_ANGSTROM**-k for k in e["r"]}
     screen = e["sigma"] if shielded else {}
     return {k: v * scale[k] * (1.0 - screen.get(k, 0.0)) for k, v in e["r"].items()}
 
