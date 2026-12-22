@@ -5,13 +5,13 @@
   "doi": "10.1063/1.455853",
   "ratios": {
    "M2/M0": 0.56,
-   "M4/M0": 0.31,
+   "M4/M0": 0.38,
    "P4/P2": 0.5,
    "P6/P2": 0.1
   },
   "magnetic_operators": "cw",
   "site_symmetry": "C2v (approximation to C2 used in the paper)",
-  "note": "Fitted without spin-spin interaction and with the Crosswhite tables, including their errors (Chen et al. 2008): the *_cw operators reproduce the levels of the paper to about 1 cm^-1 (checked for Pr, Nd, Er). Several values were held fixed or interpolated in the paper, all of them for Pm. B62 of Dy is -590 as in qlanth; the spreadsheet of dieke has +590.",
+  "note": "Fitted without spin-spin interaction and with the Crosswhite tables, including their errors (Chen et al. 2008): use the *_cw operators. Table I of the paper prints M4 = 0.31 M0, its text (p. 3453) 0.38. The printed levels follow 0.38, used here: their rms from ours is smaller with 0.38 than with 0.31 for all eleven ions with M^k (Er 0.88 to 0.40, Nd 0.54 to 0.44, Pm 0.49 to 0.36 cm^-1). The lowest printed calculated levels are reproduced within 1.3 cm^-1 for Ce, Pr, Nd, Pm, Tb (7F), Ho, Er and Tm, within 2 cm^-1 for Eu and within 5 cm^-1 for Sm, Gd and Dy; 5D4 of Tb comes out 30 cm^-1 higher than printed. The printed Yb levels follow only with all B^k_q reversed (the listed field is that of Tm). Several values were held fixed or interpolated in the paper, all of them for Pm. B62 of Dy is -590 as in qlanth; the spreadsheet of dieke has +590.",
   "ions": {
    "Ce3+": {
     "free_ion": {
@@ -377,7 +377,7 @@
   },
   "magnetic_operators": "soo",
   "site_symmetry": "D2d (approximation to S4)",
-  "note": "The ratios and the omission of the spin-spin part are assumed: the paper was not available when this file was made. Measured levels exclude the uncorrected Crosswhite tables (Er) and favour omitting spin-spin (Dy), but do not decide between M4/M0 = 0.31 and 0.38.",
+  "note": "The magnetic-operator convention is an assumption (M4/M0 = 0.31, no spin-spin part): the paper was not available when this file was made. Measured levels exclude the uncorrected Crosswhite tables (Er) but do not settle the rest: neither whether spin-spin was included nor M4/M0 = 0.31 against 0.38.",
   "ions": {
    "Ce3+": {
     "free_ion": {

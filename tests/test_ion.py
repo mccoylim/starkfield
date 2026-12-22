@@ -1,4 +1,5 @@
 """Ion: operator algebra, Stevens factors, bases, and complete crystal-field matrices."""
+import warnings
 from fractions import Fraction as F
 from time import perf_counter
 
@@ -116,6 +117,47 @@ def test_lande_g():
     assert np.isnan(Ion("Eu3+").lande_g())
 
 
+def test_operators_with_known_constants():
+    """Checks that do not take G_S or a sign from the package itself."""
+    ion = Ion("Er3+")
+    assert np.array_equal(ion.operator("E0").toarray(), np.eye(ion.dim))
+    assert Ion("Gd3+").lande_g() == pytest.approx(2.00231930436, abs=1e-10)     # CODATA, pure spin
+    # 4I15/2: 1 + (g_s - 1) / 5
+    assert ion.lande_g() == pytest.approx(1.200463861, abs=1e-8)
+
+
+@pytest.mark.parametrize("change", [
+    lambda m: m.__imul__(2), lambda m: m.data.__setitem__(0, 9), lambda m: m.setdiag(7),
+    lambda m: m.__setitem__((0, 1), 5), lambda m: m.__setitem__((0, 0), 5),
+    lambda m: setattr(m, "data", m.data * 3), lambda m: m.eliminate_zeros(),
+    lambda m: m.resize((3, 3))])
+def test_returned_matrices_cannot_corrupt_the_cache(change):
+    ion = Ion("Pr3+")
+    calls = [lambda: ion.C(2, 0), lambda: ion.U(3, 1), lambda: ion.W(1, 1, 0, 0),
+             lambda: ion.operator("zeta"), lambda: ion.operator("Lz"), lambda: ion.operator("Jy")]
+    for call in calls:
+        before = call().toarray()
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")                # sparsity-structure warning of scipy
+            try:
+                change(call())
+            except (ValueError, TypeError):                # read-only storage is a good answer too
+                pass
+        assert np.array_equal(call().toarray(), before)
+        mine = call().copy()
+        mine *= 2                                          # a copy is an ordinary matrix
+        assert np.array_equal(mine.toarray(), 2 * before)
+
+
+def test_levels_of_another_configuration_are_rejected():
+    er, yb = Ion("Er3+"), Ion("Yb3+")
+    foreign = er.configuration.find_level("4S3/2")
+    for method in (yb.stevens_factors, yb.lande_g, yb.states_of):
+        with pytest.raises(ValueError, match="4S3/2"):
+            method(foreign)
+    assert er.stevens_factors(er.levels[3]) == er.stevens_factors(er.levels[3].label)
+
+
 def test_truncated_bases_are_projections():
     full = Ion("Nd3+")
     term, level = Ion("Nd3+", basis="term"), Ion("Nd3+", basis="multiplet", multiplet="4I13/2")
@@ -139,6 +181,11 @@ def test_ion_names():
     for name in SUPPORTED_IONS:
         assert 0 <= electron_configuration(name)[2] <= 14
         Ion(name, basis="multiplet")
+    from starkfield.ion import ion_name                    # the parser shared with free_ion
+    for name in ("Er+3", " er3+ ", "ER3+"):
+        assert ion_name(name) == "Er3+"
+    with pytest.raises(ValueError, match="integer"):
+        Ion.shell(3, 10.5)
     with pytest.raises(ValueError, match="unknown ion"):
         Ion("Xx3+")
 
@@ -158,7 +205,8 @@ def test_construction_is_fast():
 @pytest.mark.parametrize("n", [2, 3, 11, 12])
 def test_crystal_field_spectrum_against_dieke(n):
     """Random low-symmetry field with F^k, zeta and a magnetic field: all levels to about 1e-6."""
-    dieke = pytest.importorskip("dieke")
+    with np.errstate():                                   # dieke sets np.seterr(all="raise")
+        dieke = pytest.importorskip("dieke")
     theirs, ours, rng = dieke.RareEarthIon(n), Ion.shell(3, n), np.random.default_rng(n)
     a, b = 0, 0
     for name, value in (("F2", 9e4), ("F4", 6e4), ("F6", 5e4), ("zeta", 2e3)):

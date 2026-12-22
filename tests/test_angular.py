@@ -1,6 +1,6 @@
 """Coupling coefficients against orthogonality relations, closed forms and known values."""
 from itertools import product
-from math import sqrt
+from math import exp, lgamma, sqrt
 
 import numpy as np
 import pytest
@@ -26,6 +26,17 @@ def test_known_values():
     assert wigner3j(2, 2, 2, 1, 1, 1) == 0 and wigner3j(1, 1, 3, 0, 0, 0) == 0
     with pytest.raises(ValueError):
         wigner3j(0.3, 1, 1, 0, 0, 0)
+
+
+def test_tiny_and_vanishing_symbols():
+    """Values whose square underflows, and zeros that need cancellation."""
+    # (j j 2j; j -j 0)^2 = (2j)!^4 / ((4j + 1)! (2j)!^2) = (2j)!^2 / (4j + 1)!
+    expected = exp(lgamma(601) - lgamma(1202) / 2)
+    assert expected == pytest.approx(4.58249e-182, rel=1e-5, abs=0)
+    assert wigner3j(300, 300, 600, 300, -300, 0) == pytest.approx(expected, rel=1e-11, abs=0)
+    # two equal rows and an odd sum of all nine j: the symbol equals minus itself
+    assert wigner9j(1, 1, 1, 1, 1, 1, 1, 1, 1) == 0
+    assert wigner9j(1.5, 2.5, 3, 1.5, 2.5, 3, 3, 2, 2) == 0
 
 
 @pytest.mark.parametrize("j1, j2", [(7.5, 6), (3, 2.5), (12, 6), (8, 8)])

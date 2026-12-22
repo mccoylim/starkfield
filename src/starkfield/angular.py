@@ -1,15 +1,17 @@
 """Angular-momentum coupling coefficients and rotation matrices.
 
-The 3j, 6j and 9j symbols are evaluated with exact integer arithmetic (Racah's formulas) and turned
-into a float only at the end, so they are correct to rounding for any size. All arguments may be
-integers or half-integers. Phase conventions: Condon-Shortley, Edmonds (1957), "Angular Momentum in
+The 3j, 6j and 9j symbols are evaluated in exact rational arithmetic (Racah's formulas); only the
+last step, one square root of a rational number, is floating point. A symbol therefore has a
+relative error of about 1e-16 for any size within the range of doubles, and is exactly zero when it
+vanishes. :func:`wigner_d` is ordinary floating point. All arguments may be integers or
+half-integers. Phase conventions: Condon-Shortley, Edmonds (1957), "Angular Momentum in
 Quantum Mechanics".
 """
 from __future__ import annotations
 
 from fractions import Fraction
 from functools import lru_cache
-from math import factorial, isqrt, sqrt
+from math import factorial, isqrt, ldexp, sqrt
 
 import numpy as np
 
@@ -42,7 +44,12 @@ def _signed_root(total: Fraction, square: Fraction) -> float:
     value = total * total * square
     p, q = value.numerator, value.denominator
     rp, rq = isqrt(p), isqrt(q)
-    root = rp / rq if rp * rp == p and rq * rq == q else sqrt(value)
+    if rp * rp == p and rq * rq == q:
+        root = rp / rq
+    else:
+        # p/q itself may underflow or overflow where its root does not: bring it near 1 by 4^k
+        k = (q.bit_length() - p.bit_length()) // 2
+        root = ldexp(sqrt((p << 2 * k) / q if k >= 0 else p / (q << -2 * k)), -k)
     return root if total > 0 else -root
 
 
@@ -66,15 +73,15 @@ def _threej(a: int, b: int, c: int, d: int, e: int, f: int) -> float:
     return (-1) ** ((a - b - f) // 2) * _signed_root(total, square)
 
 
+def _triads(a: int, b: int, c: int, d: int, e: int, f: int) -> tuple:
+    """The four triangles of the 6j symbol {a b c; d e f}."""
+    return (a, b, c), (a, e, f), (d, b, f), (d, e, c)
+
+
 @lru_cache(maxsize=None)
-def _sixj(a: int, b: int, c: int, d: int, e: int, f: int) -> float:
-    triads = ((a, b, c), (a, e, f), (d, b, f), (d, e, c))
-    if not all(_triangle(*t) for t in triads):
-        return 0.0
-    square = Fraction(1)
-    for t in triads:
-        square *= _delta(*t)
-    low = [sum(t) // 2 for t in triads]
+def _racah_sum(a: int, b: int, c: int, d: int, e: int, f: int) -> Fraction:
+    """The rational sum of Racah's 6j formula; the triads must be triangles."""
+    low = [sum(t) // 2 for t in _triads(a, b, c, d, e, f)]
     high = [(a + b + d + e) // 2, (b + c + e + f) // 2, (c + a + f + d) // 2]
     total = Fraction(0)
     for t in range(max(low), min(high) + 1):
@@ -84,6 +91,38 @@ def _sixj(a: int, b: int, c: int, d: int, e: int, f: int) -> float:
         for x in high:
             den *= factorial(x - t)
         total += Fraction((-1) ** t * factorial(t + 1), den)
+    return total
+
+
+@lru_cache(maxsize=None)
+def _sixj(a: int, b: int, c: int, d: int, e: int, f: int) -> float:
+    triads = _triads(a, b, c, d, e, f)
+    if not all(_triangle(*t) for t in triads):
+        return 0.0
+    square = Fraction(1)
+    for t in triads:
+        square *= _delta(*t)
+    return _signed_root(_racah_sum(a, b, c, d, e, f), square)
+
+
+@lru_cache(maxsize=None)
+def _ninej(a, b, c, d, e, f, g, h, i) -> float:
+    """Sum over x of (-1)^2x (2x+1) {a b c; f i x} {d e f; b x h} {g h i; x a d}, in one root.
+
+    Each triangle that contains x belongs to two of the three 6j symbols, so its square root appears
+    twice and the sum is rational. The six triangles without x are the rows and columns.
+    """
+    lines = ((a, b, c), (d, e, f), (g, h, i), (a, d, g), (b, e, h), (c, f, i))
+    if not all(_triangle(*t) for t in lines):
+        return 0.0
+    square = Fraction(1)
+    for t in lines:
+        square *= _delta(*t)
+    total = Fraction(0)
+    for x in range(max(abs(a - i), abs(d - h), abs(b - f)), min(a + i, d + h, b + f) + 1, 2):
+        total += ((-1) ** x * (x + 1) * _delta(a, i, x) * _delta(b, f, x) * _delta(d, h, x)
+                  * _racah_sum(a, b, c, f, i, x) * _racah_sum(d, e, f, b, x, h)
+                  * _racah_sum(g, h, i, x, a, d))
     return _signed_root(total, square)
 
 
@@ -101,14 +140,6 @@ def wigner3j(j1: float, j2: float, j3: float, m1: float, m2: float, m3: float) -
 def wigner6j(j1: float, j2: float, j3: float, j4: float, j5: float, j6: float) -> float:
     """Wigner 6j symbol {j1 j2 j3; j4 j5 j6}, Edmonds (6.3.7)."""
     return _sixj(*map(_twice, (j1, j2, j3, j4, j5, j6)))
-
-
-@lru_cache(maxsize=None)
-def _ninej(a, b, c, d, e, f, g, h, i) -> float:
-    low = max(abs(a - i), abs(d - h), abs(b - f))
-    high = min(a + i, d + h, b + f)
-    return sum((-1) ** x * (x + 1) * _sixj(a, b, c, f, i, x) * _sixj(d, e, f, b, x, h)
-               * _sixj(g, h, i, x, a, d) for x in range(low, high + 1, 2))
 
 
 def wigner9j(j1: float, j2: float, j3: float, j4: float, j5: float, j6: float,

@@ -3,10 +3,14 @@
 An :class:`Ion` holds the states |alpha S L J M> of an l^n shell, or of one term or one multiplet of
 it, and returns the matrices of free-ion operators, one-electron tensors and angular momenta as
 sparse arrays. Everything is computed from :class:`starkfield.shell.Shell`.
+
+The arrays of the returned matrices are read-only, because they are cached: call ``.copy()`` before
+changing entries.
 """
 from __future__ import annotations
 
 import re
+from copy import copy
 from functools import lru_cache
 from math import sqrt
 
@@ -17,7 +21,7 @@ from .angular import wigner3j
 from .constants import G_S
 from .shell import Level, Shell
 
-__all__ = ["Ion", "electron_configuration", "SUPPORTED_IONS"]
+__all__ = ["Ion", "ion_name", "electron_configuration", "SUPPORTED_IONS"]
 
 # Electrons in the open shell = Z - (closed-shell core) - charge.
 # {shell: (l, core, {element: (Z, charges)})}. Only ions whose ground configuration is l^n.
@@ -52,14 +56,25 @@ _CONFIGURATIONS = {f"{element}{charge}+": (shell, l, z - core - charge)
 SUPPORTED_IONS = tuple(_CONFIGURATIONS)
 
 
+def ion_name(name: str) -> str:
+    """Canonical spelling of an ion: element and charge, as in ``"Er3+"``.
+
+    Text that is not an element with a charge is returned unchanged, for the caller to reject.
+
+    >>> ion_name(" er+3 ")
+    'Er3+'
+    """
+    match = re.fullmatch(r"([A-Za-z]{1,2})(?:(\d)\+|\+(\d))", name.strip())
+    return f"{match[1].capitalize()}{match[2] or match[3]}+" if match else name
+
+
 def electron_configuration(name: str) -> tuple[str, int, int]:
     """(shell, l, n) of an ion.
 
     >>> electron_configuration("Er3+")
     ('4f', 3, 11)
     """
-    match = re.fullmatch(r"([A-Za-z]{1,2})(?:(\d)\+|\+(\d))", name.strip())
-    key = f"{match[1].capitalize()}{match[2] or match[3]}+" if match else name
+    key = ion_name(name)
     if key not in _CONFIGURATIONS:
         raise ValueError(f"unknown ion {name!r}. Write it as 'Er3+', or use Ion.shell(l, n); "
                          f"known ions: {', '.join(SUPPORTED_IONS)}")
@@ -70,6 +85,14 @@ def electron_configuration(name: str) -> tuple[str, int, int]:
 def _shared_shell(l: int, n: int) -> Shell:
     """One Shell per configuration, so that several ions share the coupled matrices."""
     return Shell(l, n)
+
+
+def _frozen(matrix: sparse.csr_matrix) -> sparse.csr_matrix:
+    """Make the arrays of a matrix read-only; indices are sorted first, as scipy cannot later."""
+    matrix.sum_duplicates()
+    for array in (matrix.data, matrix.indices, matrix.indptr):
+        array.flags.writeable = False
+    return matrix
 
 
 class Ion:
@@ -104,14 +127,14 @@ class Ion:
 
     def __init__(self, name: str, basis: str = "full", multiplet: str | None = None):
         shell, l, n = electron_configuration(name)
-        self._setup(name, shell, l, n, basis, multiplet)
+        self._setup(ion_name(name), shell, l, n, basis, multiplet)
 
     @classmethod
     def shell(cls, l: int, n: int, basis: str = "full", multiplet: str | None = None) -> Ion:
         """Ion with n electrons in an l shell, e.g. ``Ion.shell(2, 3)`` for any d^3 ion."""
         ion = cls.__new__(cls)
-        name = f"{'spdf'[l]}{n}" if 0 < l < 4 else f"l={l}, n={n}"
-        ion._setup(name, name[0], l, n, basis, multiplet)
+        n = _shared_shell(l, n).n               # checks l and n; 3.0 becomes 3
+        ion._setup(f"{'spdf'[l]}{n}", "spdf"[l], l, n, basis, multiplet)
         return ion
 
     def _setup(self, name, shell_name, l, n, basis, multiplet):
@@ -153,7 +176,12 @@ class Ion:
     def _level(self, level: str | Level | None) -> Level:
         if level is None:
             return self.levels[0] if self.basis == "multiplet" else self.ground
-        return level if isinstance(level, Level) else self.configuration.find_level(level)
+        if not isinstance(level, Level):
+            return self.configuration.find_level(level)
+        if level not in self.configuration.levels:
+            raise ValueError(f"{level.label} is not a level of {self.name} "
+                             f"({self.shell_name}^{self.n})")
+        return level
 
     def states_of(self, level: str | Level | None = None) -> slice:
         """Slice of the basis states that belong to a level (default: ground level)."""
@@ -196,10 +224,11 @@ class Ion:
         out.eliminate_zeros()
         return out
 
-    def _cached(self, key: tuple, build):
+    def _cached(self, key: tuple, build) -> sparse.csr_matrix:
+        """A new matrix object on the cached read-only arrays: cheap, and changes stay in it."""
         if key not in self._cache:
-            self._cache[key] = build()
-        return self._cache[key]
+            self._cache.setdefault(key, _frozen(build()))
+        return copy(self._cache[key])
 
     def _tensor(self, kind: str, *rank: int, q: int):
         order = 1 if kind in "LS" else rank[-1]
@@ -209,7 +238,7 @@ class Ion:
             self.configuration.reduced(kind, *rank), order, int(q)))
 
     def C(self, k: int, q: int) -> sparse.csr_matrix:
-        """sum_i C^k_q(i), C^k_q = sqrt(4 pi/(2k+1)) Y_kq, k even. Real CSR; treat as read-only."""
+        """sum_i C^k_q(i), C^k_q = sqrt(4 pi/(2k+1)) Y_kq, k even. Real CSR."""
         return self._tensor("C", k, q=q)
 
     def U(self, k: int, q: int) -> sparse.csr_matrix:
@@ -230,7 +259,7 @@ class Ion:
 
         ``name`` is one of ``Shell.scalar_names`` (``F2 F4 F6 zeta alpha beta gamma T2 ... M0 ...
         P2 ... E0``; see :meth:`starkfield.shell.Shell.scalar`) or ``Lx Ly Lz Sx Sy Sz Jx Jy Jz``.
-        CSR, real except for the y components. Matrices are cached: treat them as read-only.
+        CSR, real except for the y components. The arrays are read-only (see the module docstring).
 
         >>> Ion("Yb3+").operator("zeta").diagonal()[[0, -1]]
         array([ 2. , -1.5])

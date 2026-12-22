@@ -4,29 +4,42 @@ Parameters are plain ``dict[str, float]`` in cm^-1 with the names of ``Ion.opera
 in ``data/freeion.json`` with their citations. Published M^k and P^k depend on the operator tables
 of the original fit, so a set returns them under the name of the operator that was used: ``M0_cw``
 (Crosswhite tables with their known errors) for LaF3, ``M0_soo`` (no spin-spin part) for LiYF4. See
-:meth:`starkfield.shell.Shell.scalar`.
+:func:`free_ion` and :meth:`starkfield.shell.Shell.scalar`.
 """
 from __future__ import annotations
 
 import json
-import re
+import logging
 from collections.abc import Mapping
 from functools import lru_cache
 from importlib.resources import files
 from math import sqrt
 
-from .shell import _E3
+from .ion import ion_name
+from .shell import _E3, _MAGNETIC, _THREE_BODY
 
 __all__ = ["free_ion", "crystal_field", "literature_set", "hosts", "ions", "apply_ratios", "RATIOS",
            "racah_to_slater", "slater_to_racah", "hole_conjugate", "to_orthogonal",
            "from_orthogonal"]
 
-#: Usual ratios (hydrogenic or Hartree-Fock estimates), as in Carnall et al. (1989),
-#: 10.1063/1.455853. Some works take M4/M0 = 0.38.
+#: Usual ratios (hydrogenic or Hartree-Fock estimates), as in Table I of Carnall et al. (1989),
+#: 10.1063/1.455853. Some works take M4/M0 = 0.38, among them the LaF3 set itself (see its note).
 RATIOS = {"M2/M0": 0.56, "M4/M0": 0.31, "P4/P2": 0.5, "P6/P2": 0.1}
 
 # t2 = t2' + (n - 2) e3 / (70 sqrt2): Judd and Suskin (1984), 10.1364/JOSAB.1.000261
 _T2_E3 = 1 / (70 * sqrt(2))
+
+# the two parametrisations of the electrostatic interaction and its configuration interaction
+_UNPRIMED = ("F2", "F4", "F6", "alpha", "beta", "gamma")
+_PRIMED = ("E1p", "E2p", "E3p", "alphap", "betap", "gammap")
+
+# parameter names by their sign under particle-hole conjugation
+_ODD = frozenset(("zeta", *_THREE_BODY,
+                  *(f"B{k}{q}{i}" for k in (2, 4, 6) for q in range(k + 1) for i in ("", "i")
+                    if q or not i)))
+_EVEN = frozenset(("E0", *_UNPRIMED, *_PRIMED, "B", "C", "E1", "E2", "E3", *_MAGNETIC))
+
+log = logging.getLogger(__name__)
 
 
 @lru_cache(maxsize=1)
@@ -56,28 +69,43 @@ def literature_set(source: str = "LaF3") -> dict:
 
 
 def _entry(ion: str, source: str) -> tuple[dict, dict]:
-    record = literature_set(source)
-    if ion not in record["ions"]:
+    record, key = literature_set(source), ion_name(ion)
+    if key not in record["ions"]:
         raise ValueError(f"no {ion!r} in the {source} set; available: {', '.join(record['ions'])}")
-    return record, record["ions"][ion]
+    return record, record["ions"][key]
 
 
-def free_ion(ion: str, source: str = "LaF3") -> dict[str, float]:
+def free_ion(ion: str, source: str = "LaF3", *,
+             operators: str = "published") -> dict[str, float]:
     """Published free-ion parameters (cm^-1), with M2, M4, P4, P6 filled in from the ratio rules.
 
     Sources: ``"LaF3"``, Carnall, Goodman, Rajnak, Rana, J. Chem. Phys. 90, 3443 (1989);
     ``"LiYF4"``, Cheng et al., J. Rare Earths 34, 1048 (2016).
 
+    A value of M^k or P^k belongs to the operator that was used in its fit, which is why the names
+    carry a suffix: ``M0_cw`` ... ``P6_cw`` are the old Crosswhite tables with their errors (LaF3),
+    ``M0_soo`` ... have no spin-spin part (LiYF4). Keep these names to reproduce the published
+    levels. ``operators="correct"`` returns the same numbers under the plain names ``M0`` ... ``P6``
+    of the correct operators and logs a warning, because they were not fitted with those.
+
     >>> p = free_ion("Er3+")
     >>> p["zeta"], p["M0_cw"], round(p["M2_cw"], 4)
     (2376.0, 3.86, 2.1616)
     """
+    if operators not in ("published", "correct"):
+        raise ValueError(f"operators must be 'published' or 'correct', not {operators!r}")
     record, entry = _entry(ion, source)
+    full = apply_ratios(entry["free_ion"], record["ratios"])
     suffix = record["magnetic_operators"]
+    if operators == "correct":
+        if any(name[0] in "MP" for name in full):
+            log.warning("%s %s: M^k and P^k were not fitted with the correct operators (the set "
+                        "uses the '%s' ones); use operators='published' to reproduce the fit",
+                        source, ion_name(ion), suffix)
+        return full
     names = {f"M{k}": f"M{k}_{suffix}" for k in (0, 2, 4)}
     if suffix == "cw":
         names |= {f"P{k}": f"P{k}_cw" for k in (2, 4, 6)}
-    full = apply_ratios(entry["free_ion"], record["ratios"])
     return {names.get(name, name): value for name, value in full.items()}
 
 
@@ -151,38 +179,50 @@ def hole_conjugate(params: Mapping[str, float]) -> dict[str, float]:
     zeta, B^k_q and all T_i change sign; F^k, alpha, beta, gamma, M^k, P^k stay. The original T2 is
     not a pure hole-antisymmetric operator: it also shifts F^k by 10 T2 e3 / (70 sqrt 2).
     ``Ion`` already applies these rules, so published parameters of heavy ions need no conversion.
+    Racah and primed parameters are accepted too; any other name raises ``ValueError``.
     """
-    odd = re.compile(r"zeta|T\d+p?|B\d\d+i?")          # not Racah's B
-    out = {name: -value if odd.fullmatch(name) else value
-           for name, value in params.items()}
+    unknown = [name for name in params if name not in _ODD and name not in _EVEN]
+    if unknown:
+        raise ValueError(f"cannot conjugate unknown parameters: {', '.join(unknown)}")
+    out = {name: -value if name in _ODD else value for name, value in params.items()}
     _add_e3(out, 10 * _T2_E3 * params.get("T2", 0.0))
     return out
+
+
+def _reject_mixed(params: Mapping[str, float], other: tuple[str, ...]) -> None:
+    """The conversion writes these names itself, so given values of them would be lost."""
+    mixed = [name for name in other if name in params]
+    if mixed:
+        raise ValueError(f"mixed parametrisations: {', '.join(mixed)} next to the parameters that "
+                         "are converted; give one set only")
 
 
 def from_orthogonal(params: Mapping[str, float], n: int) -> dict[str, float]:
     """Orthogonal parameters E1p E2p E3p alphap betap gammap T2p of f^n to F^k alpha beta gamma T2.
 
     The operators of the primed set are mutually orthogonal in f^n, so fitted values are nearly
-    uncorrelated. Relations of Judd and Crosswhite, J. Opt. Soc. Am. B 2, 255 (1985),
-    10.1364/JOSAB.2.000255, in the form given by qlanth (EffectiveHamiltonian, MIT). A constant
-    shift is dropped. T2 = T2p here, since t2 = t2' + (n - 2) e3 / (70 sqrt 2). Other entries are
-    kept.
+    uncorrelated. Relations of Judd and Crosswhite, J. Opt. Soc. Am. B 1, 255 (1984),
+    10.1364/JOSAB.1.000255, in the form given by qlanth (EffectiveHamiltonian, MIT). A constant
+    shift is dropped. Since t2 = t2' + (n - 2) e3 / (70 sqrt 2), T2p adds to T2 and shifts F^k.
+    Other entries are kept; F^k, alpha, beta or gamma among them raise ``ValueError``.
     """
+    _reject_mixed(params, _UNPRIMED)
     out = dict(params)
-    e1, e2, e3, a, b, c, t2 = (out.pop(name, 0.0) for name in (
-        "E1p", "E2p", "E3p", "alphap", "betap", "gammap", "T2p"))
+    e1, e2, e3, a, b, c = (out.pop(name, 0.0) for name in _PRIMED)
+    t2p = out.pop("T2p", 0.0)
     out["F2"] = 15 / 392 * (140 * e1 + 20020 * e2 + 1540 * e3 + 770 * a - 70 * c)
     out["F4"] = 99 / 490 * (70 * e1 - 9100 * e2 + 280 * e3 + 140 * a - 35 * c)
     out["F6"] = 5577 / 7000 * (20 * e1 + 700 * e2 - 140 * e3 - 70 * a - 10 * c)
     out.update(alpha=5 * a / 4, beta=-6 * (5 * a + b), gamma=5 / 2 * (2 * b + 5 * c))
-    if t2:
-        out["T2"] = t2
-        _add_e3(out, -(n - 2) * _T2_E3 * t2)
+    if t2p:
+        out["T2"] = out.get("T2", 0.0) + t2p
+        _add_e3(out, -(n - 2) * _T2_E3 * t2p)
     return out
 
 
 def to_orthogonal(params: Mapping[str, float], n: int) -> dict[str, float]:
-    """Inverse of :func:`from_orthogonal`."""
+    """Inverse of :func:`from_orthogonal`: T2 adds to T2p; primed E, alpha, beta, gamma raise."""
+    _reject_mixed(params, _PRIMED)
     out = dict(params)
     t2 = out.pop("T2", 0.0)
     _add_e3(out, (n - 2) * _T2_E3 * t2)
@@ -196,5 +236,5 @@ def to_orthogonal(params: Mapping[str, float], n: int) -> dict[str, float]:
                              "F6": f6 - 5577 / 7000 * (-70 * a - 10 * c)})
     out.update(E1p=racah["E1"], E2p=racah["E2"], E3p=racah["E3"], alphap=a, betap=b, gammap=c)
     if t2:
-        out["T2p"] = t2
+        out["T2p"] = out.get("T2p", 0.0) + t2
     return out

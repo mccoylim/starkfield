@@ -24,7 +24,7 @@ Literature input (everything else is computed)
   spin-orbit operators: B. R. Judd, H. M. Crosswhite, H. Crosswhite, Phys. Rev. 169, 130 (1968),
   10.1103/PhysRev.169.130, Tables I, II, VII, IX. The multiple a13 z13 / 6 of the spin-orbit
   operator is removed, with the factor 1/6 of X. Chen, G. Liu, J. Margerie, M. F. Reid,
-  J. Lumin. 128, 421 (2008), 10.1016/j.jlumin.2007.09.010.
+  J. Lumin. 128, 421 (2008), 10.1016/j.jlumin.2007.09.011.
 * f^3 matrix elements of the orthogonal three-body operators: B. R. Judd and M. A. Suskin,
   J. Opt. Soc. Am. B 1, 261 (1984), 10.1364/JOSAB.1.000261, Tables 1 and 2.
 * The erroneous spin-other-orbit and P^k elements of the widely used Crosswhite tables, listed by

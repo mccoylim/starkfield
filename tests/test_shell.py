@@ -13,6 +13,7 @@ import numpy as np
 import pytest
 
 import starkfield.shell as shell_module
+from starkfield import Ion
 from starkfield.shell import Shell
 
 F_TERMS = [1, 1, 7, 17, 47, 73, 119, 119]                 # Nielson and Koster (1963)
@@ -54,6 +55,39 @@ def test_level_lookup():
     assert s.find_level("2H2_11/2") is s.find_level("2H(2)11/2")
     with pytest.raises(ValueError, match=r"2H\(1\)11/2"):
         s.find_level("2H11/2")
+    assert s.find_term("2H(2)") is s.find_term("2H2") is not s.find_term("2H1")
+    assert s.find_term("4I(1)") is s.find_term("4I1") is s.find_term("4I")
+    for label in ("2H(11)", "2H11", "2H", "4I2", "4I11"):
+        with pytest.raises(ValueError, match="no term"):
+            s.find_term(label)
+
+
+@pytest.mark.parametrize("n", [2.5, 2 + 1e-3, float("nan"), "3"])
+def test_occupation_must_be_an_integer(n):
+    with pytest.raises(ValueError, match="integer"):
+        Shell(3, n)
+    assert Shell(3, 3.0).n == 3
+
+
+def test_shared_arrays_are_frozen_before_they_are_published():
+    """Another thread must never see a writeable cached array."""
+    class Watched(dict):
+        def __setitem__(self, key, value):
+            assert not value.flags.writeable, key
+            super().__setitem__(key, value)
+
+        def setdefault(self, key, value=None):
+            if key not in self:
+                self[key] = value
+            return self[key]
+
+    s = Shell(3, 3)
+    s._cache = Watched()
+    s.reduced("C", 2), s.reduced("W", 1, 1, 0), s.scalar("F2"), s.scalar("E0")
+    assert len(s._cache) >= 4
+    with pytest.raises(ValueError):
+        s.scalar("F2")[0, 0] = 1
+    assert not any(m.flags.writeable for m in s._table["ops"].values())
 
 
 @pytest.mark.parametrize("n", [2, 3, 5, 7, 10])
@@ -88,6 +122,38 @@ def test_electrostatic_energies():
                           ("1S", (60, 198, 1716))]:
         for k, x, d in zip((2, 4, 6), values, (225, 1089, 184041 / 25)):
             assert energy(f2, label, k) == pytest.approx(x / d, abs=1e-13)
+
+
+def test_spin_spin_against_the_magnetic_dipole_interaction():
+    """The M0 part of H_ss, with its sign, from two electrons in the product space f x f.
+
+    H_ss = alpha^2 [s1.s2 - 3 (s1.n)(s2.n)] / r12^3 (atomic units). To lowest order in r< / r> the
+    direction n is that of the outer electron, so with M0 = (alpha^2 / 8) <1 / r>^3>
+    H_ss = 4 M0 sum_i [s1.s2 - 3 (s1.n_i)(s2.n_i)], each electron being the outer one half the time.
+    """
+    f = Ion.shell(3, 1)
+    s = [f.operator("S" + a).toarray() for a in "xyz"]
+    c = {q: f.C(2, q).toarray() for q in range(-2, 3)}
+    # n_a n_b - delta_ab / 3 from C^2_q: x^2 - y^2, xy, xz, yz and z^2
+    diff, zz = (c[2] + c[-2]) / np.sqrt(6), c[0] / 3
+    xy = (c[2] - c[-2]) / np.sqrt(6) / 1j
+    xz, yz = (c[-1] - c[1]) / np.sqrt(6), 1j * (c[-1] + c[1]) / np.sqrt(6)
+    nn = [[diff - zz, xy, xz], [xy, -diff - zz, yz], [xz, yz, 2 * zz]]
+    # sum_i over the outer electron; s_a commutes with n_a n_b
+    h = sum(-12 * (np.kron(s[a] @ nn[a][b], s[b]) + np.kron(s[a], s[b] @ nn[a][b]))
+            for a in range(3) for b in range(3))
+    size = f.dim
+    pairs = [(i, j) for i in range(size) for j in range(i)]
+    basis = np.zeros((size * size, len(pairs)))
+    for column, (i, j) in enumerate(pairs):
+        basis[i * size + j, column], basis[j * size + i, column] = np.sqrt(0.5), -np.sqrt(0.5)
+    expected = np.linalg.eigvalsh(basis.T @ h @ basis)
+    f2 = Ion.shell(3, 2)
+    spin_spin = (f2.operator("M0") - f2.operator("M0_soo")).toarray()
+    assert np.abs(expected).max() > 3 and expected[0] != pytest.approx(-expected[-1], rel=0.1)
+    assert np.linalg.eigvalsh(spin_spin) == pytest.approx(expected, abs=1e-12)
+    level = f2.configuration.find_level("3P0").index
+    assert f2.configuration.scalar("M0_ss")[level, level] == pytest.approx(-4, abs=1e-12)
 
 
 @pytest.mark.parametrize("l, n", [(3, 3), (3, 6), (3, 11), (2, 4)])
@@ -224,7 +290,8 @@ def align(s, theirs, extra=()):
 
 # Entries of dieke's Crosswhite tables that differ from ours by more than their rounding, after
 # the errors of Chen et al. (2008) have been put in on our side ("_cw" operators).
-# In f^6 the sign of 1S3 in the T_i is opposite to that in all other operators.
+# In f^6 the sign of 1S3 in the T_i is opposite to that in all other operators. The zeta entry of
+# f^5 (2G2 with itself) is only a rounding-size error: 4e-5, just above the tables' own rounding.
 DIEKE_ERRORS = {
     3: {"T7": {("2L", "2L")}},
     5: {"zeta": {("2G2", "2G2")}},
@@ -248,7 +315,8 @@ GREEK = {"ZETA": "zeta", "ALPHA": "alpha", "BETA": "beta", "GAMMA": "gamma"}
 @pytest.mark.parametrize("n", range(2, 13))
 def test_free_ion_hamiltonian_against_dieke(n):
     """Every operator element by element, then the spectrum of a random free-ion Hamiltonian."""
-    dieke = pytest.importorskip("dieke")
+    with np.errstate():                                   # dieke sets np.seterr(all="raise")
+        dieke = pytest.importorskip("dieke")
     m = min(n, 14 - n)
     s = Shell(3, n)
     levels, matrices, terms, uk, _ = dieke.read_crosswhite(n)

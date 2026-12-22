@@ -11,10 +11,12 @@ Reduced matrix elements follow Edmonds:
 """
 from __future__ import annotations
 
+import threading
 from dataclasses import dataclass
 from functools import lru_cache
 from importlib.resources import files
 from math import comb, sqrt
+from numbers import Real
 
 import numpy as np
 
@@ -32,6 +34,7 @@ _E3 = {2: 11 / 42 * 225, 4: 4 / 77 * 1089, 6: -7 / 462 * 184041 / 25}
 _MAGNETIC = ("M0", "M2", "M4", "P2", "P4", "P6",
              "M0_soo", "M2_soo", "M4_soo", "M0_ss", "M2_ss", "M4_ss",
              "M0_cw", "M2_cw", "M4_cw", "P2_cw", "P4_cw", "P6_cw")
+_PUBLISH = threading.Lock()               # guards the array caches, which ions of all threads share
 
 
 def _half(x: float) -> str:
@@ -91,8 +94,17 @@ def _load(l: int, n: int) -> dict:
         matrix[j, i] = x if key[0] in "FT" else parity[j, i] * x
         matrix[i, j] = x
         ops[str(key)] = matrix
+    for array in (*raw.values(), *ops.values()):
+        array.flags.writeable = False
     raw["ops"] = ops
     return raw
+
+
+def _published(cache: dict, key: tuple, array: np.ndarray) -> np.ndarray:
+    """Freeze, then share: no thread can ever see a cached array that is still writeable."""
+    array.flags.writeable = False
+    with _PUBLISH:
+        return cache.setdefault(key, array)
 
 
 class Shell:
@@ -101,7 +113,7 @@ class Shell:
     Parameters
     ----------
     l : 1 (p), 2 (d) or 3 (f).
-    n : number of electrons, 0 to 4l + 2.
+    n : number of electrons, an integer from 0 to 4l + 2.
 
     Attributes
     ----------
@@ -124,16 +136,17 @@ class Shell:
     def __init__(self, l: int, n: int):
         if l not in (1, 2, 3):
             raise ValueError("l must be 1, 2 or 3")
+        if not (isinstance(n, Real) and float(n).is_integer()):
+            raise ValueError(f"the number of electrons must be an integer, not {n!r}")
         if not 0 <= n <= 4 * l + 2:
             raise ValueError(f"n must be between 0 and {4 * l + 2} for l = {l}")
-        self.l, self.n = l, n
-        self.conjugate = n > 2 * l + 1
-        self._table = _load(l, 4 * l + 2 - n if self.conjugate else n)
+        self.l, self.n = l, int(n)
+        self.conjugate = self.n > 2 * l + 1
+        self._table = _load(l, 4 * l + 2 - self.n if self.conjugate else self.n)
         self.terms = self._make_terms()
         self.levels = self._make_levels()
-        self.dim = comb(4 * l + 2, n)
+        self.dim = comb(4 * l + 2, self.n)
         self._cache: dict[tuple, np.ndarray] = {}
-        self._term_of = np.array([lev.term.index for lev in self.levels])
         self._groups = self._group_terms()
 
     def __repr__(self) -> str:
@@ -184,7 +197,8 @@ class Shell:
         """Term by label, e.g. ``"4I"`` or ``"2H2"`` (also ``"2H(2)"``)."""
         plain = label.replace("(", "").replace(")", "").strip()
         for term in self.terms:
-            if term.label == plain or (term.label == plain[:-1] and plain[-1:] == "1"):
+            # a term that does not repeat (label like "4I") may also be written with the index 1
+            if plain == term.label or (len(term.label) == 2 and plain == term.label + "1"):
                 return term
         near = [t.label for t in self.terms if t.label[:2] == plain[:2]]
         raise ValueError(f"no term {label!r} in {self!r}; terms with this S and L: {near}")
@@ -257,10 +271,9 @@ class Shell:
         <s l||w^(kappa k)||s l> = sqrt((2 kappa + 1)(2 k + 1)) (see :meth:`term_reduced`).
         """
         key = (kind, *rank)
-        if key not in self._cache:
-            self._cache[key] = self._reduced(kind, rank)
-            self._cache[key].flags.writeable = False
-        return self._cache[key]
+        if key in self._cache:
+            return self._cache[key]
+        return _published(self._cache, key, self._reduced(kind, rank))
 
     def _reduced(self, kind: str, rank: tuple[int, ...]) -> np.ndarray:
         l = self.l
@@ -304,14 +317,15 @@ class Shell:
 
         ``M0_cw`` ... ``P6_cw`` are the operators of the Crosswhite tables used for most published
         fits, e.g. Carnall et al. (1989): no spin-spin part, and the few wrong elements listed by
-        Chen, Liu, Margerie and Reid, J. Lumin. 128, 421 (2008), 10.1016/j.jlumin.2007.09.010. Use
-        them to reproduce such fits (they matter: up to 25 cm^-1 in Er3+), not for new ones.
+        Chen, Liu, Margerie and Reid, J. Lumin. 128, 421 (2008), 10.1016/j.jlumin.2007.09.011. Use
+        them to reproduce such fits, not for new ones. The errors matter: with the LaF3 parameters
+        of Er3+, correcting them alone moves levels, relative to the ground level, by up to
+        25 cm^-1 among the lowest 26 doublets and by up to 66 cm^-1 over all of f^11.
         """
         key = ("scalar", name)
-        if key not in self._cache:
-            self._cache[key] = self._scalar(name)
-            self._cache[key].flags.writeable = False
-        return self._cache[key]
+        if key in self._cache:
+            return self._cache[key]
+        return _published(self._cache, key, self._scalar(name))
 
     def _scalar(self, name: str) -> np.ndarray:
         if name not in self.scalar_names:
