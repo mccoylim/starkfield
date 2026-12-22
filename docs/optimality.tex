@@ -135,8 +135,10 @@ absolute tolerance $\eta_0$ is needed for an exact fit, $\chi^2_{\text{best}}=0$
  \chi^2_{\text{best}}-\eta\;\le\;\min_x\chi^2(x)\;\le\;\chi^2_{\text{best}} .
 \end{equation}
 Both bounds in Step 1 have an error of second order in the simplex size where the $S_m$ are smooth, so good fits are
-certified quickly. If the time limit is reached first, the smallest remaining bound is still a valid lower bound,
-and the program reports the gap it has.
+certified quickly. If the time limit is reached first, the
+smallest bound among \emph{all} simplices, both those still open and those already discarded, is a valid lower bound, and the
+program reports the gap it has. (The open simplices alone are not enough: a discarded one may hold the minimum, up to
+the tolerance $\eta$.)
 
 \paragraph{Step 4: a region that contains every possible solution.} Consider one complete $J$ multiplet,
 $H(x)=\sum_ix_iO_i$, with $O_i$ traceless and mutually orthogonal, \emph{all} levels observed with unit weights, and a free
@@ -160,16 +162,18 @@ must be left out. For weights $w_k$ replace $\chi_{\text{best}}$ by $\chi_{\text
 of the assumed site symmetry. If a level is missing, or if the multiplet is not treated alone, the certificate holds for
 the box that you give, and the program says so.
 
-\paragraph{Rounding.} Eigenvalues are computed in double precision. The program lowers each bound by a margin
-proportional to $\epsilon_{\text{mach}}\lVert H\rVert\sum_mm\,|a_m|$, the rounding error of the sums it uses. This makes the certificate reliable in practice; it is not an
-interval-arithmetic proof.
+\paragraph{Rounding.} Eigenvalues are computed in double precision, with an error $\delta\sim\epsilon_{\text{mach}}\lVert H\rVert$
+times a modest factor. The affine function $\ell_u$ then has an error of at most about $\delta\sum_mm\,|a_m|$. The program subtracts this
+margin from $\ell_u$ \emph{before} it is squared in~\eqref{eq:bound}, since a large residual would amplify an error added afterwards.
+This makes the certificate reliable in practice; it is not an interval-arithmetic proof.
 
 \subsection{How good the uncertainties can be}
 \label{sec:crlb}
 
 Take independent Gaussian errors with covariance $\Sigma$, weights $W=\Sigma^{-1}$, and a point where the fitted levels are not
 accidentally degenerate, so that the Jacobian $J$ exists. No unbiased estimator has a covariance below the Cram\'er--Rao
-bound $(J^TWJ)^{-1}$. A least-squares fit of a nonlinear model is unbiased, and reaches the bound, only in the limit
+bound $(J^TWJ)^{-1}$. If a common shift is fitted too, it takes part of the information: $J$ is then the Jacobian with the shift
+as an extra column, or equivalently with the weighted mean of each column removed. A least-squares fit of a nonlinear model is unbiased, and reaches the bound, only in the limit
 of small errors. The covariance that the fit reports is this matrix, and the coverage test measures how good the
 approximation is for your problem: it fits simulated data and compares the scatter with the bound. A ratio near one
 shows that the fit uses all the information in the data.
