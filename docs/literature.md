@@ -40,13 +40,14 @@ the full model has at least 7 different exact fits.
 ## 2. Yb3+ in Y3Al5O12 (`02_yb_garnet.py`, `--full`)
 
 Nine B^k_q and zeta against six level differences: 4 combinations are undetermined, and fits that
-reproduce every level spread the ground |g| over 1.01-2.65, 2.73-4.21, 2.79-5.02 (12 starts) or
-0.05-2.95, 0.41-4.22, 2.79-5.09 (`--full`, 100 starts). Adding the three measured g values (9 data,
+reproduce every level spread the ground |g| over about 1.0-2.6, 2.7-4.2, 3-5 (12 starts) or
+0.1-3, 0.4-4.2, 3-5 (`--full`, 100 starts). Each fit stops somewhere in a flat valley, so the ends of
+these ranges differ between computers, by up to 0.6. Adding the three measured g values (9 data,
 10 unknowns) the best chi2 is 0.451 (errors of 0.05 on g are our assumption), found from 2 of 12
 starts and 22 of 100; these are one parameter set up to the choice of axes. No start reaches the
 measured g exactly, and 2 first-order flat directions remain, so there are no error bars. Moving
-each g by +-0.05 (`--full`) changes the second 2F7/2 doublet's g over 0.73-2.33, 1.84-2.61,
-2.70-3.39, and the lowest 2F5/2 doublet's over 0.20-0.32, 1.45-1.90, 2.59-2.82. The ten-parameter
+each g by +-0.05 (`--full`) changes the second 2F7/2 doublet's g over 0.7-2.3, 1.8-2.6, 2.7-3.4, and
+the lowest 2F5/2 doublet's over 0.2-0.3, 1.5-1.9, 2.6-2.8. The ten-parameter
 fits of the 1967 companion paper were not read and are not compared.
 
 ## 3. Er3+ in LiYF4 (`03_er_liyf4.py`, `--full`)

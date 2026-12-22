@@ -70,6 +70,10 @@ def test_fit_with_a_stand_in(capsys, problem, monkeypatch):
             calls["fit"] = options
             return Result()
 
+        def certify(self, result, **options):
+            calls["certify"] = options
+            return result
+
     stub = ModuleType("starkfield.fit.levels")
     stub.LevelFit = LevelFit
     monkeypatch.setitem(sys.modules, "starkfield.fit.levels", stub)
@@ -79,6 +83,11 @@ def test_fit_with_a_stand_in(capsys, problem, monkeypatch):
     assert not {"max_seconds", "workers", "n_starts"} & set(calls["fit"])
     run(capsys, "fit", problem, "--max-seconds", 2.5, "--workers", 2, "--starts", 7)
     assert [calls["fit"][n] for n in ("max_seconds", "workers", "n_starts")] == [2.5, 2, 7]
+    assert "certify" not in calls
+    run(capsys, "fit", problem, "--certify", "--starts", 7)
+    assert calls["certify"] == {}
+    run(capsys, "fit", problem, "--certify", "--max-seconds", 600)
+    assert calls["certify"] == {"max_seconds": 600}
     assert calls["fixed"] == {"B60": -23, "B64": -512} and calls["bounds"] == {"B44": (-3000, 0)}
     data = json.loads(run(capsys, "fit", problem, "--json")[1])
     assert data["fit"] == {"chi2": 1.5, "errors": {"B20": None}}

@@ -64,7 +64,7 @@ def _fit(args) -> str:
     options = {n: v for n, v in options.items() if v is not None}
     result = fit.fit(method=args.method, start=problem.start() or None, seed=args.seed, **options)
     if args.certify:
-        result = fit.certify(result)
+        result = fit.certify(result, **{n: v for n, v in options.items() if n == "max_seconds"})
     if args.json:
         return _json({"problem": problem.to_dict(), "fit": result.to_dict()})
     return result.summary()
@@ -232,7 +232,8 @@ def _parser() -> argparse.ArgumentParser:
     sub.add_argument("--seed", type=int, default=0)
     sub.add_argument("--starts", type=int, help="number of starting points")
     sub.add_argument("--max-seconds", type=float, metavar="S",
-                     help="no new start after this time (multistart and stages; not for --certify)")
+                     help="no new start after this time (multistart and stages); also the limit of "
+                          "--certify, which has 60 s by default")
     sub.add_argument("--workers", type=int, metavar="N",
                      help="processes that share the starts (multistart and stages)")
     sub.add_argument("--certify", action="store_true",
