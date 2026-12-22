@@ -103,8 +103,8 @@ def main():
         print(f"{'refit with J mixing':36}{r['mixed_rms']:6.2f}  {row(r['mixed'])}")
         print(f"{'  errors (scaled by chi2/dof)':44}{row(r['errors'])}")
         print(f"Certificate, search box |B^k_q| <= 2500 cm^-1: finished {proof.finished}, "
-              f"{len(proof.regions)} regions within 2 %\n(B44, B64 and -B44, -B64 give the same "
-              "levels).")
+              f"regions within 2 %: {len(proof.regions)}\n(not counting -B44, -B64, which give the "
+              "same levels).")
         print(f"J-mixed refit: minima within 1 % in rms: {len(close)}; leave-one-out rms "
               f"{loo.rms:.1f}.")
         for other in close[1:]:

@@ -36,7 +36,7 @@ def test_tm_caf2():
     close(r["unseen_full"], 608.6, 1)
     assert r["certified_two"] and r["certified_full"]
     assert (r["informative"], r["dof"]) == (3, 0)    # the level used as zero has no residual
-    assert r["exact_fits_without_irreps"] == 6
+    assert r["exact_fits_without_irreps"] == 7
 
 
 @pytest.mark.slow
@@ -126,7 +126,7 @@ def test_cawo4():
     assert nd["finished"] and er["finished"]
     assert (nd["n"], nd["informative"], nd["dof"]) == (24, 24, 15)
     assert (er["n"], er["informative"], er["dof"]) == (14, 14, 5)
-    assert (nd["regions"], er["regions"]) == (2, 2)
+    assert (nd["regions"], er["regions"]) == (1, 1)      # B44, B64 -> -B44, -B64 is not counted
     assert (len(nd["close"]), len(er["close"])) == (1, 2)
     close([er["close"][0]["B40"], er["close"][1]["B40"]], [130, -227], 0)
     close([nd["certified"][k] for k in ("B20", "B40", "B60")], [611, -1121, 6], 0)

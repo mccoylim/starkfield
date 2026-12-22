@@ -35,7 +35,7 @@ informative levels for 3 parameters, so no degrees of freedom. That certificate 
 2000-3000, |B40| <= 3047 and |B60| <= 5000 cm^-1, where the observed ground level is the calculated
 one. The two models put the unobserved E1/2 level at 544.7 and 608.6 cm^-1, on opposite sides of the
 fourfold level at 555.8, so these data cannot say which is right. Without the representation labels
-the full model has 6 different exact fits.
+the full model has at least 7 different exact fits.
 
 ## 2. Yb3+ in Y3Al5O12 (`02_yb_garnet.py`, `--full`)
 

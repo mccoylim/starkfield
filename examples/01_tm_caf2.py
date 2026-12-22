@@ -68,20 +68,19 @@ def main(plot=None):
     proof = certify(problems, box=BOX, names=["B40", "B60"], near=0.0)
     print("\nKiss's model:", proof.summary())
 
-    # 3. full 4f13 basis: J mixing, zeta free. F2 only shifts all levels of f^13; it is here because
-    #    LevelFit wants a free-ion value in `fixed` and no Tm2+ set exists.
+    # 3. full 4f13 basis: J mixing, zeta free
     lines3 = {"2F7/2": pair(splits["2F7/2"]),
               "2F5/2": [{"energy": lines["E5/2(2F5/2) - E5/2(2F7/2)"], "irrep": GROUND},
                         {"energy": lines["G(2F5/2) - E5/2(2F7/2)"], "irrep": FOURFOLD}]}
     full = LevelFit("Tm2+", lines3, "Oh", free=["zeta", "B40", "B60"],
-                    bounds={"zeta": (2000, 3000)}, fixed={"F2": 1.0})
+                    bounds={"zeta": (2000, 3000)})
     three = full.certify(full.fit(), near=0.0)
     print("\nWith J mixing:", three.certificate.summary())
 
     # without the irreps (which Kiss took from the selection rules) the same numbers are ambiguous
     bare = {m: [v["energy"] for v in levels] for m, levels in lines3.items()}
     loose = LevelFit("Tm2+", bare, "Oh", free=["zeta", "B40", "B60"],
-                     bounds={"zeta": (2000, 3000)}, fixed={"F2": 1.0}).fit()
+                     bounds={"zeta": (2000, 3000)}).fit()
     exact = sum(m.chi2 < 1e-6 for m in loose.minima)
 
     unseen2 = level(multiplets["2F7/2"].solve(two.values), UNSEEN)
@@ -103,7 +102,7 @@ E1/2, with J mixing (cm^-1)           - {unseen3:9.1f}
 The fourfold level is at {splits['2F7/2']:.1f} cm^-1: the two models put E1/2 on opposite sides.
 Both reproduce the three lines exactly, so the data cannot choose between them.
 Full model: {informative} informative levels, {out['dof']} degrees of freedom.
-Without irreps: {out['exact_fits_without_irreps']} different exact fits of the full model.""")
+Without irreps: at least {out['exact_fits_without_irreps']} different exact fits of the full model.""")
     if plot:
         import matplotlib.pyplot as plt
         from starkfield.plot import plot_levels
