@@ -1,0 +1,325 @@
+"""Zeeman levels, g tensors, magnetisation, susceptibility, heat capacity and entropy.
+
+The magnetic moment of one ion is mu = -mu_B (k L + g_s S), k the orbital reduction factor, so
+H_Z = mu_B B.(k L + g_s S). In the "multiplet" and "term" bases L and S are projected on the
+basis (for a multiplet, L + g_s S = g_J J), which is exact for a field-independent basis.
+
+Magnetisations are in mu_B per ion, fields in tesla, temperatures in kelvin. Molar
+susceptibilities are in emu/mol ("cgs", i.e. cm^3/mol) or m^3/mol ("si" = 4 pi 1e-6 x cgs);
+heat capacity and entropy in J/(mol K).
+
+A molecular field is the isotropic mean-field coupling B_eff = B + lambda M, with lambda in
+T per mu_B of the moment per ion (negative for antiferromagnetic coupling).
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+import numpy as np
+from scipy.optimize import linear_sum_assignment, root
+
+from .constants import G_S, K_B, K_B_SI, MU_0, MU_B, MU_B_SI, N_A
+
+__all__ = ["GTensor", "ZeemanPath", "g_tensor", "zeeman_operators", "zeeman_levels",
+           "magnetization", "sphere_quadrature", "powder_magnetization", "susceptibility",
+           "inverse_susceptibility", "heat_capacity", "entropy"]
+
+_DEGENERATE = 1e-6      # cm^-1
+_AXES = "xyz"
+
+
+def zeeman_operators(ion, k: float = 1.0) -> list:
+    """[k L_a + g_s S_a for a = x, y, z] = -mu_a/mu_B, sparse, in the basis of the ion."""
+    return [k * ion.operator("L" + a) + G_S * ion.operator("S" + a) for a in _AXES]
+
+
+# ---------------------------------------------------------------- g tensor
+
+@dataclass(frozen=True, eq=False)
+class GTensor:
+    """g values of a doublet, from H = mu_B sum_ab B_a g_ab S_b (effective spin S = 1/2).
+
+    G = g g^T is independent of the basis chosen in the doublet. ``values`` are the principal
+    |g|, ascending; ``axes[:, i]`` is the axis of ``values[i]``. ``signed`` = det g, the product
+    g_x g_y g_z including its sign, for Kramers doublets (None otherwise). ``matrices`` are the
+    2 x 2 matrices of mu_a/mu_B.
+    """
+
+    G: np.ndarray
+    values: np.ndarray
+    axes: np.ndarray
+    signed: float | None
+    matrices: np.ndarray
+
+    def along(self, direction) -> float:
+        """|g| for a field along ``direction``: sqrt(n.G.n)."""
+        n = np.asarray(direction, float)
+        n = n / np.linalg.norm(n)
+        return float(np.sqrt(max(n @ self.G @ n, 0.0)))
+
+
+def g_tensor(matrices, kramers: bool = True) -> GTensor:
+    """GTensor from the matrices Z_a = <i|k L_a + g_s S_a|j> in a doublet, shape (3, 2, 2).
+
+    With Z_a - tr(Z_a)/2 = sum_b g_ab sigma_b/2: G_ab = 2 tr(Z_a Z_b) (traceless parts) and
+    det g = 2 Im tr(Z_x [Z_y, Z_z]) (A. Abragam and B. Bleaney, *Electron Paramagnetic
+    Resonance of Transition Ions*, 1970; for the sign, L. F. Chibotaru and L. Ungur, J. Chem.
+    Phys. 137, 064112 (2012), 10.1063/1.4739763). The traces (equal shifts of both states) do not
+    split the doublet and are dropped; they vanish for Kramers doublets.
+    """
+    z = np.asarray(matrices, complex)
+    if z.shape != (3, 2, 2):
+        raise ValueError("need the three 2 x 2 matrices of a doublet")
+    t = z - np.trace(z, axis1=1, axis2=2)[:, None, None] / 2 * np.eye(2)
+    big = 2 * np.einsum("aij,bji->ab", t, t).real
+    squares, axes = np.linalg.eigh(big)
+    signed = None
+    if kramers:
+        signed = float(2 * np.imag(np.trace(t[0] @ (t[1] @ t[2] - t[2] @ t[1]))))
+    return GTensor(big, np.sqrt(np.clip(squares, 0, None)), axes, signed, -z)
+
+
+# ---------------------------------------------------------------- Zeeman paths
+
+@dataclass(frozen=True, eq=False)
+class ZeemanPath:
+    """``energies[f, n]`` (cm^-1) of state n at ``fields[f]`` (T); n follows one state.
+
+    ``vectors[f]`` has the eigenvectors as columns, if requested.
+    """
+
+    fields: np.ndarray
+    energies: np.ndarray
+    vectors: np.ndarray | None = None
+
+
+def zeeman_levels(hamiltonian, params, fields, k: float = 1.0, *, n_states: int | None = None,
+                  vectors: bool = False) -> ZeemanPath:
+    """Energies along a path of field vectors, shape (n_fields, 3), following each state.
+
+    States are numbered by ascending energy at the first field; at the next points they are
+    matched by the largest overlap with the previous eigenvectors. Real crossings are therefore
+    followed; an anticrossing is followed adiabatically only if the steps resolve it.
+    ``n_states`` keeps only the lowest states at the first field.
+    """
+    fields = np.atleast_2d(np.asarray(fields, float))
+    e, v = hamiltonian.eigenstates(params, fields[0], k)
+    if len(fields) > 1:       # fix the basis of degenerate states from the second point
+        e1, v1 = hamiltonian.eigenstates(params, fields[1], k)
+        e, v = _follow(v1, e, v)
+        order = np.argsort(np.round(e, 6), kind="stable")
+        e, v = e[order], v[:, order]
+    energies, kept = [e], [v]
+    for index, field in enumerate(fields[1:], 1):
+        next_e, next_v = (e1, v1) if index == 1 else hamiltonian.eigenstates(params, field, k)
+        e, v = _follow(v, next_e, next_v)
+        energies.append(e)
+        if vectors:
+            kept.append(v)
+    pick = slice(None, n_states)
+    stack = np.array([x[:, pick] for x in kept]) if vectors else None
+    return ZeemanPath(fields, np.array(energies)[:, pick], stack)
+
+
+def _follow(previous: np.ndarray, energies: np.ndarray, vectors: np.ndarray):
+    """Reorder (and rotate within degenerate sets) ``vectors`` to continue ``previous``."""
+    edges = np.flatnonzero(np.diff(energies) > _DEGENERATE) + 1
+    clusters = np.split(np.arange(len(energies)), edges)
+    overlap = np.abs(previous.conj().T @ vectors) ** 2
+    for cluster in clusters:          # only the weight in the whole degenerate set is defined
+        overlap[:, cluster] = overlap[:, cluster].sum(axis=1, keepdims=True)
+    _, column = linear_sum_assignment(overlap, maximize=True)
+    out = vectors.astype(np.result_type(vectors, previous))
+    for cluster in clusters:
+        if len(cluster) > 1:
+            tracked = np.flatnonzero(np.isin(column, cluster))
+            u, _, wh = np.linalg.svd(vectors[:, cluster].conj().T @ previous[:, tracked])
+            out[:, column[tracked]] = vectors[:, cluster] @ (u @ wh)     # closest basis
+    return energies[column], out[:, column]
+
+
+# ---------------------------------------------------------------- thermal quantities
+
+def _boltzmann(energies: np.ndarray, T: float) -> np.ndarray:
+    """Populations; at T = 0 the ground states share the weight."""
+    if T < 0:
+        raise ValueError("T must not be negative")
+    shifted = energies - energies.min()
+    weights = (shifted < _DEGENERATE).astype(float) if T == 0 else np.exp(-shifted / (K_B * T))
+    return weights / weights.sum()
+
+
+def _expectations(vectors: np.ndarray, operators: list) -> np.ndarray:
+    """<n|O_a|n> for every state, shape (3, n_states)."""
+    return np.array([np.einsum("ij,ij->j", vectors.conj(), op @ vectors).real for op in operators])
+
+
+def _magnetizations(hamiltonian, params, temperatures, field, k, coupling, operators):
+    """M(T) at one external field, shape (n_T, 3), with an optional molecular field."""
+    cache: dict = {}
+
+    def moments(b):
+        key = tuple(b)
+        if key not in cache:
+            e, v = hamiltonian.eigenstates(params, b, k)
+            cache[key] = e, -_expectations(v, operators)
+        return cache[key]
+
+    def bare(b, T):
+        e, m = moments(b)
+        return m @ _boltzmann(e, T)
+
+    out = []
+    for T in temperatures:
+        m = bare(field, T)
+        if coupling:
+            solution = root(lambda x: x - bare(field + coupling * x, T), m, tol=1e-13)
+            if np.abs(solution.fun).max() > 1e-9:
+                raise RuntimeError(f"molecular-field equation not solved at T = {T}, B = {field}")
+            m = solution.x
+        out.append(m)
+    return np.array(out)
+
+
+def magnetization(hamiltonian, params, T, B, k: float = 1.0,
+                  molecular_field: float = 0.0) -> np.ndarray:
+    """Magnetisation vector (mu_B per ion) at temperature T and field B.
+
+    M_a = sum_n p_n <n|mu_a/mu_B|n>. T: scalar or array; B: (3,) or (n_B, 3). The result has
+    shape (n_T, n_B, 3) with scalar axes removed. With ``molecular_field`` the self-consistent
+    solution reached from the uncoupled one is returned.
+    """
+    temperatures, fields = np.atleast_1d(T), np.atleast_2d(np.asarray(B, float))
+    operators = zeeman_operators(hamiltonian.ion, k)
+    out = np.stack([_magnetizations(hamiltonian, params, temperatures, b, k, molecular_field,
+                                    operators) for b in fields], axis=1)
+    index = (0 if np.ndim(T) == 0 else slice(None), 0 if np.ndim(B) == 1 else slice(None))
+    return out[index]
+
+
+def sphere_quadrature(n: int) -> tuple[np.ndarray, np.ndarray]:
+    """Directions (2 n^2, 3) and weights (sum 1) for averages over the sphere.
+
+    Gauss-Legendre with n points in cos(theta) times 2 n equal steps in phi: exact for spherical
+    harmonics of degree up to 2 n - 1.
+    """
+    x, w = np.polynomial.legendre.leggauss(n)
+    phi = np.pi * (np.arange(2 * n) + 0.5) / n
+    sin = np.sqrt(1 - x**2)
+    directions = np.stack([np.outer(sin, np.cos(phi)), np.outer(sin, np.sin(phi)),
+                           np.outer(x, np.ones(2 * n))], axis=2).reshape(-1, 3)
+    return directions, np.repeat(w / (4 * n), 2 * n)
+
+
+def powder_magnetization(hamiltonian, params, T, B: float, n: int = 8, k: float = 1.0,
+                         molecular_field: float = 0.0):
+    """Powder average of M along the field (mu_B per ion) for field magnitude B (T).
+
+    Uses ``sphere_quadrature(n)``, halved with M(-B) = -M(B) (time reversal): n^2 field
+    directions. M(B n).n contains harmonics of all even degrees, falling off like powers of
+    g_J J mu_B B / max(k_B T, level spacing); degrees up to 2 n - 1 are integrated exactly, so
+    compare two n to check the accuracy. Scalar T gives a float.
+    """
+    directions, weights = sphere_quadrature(n)
+    # the grid is inversion symmetric: take one of each pair +-n
+    upper = (directions[:, 2] > 1e-12) | ((np.abs(directions[:, 2]) <= 1e-12)
+                                         & (directions[:, 1] > 0))
+    directions, weights = directions[upper], 2 * weights[upper]
+    m = magnetization(hamiltonian, params, np.atleast_1d(T), B * directions, k, molecular_field)
+    out = np.einsum("tda,da,d->t", m, directions, weights)
+    return float(out[0]) if np.ndim(T) == 0 else out
+
+
+def susceptibility(hamiltonian, params, T, method: str = "vanvleck", units: str = "cgs",
+                   k: float = 1.0, molecular_field: float = 0.0, step: float = 1e-4) -> np.ndarray:
+    """Zero-field molar susceptibility tensor chi_ab = dM_a/dH_b, shape (3, 3) or (n_T, 3, 3).
+
+    ``method="vanvleck"``: with Z = k L + g_s S and populations p_n,
+    dm_a/dB_b = mu_B sum_nm W_nm <n|Z_a|m><m|Z_b|n> - mu_B <Z_a><Z_b>/(k_B T), where
+    W_nm = (p_n - p_m)/(E_m - E_n), and p_n/(k_B T) for degenerate states (J. H. Van Vleck,
+    *The Theory of Electric and Magnetic Susceptibilities*, 1932).
+    ``method="field"``: central difference of the magnetisation at fields +-``step`` (T).
+    """
+    scale = {"cgs": 1e6 / (4 * np.pi), "si": 1.0}
+    if units not in scale:
+        raise ValueError("units must be 'cgs' or 'si'")
+    temperatures = np.atleast_1d(np.asarray(T, float))
+    if np.any(temperatures <= 0):
+        raise ValueError("T must be positive")
+    if method == "vanvleck":
+        chi = _van_vleck(hamiltonian, params, temperatures, k)
+        if molecular_field:           # M = chi0 (B + lambda M)
+            chi = np.linalg.solve(np.eye(3) - molecular_field * chi, chi)
+    elif method == "field":
+        fields = step * np.vstack([np.eye(3), -np.eye(3)])
+        m = magnetization(hamiltonian, params, temperatures, fields, k, molecular_field)
+        chi = ((m[:, :3] - m[:, 3:]) / (2 * step)).transpose(0, 2, 1)
+    else:
+        raise ValueError("method must be 'vanvleck' or 'field'")
+    chi = chi * N_A * MU_B_SI * MU_0 * scale[units]     # mu_B/T per ion -> molar
+    return chi[0] if np.ndim(T) == 0 else chi
+
+
+def _van_vleck(hamiltonian, params, temperatures, k) -> np.ndarray:
+    """dm_a/dB_b in mu_B per tesla, shape (n_T, 3, 3)."""
+    e, v = hamiltonian.eigenstates(params, None, k)
+    z = np.array([v.conj().T @ (op @ v) for op in zeeman_operators(hamiltonian.ion, k)])
+    gap = e[None, :] - e[:, None]                       # E_m - E_n
+    near = np.abs(gap) < _DEGENERATE
+    out = []
+    for T in temperatures:
+        p = _boltzmann(e, T)
+        kt = K_B * T
+        w = np.where(near, (p[:, None] + p[None, :]) / (2 * kt),
+                     (p[:, None] - p[None, :]) / np.where(near, 1, gap))
+        mean = np.einsum("aii,i->a", z, p).real
+        chi = np.einsum("nm,anm,bmn->ab", w, z, z, optimize=True).real
+        out.append(MU_B * (chi - np.outer(mean, mean) / kt))
+    return np.array(out)
+
+
+def inverse_susceptibility(hamiltonian, params, T, direction=None, **options):
+    """1/chi (mol/emu, or mol/m^3 with units="si") for a powder or along ``direction``.
+
+    The powder value is 1/(trace(chi)/3); ``options`` go to :func:`susceptibility`.
+    """
+    chi = susceptibility(hamiltonian, params, T, **options)
+    if direction is None:
+        return 3 / np.trace(chi, axis1=-2, axis2=-1)
+    n = np.asarray(direction, float)
+    n = n / np.linalg.norm(n)
+    return 1 / np.einsum("...ab,a,b->...", chi, n, n)
+
+
+def _state_energies(levels) -> np.ndarray:
+    return np.asarray(getattr(levels, "states", levels), float)
+
+
+def heat_capacity(levels, T):
+    """Schottky heat capacity, J/(mol K): C = R (<E^2> - <E>^2)/(k_B T)^2.
+
+    ``levels``: a :class:`~starkfield.levels.LevelScheme` or the energies (cm^-1) of all states.
+    T: scalar or array, positive.
+    """
+    e = _state_energies(levels)
+    e = e - e.min()
+    out = []
+    for t in np.atleast_1d(T):
+        p = _boltzmann(e, t)
+        out.append(N_A * K_B_SI * (p @ (e - p @ e) ** 2) / (K_B * t) ** 2)
+    return float(out[0]) if np.ndim(T) == 0 else np.array(out)
+
+
+def entropy(levels, T):
+    """Entropy of the level system, J/(mol K): S = R [ln Z + <E>/(k_B T)], E from the ground level.
+
+    Arguments as in :func:`heat_capacity`.
+    """
+    e = _state_energies(levels)
+    e = e - e.min()
+    out = []
+    for t in np.atleast_1d(T):
+        x = e / (K_B * t)
+        w = np.exp(-x)
+        out.append(N_A * K_B_SI * (np.log(w.sum()) + x @ w / w.sum()))
+    return float(out[0]) if np.ndim(T) == 0 else np.array(out)
