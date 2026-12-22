@@ -1,0 +1,8 @@
+# Ported from PyCrystalField (GPL-3.0), A. Scheie, J. Appl. Cryst. 54, 356 (2021),
+# doi:10.1107/S160057672001554X, file src/pcf_lib/PointChargeConstants.py.
+# Source: A. J. Freeman, J. P. Desclaux, G. H. Lander and J. Faber, Phys. Rev. B 13, 1168
+# (1976), Table I, doi:10.1103/PhysRevB.13.1168. No shielding factors are given.
+# <r^k> in atomic units (a0^k).
+# ion,r2,r4,r6
+U3+,2.346,10.906,90.544
+U4+,2.042,7.632,47.774

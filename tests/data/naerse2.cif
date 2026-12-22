@@ -1,0 +1,71 @@
+# Delafossite-type NaErSe2, R-3m (166), hexagonal axes.
+# a, c and z(Se): K. Stoewe, Z. Anorg. Allg. Chem. 623, 1639 (1997), doi:10.1002/zaac.19976231026.
+# Written for starkfield from the published structural parameters (facts); not a database file.
+# Symmetry operations generated from the space-group generators (International Tables Vol. A).
+data_naerse2
+_cell_length_a 4.0841(2)
+_cell_length_b 4.0841(2)
+_cell_length_c 20.674(2)
+_cell_angle_alpha 90
+_cell_angle_beta 90
+_cell_angle_gamma 120
+loop_
+_symmetry_equiv_pos_site_id
+_symmetry_equiv_pos_as_xyz
+1 'x, y, z'
+2 'x+2/3, y+1/3, z+1/3'
+3 '-y, x-y, z'
+4 'y, x, -z'
+5 '-x, -y, -z'
+6 'x+1/3, y+2/3, z+2/3'
+7 '-y+2/3, x-y+1/3, z+1/3'
+8 'y+2/3, x+1/3, -z+1/3'
+9 '-x+2/3, -y+1/3, -z+1/3'
+10 '-x+y, -x, z'
+11 '-x, -x+y, -z'
+12 'y, -x+y, -z'
+13 'y+1/3, x+2/3, -z+2/3'
+14 'x-y, -y, -z'
+15 '-y, -x, z'
+16 '-x+1/3, -y+2/3, -z+2/3'
+17 '-y+1/3, x-y+2/3, z+2/3'
+18 '-x+y+2/3, -x+1/3, z+1/3'
+19 '-x+2/3, -x+y+1/3, -z+1/3'
+20 'y+2/3, -x+y+1/3, -z+1/3'
+21 'x-y+2/3, -y+1/3, -z+1/3'
+22 '-y+2/3, -x+1/3, z+1/3'
+23 'x-y, x, -z'
+24 '-x+1/3, -x+y+2/3, -z+2/3'
+25 'x, x-y, z'
+26 'y+1/3, -x+y+2/3, -z+2/3'
+27 'x-y+1/3, -y+2/3, -z+2/3'
+28 '-y+1/3, -x+2/3, z+2/3'
+29 '-x+y, y, z'
+30 '-x+y+1/3, -x+2/3, z+2/3'
+31 'x-y+2/3, x+1/3, -z+1/3'
+32 'x+2/3, x-y+1/3, z+1/3'
+33 '-x+y+2/3, y+1/3, z+1/3'
+34 'x-y+1/3, x+2/3, -z+2/3'
+35 'x+1/3, x-y+2/3, z+2/3'
+36 '-x+y+1/3, y+2/3, z+2/3'
+
+loop_
+_atom_type_symbol
+_atom_type_oxidation_number
+Na1+ 1
+Er3+ 3
+Se2- -2
+
+loop_
+_atom_site_label
+_atom_site_type_symbol
+_atom_site_symmetry_multiplicity
+_atom_site_Wyckoff_symbol
+_atom_site_fract_x
+_atom_site_fract_y
+_atom_site_fract_z
+_atom_site_occupancy
+Na1 Na1+ 3 b 0 0 0.5 1
+Er1 Er3+ 3 a 0 0 0 1
+Se1 Se2- 6 c 0 0 0.25659(5) 1
+
