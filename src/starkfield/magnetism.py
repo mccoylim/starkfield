@@ -19,7 +19,7 @@ import numpy as np
 from scipy.optimize import linear_sum_assignment, root
 
 from .constants import G_S, K_B, K_B_SI, MU_0, MU_B, MU_B_SI, N_A
-from .levels import above_ground, check_temperature, equal_groups, finite_vector, populations
+from .levels import above_ground, equal_groups, finite_vector, populations
 
 __all__ = ["GTensor", "ZeemanPath", "g_tensor", "zeeman_operators", "zeeman_levels",
            "magnetization", "sphere_quadrature", "powder_magnetization", "susceptibility",

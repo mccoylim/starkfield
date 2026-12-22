@@ -15,7 +15,7 @@ states with population below 1e-3, so T is chosen with no such state (40 K Er, 6
 import numpy as np
 import pytest
 
-from starkfield import Hamiltonian, Ion, free_ion
+from starkfield import Hamiltonian, Ion
 from starkfield.constants import G_S, K_B, MEV, MU_B
 from starkfield.field import convert
 from starkfield.formfactor import form_factor, radial_bessel
