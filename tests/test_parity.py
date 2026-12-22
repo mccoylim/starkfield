@@ -126,14 +126,15 @@ def test_functions_and_tests_of_the_table_exist(feature):
     names = re.findall(r"`([a-z_]+(?:\.\w+)+)`", function)
     for name in names:
         resolve(name)
-    if feature == "Measured levels from the literature":       # files, not a function
-        folder = ROOT / "examples" / "literature"
-        assert len(list(folder.glob("*.json"))) == int(function.split()[0])
+    files = {"Measured levels from the literature": "literature/*.json",
+             "Worked examples": "*.py"}.get(feature)            # files, not a function
+    if files:
+        assert len(list((ROOT / "examples").glob(files))) == int(function.split()[0])
     if function.startswith("no"):
         assert test == "-" and len(function) > 20, "a missing feature needs a reason"
         return
     tests = re.findall(r"`(test_\w+\.py)::(test_\w+)`", test)
-    assert names and tests
+    assert (names or files) and tests
     for file, name in tests:
         tree = ast.parse((ROOT / "tests" / file).read_text(encoding="utf-8"))
         assert name in {f.name for f in tree.body if isinstance(f, ast.FunctionDef)}, (file, name)
