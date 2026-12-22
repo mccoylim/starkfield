@@ -964,9 +964,10 @@ class LevelFit:
         except ValueError as error:
             if method != "lm" or "not an isolated doublet" not in str(error):
                 raise
-            raise ValueError("a measured g value is undefined at the start values, where its level "
-                             "coincides with another one; move them a little, e.g. a zero B to "
-                             f"1 cm^-1 ({error})") from None
+            raise ValueError("a measured g value is undefined at the start values or at a point "
+                             "the fit reached: its level coincides with another one there; "
+                             "try another start (a zero B at 1 cm^-1) or check the bounds and ties "
+                             f"({error})") from None
         return analyse(problem, found)
 
     def _start(self, p, start, method) -> np.ndarray | None:
