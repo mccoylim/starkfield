@@ -99,8 +99,9 @@ Uses the symmetry-adapted blocks; one representative per degenerate partner.
 `magnetism.py` : `zeeman_levels, g_tensor, magnetization, susceptibility (Van Vleck and finite-field), heat_capacity,
 entropy, powder averages`.
 
-`hyperfine.py` : isotopes table; `hyperfine_hamiltonian`, `spin_hamiltonian` (g, A, Q tensors of a doublet), full
-electro-nuclear levels in the 4f shell, nuclear Zeeman, lattice and 4f quadrupole, ZEFOZ search helper.
+`hyperfine.py` : `isotope` (sourced table), `hyperfine_levels` (second order, truncated with error estimate, or all states;
+nuclear Zeeman, lattice and open-shell quadrupole), `spin_hamiltonian` (g, A, Q, g_n tensors of a doublet, pair or singlet),
+`SpinSystem` (levels and field derivatives of transitions), `find_zefoz`. Energies in GHz.
 
 `optical.py` : magnetic-dipole line and oscillator strengths, A rates, branching ratios; Judd-Ofelt (Omega_2,4,6; U^2
 tables; fit of Omegas with covariance); crystal-field induced electric dipole with A^lambda_tp;
