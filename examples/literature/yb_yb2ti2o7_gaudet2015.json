@@ -1,0 +1,49 @@
+{
+ "title": "Yb3+ in Yb2Ti2O7: crystal field from inelastic neutron scattering",
+ "ion": "Yb3+",
+ "host": "Yb2Ti2O7",
+ "site_symmetry": "D3d",
+ "symmetry_used": "D3d",
+ "citation": "J. Gaudet, D. D. Maharaj, G. Sala, E. Kermarrec, K. A. Ross, H. A. Dabkowska, A. I. Kolesnikov, G. E. Granroth and B. D. Gaulin, Phys. Rev. B 92, 134420 (2015)",
+ "doi": "10.1103/PhysRevB.92.134420",
+ "table": "Tables I and II and the g values in the text (preprint arXiv:1507.08200v1, pp. 4-6)",
+ "units": "meV",
+ "temperature_K": 5,
+ "levels": {
+  "2F7/2": [[0, null, null], [76.706, null, null], [81.764, null, null], [116.23, null, null]]
+ },
+ "levels_are": "Table II: eigenvalues of the fitted parameters, not peak positions read from data",
+ "parameters": {
+  "convention": "stevens (2F7/2 operators), meV, local [111] axis",
+  "values": {"B20": 1.135, "B40": -0.0615, "B43": 0.315, "B60": 0.0011, "B63": 0.037, "B66": 0.005},
+  "point_charge": {"B20": 1.270, "B40": -0.0372, "B43": 0.275, "B60": 0.00025, "B63": 0.0023, "B66": 0.0024},
+  "errors": null
+ },
+ "eigenvectors": {
+  "basis": "mJ = -7/2 ... 7/2, one row per state, Table II",
+  "energies": [0, 0, 76.706, 76.706, 81.764, 81.764, 116.23, 116.23],
+  "rows": [
+   [0, 0.0866, 0, 0, -0.9283, 0, 0, 0.3616],
+   [-0.3616, 0, 0, -0.9283, 0, 0, -0.0866, 0],
+   [0.9136, 0, 0, -0.3343, 0, 0, -0.2313, 0],
+   [0, -0.2313, 0, 0, 0.3343, 0, 0, 0.9136],
+   [0, 0, -1, 0, 0, 0, 0, 0],
+   [0, 0, 0, 0, 0, -1, 0, 0],
+   [0, 0.9690, 0, 0, 0.1627, 0, 0, 0.1858],
+   [0.1858, 0, 0, -0.1627, 0, 0, 0.9690, 0]
+  ]
+ },
+ "free_ion": {},
+ "g_values": [
+  {"multiplet": "2F7/2", "level": 0, "g_par": 1.85, "g_par_error": 0.10, "g_perp": 3.62, "g_perp_error": 0.15, "source": "text p. 4: calculated from the fitted field, errors from the sensitivity of the fit; z is the local [111] axis"}
+ ],
+ "hyperfine": {},
+ "published_fit": {"rms": null, "n_levels": null, "n_parameters": 6},
+ "transcribed_from": "paper",
+ "checked": "2026-12-22: PDF text layer against page images of Tables I and II (preprint)",
+ "notes": [
+  "Read from the arXiv preprint (v1); the journal version was not compared.",
+  "The fit is to powder spectra (energies and intensities), which are shown as figures only.",
+  "Table III (oxygen vacancy) and Table IV (B site) are point-charge calculations, not transcribed."
+ ]
+}
