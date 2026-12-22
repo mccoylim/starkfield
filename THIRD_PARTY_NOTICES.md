@@ -13,7 +13,7 @@ files go back to the f-shell tables of Hannah Crosswhite.
 
 https://github.com/asche1/PyCrystalField, by Allen Scheie; J. Appl. Cryst. 54, 356 (2021),
 doi:10.1107/S160057672001554X. Radial integrals, shielding factors, transition-metal spin-orbit constants and the Ni3+
-form-factor coefficients are ported from it; the original sources it names are cited in each data file.
+form-factor coefficients are ported from it; each data file cites the original sources and lists the values changed here.
 Its table of operator conversion factors is used in the tests. The coupling of an ion to phonons (`phonon.py`)
 covers the physics of its `PhononCEFlib.py` and is compared with it in the tests.
 

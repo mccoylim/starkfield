@@ -1,13 +1,16 @@
 # Ported from PyCrystalField (GPL-3.0), A. Scheie, J. Appl. Cryst. 54, 356 (2021),
 # doi:10.1107/S160057672001554X, file src/pcf_lib/RadialIntegrals_TM.txt.
-# Source (as stated by PyCrystalField): M. W. Haverkort, PhD thesis, Cologne (2005),
-# arXiv:cond-mat/0505214; values for 5d ions and others not tabulated there were computed by
-# the PyCrystalField author with NIST data (https://data.nist.gov/od/id/6CF509047B474AC9E05324570681DE731930).
-# PyCrystalField does not mark which row has which of the two origins.
+# Sources, traced row by row:
+# (a) M. W. Haverkort, PhD thesis, Cologne (2005), arXiv:cond-mat/0505214, appendix A (Hartree-Fock,
+#     ground configuration): Ti2+ Ti3+ V2+ V3+ Cr2+ Cr3+ Mn2+ Mn3+ Mn4+ Fe2+ Fe3+ Co2+ Co3+ Ni2+
+#     Ni3+ Cu2+ Zr+ Tc4+ Ru3+ Rh3+ Pd2+ Pd3+ Pd4+ Cd3+.
+# (b) all other rows: computed by the PyCrystalField author with NIST data
+#     (https://data.nist.gov/od/id/6CF509047B474AC9E05324570681DE731930), as that package states.
+# Changed here, because PyCrystalField differs from (a) and breaks the trends of the series:
+# Zr+ (4.102, 25.077), Pd4+ (0.545, 0.519), Cd3+ (0.732, 1.739); and <r^4> of Cu2+ (0.210), a slip
+# in copying (a).
 # <r^2> in angstrom^2, <r^4> in angstrom^4. No shielding factors are given.
-# Rows marked "doubtful" are kept as published by PyCrystalField, but do not rely on them. They
-# break the contraction of <r^2> with charge and along the series or the smooth trend of
-# <r^4>/<r^2>^2; starkfield logs a warning when they are used.
+# starkfield logs a warning when a row marked "doubtful" is used.
 # ion,r2,r4[,doubtful: reason]
 Ti2+,0.699,1.075
 Ti3+,0.538,0.587
@@ -30,9 +33,9 @@ Co3+,0.302,0.200
 Co6+,0.206,0.081
 Ni2+,0.325,0.256
 Ni3+,0.275,0.168
-Cu2+,0.295,0.210
+Cu2+,0.295,0.214
 Y2+,1.535,4.173
-Zr+,4.102,25.077,doubtful: <r^2> is 3.2 times that of Zr2+ and 2.7 times what the small-Q limit of the Zr+ <j2> form factor implies
+Zr+,1.734,6.062
 Zr2+,1.282,2.940
 Zr3+,1.072,1.932
 Nb3+,0.935,1.482
@@ -50,10 +53,10 @@ Rh3+,0.610,0.649
 Rh4+,0.546,0.497
 Pd2+,0.617,0.705
 Pd3+,0.555,0.540
-Pd4+,0.545,0.519,doubtful: hardly smaller than Pd3+ and equal to Rh4+; <r^4>/<r^2>^2 is that of the 3+ ions
+Pd4+,0.507,0.434
 Ag2+,0.550,0.559
 Ag3+,0.499,0.437
-Cd3+,0.732,1.739,doubtful: <r^2> rises from Ag3+ where the series contracts; <r^4>/<r^2>^2 is 3.3 against 1.7 to 1.8 for all other 4d 3+ ions
+Cd3+,0.467,0.385
 Hf2+,1.372,3.284
 Hf3+,1.162,2.212
 Ta2+,1.209,2.545

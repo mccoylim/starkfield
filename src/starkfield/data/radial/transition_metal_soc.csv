@@ -1,14 +1,21 @@
 # Ported from PyCrystalField (GPL-3.0), A. Scheie, J. Appl. Cryst. 54, 356 (2021),
 # doi:10.1107/S160057672001554X, file src/pcf_lib/SpinOrbitCouplingConstants_TM.txt.
-# Sources (as stated by PyCrystalField): S. Koseki, N. Matsunaga, T. Asada, M. W. Schmidt and
-# M. S. Gordon, J. Phys. Chem. A 123, 2325 (2019), doi:10.1021/acs.jpca.8b09218 (experimental
-# or PMT values preferred); Fe3+, Mn2+, Ru3+ from Haverkort, arXiv:cond-mat/0505214; W6+ from
-# M. Vijayakumar and M. S. Gopinathan, J. Mol. Struct. THEOCHEM 361, 15 (1996),
-# doi:10.1016/0166-1280(95)04297-0.
+# Sources, traced row by row:
+# (a) S. Koseki, N. Matsunaga, T. Asada, M. W. Schmidt and M. S. Gordon, J. Phys. Chem. A 123, 2325
+#     (2019), doi:10.1021/acs.jpca.8b09218, supporting information, tables S5 to S7: all rows not
+#     named below. Of its columns "Expt(M)" is used where it has a value; "PMT" (semi-empirical) for
+#     Co3+ Ni3+ Mo2+ Hf2+ Hf3+ Ta3+ Ta4+ W3+ W5+ Re6+; "SCS" for W4+; "Expt(F)" for Tc4+ Ru4+ Ru6+
+#     Rh3+ Pd3+ Pd4+ Ag3+ W2+ Re3+ Re4+ Os4+ Os5+ Ir5+ Ir6+. The authors call their own
+#     values for third-row ions, from the Lande interval rule, not reliable.
+# (b) Haverkort, arXiv:cond-mat/0505214, appendix A (Hartree-Fock): Mn2+ Fe3+ Ru3+ Rh4+.
+# (c) W6+: M. Vijayakumar and M. S. Gopinathan, J. Mol. Struct. THEOCHEM 361, 15 (1996),
+#     doi:10.1016/0166-1280(95)04297-0, as PyCrystalField states; not checked.
+# (d) no source found: Ta2+ Os2+ Os6+ Os7+ Ir2+ Ir3+ Pt2+ Pt4+ Au3+ (marked doubtful).
+# Changed here: W2+ (2500 in PyCrystalField, which is the value of (a) for Re3+), Re3+ (5800), Pd3+
+# (1211, the "PMT" value, smaller than Pd2+) and Rh4+ (1350, not in (a), equal to Ru4+).
 # One-electron spin-orbit constant in cm^-1. The sign is PyCrystalField's (negative for
 # ions it treats as more than half filled); starkfield uses the magnitude.
-# zeta should grow with charge and along a series. Rows that break this, compared with their
-# neighbours, are marked "doubtful"; starkfield logs a warning when they are used.
+# starkfield logs a warning when a row marked "doubtful" is used.
 # ion,zeta_signed[,doubtful: reason]
 Ti2+,121
 Ti3+,154
@@ -48,35 +55,35 @@ Ru4+,1350
 Ru6+,1700
 Rh2+,-1194
 Rh3+,-1360
-Rh4+,1350,doubtful: smaller than Rh3+ and equal to Ru4+
+Rh4+,1541
 Pd2+,-1293
-Pd3+,-1211,doubtful: smaller than Pd2+ and Rh3+
+Pd3+,-1640
 Pd4+,-1830
 Ag2+,-1843
 Ag3+,-1930
 Cd3+,-2325
 Hf2+,1370
 Hf3+,1877
-Ta2+,2000
+Ta2+,2000,doubtful: no source found; the calculations of Koseki et al. give 1791 to 2441
 Ta3+,2254
 Ta4+,2643
-W2+,2500
+W2+,1500,doubtful: from the column Expt(F), which has 1800 for W3+ where PMT has 2686
 W3+,2686
 W4+,3108
 W5+,3483
-W6+,5070,doubtful: 5d0 has no open 5d shell; larger than Re6+
-Re3+,5800,doubtful: 1.8 times Re4+ and larger than every other 5d 3+ ion
+W6+,5070,doubtful: 5d0 has no open 5d shell
+Re3+,2500,doubtful: from the column Expt(F), which has 1800 for W3+ where PMT has 2686
 Re4+,3300
 Re6+,4398
-Os2+,-2200,doubtful: smaller than W2+
+Os2+,-2200,doubtful: no source found; the calculations of Koseki et al. give 2098 to 2572
 Os4+,4000
 Os5+,4500
-Os6+,5200
-Os7+,5200
-Ir2+,-3900
-Ir3+,-3050,doubtful: smaller than Ir2+
+Os6+,5200,doubtful: no source found; the calculations of Koseki et al. give 4629 to 5805
+Os7+,5200,doubtful: no source found; the calculations of Koseki et al. give 4346 to 5818
+Ir2+,-3900,doubtful: no source found; the calculations of Koseki et al. give 3355 to 4149
+Ir3+,-3050,doubtful: no source found; the calculations of Koseki et al. give 3007 to 3196
 Ir5+,5500
 Ir6+,6000
-Pt2+,-4500
-Pt4+,-3700,doubtful: smaller than Pt2+ and Os4+
-Au3+,-5200
+Pt2+,-4500,doubtful: no source found; the calculations of Koseki et al. give 3858 to 4810
+Pt4+,-3700,doubtful: no source found; the calculations of Koseki et al. give 3620 to 3790
+Au3+,-5200,doubtful: no source found; the calculations of Koseki et al. give 5062 to 5751

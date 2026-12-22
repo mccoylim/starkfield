@@ -11,7 +11,7 @@ from starkfield.angular import clebsch_gordan
 from starkfield.constants import G_S
 from starkfield.ion import SUPPORTED_IONS, electron_configuration
 
-# Stevens (1952); Hutchings, Solid State Phys. 16, 227 (1964), Table VII
+# Stevens (1952); Hutchings, Solid State Phys. 16, 227 (1964)
 STEVENS = {
     "Ce3+": ("2F5/2", F(-2, 35), F(2, 315), F(0)),
     "Pr3+": ("3H4", F(-52, 2475), F(-4, 5445), F(272, 4459455)),

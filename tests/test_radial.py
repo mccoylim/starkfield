@@ -17,7 +17,7 @@ def test_ion_names_and_shells():
                 "Cu2+": (2, 9), "Ru3+": (2, 5), "Pt4+": (2, 6)}
     assert {ion: shell_of(ion) for ion in expected} == expected
     assert all(shell_of(ion) and radial_integrals(ion)[2] > 0 for ion in ions())
-    assert radial_integrals("Zr+")[2] == 4.102 and spin_orbit("Zr+") == 347
+    assert radial_integrals("Zr+")[2] == 1.734 and spin_orbit("Zr+") == 347
     with pytest.raises(ValueError):
         shell_of("O2-")
 
@@ -32,9 +32,14 @@ def test_published_values_and_units():
     assert radial_integrals("U4+", units="au")[6] == pytest.approx(47.774)
     assert shielding_factors("U4+") == {}
     # Haverkort (2005) is tabulated in angstrom
-    assert radial_integrals("Cu2+") == {2: 0.295, 4: 0.210}
-    assert radial_integrals("Cu2+", units="au")[4] == pytest.approx(0.210 / A0_ANGSTROM**4)
+    assert radial_integrals("Cu2+") == {2: 0.295, 4: 0.214}
+    assert radial_integrals("Cu2+", units="au")[4] == pytest.approx(0.214 / A0_ANGSTROM**4)
     assert spin_orbit("Cu2+") == 829 and spin_orbit("Ti3+") == 154
+    # rows that differ from PyCrystalField: Haverkort (2005); Koseki et al. (2019), tables S6, S7
+    assert radial_integrals("Pd4+") == {2: 0.507, 4: 0.434}
+    assert radial_integrals("Cd3+") == {2: 0.467, 4: 0.385}
+    assert spin_orbit("Rh4+") == pytest.approx(0.191 * 8065.544, abs=0.6)        # eV
+    assert [spin_orbit(x) for x in ("Pd3+", "W2+", "Re3+")] == [1640, 1500, 2500]
     with pytest.raises(KeyError):
         radial_integrals("Ce4+")
 
@@ -72,10 +77,11 @@ def pairs(table):
 
 
 def test_trends_of_the_transition_metals():
-    """Without the doubtful rows, d shells contract and zeta grows along a series and with charge."""
+    """Without the doubtful rows, d shells contract; zeta grows along a series and with charge."""
     doubt_r, doubt_soc = (_doubts(f"transition_metal_{x}.csv") for x in ("r", "soc"))
-    assert set(doubt_r) == {"Zr1+", "Pd4+", "Cd3+", "W6+"}
-    assert set(doubt_soc) == {"Rh4+", "Pd3+", "W6+", "Re3+", "Os2+", "Ir3+", "Pt4+"}
+    assert set(doubt_r) == {"W6+"}
+    assert set(doubt_soc) == {"Ta2+", "W2+", "W6+", "Re3+", "Os2+", "Os6+", "Os7+",
+                              "Ir2+", "Ir3+", "Pt2+", "Pt4+", "Au3+"}
     r2 = {ion: radial_integrals(ion)[2] for ion in ions()
           if shell_of(ion)[0] == 2 and ion not in doubt_r}
     zeta = {ion: z for ion, z in _soc().items() if ion not in doubt_soc}
@@ -85,7 +91,7 @@ def test_trends_of_the_transition_metals():
 
 def test_doubtful_rows_are_reported(caplog):
     with caplog.at_level(logging.WARNING, "starkfield"):
-        radial_integrals("Zr2+"), spin_orbit("Zr+")
+        radial_integrals("Zr+"), spin_orbit("Zr+")
         assert not caplog.records
-        radial_integrals("Zr+"), spin_orbit("Re3+")
-    assert ["Zr+" in caplog.messages[0], "Re3+" in caplog.messages[1]] == [True, True]
+        radial_integrals("W6+"), spin_orbit("Re3+")
+    assert ["W6+" in caplog.messages[0], "Re3+" in caplog.messages[1]] == [True, True]

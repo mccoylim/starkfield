@@ -15,6 +15,8 @@ First version.
 
 ### Changes during review, before the first release
 
+- Radial integrals of Cu2+, Zr+, Pd4+ and Cd3+ and spin-orbit constants of Rh4+, Pd3+, W2+ and Re3+
+  corrected against the original sources; the data files name the source of every row.
 - The default of `offset` (`LevelFit`, problem files) is `"auto"`: `"common"` if the level observed at 0
   has its own sigma, else `"ground"`. `result.offset` and the summary name the one used.
 - LiYF4 set: the ratios of the paper (M4/M0 = 0.38, P4/P2 = 0.75, P6/P2 = 0.5) and the full magnetic

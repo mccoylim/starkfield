@@ -172,7 +172,7 @@ def test_convention_names():
             call()
 
 
-# explicit Cartesian harmonics on the unit sphere (Hutchings 1964, tables V and VI, up to the
+# explicit Cartesian harmonics on the unit sphere (Hutchings 1964, up to the
 # common factor), Re for m >= 0 and Im for m < 0 of (x + iy)^|m|
 CARTESIAN = {
     (2, 0): lambda x, y, z: 3 * z**2 - 1,
