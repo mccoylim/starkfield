@@ -24,7 +24,7 @@ multiplet centre reproduces exactly; "dof" is informative levels minus centres a
 | 9 Yb2Ti2O7, neutrons | Gaudet 2015 (preprint) | levels, wavefunctions, g_z and g_perp | g 1.85, 3.62 | 1.99, 3.75, also from their wavefunctions | levels agree; printed g do not follow |
 | 10 Cr3+:Al2O3 (3d3) | Fairbank 1975 levels, Gen 2020 parameters | rms of 13 line and band positions; ground splitting | 743 (their set, our code, not fitted to these data); 11.46 GHz measured | 67 with seven fitted parameters; 4.9 +- 2.3 GHz predicted, which misses the measured 11.46 | levels fit with Trees alpha; the positions do not determine the ground splitting |
 | 11 U3+:LaCl3 | Carnall 1989 (ANL-89/39) | calculated levels; rms, 82 levels | their calculated column: 25.15 | levels from their parameters to 1.26 rms; 25.26; 25.01 with their 17 parameters refitted | their fit comes out; ground g not reproduced (3.88, 2.15; EPR 4.153, 1.520) |
-| 12 Nd3+:NdGaO3, field maps | Hiraishi 2026 data, Novak 2013 field | slopes of optical lines, GHz/T | 13.58 (b, pi), 12.82 (c, pi), 23.20 (c, sigma), from the published field | ratios 0.93-1.00, 1.11-1.18, 0.93-1.04; exchange field 0.93-1.22 T | b pi agrees, c pi does not; a bending c sigma branch is not explained |
+| 12 Nd3+:NdGaO3, field maps | Hiraishi 2026 data, Novak 2013 field | slopes of optical lines, GHz/T | 13.58 (b, pi), 12.82 (c, pi), 23.20 (c, sigma), from the published field | ratios 0.93-1.00, 1.11-1.18, 0.93-1.04; R1 split 9.6-12.7 GHz at B = 0 if sigma and pi share a position without exchange | b pi agrees, c pi does not; moment and spin exchange not told apart; a bending c sigma branch is not explained |
 | 13 Yb3+:CaF2, uniaxial stress | Calvo 1974 | two stress coefficients of g, 10^-6 per kg/cm^2 | 2.10, -0.60 measured | point charges 3.65, -1.13; shielded 1.47, -0.43; nothing fitted | signs agree; ratio agrees if the ligands follow the crystal (internal strain not modelled); sizes are off by factors 0.7-1.9; the paper's trigonal calculation has a factor 2 |
 
 The parameter counts differ in case 3 (see there). In the other rows that compare rms, both sides
@@ -273,7 +273,8 @@ Open data (CC-BY 4.0): transmission of the Z1 to R1 transition below 40 mK again
 crystal field is Novak et al.'s, calculated from first principles, so nothing was fitted to optical
 data. Our g values of the ground doublet along a, b, c and at 45 degrees are 1.998, 2.734, 2.574,
 1.905 against their printed 1.998, 2.735, 2.576, 1.907. Only the narrow lines 250 GHz above the main
-lines are used (the paper takes them for ions next to defects).
+lines are used (the paper takes them for ions next to defects). Numbers below are printed by the
+script, with `--full` for the ranges, unless a test of `tests/test_examples.py` is named.
 
 **Selection rules.** The Nd site has one mirror, normal to c (Cs), and each of the doublets Z1 and R1
 has one state of each mirror parity. Light with its electric field along b (sigma) is even under the
@@ -290,75 +291,90 @@ same (1.00) with B along b.
 populations at 40 mK, pumping 0. Along b above 2 T the sublattices are equivalent and a field along b
 cannot be told from the line position. The noise of the maps along c rises with frequency, so each
 frequency row has its own sigma (fifth differences along the spectra, a straight line in f); at the
-lines it is 10-20 % above that of a line-free window below them.
+lines it is 10-20 % above that of a line-free window below them (`test_nd_ndgao3_noise`).
 
 **Slopes**, one map at a time. Fitted: the line position, one width and the factor on the field, the
 two line strengths and a quadratic background in each spectrum. The calculated slope is a prediction.
 
 | line | calculated, GHz/T | measured / calculated | over field ranges and frequency windows |
 |---|---|---|---|
-| B along b, pi, 2-3 T | 13.58 | 0.961 | 0.93-1.00 |
-| B along c, pi, 0-0.5 T | 12.82 | 1.159 | 1.11-1.18 |
-| B along c, sigma, 0-0.5 T | 23.20 | 0.998 (not agreement) | 0.93-1.04 |
+| B along b, pi, 2-3 T | 13.58 | 0.96 | 0.93-1.00 |
+| B along c, pi, 0-0.5 T | 12.82 | 1.16 | 1.11-1.18 |
+| B along c, sigma, 0-0.5 T | 23.20 | 1.00 (not agreement) | 0.93-1.04 |
 
 - B along b, pi agrees to within 8 %.
 - B along c, sigma: the factor averages a straight and a bending branch and depends on the fields.
 - B along c, pi does not agree. It assumes that the two branches meet at B = 0, as they do for a
-  constant exchange field; a direct fit of the positions with a free intercept goes down to 1.05.
+  constant exchange field; a straight line through the positions with a free intercept gives 1.10
+  (`test_nd_ndgao3_pi_c_depends_on_the_intercept`).
 - With this assumption the slopes along c give g_c = 2.72 (2.57-2.81) for Z1 (calculated 2.57) and
   0.59 (0.51-0.67) for R1 (calculated 0.74).
 
-**Exchange field.** Without one, the two states of a Kramers doublet coincide at B = 0, and sigma and
-pi would sit at one frequency. They are about 12 GHz apart (dips read without the package: 265.0 and
-252.2-253.2 GHz). Sigma and pi along c are therefore fitted together with one position, assuming that
-they belong to the same ions. Fitted: the position, b, two widths, two slope factors. The maps hold
-two positions at B = 0 and two slopes, so b is a measurement given the calculated g, not a test:
-b = 1.16 T (0.93-1.22 over field ranges; frequency windows change it by 0.01), a splitting of R1 of
-12.1 GHz (9.6-12.7). The slope factors stay 0.93-1.04 (sigma) and 1.11-1.17 (pi). With the field,
-chi2 falls by 11300; on 104 pairs of maps simulated without it, by 21 at most.
+**The offset between sigma and pi.** Without exchange the two states of a Kramers doublet coincide
+at B = 0, and sigma and pi of one ion would sit at one frequency. Their dips in the three spectra up
+to 0.05 T are at 265.0-265.3 and 252.4-252.8 GHz (`test_nd_ndgao3_exchange_fit`).
 
-What the exchange field acts on, moment or spin only, changes the splittings of Z1 and R1 by
-different factors. The paper's exchange constants (-0.65 K to four neighbours, +0.07 K to two) split
-Z1 by 2.74 K:
+- **The maps alone do not show that this is exchange.** Two positions, one for each polarisation,
+  and no field fit exactly as well as one position and a field: chi2 8689 up to 0.5 T and 25604 up to
+  0.85 T, both ways.
+- **If sigma and pi have one position without exchange**, the offset is the splitting of R1: 12.1 GHz
+  (9.6-12.7 over field ranges and windows), a field on R1 of 1.16 T (0.93-1.22) on the moment or
+  0.71 T on the spin. This is a measurement with the calculated g, not a test of them. The slope
+  factors stay 0.93-1.04 (sigma) and 1.11-1.17 (pi).
+- From one position without a field to one position with it chi2 falls by 11333; on 104 pairs of
+  maps simulated without it, by 13 at most (`calibrate(104, seed=0)` in the script, which `main`
+  does not call). That shows an offset between the two maps, not its cause.
 
-| exchange on | g_c that it sees, Z1, R1 | b that splits Z1 by 57.1 GHz | then R1 is split by | b fitted to the maps |
+**Moment or spin cannot be told apart.** Half of the splitting of Z1 is part of the line position, so
+the maps do not measure the exchange field on Z1. They only require that the two ground states of a
+sublattice do not cross below 0.85 T. `InFieldFit` has one field for both multiplets, which on the
+spin splits Z1 by 21-23 GHz only: the doublet then crosses near 0.6 T, and chi2 up to 0.85 T is about
+10000 above that of the moment. With a field of its own on Z1
+(`test_nd_ndgao3_ground_splitting` makes these states outside the module) the spin fits as well:
+
+| exchange on the spin, Z1 split by | 23 GHz | 30 GHz | 34 GHz | 52 GHz |
+|---|---|---|---|---|
+| chi2, 0-0.85 T (moment, one field: 25604) | 36424 | 26605 | 25590 | 25603 |
+
+The splitting of Z1 has to be above about 33 GHz, on the moment or on the spin. Free populations do
+not replace it: with the pumping free the one-field spin fit stays more than 5000 above.
+
+| exchange on | g along c that it sees, Z1, R1 | field that splits Z1 by 57.1 GHz | R1 is then split by | field on R1 that gives 12.1 GHz |
 |---|---|---|---|---|
 | moment, L + 2S | 2.57, 0.74 | 1.58 T | 16.4 GHz | 1.16 T |
-| spin, 2S | 2.07, 1.21 | 1.97 T | 33.5 GHz | 0.72 T |
+| spin, 2S | 2.07, 1.21 | 1.97 T | 33.5 GHz | 0.71 T |
 
-- The maps measure the splitting of R1 only (half of that of Z1 is part of the line position), and
-  either form fits it with its own b. From the splittings alone they cannot be told apart.
-- The slopes of the lines in field can tell them apart. On the spin with b = 0.72 T, the ground
-  doublet of one sublattice would cross near 0.6 T and its line would jump; the data show a straight
-  line. chi2 of spin minus moment is 0 for fields up to 0.3 T, 71-76 up to 0.5 T and 10400-11400 up
-  to 0.85 T. A spin exchange with one field for both states is not what these maps show. A second
-  constant for the excited state is not in the module.
-- Against the printed constants the measured 12 GHz is below the 16.4 GHz of "moment" and far below
-  the 33.5 GHz of "spin". The satellite ions sit next to a defect, so their neighbours need not be
-  those of the bulk: this is not a test of the constants.
+The 57.1 GHz are the 2.74 K of the paper's exchange constants (-0.65 K to four neighbours, +0.07 K to
+two). The measured offset is below the 16.4 GHz of "moment" and far below the 33.5 GHz of "spin". The
+satellite ions sit next to a defect, so their neighbours need not be those of the bulk, and the
+assumption above may not hold for them: this is not a test of the constants.
 
 **The bending sigma branch is not explained.** Read from the spectra alone, the slope of the upper
 branch is 23, 13 and 2 GHz/T over 0.1-0.3, 0.3-0.6 and 0.5-0.85 T, while the lower one stays at
-24-26. At 0.8 T the upper branch is about 7 GHz below the calculated straight line.
+24-26. At 0.8 T the upper branch is about 7 GHz below the calculated straight line
+(`test_nd_ndgao3_sigma_c_bends`).
 
 - It is not the nonlinear Zeeman effect: the whole 4f3 basis (364 states) moves the line by 0.04 GHz,
   upwards (0.4 GHz at 2.4 T). The next level is 88 cm^-1 above Z1 and 121 cm^-1 above R1.
-- It is not a constant exchange field, in any direction, on the moment or on the spin. The line goes
-  from the lower ground state to the upper excited one: the largest eigenvalue of a matrix linear in
-  B minus the smallest of another, which is convex in B. Such a branch bends up, if at all.
-- Fields with free components across c on each sublattice lower chi2 by 370 (0-0.5 T), against at
-  most 18 on 104 simulations without them. This is not taken as a detection of a tilted field: there
-  are many minima, the pi slope factor moves from 1.16 to about 1.5, and the reduced chi2 stays near
-  1.5 (2.5 for 0-0.85 T). The extra parameters take up what the model misses.
-- The paper suspects a changing exchange field. In a two-sublattice mean field, each sublattice
-  following the magnetisation of the other, the bend needs 0.33 K (0.6 K with the b of the printed
-  constants) where 40 mK was measured, and the upper pi branch then bends by 3.9 GHz. It departs from
-  a straight line by 1-2 GHz, but the lower pi branch, where no bend is predicted, departs by
-  0.8-4.5 GHz: the pi positions cannot decide this.
+- It is not a constant exchange field, in any direction, on the moment or on the spin, the same or
+  not on the two multiplets. The line goes from the lower ground state to the upper excited one: the
+  largest eigenvalue of a matrix linear in B minus the smallest of another, which is convex in B.
+  Such a branch bends up, if at all.
+- Fields with free components across c on each sublattice lower chi2 by 370 up to 0.5 T, against at
+  most 19 on 104 simulations without them, and by 2000 up to 0.85 T. This is not taken as a detection
+  of a tilted field: the pi slope factor moves from 1.16 to about 1.5 and the reduced chi2 stays at
+  1.5 (2.5 up to 0.85 T). The extra parameters take up what the model misses.
+- The paper suspects a changing exchange field. In a two-sublattice mean field with one field for
+  both multiplets, each sublattice following the magnetisation of the other, the bend needs 0.33 K
+  (0.6 K with the field of the printed constants) where 40 mK was measured, and the upper pi branch
+  then bends by 3.9 GHz. It departs from a straight line by 1-2 GHz, but the lower pi branch, where
+  no bend is predicted, departs by 0.8-4.5 GHz: the pi positions cannot decide this
+  (`test_nd_ndgao3_mean_field_would_need_heating`).
 
-Not used: sigma with B along b, which has a second line 5-8 GHz above the main one that a single
-transition cannot fit; the lines along c above 0.85 T (the paper's intermediate phase starts at about
-1.1 T); and the antiferromagnetic phase with B along b.
+Not used: sigma with B along b (not in the shipped file), whose line has a shoulder on its high side,
+about 5 GHz above the dip at 2 T and 2 GHz at 3 T (read by eye from the authors' file), which one
+transition does not give; the lines along c above 0.85 T (the paper's intermediate phase starts at
+about 1.1 T); and the antiferromagnetic phase with B along b.
 
 **About `InFieldFit` on these maps.**
 
@@ -366,15 +382,18 @@ transition cannot fit; the lines along c above 0.85 T (the paper's intermediate 
   of the same parity stood in before (the transition is not magnetic-dipole allowed). One ion with a
   free operator has two minima for pi along c, at 0.78 and 1.17 of the calculated slope, the wrong
   one lower (chi2 3809 and 4011). The rule removes it; so do the two sublattices, with which the rule
-  costs less than 1 in chi2. The exchange field accounts for the sigma to pi offset at B = 0 and
-  ties the two maps together.
+  costs less than 1 in chi2 (`test_nd_ndgao3_free_operator_has_two_minima`). The exchange field lets
+  sigma and pi share a position.
 - Not improved: the slopes. Pi along c stays 11-18 % above the calculated one, and the sigma branch
   bends.
-- Open: the residuals are 1.2-1.4 times the noise and correlated (weak lines that the model does not
-  have, and the bending), so the statistical errors (below 0.02 on a slope factor) are too small;
-  use the ranges. One spectrum of the pi map has a dark spot (0.72 T, 231 GHz); windows that hold it
-  have a larger chi2 at high field, and masking it moves no slope by more than 0.006. The exchange
-  field is not self-consistent, so it cannot follow moments that change with the applied field.
+- Missing: an exchange field for each multiplet. With one field, the ground splitting that a fit
+  implies need not be the crystal's.
+- Open: the residuals are 1.2-1.9 times the noise, over the maps and field ranges, and correlated
+  (weak lines that the model does not have, and the bending), so the statistical errors (below 0.02
+  on a slope factor) are too small; use the ranges. One spectrum of the pi map has a dark spot
+  (0.725 T, 231 GHz): masking 3 GHz around it moves no slope by as much as 0.01, but takes about 6000
+  off chi2 in the field ranges that hold it (`test_nd_ndgao3_dark_spot`). The exchange field is not
+  self-consistent, so it cannot follow moments that change with the applied field.
 
 ## 13. Yb3+ in CaF2 under uniaxial stress (`13_yb_caf2_stress.py`)
 

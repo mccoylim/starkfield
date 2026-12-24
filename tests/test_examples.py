@@ -17,6 +17,7 @@ import pytest
 from starkfield import Hamiltonian, Ion
 from starkfield.angular import wigner3j
 from starkfield.constants import G_S, K_B, MU_B
+from starkfield.fit import infield
 from starkfield.magnetism import zeeman_operators
 
 EXAMPLES = Path(__file__).parents[1] / "examples"
@@ -510,6 +511,10 @@ def test_nd_ndgao3_sigma_c_bends():
     assert slope_of(B, up, 0.6, 0.8) < 8
     assert 2 * np.polyfit(B, up, 2)[0] < -30                     # GHz/T^2
     assert abs(2 * np.polyfit(B, down, 2)[0]) < 8
+    # the slopes quoted: positions good to 0.3 GHz over 0.2-0.35 T give about 1 GHz/T
+    for part, upper in (((0.1, 0.3), 23), ((0.3, 0.6), 13), ((0.5, 0.85), 2)):
+        assert slope_of(B, up, *part) == pytest.approx(upper, abs=1)
+        assert -slope_of(B, down, *part) == pytest.approx(25, abs=1.5)
     for part in ((0.2, 0.5), (0.5, 0.8)):
         assert abs(-slope_of(B, down, *part) / 23.20 - 1) < 0.1
     # at 0.8 T about 7 GHz below the calculated straight line from the position at B = 0
@@ -554,37 +559,55 @@ def test_nd_ndgao3_pi_c_depends_on_the_intercept():
     through_zero = np.dot(B, half) / np.dot(B, B) / 12.82
     free, intercept = np.polyfit(B, half, 1) / [12.82, 1]
     assert 1.12 < through_zero < 1.18
-    assert 1.03 < free < 1.12 and intercept > 0.2
+    near(free, 1.10, 0.02)                  # a line with its own intercept: error about 0.01
+    assert intercept > 0.2
+
+
+# Tolerances of numbers fitted to the NdGaO3 maps. The last quoted digit differs between library
+# versions, so each follows from the error of the number. Slope factors: statistical errors 0.003 to
+# 0.018 (and too small: the residuals are 1.2 to 1.9 times the noise).
+SLOPE_TOL = 0.01
+
+
+def near(value, expected, tolerance):
+    np.testing.assert_allclose(value, expected, rtol=0, atol=tolerance)
 
 
 def test_nd_ndgao3_one_map_slopes():
     """The first field range and window of each map; pi with B || b also by peak tracking, and the
     slope does not depend on the exchange field that is held."""
     fit_map = ndgao3()["fit_map"]
-    for name, ratio in (("sigma_c", 0.998), ("pi_c", 1.159), ("pi_b", 0.961)):
+    for name, ratio in (("sigma_c", 1.00), ("pi_c", 1.16), ("pi_b", 0.96)):
         result = fit_map(name)
-        close(abs(result.values[f"{name}.scale"]), ratio, 3)
+        near(abs(result.values[f"{name}.scale"]), ratio, SLOPE_TOL)
         if name == "pi_b":
             B, (line,) = positions(name, (2.0, 3.0), lambda b: (257.8 + 13.4 * (b - 2),), 4.0)
             assert abs(slope_of(B, line, 2.0, 3.0) / (ratio * 13.58) - 1) < 0.04
         else:
             other = fit_map(name, b=1.5)
-            assert abs(other.values[f"{name}.scale"] - result.values[f"{name}.scale"]) < 0.007
+            near(other.values[f"{name}.scale"], result.values[f"{name}.scale"], SLOPE_TOL)
 
 
 def test_nd_ndgao3_exchange_fit():
     """Sigma and pi with one position: the fitted field is the offset at B = 0 (read here from the
-    spectra alone) in units of g(R1) mu_B; on the moment it fits better than on the spin."""
-    fit_exchange = ndgao3()["fit_exchange"]
-    moment, spin = (fit_exchange((0, 0.5), exchange=form)[0] for form in ("moment", "spin"))
+    spectra alone) in units of g(R1) mu_B. Two positions and no exchange fit as well. With one
+    field for both multiplets the spin fits worse than the moment."""
+    ns = ndgao3()
+    moment, spin = (ns["fit_exchange"]((0, 0.5), exchange=form)[0] for form in ("moment", "spin"))
     b = moment.values["sigma_c.exchange_z0"]
-    close(b, 1.163, 3)
+    near(b, 1.16, 0.01)                                 # statistical error 0.004 T
     split = 0.7416 * MU_B * 29.9792458 * b
-    close(split, 12.1, 1)
-    offsets = [positions(name, (0, 0.05), lambda _, x=start: (x,), 6)[1].mean()
-               for name, start in (("sigma_c", 266), ("pi_c", 253.5))]
-    assert split == pytest.approx(offsets[0] - offsets[1], abs=1.0)
-    assert spin.chi2 - moment.chi2 == pytest.approx(72, abs=2)
+    near(split, 12.1, 0.1)                              # the same error in GHz
+    apart = sum(ns["fit_map"](name, (0, 0.5), b=0.0, pumping=1.0).chi2
+                for name in ("sigma_c", "pi_c"))
+    # chi2 of 5000 pixels is uncertain by about 100: a few units are the same fit
+    near(apart, moment.chi2, 2)
+    near(spin.chi2 - moment.chi2, 72, 5)
+    dips = [positions(name, (0, 0.05), lambda _, x=start: (x,), 6)[1].ravel()
+            for name, start in (("sigma_c", 266), ("pi_c", 253.5))]
+    for found, (low, high) in zip(dips, ((265.0, 265.3), (252.4, 252.8))):
+        assert low - 0.2 < found.min() and found.max() < high + 0.2    # pixels of 0.5 GHz
+    assert split == pytest.approx(dips[0].mean() - dips[1].mean(), abs=1.0)
 
 
 def test_nd_ndgao3_noise():
@@ -613,16 +636,21 @@ def test_nd_ndgao3_noise():
 def test_nd_ndgao3_main():
     """What the script prints by default."""
     r = run(NDGAO3)
-    for name, numbers in (("sigma_c", [0.998, 0.932, 1.043]), ("pi_c", [1.159, 1.115, 1.169]),
-                          ("pi_b", [0.961, 0.933, 0.995])):
+    for name, numbers in (("sigma_c", [1.00, 0.93, 1.04]), ("pi_c", [1.16, 1.11, 1.17]),
+                          ("pi_b", [0.96, 0.93, 1.00])):
         v = r["ratios"][name]
-        close([v[0], min(v), max(v)], numbers, 3)
-    close([r["rms"][name] for name in ("sigma_c", "pi_c", "pi_b")], [1.27, 1.20, 1.43])
-    close([r["rules"][name] for name in ("sigma_c", "pi_c", "pi_b")], [5.33, 3.39, 1.00])
-    literature = r["literature"]
+        near([v[0], min(v), max(v)], numbers, SLOPE_TOL)
+    # one decimal is quoted; the noise itself is known to about 10 %
+    for name, numbers in (("sigma_c", [1.2, 1.6]), ("pi_c", [1.2, 1.9]), ("pi_b", [1.4, 1.5])):
+        near([min(r["rms"][name]), max(r["rms"][name])], numbers, 0.1)
+    near([r["rules"][name] for name in ("sigma_c", "pi_c", "pi_b")], [5.33, 3.39, 1.00], 0.05)
+    for part in ((0, 0.5), (0, 0.85)):
+        near(r["apart"][part], r["moment"][0, part]["chi2"], 2)
+    literature = r["literature"]                        # no fit: printed constants and our g
     close([literature["moment"]["b"], literature["spin"]["b"]], [1.58, 1.97])
     close([literature["moment"]["Z1"], literature["moment"]["R1"], literature["spin"]["R1"]],
           [57.1, 16.4, 33.5], 1)
+    near([r["b_R1"]["moment"], r["b_R1"]["spin"]], [1.16, 0.71], 0.01)
 
 
 @pytest.mark.slow
@@ -630,28 +658,100 @@ def test_nd_ndgao3_every_window():
     """The spreads of docs/literature.md: every field range and frequency window."""
     r = run(NDGAO3, True)
 
-    def span(values, numbers, digits):
-        close([min(values), max(values)], numbers, digits)
+    def span(values, numbers, tolerance):
+        near([min(values), max(values)], numbers, tolerance)
 
-    for name, numbers in (("sigma_c", [0.932, 1.044]), ("pi_c", [1.115, 1.176]),
-                          ("pi_b", [0.926, 0.995])):
-        span(r["ratios"][name], numbers, 3)
-    close([r["g"]["Z1"][0], r["g"]["R1"][0]], [2.72, 0.59])
-    span(r["g"]["Z1"], [2.57, 2.81], 2)
-    span(r["g"]["R1"], [0.51, 0.67], 2)
+    for name, numbers in (("sigma_c", [0.93, 1.04]), ("pi_c", [1.11, 1.18]),
+                          ("pi_b", [0.93, 1.00])):
+        span(r["ratios"][name], numbers, SLOPE_TOL)
+    # sum and difference of the slopes: 0.018 * 12.8 GHz/T is 0.02 in g
+    near([r["g"]["Z1"][0], r["g"]["R1"][0]], [2.72, 0.59], 0.02)
+    span(r["g"]["Z1"], [2.57, 2.81], 0.02)
+    span(r["g"]["R1"], [0.51, 0.67], 0.02)
     joint = r["moment"].values()
     b = [v["b"] for v in joint]
-    span(b, [0.93, 1.22], 2)
-    span([r["g_splitting"]["R1"] * MU_B * 29.9792458 * x for x in b], [9.6, 12.7], 1)
-    span([v["sigma_c"] for v in joint], [0.934, 1.043], 3)
-    span([v["pi_c"] for v in joint], [1.114, 1.174], 3)
-    span([v["chi2"] / v["dof"] for v in joint], [1.47, 3.11], 2)
-    for fields, low, high in (((0, 0.3), -1, 1), ((0, 0.5), 71, 76), ((0, 0.85), 10300, 11400)):
+    span(b, [0.93, 1.22], 0.01)
+    span([r["g_splitting"]["R1"] * MU_B * 29.9792458 * x for x in b], [9.6, 12.7], 0.1)
+    span([v["sigma_c"] for v in joint], [0.93, 1.04], SLOPE_TOL)
+    span([v["pi_c"] for v in joint], [1.11, 1.17], SLOPE_TOL)
+    span([v["chi2"] / v["dof"] for v in joint], [1.5, 3.1], 0.1)
+    for fields, low, high in (((0, 0.3), -1, 1), ((0, 0.5), 65, 85), ((0, 0.85), 10000, 12000)):
         worse = [r["spin"][i, fields]["chi2"] - r["moment"][i, fields]["chi2"] for i in range(3)]
         assert low < min(worse) and max(worse) < high
-    any_field = r["any_field"]
-    close(any_field["drop"], 2046, -1)
-    close([any_field["reduced"], any_field["pi_c"]], [2.53, 1.45])
+    # many minima: which one is reached depends on the library, hence 10 %
+    for part, drop, reduced, pi_c in (((0, 0.5), 370, 1.5, 1.6), ((0, 0.85), 2040, 2.5, 1.5)):
+        numbers = r["any_field"][part]
+        assert numbers["drop"] == pytest.approx(drop, rel=0.1)
+        near([numbers["reduced"], numbers["pi_c"]], [reduced, pi_c], 0.1)
+
+
+def fit_with_ground_field(monkeypatch, ns, form, ratio, free_pumping=False):
+    """Sigma and pi along c with one position, 0-0.85 T; the exchange field on Z1 is ``ratio`` times
+    that on R1. The module has one field for both, so the states of Z1 are made here. Returns
+    FitResult, the field on R1 (T) and the splitting of Z1 (GHz)."""
+    scheme = ns["site"]().solve(ns["parameters"]())
+    g, slope = ns["splitting_g"](scheme, form), ns["SLOPE"]
+    real = infield._electronuclear
+
+    def own_field(ion, zero, key, levels, B, *rest):
+        if key == "4I9/2":
+            B = B * np.array([1, 1, 1, ratio, ratio, ratio])
+        return real(ion, zero, key, levels, B, *rest)
+
+    start = 12.1 / (g["R1"] * slope)
+    with monkeypatch.context() as patched:
+        patched.setattr(infield, "_electronuclear", own_field)
+        maps = [ns["field_map"](name, (0, 0.85)) for name in ("sigma_c", "pi_c")]
+        _, fit = ns["fit_maps"](maps, start, form, free_b=True, free_pumping=free_pumping)
+        # the position that belongs to this ground splitting
+        nu0 = (265.0 - (g["R1"] + ratio * g["Z1"]) * slope * start / 2) / 29.9792458
+        result = fit.fit(method="lm", start={
+            "sigma_c.nu0": nu0, "sigma_c.exchange_z0": start, "sigma_c.scale": 1.0,
+            "pi_c.scale": 1.0, "sigma_c.gauss": 5 / 29.9792458, "pi_c.gauss": 5 / 29.9792458})
+    b = abs(result.values["sigma_c.exchange_z0"])
+    return result, b, ratio * g["Z1"] * slope * b
+
+
+@pytest.mark.slow
+def test_nd_ndgao3_ground_splitting(monkeypatch):
+    """With a field of its own on Z1 the spin fits as well as the moment: the maps only ask that the
+    ground doublet does not cross below 0.85 T, a splitting above about 33 GHz."""
+    ns = ndgao3()
+    reference = ns["fit_exchange"]((0, 0.85))[0].chi2
+    near(reference, 25604, 100)                         # chi2 of 9000 pixels, uncertain by 130
+    for ratio, split, low, high in ((1.0, 22.8, 10000, 12000), (1.5, 30.3, 500, 1500),
+                                    (1.75, 33.6, -100, 100), (2.73, 52.1, -5, 5)):
+        result, b, z1 = fit_with_ground_field(monkeypatch, ns, "spin", ratio)
+        assert low < result.chi2 - reference < high, ratio
+        near(z1, split, 0.5)
+    near(b, 0.66, 0.01)                                 # the field on R1, statistical error 0.002
+    for ratio, low, high in ((0.7, 1000, 2500), (0.85, -100, 100)):    # 29 and 33 GHz
+        result = fit_with_ground_field(monkeypatch, ns, "moment", ratio)[0]
+        assert low < result.chi2 - reference < high, ratio
+    # one field for both on the spin: free populations do not repair the crossing
+    assert fit_with_ground_field(monkeypatch, ns, "spin", 1.0, True)[0].chi2 - reference > 5000
+
+
+@pytest.mark.slow
+def test_nd_ndgao3_dark_spot():
+    """One spectrum of the pi map has a dark spot at 231 GHz, 0.725 T. Masking 3 GHz around it
+    moves no slope by 0.01, but takes about 6000 off chi2 in the field ranges that hold it."""
+    ns = ndgao3()
+    fields, windows = ns["MAPS"]["pi_c"]
+    for window in windows:
+        for part in fields:
+            if part[1] < 0.725:
+                continue
+            data = ns["field_map"]("pi_c", part, window)
+            spot = ((abs(data.nu[:, None] * 29.9792458 - 231) < 3)     # stored in cm^-1
+                    & (abs(data.field[None, :] - 0.725) < 0.01))
+            assert spot.sum() >= 5              # the narrowest window holds only its edge
+            sigma = np.where(spot, 1e6, np.broadcast_to(data.sigma, spot.shape))
+            whole, masked = (ns["fit_maps"]([m], 1.0)[0]
+                             for m in (data, replace(data, sigma=sigma)))
+            near(masked.values["pi_c.scale"], whole.values["pi_c.scale"], SLOPE_TOL)
+            if window == windows[0]:
+                assert whole.chi2 - masked.chi2 == pytest.approx(6000, rel=0.05)
 
 
 @pytest.mark.slow
@@ -665,20 +765,21 @@ def test_nd_ndgao3_free_operator_has_two_minima():
     (low, chi2_low), (high, chi2_high) = sorted(
         (abs(r.values["pi_c.scale"]), r.chi2) for r in (
             ns["fit_maps"]([one], 0.0, pumping=1.0, start_scale=s)[0] for s in (1.0, 1.2)))
-    close([low, high], [0.776, 1.171], 3)
-    close([chi2_low, chi2_high], [3809, 4011], 0)
+    near([low, high], [0.78, 1.17], SLOPE_TOL)
+    near([chi2_low, chi2_high], [3809, 4011], 10)       # chi2 of 2000 pixels, uncertain by 60
     ruled = ns["fit_map"]("pi_c")
     for start in (0.6, 1.0):
         two = ns["fit_maps"]([free], 1.0, start_scale=start)[0]
-        assert two.values["pi_c.scale"] == pytest.approx(ruled.values["pi_c.scale"], abs=2e-3)
+        near(two.values["pi_c.scale"], ruled.values["pi_c.scale"], SLOPE_TOL)
         assert abs(two.chi2 - ruled.chi2) < 1
 
 
 @pytest.mark.slow
 def test_nd_ndgao3_calibration():
-    """chi2 falls by far more on the data than on maps simulated without what is fitted (the
-    docs quote 104 simulations of each kind; 3 here)."""
-    for any_field, low, high in ((False, 11000, 11700), (True, 340, 400)):
+    """chi2 falls by far more on the data than on maps simulated without what is fitted (the docs
+    quote calibrate(104, seed=0): data 11333 and 367, largest of the simulations 13 and 19; 3 here,
+    which takes a minute)."""
+    for any_field, low, high in ((False, 11000, 11700), (True, 330, 410)):
         on_data, falls = ndgao3()["calibrate"](3, any_field=any_field)
         assert low < on_data < high
         assert falls.max() < 30
