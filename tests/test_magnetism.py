@@ -9,8 +9,9 @@ from starkfield import Hamiltonian, Ion, free_ion
 from starkfield.constants import G_S, K_B, K_B_SI, MU_B, MU_B_SI, N_A
 from starkfield.freeion import crystal_field
 from starkfield.magnetism import (entropy, g_tensor, heat_capacity, inverse_susceptibility,
-                                  magnetization, powder_magnetization, sphere_quadrature,
-                                  susceptibility, zeeman_levels, zeeman_operators)
+                                  magnetization, partition_function, powder_magnetization,
+                                  sphere_quadrature, susceptibility, zeeman_levels,
+                                  zeeman_operators)
 
 GAS = N_A * K_B_SI
 EMU_PER_MU_B = N_A * MU_B_SI * 0.1             # emu/mol of 1 mu_B/T per ion
@@ -280,6 +281,29 @@ def test_heat_capacity_is_t_ds_dt(low_symmetry):
     T, d = 25.0, 1e-3
     numeric = T * (entropy(scheme, T + d) - entropy(scheme, T - d)) / (2 * d)
     assert heat_capacity(scheme, T) == pytest.approx(numeric, rel=1e-6)
+
+
+def test_partition_function_two_levels():
+    gap = 10.0                                  # cm^-1, a doublet below a quartet
+    T = np.array([0.0, 3.0, 8.0, 40.0])
+    exact = [2.0, *(2 + 4 * np.exp(-gap / (K_B * t)) for t in T[1:])]
+    assert partition_function([0.0, gap], T, degeneracy=[2, 4]) == pytest.approx(exact)
+    # the energies count from the ground level, whatever zero the input has
+    assert partition_function([200.0, 200.0 + gap], T, degeneracy=[2, 4]) == pytest.approx(exact)
+    assert partition_function([gap, 0.0], T, degeneracy=[4, 2]) == pytest.approx(exact)
+    assert partition_function([0.0, gap], 1e9, degeneracy=[2, 4]) == pytest.approx(6, rel=1e-7)
+    assert isinstance(partition_function([0.0, gap], 3.0, degeneracy=1), float)
+
+
+def test_entropy_is_r_times_ln_z_plus_mean_energy(low_symmetry):
+    h, params = low_symmetry
+    scheme = h.solve(params)
+    e = scheme.states - scheme.states.min()
+    for T in (2.0, 25.0, 300.0):
+        weights = np.exp(-e / (K_B * T))
+        mean = e @ weights / weights.sum()
+        z = partition_function(scheme, T)
+        assert entropy(scheme, T) == pytest.approx(GAS * (np.log(z) + mean / (K_B * T)))
 
 
 def test_g_s_is_the_package_value():

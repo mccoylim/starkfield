@@ -508,6 +508,7 @@ Practical notes.
  \item A powder average needs directions. \code{n} sets their number. Compare two values of \code{n}, as in the example.
  \item \code{molecular\_field} adds $B_{\mathrm{eff}}=B+\lambda M$ with $\lambda$ in tesla per $\muB$. This is a mean-field picture and knows nothing about magnetic order of several sublattices.
  \item \code{heat\_capacity} is the electronic Schottky part. Lattice and nuclear contributions are missing.
+ \item \code{partition\_function} gives $Z=\sum_n\mathrm e^{-(E_n-E_0)/k_{\mathrm B}T}$ over all states, with energies from the ground level $E_0$. It takes the same arguments as \code{heat\_capacity} and \code{entropy}.
  \item \code{zeeman\_levels} follows each state along a path of fields and keeps its number at crossings. Take steps small enough to resolve anticrossings.
 \end{itemize}
 
@@ -800,6 +801,7 @@ This list collects what is approximate, assumed or not checked.
  \item Neutron cross-sections use the dipole approximation. A broad quasi-elastic line lacks the detailed-balance factor.
  \item There are no two-photon and no vibronic intensities except through \code{phonon}, where the dipole itself does not depend on the displacement.
  \item Field maps leave out the factor $\nu$ of absorption, $\nu^3$ of emission and stimulated emission. The diamagnetic term keeps only its anisotropic part.
+ \item Field maps have no exchange field, so crystals with magnetic order are outside their model. A transition operator that is fitted freely cannot be told the selection rule of a polarisation. The slopes of broad lines may then have several solutions. Computed magnetic-dipole intensities obey the rules.
  \item The hyperfine Hamiltonian has no diamagnetic term. The lattice quadrupole term assumes that $B^2_q$ is purely electrostatic, which measured values are only roughly.
  \item \code{find\_zefoz} and \code{continuous\_shape\_measure} search from many starts, without proof of completeness.
 \end{itemize}

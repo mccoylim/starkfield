@@ -104,8 +104,8 @@ class FitResult:
     equivalents : other parameter sets with the same levels (re-labelled axes).
     sets : chi2 and number of data of each data set. bounds : the box used, name -> (lo, hi).
     certificate : set by ``LevelFit.certify``. warnings : plain sentences.
-    offset : the zero of energy that a level fit used, "auto" resolved (see ``LevelFit``); None for
-        absolute energies and for other fits.
+    offset : the zero of energy used for the levels, "auto" resolved (see ``LevelFit``); None for
+        absolute energies, field maps without levels and fits of :mod:`~starkfield.fit.general`.
     """
 
     problem: Problem = field(repr=False)
@@ -278,7 +278,7 @@ class FitResult:
         said = self.statements()
         lines = [f"Best fit found: {said['best_fit']}", f"Global minimum: {said['global_minimum']}",
                  f"Parameters: {said['parameters']}"]
-        if hasattr(self.problem, "offset"):                 # level fits
+        if hasattr(self.problem, "offset"):                 # fits with levels
             lines.append(f"Zero of energy: offset={self.offset!r} ({_ZERO[self.offset]}).")
         lines += ["", f"{'parameter':<10s} {'value':>12s} {'error':>10s} {'scaled':>10s}"
                       f"  {'bounds':>22s}"]

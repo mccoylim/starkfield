@@ -765,6 +765,8 @@ class _Problem(Problem):
         self.units = np.concatenate([np.zeros(0) if levels is None else levels.units, self.spread_,
                                      *(m.sigma[m.valid] for m in maps)])
         self._cached = (None, None)
+        if levels is not None:
+            self.offset = levels.offset                     # the result reports it
 
     @property
     def labels(self) -> list[str]:
@@ -789,6 +791,9 @@ class _Problem(Problem):
 
     def match(self, x):
         return None if self.levels is None else self.levels.match(self._level_x(x))
+
+    def contradiction(self, x, match) -> str:
+        return "" if self.levels is None else self.levels.contradiction(self._level_x(x), match)
 
     # -------------------------------------------------------- residual
     def evaluate(self, x):
@@ -1047,9 +1052,9 @@ class InFieldFit:
     ties : linear relations to other parameters, ``{"M2": {"M0": 0.56}, "b.T": {"a.T": 1}}``.
     bounds : name -> (lo, hi) for free parameters. Default: none, except for quantities that cannot
         be negative. Global searches need them for every free parameter.
-    levels, sigma, offset : zero-field levels as for :class:`~starkfield.fit.levels.LevelFit`, but
-        ``offset`` is "ground" by default here. Their g values go into ``g_values``, which know
-        k_par and k_perp.
+    levels, sigma, offset : zero-field levels and their zero of energy as for
+        :class:`~starkfield.fit.levels.LevelFit`; by default ``offset="auto"``. Their g values go
+        into ``g_values``, which know k_par and k_perp.
     g_values, gaps : lists of :class:`GValue` and :class:`Gap`.
     isotopes : names or :class:`~starkfield.hyperfine.Isotope`. Default: one species without nuclear
         spin. Even isotopes with the same spectrum can be joined in one ``Isotope("even", 0, 0)``.
@@ -1071,7 +1076,7 @@ class InFieldFit:
     def __init__(self, hamiltonian: Hamiltonian, maps, params: Mapping[str, float], *,
                  free: Sequence[str], ties: Mapping[str, Mapping[str, float]] | None = None,
                  bounds: Mapping[str, tuple[float, float]] | None = None, levels=None,
-                 sigma: float = 1.0, offset: str | None = "ground",
+                 sigma: float = 1.0, offset: str | None = "auto",
                  g_values: Sequence[GValue] = (), gaps: Sequence[Gap] = (), isotopes=None,
                  r2: float | None = None, neighbours: int = 1, cutoff: float = 1e-6):
         maps = [maps] if isinstance(maps, FieldMap) else list(maps)
