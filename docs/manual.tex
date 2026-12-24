@@ -657,6 +657,19 @@ In the example the methods agree to a few kHz. The tensors alone deviate by abou
 Three quantities are not calculated. The core polarisation \code{kappa}, the shielding \code{R\_Q} and the antishielding \code{gamma\_inf} are zero or absent by default. Without \code{gamma\_inf} there is no quadrupole term from the lattice.
 These quantities limit the accuracy of a calculated $A$ or $Q$. Compare with a measured value before you rely on one.
 
+\section{Resonance fields and EPR spectra}
+\label{sec:epr}
+
+The module \code{epr} takes any \code{SpinSystem}: a spin Hamiltonian from tensors, the hyperfine levels of an ion, or your own matrices $H_0$ and $H_1$, as below for a spin $3/2$.
+
+\listing{epr}
+
+These are the line positions of ruby at 9.5\,GHz. The National Bureau of Standards tabulated them from the same constants~\cite{chang1978}, and all 44 lines of the table are reproduced to 2\,MHz. The fields differ by 0.32\,Oe rms and at most 1.44\,Oe, which is more than the printed 0.1\,Oe. No choice of $g$, $D$ or the frequency removes these differences. The table also differs from its own closed formula by up to 0.15\,Oe along $c$. We therefore attribute the differences to the calculation of 1978, without proof.
+
+\code{resonance\_fields} returns every field up to \code{b\_max} at which two levels differ by the microwave frequency. None is missed. A part of the field range is discarded only by an inequality: the difference of two levels cannot change faster than the spread of the eigenvalues of $\mathrm dH/\mathrm dB$, and second-order perturbation theory bounds its curvature while the levels stay apart. A transition that resonates twice is therefore found twice. Where the difference only touches the frequency, or misses it by less than \code{tolerance}, the line is marked \code{tangent}.
+
+Each line has the transition probability $|\langle j|\mathbf b_1\cdot\mathrm dH/\mathrm d\mathbf B|i\rangle|^2$, with the microwave field $\mathbf b_1$ averaged over the directions normal to the static field unless you give one. In a field sweep its area is this probability, times the difference of the populations, divided by $|\mathrm d\nu/\mathrm dB|$~\cite{aasa1975}. \code{field\_swept\_spectrum} draws these lines with a width in mT or in GHz, as absorption or derivative, for one direction or for a powder, and adds several species with weights, for example isotopes. A powder needs enough directions for neighbouring lines to overlap: if the resonance field runs over a range $W$, take \code{powder} of at least $5W$ divided by the width, and compare two values. A line at a turning point, where $\mathrm d\nu/\mathrm dB=0$, has no area in this approximation and is left out with a warning.
+
 \section{Spectra in a field, and fits of field maps}
 \label{sec:infield}
 
@@ -795,6 +808,7 @@ This list collects what is approximate, assumed or not checked.
 \item[] An asterisk marks works from which the values used here or in the tests were taken directly. All others are named as the origin of a method, a formula or a
 quoted value. This is no claim that they were read. Remarks say where a value was quoted from another source.
 
+\bibitem{aasa1975} R. Aasa and T. V\"anng\aa rd, J. Magn. Reson. 19, 308 (1975).
 \bibitem{abragam1970} A. Abragam and B. Bleaney, \emph{Electron Paramagnetic Resonance of Transition Ions} (Clarendon Press, Oxford, 1970).
 \bibitem{auzel1983} F. Auzel and O. L. Malta, J. Physique 44, 201 (1983). \doi{10.1051/jphys:01983004402020100}
 \bibitem{brown2004} P. J. Brown, in \emph{International Tables for Crystallography}, Vol. C, Sec. 4.4.5 (2004). Not read. The coefficients come from the web tables of the Institut Laue-Langevin.
@@ -802,6 +816,7 @@ quoted value. This is no claim that they were read. Remarks say where a value wa
 \bibitem{burdick2003} * G. W. Burdick, Y. Yim and E. S. LaBianca, Mol. Phys. 101, 909 (2003). \doi{10.1080/0026897021000046744}
 \bibitem{capobianco1997} * J. A. Capobianco et al., Chem. Phys. 214, 329 (1997). \doi{10.1016/S0301-0104(96)00318-7}
 \bibitem{carnall1989} * W. T. Carnall, G. L. Goodman, K. Rajnak and R. S. Rana, J. Chem. Phys. 90, 3443 (1989). \doi{10.1063/1.455853}
+\bibitem{chang1978} * T. Chang, D. Foster and A. H. Kahn, NBS Special Publication 260-59 (National Bureau of Standards, 1978).
 \bibitem{chang1982} N. C. Chang, J. B. Gruber, R. P. Leavitt and C. A. Morrison, J. Chem. Phys. 76, 3877 (1982). \doi{10.1063/1.443530}
 \bibitem{chen2008} X. Y. Chen, G. K. Liu, J. Margerie and M. F. Reid, J. Lumin. 128, 421 (2008). \doi{10.1016/j.jlumin.2007.09.011}
 \bibitem{cheng2016} * J. Cheng, J. Wen, Y. Chen, M. Yin and C.-K. Duan, J. Rare Earths 34, 1048 (2016). \doi{10.1016/S1002-0721(16)60133-3}.
