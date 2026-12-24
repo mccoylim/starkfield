@@ -267,6 +267,23 @@ def test_emission_is_the_reverse_absorption(yb):
     assert np.abs(y - direct).max() < 2e-3 * direct.max()
 
 
+@pytest.mark.parametrize("e", [(1, 1j, 0), (1, -1j, 0), (1, 0.4 + 0.3j, 0.2j)])
+def test_a_photon_is_emitted_as_it_is_absorbed(yb, e):
+    """The same photon has the same lines both ways, |<b|e.M|a>| = |<a|e*.M|b>|, if all states are
+    equally populated; the photon of the opposite helicity has others."""
+    ends = ("2F7/2", 0), ("2F5/2", 0)
+    p = {**YB, "m.nu0": 0.0, "m.gauss": 0.3, "m.T": 1e7}
+    spectra = {}
+    for kind, line in (("absorption", ends), ("emission", ends[::-1])):
+        for name, light in (("e", e), ("e*", np.conj(e))):
+            data = blank(np.linspace(-15, 15, 301), np.array([10.0]), kind=kind, background=None,
+                         transitions=Transition(*line, "md", [light]))
+            y = InFieldFit(yb, data, p, free=["m.nu0"], r2=0).simulate()[0].intensity
+            spectra[kind, name] = y / y.sum()
+    np.testing.assert_allclose(spectra["emission", "e"], spectra["absorption", "e"], atol=1e-6)
+    assert np.abs(spectra["emission", "e*"] - spectra["absorption", "e"]).max() > 1e-2
+
+
 def test_strain_broadens_in_proportion_to_the_zeeman_energy(yb):
     """Every line of a group of two levels against <b|H_Z|b> - <a|H_Z|a> of the full Hamiltonian;
     at zero field nothing is broadened."""

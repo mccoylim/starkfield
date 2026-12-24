@@ -90,7 +90,8 @@ class Transition:
         of zero-field states, one fitted scale). For ``"md"`` a line counts with the fraction of
         its states that lies in the two groups, so include the levels that the field mixes.
     polarization : for ``"md"``, the magnetic-field vectors of the light in the crystal frame,
-        whose intensities are added; default x, y and z (unpolarised, isotropic).
+        whose intensities are added; default x, y and z (unpolarised, isotropic). For emission too
+        it is the field of the photon, which matters if it is complex (circular light).
     """
 
     initial: tuple
@@ -572,12 +573,16 @@ class _MapModel:
         return a, b
 
     def magnetic(self, zero, transition, rotation, i: _Side, f: _Side, a, b) -> np.ndarray:
-        """Sum over polarisations of |<b|e.(k L + g_s S)|a>|^2 times the parts in the groups."""
+        """Sum over polarisations of |<b|e.(k L + g_s S)|a>|^2 times the parts in the groups.
+
+        e becomes e* for emission: a photon is emitted with the conjugate amplitude of its
+        absorption."""
         bra, ket = (zero.manifolds[side[0]].vectors for side in (transition.final,
                                                                  transition.initial))
         moments = np.array([bra.conj().T @ (m @ ket) for m in zero.moments])
+        light = transition.polarization @ rotation
         total = 0.0
-        for e in transition.polarization @ rotation:
+        for e in light if self.map.kind == "absorption" else light.conj():
             image = np.tensordot(np.tensordot(e, moments, 1), i.states[..., a], (1, 1))
             total = total + np.abs(np.einsum("bpml,pbml->bl", f.states[..., b].conj(), image)) ** 2
         share = [np.sum(np.abs(side.overlap[..., index]) ** 2, axis=(1, 2))
