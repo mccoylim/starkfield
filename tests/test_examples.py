@@ -506,3 +506,131 @@ def test_nd_ndgao3_free_operator_does_not_fix_the_slope():
     (low, chi2_low), (high, chi2_high) = sorted(found)
     assert high / low > 1.3
     assert abs(chi2_high / chi2_low - 1) < 0.1
+
+
+def yb_caf2():
+    """(script namespace, data file) of example 13."""
+    ns = runpy.run_path(str(EXAMPLES / "13_yb_caf2_stress.py"))
+    return ns, json.loads(ns["DATA"].read_text(encoding="utf-8"))
+
+
+def test_yb_caf2_stress():
+    r = run("13_yb_caf2_stress")
+    close(r["measured"], [2.10, -0.60])
+    close([r["ratio_measured"], r["ratio_error"]], [-3.50, 0.40])
+    close(r["bare"], [3.65, -1.13])
+    close(r["shielded"], [1.47, -0.43])
+    close(r["rank2"], [3.78, -1.20])
+    close(r["published"], [4.91, -0.74])
+    assert r["signs"] and r["ratio_agrees"]
+
+
+def test_yb_caf2_verdicts_can_fail():
+    verdicts = yb_caf2()[0]["verdicts"]
+    measured = np.array([2.10, -0.60])
+    assert verdicts(np.array([[3.65, -1.13]]), measured, 0.4) == (True, True)
+    assert verdicts(np.array([[3.65, 1.13]]), measured, 0.4) == (False, False)
+    assert verdicts(np.array([[4.91, -0.74]]), measured, 0.4) == (True, False)    # as printed
+    assert verdicts(np.array([[3.65, -1.13], [-1.0, -1.0]]), measured, 0.4) == (False, True)
+
+
+def test_yb_caf2_rank2_by_an_independent_dense_calculation():
+    """The same numbers from 8 x 8 angular momentum matrices and point charges, without
+    starkfield's operators, strain coupling or g tensors: exact diagonalisation and finite
+    differences. Only <r^2> is taken from the package; alpha_J = 2/63 (Stevens) for 2F7/2."""
+    from scipy.constants import angstrom, c, e, epsilon_0, g, h
+
+    from starkfield.radial import radial_integrals
+
+    J, m = 3.5, np.arange(-3.5, 4.0)
+    up = np.diag(np.sqrt(J * (J + 1) - m[:-1] * (m[:-1] + 1)), -1)
+    j = [(up + up.T) / 2, (up - up.T) / 2j, np.diag(m)]
+    x = J * (J + 1)
+    z2 = j[2] @ j[2]
+    o40 = 35 * z2 @ z2 - (30 * x - 25) * z2 + (3 * x**2 - 6 * x) * np.eye(8)
+    up4 = np.linalg.matrix_power(up, 4)
+    cubic = o40 + 5 * (up4 + up4.T) / 2
+    levels = np.linalg.eigvalsh(cubic)
+    if np.ptp(levels[:2]) > 1e-6:                     # the doublet is the ground level
+        cubic, levels = -cubic, -levels[::-1]
+    H0 = cubic * 604 / (levels[2] - levels[0])
+    # an electron near ligands of charge -e: + e^2 <r^2> alpha_J P2 / (4 pi eps0 R^3), in cm^-1
+    K = e**2 / (4 * np.pi * epsilon_0 * angstrom) / (h * c * 100)
+    K *= radial_integrals("Yb3+")[2] * 2 / 63
+    ligands = np.array([[a, b, d] for a in (-1, 1) for b in (-1, 1) for d in (-1, 1)]) * 5.462 / 4
+
+    def crystal_field(strain):
+        T = 0
+        for R in ligands @ (np.eye(3) + strain):
+            r = np.linalg.norm(R)
+            T = T + (3 * np.outer(R, R) / r**2 - np.eye(3)) / (2 * r**3)
+        return K * sum(T[a, b] * j[a] @ j[b] for a in range(3) for b in range(3))
+
+    s11, s12, s44 = np.array([6.83, -1.53, 29.58]) * 1e-12
+    P = g * 1e4                                        # 1 kg/cm^2 in Pa, compression
+    xy = -P * s44 / 4                                  # 2 e_xy = s44 sigma_xy, sigma_xy = -P/2
+    strain = np.array([[-P * (s11 + s12) / 2, xy, 0], [xy, -P * (s11 + s12) / 2, 0],
+                       [0, 0, -P * s12]])
+
+    def g_along(n, lam):
+        v = np.linalg.eigh(H0 + crystal_field(lam * strain) - crystal_field(0 * strain))[1][:, :2]
+        nj = sum(a * b for a, b in zip(n / np.linalg.norm(n), j))
+        return np.ptp(np.linalg.eigvalsh(v.conj().T @ nj @ v))
+
+    def shift(n):
+        n, step = np.array(n, float), 200.0            # 200 kg/cm^2, then per 1 kg/cm^2
+        return 1e6 * (g_along(n, step) - g_along(n, -step)) / (2 * step * g_along(n, 0))
+
+    b, a_plus_b = shift([0, 0, 1]), shift([1, -1, 0])
+    np.testing.assert_allclose([(2 * a_plus_b + b) / 3, b],
+                               run("13_yb_caf2_stress")["rank2"], rtol=1e-4, atol=0)
+
+
+def test_yb_caf2_ratio_and_the_published_shear_strain():
+    """Rank 2 alone: (2A/3 + B) / B = -(8/9) s44 / (s11 - s12), whatever the charge, <r^2>,
+    distance or splitting. The paper's printed rank-2 coefficients (G5 = -G3 in its Eq. (9))
+    and rank-2 terms give twice that."""
+    data = yb_caf2()[1]
+    shifts, S = data["stress_shifts"], data["crystal"]["compliance_1e-12_per_Pa"]
+    ratio = -8 / 9 * S["s44"] / (S["s11"] - S["s12"])
+    x, y = run("13_yb_caf2_stress")["rank2"]
+    assert x / y == pytest.approx(ratio, rel=1e-5)
+    eq10 = shifts["published_rank2_coefficients_eq10"]
+    published = shifts["published_point_charges_1e6"]
+    terms = published["2A/3+B"]["by_rank"][0] / published["B"]["by_rank"][0]
+    for printed in (-eq10["2A/3+B per G5"] / eq10["B per G3"], terms):
+        assert printed / ratio == pytest.approx(2, abs=0.1)        # printed to 2 to 4 digits
+    for row in published.values():
+        assert sum(row["by_rank"]) == pytest.approx(row["total"], abs=0.011)
+
+
+def test_yb_caf2_compliance_source_matters_little():
+    """The other quoted stiffnesses change the calculated trigonal / tetragonal ratio by
+    under 1 %."""
+    ns, data = yb_caf2()
+    c = data["crystal"]["check_stiffness_GPa"]
+    difference = 1e3 / (c["c11"] - c["c12"])                        # s11 - s12, 1e-12 / Pa
+    total = 1e3 / (c["c11"] + 2 * c["c12"])                         # s11 + 2 s12
+    S = ns["compliance"]((2 * difference + total) / 3, (total - difference) / 3, 1e3 / c["c44"])
+    env = ns["Environment"](ns["reference_shape"]("cube") * data["crystal"]
+                            ["lattice_constant_angstrom"] / 4, -1.0, ion="Yb3+")
+    x, y = ns["coefficients"](ns["cubic_scheme"](604), env, S, shielding=False)
+    bare = run("13_yb_caf2_stress")["bare"]
+    assert x / y == pytest.approx(bare[0] / bare[1], rel=0.01)
+
+
+def test_yb_caf2_internal_strain_moves_the_ratio_only():
+    """The F sublattices shifted against each other by u_z = zeta e_xy a/4, with the sign of
+    x y z of the ligand: B stays, the ratio covers the range stated in docs/literature.md."""
+    ns, data = yb_caf2()
+    a = data["crystal"]["lattice_constant_angstrom"]
+    env = ns["Environment"](ns["reference_shape"]("cube") * a / 4, -1.0, ion="Yb3+")
+    scheme = ns["cubic_scheme"](604)
+    S = ns["compliance"](**data["crystal"]["compliance_1e-12_per_Pa"])
+    bare = run("13_yb_caf2_stress")["bare"]
+    for zeta, ratio in ((-0.5, -1.12), (-0.03, -3.11), (0.16, -3.92), (0.5, -5.36)):
+        u = np.zeros((8, 3))
+        u[:, 2] = zeta * a / 4 * np.prod(np.sign(env.vectors), axis=1)
+        x, y = ns["coefficients"](scheme, env, S, internal={"xy": u}, shielding=False)
+        assert y == pytest.approx(bare[1], rel=1e-6)
+        close(x / y, ratio)

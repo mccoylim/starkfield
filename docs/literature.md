@@ -25,6 +25,7 @@ multiplet centre reproduces exactly; "dof" is informative levels minus centres a
 | 10 Cr3+:Al2O3 (3d3) | Fairbank 1975 levels, Gen 2020 parameters | rms of 13 line and band positions; ground splitting | 743 (their set, our code, not fitted to these data); 11.46 GHz measured | 67 with seven fitted parameters; 4.9 +- 2.3 GHz predicted, which misses the measured 11.46 | levels fit with Trees alpha; the positions do not determine the ground splitting |
 | 11 U3+:LaCl3 | Carnall 1989 (ANL-89/39) | calculated levels; rms, 82 levels | their calculated column: 25.15 | levels from their parameters to 1.26 rms; 25.26; 25.01 with their 17 parameters refitted | their fit comes out; ground g not reproduced (3.88, 2.15; EPR 4.153, 1.520) |
 | 12 Nd3+:NdGaO3, field maps | Hiraishi 2026 data, Novak 2013 field | slopes of optical lines, GHz/T | 13.58 (b, pi), 12.82 (c, pi), 23.20 (c, sigma), from the published field | ratios 0.93-1.00, 1.13-1.18, 0.94-1.05 | b pi agrees; c sigma has a bending branch one ion cannot describe |
+| 13 Yb3+:CaF2, uniaxial stress | Calvo 1974 | two stress coefficients of g, 10^-6 per kg/cm^2 | 2.10, -0.60 measured | point charges 3.65, -1.13; shielded 1.47, -0.43; nothing fitted | signs agree; ratio agrees if the ligands follow the crystal (internal strain not modelled); sizes are off by factors 0.7-1.9; the paper's trigonal calculation has a factor 2 |
 
 The parameter counts differ in case 3 (see there). In the other rows that compare rms, both sides
 have the same data and the same number of crystal-field parameters.
@@ -313,6 +314,47 @@ as large. There is no constant exchange field, so the antiferromagnetic phase wi
 be modelled. With the noise from a region without lines, residuals are 1.4-1.5 times the noise and
 correlated, so the quoted statistical errors (below 0.02) are too small; use the ranges above.
 
+## 13. Yb3+ in CaF2 under uniaxial stress (`13_yb_caf2_stress.py`)
+
+The comparison of `response` with a measured strain coefficient. Calvo et al. (1974) squeezed the
+crystal along [110] and followed the g value of the cubic centre's Gamma7 doublet, dg/g =
+A sin^2(theta) + B with the field in the (110) plane at theta from [001]. B is the response to the
+tetragonal strain alone, 2A/3 + B to the trigonal strain alone (the hydrostatic part is
+negligible). Within J = 7/2 only the Gamma7 to
+Gamma8 splitting of the cubic field enters (604 cm^-1, quoted by the paper). The model is eight F-
+point charges at a sqrt(3)/4 that follow the crystal, with the package's radial integrals; no
+parameter is fitted, so both numbers are predictions (2 data, 0 free).
+
+| 10^-6 per kg/cm^2 of compression | 2A/3 + B | B | ratio |
+|---|---|---|---|
+| measured | 2.10(12) | -0.60(6) | -3.50(40) |
+| point charges | 3.65 | -1.13 | -3.24 |
+| point charges with Sternheimer shielding | 1.47 | -0.43 | -3.42 |
+| paper's point charges, as printed | 4.91 | -0.74 | -6.64 |
+
+- Both signs are right, and the ratio agrees within its error if the ligands follow the crystal.
+  Rank 2 gives nearly all of the shift, and for rank 2 alone the ratio is -(8/9) s44/(s11 - s12):
+  no charge, radius, distance or splitting enters.
+- Internal strain is not modelled. A shear may move the F sublattices against each other by u_z =
+  zeta e_xy a/4: zeta from -0.5 to 0.5 gives ratios -1.1 to -5.4 (bare charges; B does not move).
+  The measured ratio needs zeta about -0.03 to +0.16 (shielded: -0.07 to +0.10); no value of zeta
+  was opened.
+- The strength does not agree: bare charges give 1.7 and 1.9 times the measured sizes, shielded ones 0.7
+  times. The paper's factor 0.787 for further shells would bring the bare sizes to about
+  1.4-1.5. We do not pick a model; relaxation and covalency are left out too.
+- The paper's printed 2A/3 + B is twice too large. It has G5(2) = -G3(2) (Eq. (9)), so its
+  coefficients in Eq. (10), -1.290 and -0.2108, give a rank-2 ratio of -6.12, where geometry gives
+  -3.1; the compliances would have to give s44/(s11 - s12) = 6.9 instead of 3.5. The likely place
+  is the shear strain, printed as P s44/2 (p. 4890, and Phys. Rev. 177, 486 (1969)) for the
+  tensor component e_xy, which is P s44/4. Halved, its trigonal value is 2.46. No erratum was
+  found in one web search.
+- The compliances are a manufacturer's room-temperature values (S11 = 6.83, S12 = -1.53,
+  S44 = 29.58 x 10^-12 /Pa); the measurement was at 55 K. Other quoted room-temperature
+  stiffnesses change the ratio by under 1 %. Low-temperature constants were not opened.
+
+The other rows of the paper's Table I (Er3+ in CeO2 and ThO2, Dy3+ in CaF2, Yb3+ in ThO2) need
+further constants and were not repeated.
+
 ## What the papers say about their own fits
 
 | Paper | Objective and weights | Data counted | rms | Where |
@@ -331,6 +373,7 @@ correlated, so the quoted statistical errors (below 0.02) are too small; use the
 | Burdick 2003 | standard deviation weighted by the experimental intensity | intensities not printed | eq. (7) | p. 911 |
 | Novak 2013 | crystal field calculated, one adjustable hybridisation energy fixed beforehand | none fitted | none | arXiv:1306.5948, Sec. II B |
 | Hiraishi 2026 | no fit: line positions calculated from published parameters; one exchange constant adjusted | - | none | arXiv:2511.07747, Sec. III, Fig. 4 |
+| Calvo 1974 | A and B of dg/g = A sin^2(theta) + B fitted to the angular dependence; calculation by point charges, not fitted | 2 coefficients | none | Fig. 1, Eq. (2), Table I |
 
 ## Not done
 

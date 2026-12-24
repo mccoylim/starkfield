@@ -1,0 +1,41 @@
+{
+ "title": "Yb3+ in CaF2: g shifts of the cubic centre under uniaxial stress along [110]",
+ "ion": "Yb3+",
+ "host": "CaF2",
+ "site_symmetry": "Oh",
+ "symmetry_used": "Oh",
+ "citation": "R. Calvo, S. B. Oseroff, C. Fainstein, M. C. G. Passeggi and M. Tovar, Phys. Rev. B 9, 4888 (1974)",
+ "doi": "10.1103/PhysRevB.9.4888",
+ "table": "Table I (p. 4891), Fig. 1 and Eq. (2) (p. 4889); elastic strains, Eqs. (8)-(11) (pp. 4890-4891)",
+ "units": "cm^-1",
+ "temperature_K": 55,
+ "levels": {},
+ "parameters": {},
+ "free_ion": {},
+ "g_values": [],
+ "hyperfine": {},
+ "published_fit": {"rms": null, "n_levels": 0, "n_parameters": 0},
+ "stress_shifts": {
+  "definition": "dg/g = A sin^2(theta) + B per compression of 1 kg/cm^2 along [110], field in the (110) plane at theta from [001]",
+  "measured_1e6": {"2A/3+B": [2.10, 0.12], "B": [-0.60, 0.06]},
+  "published_point_charges_1e6": {"2A/3+B": {"total": 4.91, "by_rank": [5.15, -0.26, 0.01, 0.01]},
+                                  "B": {"total": -0.74, "by_rank": [-0.84, 0.11, -0.01]}},
+  "published_rank2_coefficients_eq10": {"2A/3+B per G5": -1.290, "B per G3": -0.2108},
+  "splitting_gamma7_gamma8_cm": 604,
+  "splitting_source": "J. M. Baker, W. B. J. Blake and G. M. Copland, Proc. R. Soc. A 309, 119 (1969), as quoted on p. 4891; not opened"
+ },
+ "crystal": {
+  "lattice_constant_angstrom": 5.462,
+  "compliance_1e-12_per_Pa": {"s11": 6.83, "s12": -1.53, "s44": 29.58},
+  "source": "ISP Optics, 'Calcium Fluoride (CaF2)' specification sheet, room temperature, https://ridl.cfd.rit.edu/products/Manuals/ISP%20Optics/CaF2%20Specifications.pdf (a manufacturer's sheet, not a primary measurement)",
+  "check_stiffness_GPa": {"c11": 165.4, "c12": 44.4, "c44": 34.2},
+  "check_source": "experimental values quoted in arXiv:1302.2091 (its ref. 27)"
+ },
+ "transcribed_from": "paper",
+ "checked": "2026-12-23: page images of the scan in the CNEA repository (nuclea.cnea.gob.ar, cies_cata_017409.pdf), 110 and 300 dpi",
+ "notes": [
+  "No levels and no crystal-field parameters are tabulated here: the data are two stress coefficients.",
+  "The host is at 55 K in the experiment (32 GHz EPR); the compliances used are at room temperature.",
+  "Finding: the published rank-2 coefficients imply (2A/3+B)/B = -6.1 where the geometry gives -(8/9) s44/(s11 - s12) = -3.1. The likely place is the shear strain, printed (p. 4890) as P s44/2 for the tensor component e_xy, which is P s44/4; the published calculated 2A/3+B is then twice too large. R. Calvo, R. A. Isaacson and Z. Sroubek, Phys. Rev. 177, 484 (1969), p. 486, prints the same P s44/2."
+ ]
+}
