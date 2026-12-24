@@ -24,6 +24,7 @@ multiplet centre reproduces exactly; "dof" is informative levels minus centres a
 | 9 Yb2Ti2O7, neutrons | Gaudet 2015 (preprint) | levels, wavefunctions, g_z and g_perp | g 1.85, 3.62 | 1.99, 3.75, also from their wavefunctions | levels agree; printed g do not follow |
 | 10 Cr3+:Al2O3 (3d3) | Fairbank 1975 levels, Gen 2020 parameters | rms of 13 line and band positions; ground splitting | 743 (their set, our code, not fitted to these data); 11.46 GHz measured | 67 with seven fitted parameters; 4.9 +- 2.3 GHz predicted, which misses the measured 11.46 | levels fit with Trees alpha; the positions do not determine the ground splitting |
 | 11 U3+:LaCl3 | Carnall 1989 (ANL-89/39) | calculated levels; rms, 82 levels | their calculated column: 25.15 | levels from their parameters to 1.26 rms; 25.26; 25.01 with their 17 parameters refitted | their fit comes out; ground g not reproduced (3.88, 2.15; EPR 4.153, 1.520) |
+| 12 Nd3+:NdGaO3, field maps | Hiraishi 2026 data, Novak 2013 field | slopes of optical lines, GHz/T | 13.58 (b, pi), 12.82 (c, pi), 23.20 (c, sigma), from the published field | ratios 0.93-1.00, 1.13-1.18, 0.94-1.05 | b pi agrees; c sigma has a bending branch one ion cannot describe |
 
 The parameter counts differ in case 3 (see there). In the other rows that compare rms, both sides
 have the same data and the same number of crystal-field parameters.
@@ -265,6 +266,45 @@ levels up to 25800 cm^-1 describes this multiplet poorly, and g depends strongly
 functions (half of B60 gives 2.81, 2.70). So the g values were weakly determined from the start; which
 term is missing is not known.
 
+## 12. Nd3+ in NdGaO3, optical lines in a field (`12_nd_ndgao3_fieldmap.py`)
+
+Open data (CC-BY 4.0): transmission of the Z1 to R1 transition below 40 mK against field. The
+crystal field is Novak et al.'s, calculated from first principles, so nothing was fitted to optical
+data. Our g values of the ground doublet along a, b, c and at 45 degrees are 1.998, 2.734, 2.574,
+1.905 against their printed 1.998, 2.735, 2.576, 1.907.
+
+NdGaO3 is an antiferromagnet and starkfield has one ion, so only the narrow lines 250 GHz above the
+main lines are used (the paper takes them for ions next to defects), at fields where the exchange
+field might be constant. Positions are free, so only slopes count.
+
+| line | calculated, GHz/T | measured / calculated | over other field ranges |
+|---|---|---|---|
+| B along b, pi, 2-3 T | 13.58 | 0.961 | 0.93-1.00 |
+| B along c, pi, 0-0.5 T | 12.82 | 1.175 | 1.13-1.18 |
+| B along c, sigma, 0-0.5 T | 23.20 | 1.003 (not agreement) | 0.94-1.05 |
+
+- B along b, pi, one narrow line, agrees to within 7 %.
+- B along c, sigma: the upper branch bends and one ion in a constant field cannot do that. Read from
+  the spectra alone its slope is 23, 15 and 1 GHz/T near 0.2, 0.4 and 0.7 T, while the lower branch
+  stays at 24-26. The cause is unknown to us. The fitted 1.003 averages the two and depends on the
+  fields used.
+- B along c, pi: the ratio depends on whether both branches must meet at B = 0, as they do in the
+  model: about 1.05-1.18 (a direct fit with a free intercept goes down to 1.05).
+- If the branches meet, the two slopes along c give g_c = 2.74 (2.59-2.82) for the ground doublet
+  (calculated 2.57) and 0.59 (0.52-0.66) for the excited one (calculated 0.74). The ranges are over
+  the field ranges above and inherit the bending of the sigma branch.
+
+Not used: sigma with B along b, which has a second line 5-8 GHz above the main one that a single
+transition cannot fit; and the lines along c above 2.4 T, which are still curving.
+
+About `InFieldFit` on these maps: it cannot be told a selection rule. With a free transition
+operator the pi slope along c is not determined by the data (minima near 0.77 and 1.17 of the
+calculated one, with chi2 within 10 %), so the rule is imposed with magnetic-dipole intensities of
+the same mirror parity; with the parity exchanged, the calculated slopes give chi2 more than 1.8 times
+as large. There is no constant exchange field, so the antiferromagnetic phase with B along b cannot
+be modelled. With the noise from a region without lines, residuals are 1.4-1.5 times the noise and
+correlated, so the quoted statistical errors (below 0.02) are too small; use the ranges above.
+
 ## What the papers say about their own fits
 
 | Paper | Objective and weights | Data counted | rms | Where |
@@ -281,6 +321,8 @@ term is missing is not known.
 | Gaudet 2015 | chi^2 between calculated and measured S(Q, w) | one Q-integrated cut at 5 K | none | preprint pp. 3-5 |
 | Carnall 1989 | least squares; weights not stated; common barycentre not printed | 82 levels (84 in the text) | sigma = 29 | Table 3; p. 11 |
 | Burdick 2003 | standard deviation weighted by the experimental intensity | intensities not printed | eq. (7) | p. 911 |
+| Novak 2013 | crystal field calculated, one adjustable hybridisation energy fixed beforehand | none fitted | none | arXiv:1306.5948, Sec. II B |
+| Hiraishi 2026 | no fit: line positions calculated from published parameters; one exchange constant adjusted | - | none | arXiv:2511.07747, Sec. III, Fig. 4 |
 
 ## Not done
 

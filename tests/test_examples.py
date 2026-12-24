@@ -352,3 +352,135 @@ def test_u_lacl3_table():
                 wrong.append(calc)
     # five rows of the report do not add up (checked on the page images): kept as printed
     assert wrong == [228, 439, 4455, 9882, 22754]
+
+
+NDGAO3 = "12_nd_ndgao3_fieldmap"
+
+
+def test_nd_ndgao3_prediction():
+    """The printed crystal field gives the printed g values and levels (frame and conventions)."""
+    r = run(NDGAO3)
+    # g along a, b, c and at 45 degrees in the a b plane (the latter fixes the sign of the
+    # imaginary parts), Table I of Novak et al.; their B^k_q are printed to 0.01 meV
+    np.testing.assert_allclose(r["prediction"]["g"]["Z1"], [1.998, 2.735, 2.576], atol=0.0025)
+    np.testing.assert_allclose(r["prediction"]["g45"], 1.907, atol=0.0025)
+    np.testing.assert_allclose(r["prediction"]["energies_meV"], [0.0, 10.90, 22.77, 55.09, 66.61],
+                               atol=0.05)
+
+
+def test_nd_ndgao3_ratios():
+    """The numbers of docs/literature.md: first field range, then lowest and highest."""
+    r = run(NDGAO3)
+    for name, numbers in (("sigma_c", [1.003, 0.937, 1.049]), ("pi_c", [1.175, 1.128, 1.176]),
+                          ("pi_b", [0.961, 0.933, 0.995])):
+        v = r["ratios"][name]
+        close([v[0], min(v), max(v)], numbers, 3)
+    close([r["g"]["Z1"][0], r["g"]["Z1"].min(), r["g"]["Z1"].max()], [2.74, 2.59, 2.82])
+    close([r["g"]["R1"][0], r["g"]["R1"].min(), r["g"]["R1"].max()], [0.59, 0.52, 0.66])
+
+
+def positions(name, fields, starts, width):
+    """Line positions in each spectrum without starkfield: Gaussian dips on a straight background.
+    ``starts(B)``: one start position per line."""
+    from scipy.optimize import least_squares
+
+    data = np.load(EXAMPLES / "literature" / "nd_ndgao3_hiraishi2026.npz")
+    f, B = data[f"f_{name[-1]}"], data[f"B_{name[-1]}"]
+    T = data[f"T_{name}"].astype(float)
+    used, out = B[(B > fields[0] - 1e-6) & (B < fields[1] + 1e-6)], []
+    for field in used:
+        start = np.array(starts(field), float)
+        window = (f > start.min() - 12) & (f < start.max() + 12)
+        x, y = f[window], T[window, np.argmin(abs(B - field))]
+        n = len(start)
+
+        def residual(p):
+            at, depth, (base, tilt, w) = p[:n], p[n:2 * n], p[2 * n:]
+            shape = np.exp(-4 * np.log(2) * ((x[:, None] - at) / w) ** 2)
+            return base + tilt * (x - x.mean()) - shape @ depth - y
+
+        first = [*start, *[0.07] * n, np.median(y), 0, width]
+        low = [*(start - 4), *[0] * n, 0, -0.02, 2]
+        high = [*(start + 4), *[1] * n, 1.5, 0.02, 10]
+        out.append(least_squares(residual, first, bounds=(low, high), loss="soft_l1",
+                                 f_scale=0.01).x[:n])
+    return used, np.array(out).T
+
+
+def slope_of(B, x, low, high):
+    keep = (B > low - 1e-6) & (B < high + 1e-6)
+    return np.polyfit(B[keep], x[keep], 1)[0]
+
+
+def test_nd_ndgao3_sigma_c_bends():
+    """Read from the spectra alone: the upper branch bends, the lower one is straight and near the
+    calculated 23.2 GHz/T. One ion in a constant exchange field gives two straight lines."""
+    B, (up, down) = positions("sigma_c", (0.2, 0.8), lambda b: (
+        np.interp(b, [0.2, 0.4, 0.6, 0.8], [270, 274, 276.5, 276.5]),
+        np.interp(b, [0.2, 0.4, 0.6, 0.8], [260.5, 255.4, 250.9, 245.5])), 4.5)
+    assert slope_of(B, up, 0.2, 0.4) > 17
+    assert slope_of(B, up, 0.6, 0.8) < 8
+    calculated = run(NDGAO3)["prediction"]["slopes"]["sigma_c"]
+    for part in ((0.2, 0.5), (0.5, 0.8)):
+        assert abs(-slope_of(B, down, *part) / calculated - 1) < 0.1
+
+
+def test_nd_ndgao3_pi_c_depends_on_the_intercept():
+    """Half the splitting of the pi branches: forced through B = 0 or not."""
+    B, (up, down) = positions("pi_c", (0.2, 0.85), lambda b: (253 + 14 * b, 253 - 14 * b), 8.0)
+    half, calculated = (up - down) / 2, run(NDGAO3)["prediction"]["slopes"]["pi_c"]
+    through_zero = np.dot(B, half) / np.dot(B, B) / calculated
+    free, intercept = np.polyfit(B, half, 1) / [calculated, 1]
+    assert 1.12 < through_zero < 1.18
+    assert 1.03 < free < 1.12 and intercept > 0.2
+
+
+def test_nd_ndgao3_pi_b_by_peak_tracking():
+    B, (line,) = positions("pi_b", (2.0, 3.0), lambda b: (257.8 + 13.4 * (b - 2),), 4.0)
+    r = run(NDGAO3)
+    fitted = r["ratios"]["pi_b"][0] * r["prediction"]["slopes"]["pi_b"]
+    assert abs(slope_of(B, line, 2.0, 3.0) / fitted - 1) < 0.04
+
+
+def test_nd_ndgao3_noise():
+    """The noise given to the fit against a second estimate, from neighbouring pixels."""
+    field_map = runpy.run_path(str(EXAMPLES / f"{NDGAO3}.py"))["field_map"]
+    data = np.load(EXAMPLES / "literature" / "nd_ndgao3_hiraishi2026.npz")
+    for name, fields in (("sigma_c", (0, 0.5)), ("pi_c", (0, 0.5)), ("pi_b", (2.0, 3.0))):
+        B, f = data[f"B_{name[-1]}"], data[f"f_{name[-1]}"]
+        used = (B > fields[0] - 1e-6) & (B < fields[1] + 1e-6)
+        step = np.diff(data[f"T_{name}"].astype(float)[(f > 210) & (f < 225)][:, used], axis=0)
+        second = 1.4826 * np.median(abs(step - np.median(step))) / np.sqrt(2)
+        assert 0.75 < field_map(name, fields).sigma / second < 1.35, name
+
+
+def test_nd_ndgao3_selection_rules():
+    """With the calculated slopes, the mirror parity of each polarisation fits, the other not."""
+    ns = runpy.run_path(str(EXAMPLES / f"{NDGAO3}.py"))
+    for name, other in (("sigma_c", "pi"), ("pi_c", "sigma")):
+        slope = run(NDGAO3)["prediction"]["slopes"][name]
+        right, wrong = (ns["fit_map"](name, slope, free_slope=False, parity=p)[0].chi2
+                        for p in (None, other))
+        assert wrong > 1.8 * right
+
+
+@pytest.mark.slow
+def test_nd_ndgao3_free_operator_does_not_fix_the_slope():
+    """With a free transition operator the pi line along c has two minima far apart."""
+    ns = runpy.run_path(str(EXAMPLES / f"{NDGAO3}.py"))
+    data = ns["field_map"]("pi_c", (0, 0.5))
+    transition = ns["Transition"](("4I9/2", 0), ("4F3/2", 0))
+    free_map = ns["FieldMap"](data.spectral, data.field, data.intensity, transition, name="pi_c",
+                              unit="GHz", response="transmission", background=2, sigma=data.sigma)
+    found = []
+    for scale in (1.0, 1.2):
+        values = {"nu0": 253 / ns["GHZ_PER_CM"], "gauss": 5 / ns["GHZ_PER_CM"], "scale": scale,
+                  "T": 0.04, "pumping": 1.0}
+        fit = ns["InFieldFit"](ns["Hamiltonian"](ns["Ion"]("Nd3+"), "Cs"), free_map,
+                               ns["parameters"]() | {f"pi_c.{n}": v for n, v in values.items()},
+                               free=["pi_c.nu0", "pi_c.gauss", "pi_c.scale"])
+        result = fit.fit(method="lm")
+        found.append((abs(result.values["pi_c.scale"]), result.chi2))
+    (low, chi2_low), (high, chi2_high) = sorted(found)
+    assert high / low > 1.3
+    assert abs(chi2_high / chi2_low - 1) < 0.1

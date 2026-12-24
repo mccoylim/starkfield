@@ -1,0 +1,37 @@
+{
+ "title": "Nd3+ in NdGaO3: field maps of the Z1 to R1 satellite lines, and a published crystal field",
+ "ion": "Nd3+",
+ "host": "NdGaO3",
+ "site_symmetry": "Cs",
+ "symmetry_used": "Cs",
+ "citation": "M. Hiraishi, G. A. Hunter-Smith, G. G. G. King, A. A. Turrini, J.-R. Soh, H. M. Ronnow, L. S. Trainor, J. J. Longdell, Phys. Rev. B 113, 094450 (2026); data: Zenodo, 10.5281/zenodo.17584847",
+ "doi": "10.1103/v44b-jszm",
+ "table": "data set of the paper; crystal field and g values: P. Novak et al., Tables III (p. 16) and I (p. 8) of arXiv:1306.5948",
+ "units": "GHz from 341644 GHz (maps), meV (crystal field)",
+ "levels": {},
+ "parameters": {
+  "convention": "Wybourne B^k_q of Novak et al. in meV, H = sum B^k_q C^k_q with B^k_-q = (-1)^q conj(B^k_q), axes x, y, z = a, b, c of Pbnm",
+  "source": "P. Novak, K. Knizek, M. Marysko, Z. Jirak, J. Kunes, J. Phys.: Condens. Matter 25, 446001 (2013), 10.1088/0953-8984/25/44/446001; Table III, NdGaO3 column, read from arXiv:1306.5948v1",
+  "values_meV": {
+   "B20": -29.19, "B22": 18.75, "B22i": 76.02, "B40": -52.61, "B42": -20.63, "B42i": 83.55,
+   "B44": 20.76, "B44i": -75.35, "B60": -74.44, "B62": 11.97, "B62i": 34.56, "B64": -164.72,
+   "B64i": 0.52, "B66": 15.46, "B66i": -1.95
+  }
+ },
+ "free_ion": {"set": "LaF3", "note": "Carnall et al. (1989), as used by Novak et al. and by Hiraishi et al."},
+ "g_values": {
+  "source": "Novak et al. Table I (calculated; p. 8 of the preprint); measured ground doublet: F. Luis et al., Phys. Rev. B 58, 798 (1998), as quoted in that table",
+  "Z1_calculated_a_b_c": [1.998, 2.735, 2.576],
+  "Z1_calculated_45deg_in_ab": 1.907,
+  "Z1_measured_a_b_c": [1.98, 2.63, 2.83],
+  "Z1_to_Z5_meV": [0.0, 10.9, 22.77, 55.09, 66.61]
+ },
+ "hyperfine": {},
+ "published_fit": {"note": "no fit: the paper calculates line positions from the published crystal field and exchange constants"},
+ "data_file": "nd_ndgao3_hiraishi2026.npz",
+ "data_licence": "CC-BY 4.0, https://creativecommons.org/licenses/by/4.0/",
+ "data_changes": "Three of the four files (sigma and pi with B || c, pi with B || b); 205-300 GHz; B = 0-0.85 T (c) or 1.8-3.0 T (b); mean of 5 frequency pixels; 16-bit floats. Made by tools/make_ndgao3_fieldmap.py.",
+ "transcribed_from": "paper",
+ "checked": "2026-12-23: Tables III and I of Novak et al. against the rendered page images; data files by their md5 checksums on the Zenodo record",
+ "notes": "The narrow lines 250 GHz above the main lines are attributed by the paper to ions next to defects and modelled as main lines shifted in frequency. The main lines are saturated."
+}
