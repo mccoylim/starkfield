@@ -506,3 +506,81 @@ def test_nd_ndgao3_free_operator_does_not_fix_the_slope():
     (low, chi2_low), (high, chi2_high) = sorted(found)
     assert high / low > 1.3
     assert abs(chi2_high / chi2_low - 1) < 0.1
+
+
+def test_yb_caf2_stress():
+    r = run("13_yb_caf2_stress")
+    close(r["measured"], [2.10, -0.60])
+    close([r["ratio_measured"], r["ratio_error"]], [-3.50, 0.40])
+    close(r["bare"], [3.65, -1.13])
+    close(r["shielded"], [1.47, -0.43])
+    close(r["rank2"], [3.78, -1.20])
+
+
+def test_yb_caf2_rank2_by_an_independent_dense_calculation():
+    """The same numbers from 8 x 8 angular momentum matrices and point charges, without
+    starkfield's operators, strain coupling or g tensors: exact diagonalisation and finite
+    differences. Only <r^2> is taken from the package; alpha_J = 2/63 (Stevens) for 2F7/2."""
+    from scipy.constants import angstrom, c, e, epsilon_0, g, h
+
+    from starkfield.radial import radial_integrals
+
+    J, m = 3.5, np.arange(-3.5, 4.0)
+    up = np.diag(np.sqrt(J * (J + 1) - m[:-1] * (m[:-1] + 1)), -1)
+    j = [(up + up.T) / 2, (up - up.T) / 2j, np.diag(m)]
+    x = J * (J + 1)
+    z2 = j[2] @ j[2]
+    o40 = 35 * z2 @ z2 - (30 * x - 25) * z2 + (3 * x**2 - 6 * x) * np.eye(8)
+    up4 = np.linalg.matrix_power(up, 4)
+    cubic = o40 + 5 * (up4 + up4.T) / 2
+    levels = np.linalg.eigvalsh(cubic)
+    if np.ptp(levels[:2]) > 1e-6:                     # the doublet is the ground level
+        cubic, levels = -cubic, -levels[::-1]
+    H0 = cubic * 604 / (levels[2] - levels[0])
+    # an electron near ligands of charge -e: + e^2 <r^2> alpha_J P2 / (4 pi eps0 R^3), in cm^-1
+    K = e**2 / (4 * np.pi * epsilon_0 * angstrom) / (h * c * 100)
+    K *= radial_integrals("Yb3+")[2] * 2 / 63
+    ligands = np.array([[a, b, d] for a in (-1, 1) for b in (-1, 1) for d in (-1, 1)]) * 5.462 / 4
+
+    def crystal_field(strain):
+        T = 0
+        for R in ligands @ (np.eye(3) + strain):
+            r = np.linalg.norm(R)
+            T = T + (3 * np.outer(R, R) / r**2 - np.eye(3)) / (2 * r**3)
+        return K * sum(T[a, b] * j[a] @ j[b] for a in range(3) for b in range(3))
+
+    s11, s12, s44 = np.array([6.83, -1.53, 29.58]) * 1e-12
+    P = g * 1e4                                        # 1 kg/cm^2 in Pa, compression
+    xy = -P * s44 / 4                                  # 2 e_xy = s44 sigma_xy, sigma_xy = -P/2
+    strain = np.array([[-P * (s11 + s12) / 2, xy, 0], [xy, -P * (s11 + s12) / 2, 0],
+                       [0, 0, -P * s12]])
+
+    def g_along(n, lam):
+        v = np.linalg.eigh(H0 + crystal_field(lam * strain) - crystal_field(0 * strain))[1][:, :2]
+        nj = sum(a * b for a, b in zip(n / np.linalg.norm(n), j))
+        return np.ptp(np.linalg.eigvalsh(v.conj().T @ nj @ v))
+
+    def shift(n):
+        n, step = np.array(n, float), 200.0            # 200 kg/cm^2, then per 1 kg/cm^2
+        return 1e6 * (g_along(n, step) - g_along(n, -step)) / (2 * step * g_along(n, 0))
+
+    b, a_plus_b = shift([0, 0, 1]), shift([1, -1, 0])
+    np.testing.assert_allclose([(2 * a_plus_b + b) / 3, b],
+                               run("13_yb_caf2_stress")["rank2"], rtol=1e-4, atol=0)
+
+
+def test_yb_caf2_ratio_and_the_published_shear_strain():
+    """Rank 2 alone: (2A/3 + B) / B = -(8/9) s44 / (s11 - s12), whatever the charge, <r^2>,
+    distance or splitting. The paper's printed rank-2 terms give twice that: its e_xy is
+    P s44 / 2 where Nye's convention gives P s44 / 4."""
+    ratio = -8 / 9 * 29.58 / (6.83 + 1.53)
+    x, y = run("13_yb_caf2_stress")["rank2"]
+    assert x / y == pytest.approx(ratio, rel=1e-5)
+    assert (5.15 / -0.84) / ratio == pytest.approx(2, abs=0.1)     # printed to 2 and 3 digits
+
+
+def test_yb_caf2_compliance_source_matters_little():
+    """The other quoted stiffnesses change the trigonal / tetragonal ratio by under 1 %."""
+    c11, c12, c44 = 165.4, 44.4, 34.2
+    assert (1 / c44) / (1 / (c11 - c12)) == pytest.approx(29.58 / (6.83 + 1.53), rel=0.01)
+    assert 1 / (c11 - c12) == pytest.approx((6.83 + 1.53) * 1e-3, rel=0.02)
