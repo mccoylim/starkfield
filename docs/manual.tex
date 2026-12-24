@@ -1,9 +1,14 @@
 \documentclass[11pt,a4paper]{article}
 \usepackage[T1]{fontenc}
 \usepackage[utf8]{inputenc}
-\usepackage{lmodern}
+% text and formulas XCharter, headings Source Sans, code Source Code (TeX Live: fontsextra)
+\usepackage[semibold]{sourcesanspro}
+\usepackage[scale=0.92]{sourcecodepro}
+\usepackage{XCharter}
+\usepackage[xcharter,vvarbb]{newtxmath}
+\usepackage{titlesec}
 \usepackage[margin=2.5cm]{geometry}
-\usepackage{amsmath,amssymb,graphicx,booktabs,array,xcolor,listings,microtype}
+\usepackage{amsmath,graphicx,booktabs,array,xcolor,listings,microtype}
 \usepackage[hidelinks]{hyperref}
 
 \newcommand{\code}[1]{\texttt{#1}}
@@ -18,12 +23,15 @@
   breaklines=true, breakindent=2em, showstringspaces=false, upquote=true,
   aboveskip=0.5\baselineskip, belowskip=0.3\baselineskip, literate={-}{-}1}
 \lstdefinestyle{input}{language=Python, commentstyle=\color{black!55}, keywordstyle=\color{blue!55!black},
-  frame=leftline, framerule=1.2pt, rulecolor=\color{blue!45!black}, framesep=6pt, xleftmargin=8pt}
+  frame=lines, framerule=0.4pt, rulecolor=\color{black!35}, framesep=4pt, xleftmargin=8pt}
 \lstdefinestyle{output}{backgroundcolor=\color{black!5}, xleftmargin=8pt, framexleftmargin=6pt}
 % code and its printed output; command lines (.sh) are repeated in their output
 \newcommand{\listing}[1]{%
   \IfFileExists{listings/#1.py}{\lstinputlisting[style=input]{listings/#1.py}}{}%
   \lstinputlisting[style=output]{listings/#1.txt}}
+\titleformat*{\section}{\Large\sffamily\bfseries}
+\titleformat*{\subsection}{\large\sffamily\bfseries}
+\titleformat*{\subsubsection}{\normalsize\sffamily\bfseries}
 \emergencystretch=2em
 \setlength{\parskip}{0.4\baselineskip}
 \setlength{\parindent}{0pt}
@@ -97,7 +105,7 @@ The first line of output is the ground multiplet with its $15/2+1/2=8$ doublets,
 
 \subsection{How the pieces fit together}
 
-\begin{tabular}{@{}ll@{}}
+\begin{tabular}{@{}lp{9.9cm}@{}}
 \toprule
 Object or module & Purpose \\
 \midrule
@@ -763,7 +771,7 @@ Write numbers in a problem file with a decimal point: \code{12,5} is refused, as
 
 The functions of \code{starkfield.plot} draw into an axis that you can pass as \code{ax}, and return it. They do not save anything.
 
-\begin{tabular}{@{}lp{7.2cm}@{}}
+\begin{tabular}{@{}lp{6.8cm}@{}}
 \toprule
 \code{plot\_levels(scheme, observed=...)} & level diagram, calculated and observed \\
 \code{plot\_zeeman(path)} & levels against field, for a \code{ZeemanPath} or a \code{SpinSystem} \\

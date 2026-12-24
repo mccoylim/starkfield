@@ -72,7 +72,7 @@ There is also a command line: `starkfield template --out yb.txt`, then `starkfie
 
 ## Where to read on
 
-- [Manual](docs/manual.tex) (LaTeX source)
+- [Manual](docs/manual.tex) (LaTeX source; its fonts are in TeX Live, collection fontsextra)
 - Tutorials: [levels](docs/tutorial_levels.md), [fits](docs/tutorial_fit.md)
 - [Conventions](docs/conventions.md): units, operators, parameter names
 - [Published analyses repeated](docs/literature.md), with the scripts in `examples/`
