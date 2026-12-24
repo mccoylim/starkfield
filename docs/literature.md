@@ -310,8 +310,8 @@ About `InFieldFit` on these maps: it cannot be told a selection rule. With a fre
 operator the pi slope along c is not determined by the data (minima near 0.77 and 1.17 of the
 calculated one, with chi2 within 10 %), so the rule is imposed with magnetic-dipole intensities of
 the same mirror parity; with the parity exchanged, the calculated slopes give chi2 more than 1.8 times
-as large. There is no constant exchange field, so the antiferromagnetic phase with B along b cannot
-be modelled. With the noise from a region without lines, residuals are 1.4-1.5 times the noise and
+as large. These fits were made without an exchange field, so the antiferromagnetic phase with B along
+b is not modelled. With the noise from a region without lines, residuals are 1.4-1.5 times the noise and
 correlated, so the quoted statistical errors (below 0.02) are too small; use the ranges above.
 
 ## 13. Yb3+ in CaF2 under uniaxial stress (`13_yb_caf2_stress.py`)

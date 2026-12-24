@@ -3,10 +3,44 @@ r"""Fits of optical intensity maps against magnetic field or field angle, jointl
 For every field B in the crystal frame the states of the two manifolds of a transition follow from
 
     H(B) = H_0 + mu_B B.(k L + g_s S) - (e^2 <r^2> / 12 m_e) B^2 sum_i P2(cos(B, r_i)) + H_nuclear
+           + mu_B B_ex.X
 
 (isotropic diamagnetic shift dropped, k = k_par along z and k_perp along x and y). The Zeeman term
 is diagonalised inside a manifold; all other levels act in second order (van Vleck). H_nuclear, see
 :mod:`starkfield.hyperfine`, acts between the electronic states of a few neighbouring levels.
+
+**Exchange field.** In a magnetically ordered crystal an ion sees a constant molecular field B_ex
+besides the applied one. X = k L + g_s S (``exchange="moment"``: it acts on the moment like the
+applied field, as in :func:`~starkfield.magnetism.susceptibility` and in eq. 6 of Hiraishi et al.,
+arXiv:2511.07747) or X = g_s S (``"spin"``: Heisenberg exchange acts on the spin only, so the
+splittings of two J multiplets change by different factors; inside a free multiplet "spin" is
+g_s (g_J - 1) / ((g_s - 1) g_J) times "moment"). B_ex makes no diamagnetic shift and does not act
+on the nuclei. It is not self-consistent: it depends neither on the applied field nor on the
+temperature, and in a rotation it stays fixed in the crystal frame, which holds only while the
+ordered moments do not turn.
+
+What the data cannot tell apart:
+
+- One sublattice, B along B_ex, ``"moment"``: only B + B_ex enters, so B_ex along the field and
+  ``B0`` (= -B_ex / scale) are one parameter. Only the diamagnetic and nuclear Zeeman terms, which
+  are weak, see the difference. With ``"spin"`` they differ as far as the two levels of a line
+  have different ratios of spin and moment.
+- Two sublattices on identical sites with opposite B_ex: exchanging them changes nothing, so the
+  sign of B_ex is not determined.
+- A free operator W turns with a symmetry operation of the site. If it leaves the applied field
+  unchanged, B_ex and its image give the same map (e.g. either sign of B_ex perpendicular to B on
+  a twofold axis).
+
+**A small fitted exchange field is not a detection.** Near B_ex = 0 chi2 is often not a parabola.
+With free operators it can have a cusp with its maximum at 0, where a small B_ex brings in parts of
+W that the data leave open at B_ex = 0: two opposite sublattices, a spectrum at B = 0, or B_ex
+across a symmetry axis that holds B. Noise alone then gives a field with a small error bar. In 200
+simulations without exchange of two sublattices with free operators, 15 % gave a field above 3
+error bars and 17.5 % a rise of chi2 above 9 in the fit without it (0.27 % for a parabola), and
+:func:`~starkfield.fit.uncertainty.profile`, which steps outwards, can jump over the cusp. To
+decide, compare that rise with those for data simulated without exchange: add noise like that of
+the data to ``report().model`` of the fit without it, fit with and without, and repeat. The fit
+warns if setting a free exchange component to 0 raises chi2 by less than 25 times chi2 per point.
 
 **Intensities.** The transition operator between a group of initial and a group of final zero-field
 levels is unknown, so a line a -> b has the intensity p_a sum_c |<b|D_c|a>|^2 = p_a u^+ W u, with
@@ -16,6 +50,24 @@ polarisation. W, a polynomial background and an optional gain per field are foun
 evaluation (variable projection). For fixed other parameters W solves a convex problem, and the
 report gives its duality gap (not with free gains or a nonlinear detector: then W is a stationary
 point).
+
+**Selection rules.** With ``Transition(..., rule="electric")`` or ``"magnetic"`` the operator is
+D = e.T, with e the field vector of the light in the crystal frame (R^T e on site R; e* for
+emission, as a photon e is emitted with the amplitude <b|e*.T|a>) and T a vector operator of
+the ion that the site group leaves invariant, U(g) T_a U(g)^+ = sum_b R_ba T_b (R = g, or
+det(g) g for a magnetic dipole). The numbers <t|e.T|s> then fill a space of dimension n <= n_t n_s,
+taken from the projector on the invariant T. With Q an orthonormal basis of their conjugates,
+W = Q w Q^+ with w >= 0 of order n: u is replaced by Q^+ u and the problem stays convex. Several
+light vectors span the sum of their spaces, so W may have cross terms that the light does not have:
+a superset, which costs precision, not correctness.
+
+The rule is that of the zero-field group of the Hamiltonian; with None or C1 a rule is refused. It
+acts on the operator between the zero-field states of the two groups of a transition. A field that
+lowers the symmetry mixes zero-field states, so a line that is forbidden at zero field gains
+intensity only from the levels that are in those groups. A line forbidden for its own groups is
+refused, although a field may show it: add the levels that it borrows from. That is checked at the
+start values. Levels are counted by energy, so where two cross during a fit, "level i" changes its
+symmetry: chi2 jumps, and a line that is then forbidden has no intensity (the result warns).
 
 **Uncertainties.** The Jacobian is dr/dx at fixed W with every change that W, background and gains
 can imitate projected out, W keeping its rank. So (J^T J)^-1 is the block for x of the covariance
@@ -92,23 +144,37 @@ class Transition:
     polarization : for ``"md"``, the magnetic-field vectors of the light in the crystal frame,
         whose intensities are added; default x, y and z (unpolarised, isotropic). For emission too
         it is the field of the photon, which matters if it is complex (circular light).
+    rule : for ``"operator"`` only, ``"electric"`` or ``"magnetic"`` dipole: the fitted operator
+        obeys the selection rule of the site group, that of the Hamiltonian (see the module), which
+        must not be None or C1. ``polarization`` then holds the magnetic- or electric-field vectors
+        of the light (default x, y and z): those of the photon absorbed or emitted, also if they are
+        complex (circular light). A line that the rule forbids on every site at the start values
+        raises ValueError in :class:`InFieldFit`. Default None: no rule, as needed for a transition
+        that is both electric and magnetic.
     """
 
     initial: tuple
     final: tuple
     intensity: str = "operator"
     polarization: Sequence | None = None
+    rule: str | None = None
 
     def __post_init__(self):
         if self.intensity not in ("operator", "md", "uniform"):
             raise ValueError("intensity must be 'operator', 'md' or 'uniform'")
+        if self.rule not in (None, "electric", "magnetic"):
+            raise ValueError("rule must be None, 'electric' or 'magnetic'")
+        if self.rule and self.intensity != "operator":
+            raise ValueError("a rule needs intensity='operator'")
         for name in ("initial", "final"):
             multiplet, levels = getattr(self, name)
             object.__setattr__(self, name, (multiplet, _indices(levels)))
         vectors = np.atleast_2d(np.eye(3) if self.polarization is None
                                 else np.asarray(self.polarization, complex))
-        object.__setattr__(self, "polarization",
-                           vectors / np.linalg.norm(vectors, axis=1, keepdims=True))
+        length = np.linalg.norm(vectors, axis=-1, keepdims=True)
+        if vectors.shape[1:] != (3,) or not np.all(length > 0):
+            raise ValueError("polarization must be non-zero vectors of three components")
+        object.__setattr__(self, "polarization", vectors / length)
 
 
 @dataclass(frozen=True)
@@ -174,8 +240,8 @@ class FieldMap:
     kind : ``"absorption"``, or ``"emission"`` (initial states above final states). The population
         is thermal inside the initial manifold.
     absolute : positions follow from the Hamiltonian, plus ``offset``. Otherwise transition j is at
-        the parameter ``nu<j>`` at zero field and only its field dependence is calculated: levels
-        are seldom calculated to within a line width.
+        the parameter ``nu<j>`` without applied and without exchange field, and only the change
+        with these fields is calculated: levels are seldom calculated to within a line width.
     response : ``"linear"`` (absorbance, fluorescence); ``"transmission"``: data
         exp(-A - background); ``"saturating"``: data s [1 - exp(-A - background)] with the
         parameter s = ``saturation``.
@@ -198,11 +264,19 @@ class FieldMap:
     ``gauss``, ``lorentz`` : FWHM of the two parts of a Voigt profile (at least one is needed).
     ``T`` : temperature. ``nu0``, ``nu1``... or ``offset`` : positions, see ``absolute``.
     ``strain`` : relative spread of g. It adds strain * (magnetic part of the photon energy) to the
-    Gaussian width in quadrature; without level mixing this part is the shift from zero field. Its
-    effect starts with strain^2, so a fit that starts at 0 is started at 0.05. ``pumping`` : 0
-    thermal populations, 1 equal populations of the initial group. ``scale``, ``B0`` : true field =
-    scale (field - B0). ``B`` : field of a rotation (T). ``theta``, ``phi`` : direction;
+    Gaussian width in quadrature; without level mixing this part is the shift from the position
+    without applied and exchange field. The exchange field counts with the applied one (with
+    ``"spin"`` this takes the spread of the spin splitting to be that of g). Its effect starts with
+    strain^2, so a fit that starts at 0 is started at 0.05. ``pumping`` : 0 thermal populations, 1
+    equal populations of the initial group. ``scale``, ``B0`` : true field = scale (field - B0).
+    ``B`` : field of a rotation (T). ``theta``, ``phi`` : direction;
     ``weight<s>``, ``saturation``: see above.
+    ``exchange_x<s>``, ``exchange_y<s>``, ``exchange_z<s>`` : exchange field (T) on site s = 0, 1,
+    ... in the crystal frame, turned into the site frame like the applied field (axial vector).
+    Default 0; see the module docstring. Each site has its own: an image of site 0 that keeps the
+    magnetic order needs the matching values (ties). Two antiferromagnetic sublattices are
+    ``sites=[1, 1]`` with 1 = np.eye(3) and
+    ``ties={"map.exchange_z1": {"map.exchange_z0": -1}}``.
     """
 
     spectral: np.ndarray
@@ -288,6 +362,7 @@ class FieldMap:
                "phi": float(d[1])}
         if self.scan == "field":
             out |= {"scale": 1.0, "B0": 0.0}
+        out |= {f"exchange_{a}{s}": 0.0 for s in range(len(self.sites)) for a in "xyz"}
         if self.absolute:
             out["offset"] = 0.0
         if self.shared_operator:
@@ -314,6 +389,11 @@ class FieldMap:
                       + 0 * phi])
         B = np.broadcast_to(size * n.reshape(3, -1), (3, len(self.axis))).T
         return np.array([B @ r for r in self.sites])                          # (R^T B)_a = B_b R_ba
+
+    def _exchange(self, values: Mapping[str, float]) -> np.ndarray:
+        """Exchange field on each site in its own frame, tesla, shape (n_sites, 3)."""
+        return np.array([np.array([values[f"{self.name}.exchange_{a}{s}"] for a in "xyz"]) @ r
+                         for s, r in enumerate(self.sites)])
 
 
 # ------------------------------------------------------------------------------ line shape
@@ -342,6 +422,17 @@ def _profile(x, gauss, lorentz, voigt: bool, slopes: bool = False) -> list[np.nd
     dw = 2j / math.sqrt(math.pi) - 2 * z * w
     by_s = np.where(gauss * to_sigma > floor, math.sqrt(2) * to_sigma, 0.0)
     return [p, -dw.real * norm / s, -(p + (z * dw).real * norm) / s * by_s, -dw.imag * norm / s / 2]
+
+
+# ------------------------------------------------------------------------------ selection rules
+
+def _allowed(operators: np.ndarray, light: np.ndarray) -> np.ndarray:
+    """Orthonormal basis Q (n_bra n_ket, n) of the conjugates of <t|e.T|s>, for all light vectors
+    e in ``light`` and all T of ``operators``, from :meth:`PointGroup.vector_operators`."""
+    d = np.einsum("ea,mats->emts", light, operators).conj()
+    pairs = operators.shape[2] * operators.shape[3]
+    u, s, _ = np.linalg.svd(d.reshape(len(light) * len(operators), pairs).T, full_matrices=False)
+    return u[:, s > 1e-8]          # unit vectors and states: the others are rounding, about 1e-15
 
 
 # ------------------------------------------------------------------------------ one map
@@ -395,6 +486,7 @@ class _Solution:
 
     lines: _Lines
     keep: list
+    spaces: list
     v: np.ndarray
     gains: np.ndarray
     absorbance: np.ndarray
@@ -478,7 +570,10 @@ class _MapModel:
     def sides(self, zero: _ZeroField, values) -> dict:
         """The states on both sides of every transition, by (site, manifold, levels, isotope)."""
         out = {}
-        for s, B in enumerate(self.map.fields(values)):
+        for s, (B, exchange) in enumerate(zip(self.map.fields(values),
+                                              self.map._exchange(values))):
+            if len(zero.operators) == 6:
+                B = np.hstack([B, np.broadcast_to(exchange, B.shape)])
             for transition in self.map.transitions:
                 for nucleus in self.ion.species:
                     for key, levels in (transition.initial, transition.final):
@@ -488,9 +583,11 @@ class _MapModel:
                                 self.value(values, "strain") != 0)
         return out
 
-    def lines(self, zero, sides, values, sizes, keep: list | None = None) -> tuple[_Lines, list]:
-        """Positions, widths and features of all lines. ``keep``: the pairs of states to use, from
-        another call; default: those that are strong enough and near the spectral window."""
+    def lines(self, zero, sides, values, sizes, spaces,
+              keep: list | None = None) -> tuple[_Lines, list]:
+        """Positions, widths and features of all lines. ``spaces``: from :meth:`spaces`. ``keep``:
+        the pairs of states to use, from another call; default: those that are strong enough and
+        near the spectral window."""
         chosen, nu, gauss, features, strong = [], [], [], [], []
         ends = np.cumsum([0, *(n * n for n in sizes)])
         sign = 1 if self.map.kind == "absorption" else -1
@@ -525,6 +622,8 @@ class _MapModel:
                         u = np.einsum("btml,bsml->blts", f.overlap[..., b].conj(),
                                       i.overlap[..., a], optimize=True)
                         u = u.reshape(*u.shape[:2], u.shape[2] * u.shape[3])
+                        if spaces[block] is not None:
+                            u = u @ spaces[block].conj()                      # Q^+ u
                         part = (_features(u) if transition.intensity == "operator"
                                 else np.sum(np.abs(u) ** 2, axis=-1)[..., None])
                     full = np.zeros((*position.shape, ends[-1]))
@@ -589,13 +688,60 @@ class _MapModel:
                  for side, index in ((i, a), (f, b))]
         return total * share[0] * share[1]
 
-    def sizes(self, zero) -> list[int]:
-        """Order of the matrix W of each block."""
+    def spaces(self, zero, strict: bool = False) -> list:
+        """For each block the basis Q (pairs, n) of the pairs of states that its selection rule
+        allows, or None without a rule. It belongs to the states ``manifold.group`` at ``zero``;
+        a change of parameters that keeps the symmetry leaves it valid. A block that the rule
+        forbids has Q = 0 (one column) and is dark. ``strict``, for the start values: refuse a line
+        that is dark on every site, and sites of a shared operator that allow different operators.
+        Elsewhere, e.g. where levels have crossed during a fit, chi2 must stay defined: a shared
+        operator then has the sum of the spaces of its sites."""
+        out, operators = [], {}
+        for s, j in self.blocks:
+            t = self.map.transitions[j]
+            if t.rule is None:
+                out.append(None)
+                continue
+            if j not in operators:                              # the same for every site
+                bra, ket = (zero.manifolds[k].vectors @ zero.manifolds[k].group(i)[0]
+                            for k, i in (t.final, t.initial))
+                operators[j] = self.ion.hamiltonian.group.vector_operators(
+                    self.ion.ion, bra, ket, axial=t.rule == "magnetic")
+            light = t.polarization.conj() if self.map.kind == "emission" else t.polarization
+            sites = self.map.sites if self.map.shared_operator else [self.map.sites[s]]
+            vectors = [light @ r for r in sites]                # R^T e in the frame of each site
+            found = [_allowed(operators[j], e) for e in vectors]
+            q = found[0]
+            first = q @ q.conj().T
+            if any(not np.allclose(p @ p.conj().T, first, atol=1e-6) for p in found[1:]):
+                if strict:
+                    raise ValueError(f"{self.map.name}: with a rule the sites of a shared operator "
+                                     "must allow the same operators for this polarization; use "
+                                     "shared_operator=False")
+                q = _allowed(operators[j], np.vstack(vectors))
+            out.append(q if q.shape[1] else np.zeros((len(q), 1)))
+        if strict:
+            for t in self.forbidden(out):
+                raise ValueError(f"{self.map.name}: the {t.rule} dipole line {t.initial} -> "
+                                 f"{t.final} is forbidden by {self.ion.hamiltonian.group.name} for "
+                                 "this polarization at the start values (levels count from 0 by "
+                                 "energy)")
+        return out
+
+    def forbidden(self, spaces: list) -> list:
+        """Transitions that their rule forbids on every site."""
+        return [t for j, t in enumerate(self.map.transitions)
+                if all(q is not None and not q.any()
+                       for (_, k), q in zip(self.blocks, spaces) if k == j)]
+
+    def sizes(self, zero, spaces) -> list[int]:
+        """Order of the matrix W (w with a rule) of each block."""
         out = []
-        for _, j in self.blocks:
+        for (_, j), q in zip(self.blocks, spaces):
             t = self.map.transitions[j]
             groups = [len(zero.manifolds[k].positions(i)) for k, i in (t.initial, t.final)]
-            out.append(groups[0] * groups[1] if t.intensity == "operator" else 1)
+            pairs = groups[0] * groups[1] if q is None else q.shape[1]
+            out.append(pairs if t.intensity == "operator" else 1)
         return out
 
     # -------------------------------------------------------- detector
@@ -620,8 +766,9 @@ class _MapModel:
 
         A nonlinear detector is linearised at the last solution (Gauss-Newton with a line search).
         """
-        sizes = self.sizes(zero)
-        lines, keep = self.lines(zero, sides, values, sizes)
+        spaces = self.spaces(zero)
+        sizes = self.sizes(zero, spaces)
+        lines, keep = self.lines(zero, sides, values, sizes, spaces)
         if lines.lorentz <= 0 and np.any(lines.gauss <= 0):
             raise ValueError(f"{self.map.name}: a line needs a width (gauss or lorentz)")
         profile, f = lines.components(self.map.nu)
@@ -658,7 +805,7 @@ class _MapModel:
         own = np.diag(gram)[len(v):] * size[len(v):]
         n_gains = int(np.sum(own > 1e-12 * own.max(initial=0.0)))
         convex = linear and not self.map.gains
-        return _Solution(lines, keep, v, gains, a, residual, slope, back, weighted, tangent,
+        return _Solution(lines, keep, spaces, v, gains, a, residual, slope, back, weighted, tangent,
                          inverse, rank, n_gains,
                          (grams.sum(axis=0), hs.sum(axis=0), sizes, constant) if convex else None)
 
@@ -912,11 +1059,12 @@ class _Problem(Problem):
         if short == "saturation":
             up, down = (m.response(solution.absorbance, m._saturation(v))[0] for v in moved)
             return None, (up - down) / (2 * h)
-        same = short in ("abundance", "shift") or (owner == m.map.name and short not in
-                                                   ("scale", "B0", "B", "theta", "phi"))
-        sizes = m.sizes(zeros[0])
-        lines = [m.lines(z, sides if same else m.sides(z, v), v, sizes, solution.keep)[0]
-                 for z, v in zip(zeros, moved)]
+        same = short in ("abundance", "shift") or (
+            owner == m.map.name and short not in ("scale", "B0", "B", "theta", "phi")
+            and not short.startswith("exchange_"))
+        sizes = m.sizes(zeros[0], solution.spaces)
+        lines = [m.lines(z, sides if same else m.sides(z, v), v, sizes, solution.spaces,
+                         solution.keep)[0] for z, v in zip(zeros, moved)]
         return (*lines, h), None
 
     # -------------------------------------------------------- other data
@@ -1013,13 +1161,19 @@ class _Problem(Problem):
                            "'correlation' is too large.")
             if len(s.lines.nu.T) == 0:
                 out.append(f"{name}: no line lies in the window.")
+            for t in m.forbidden(s.spaces):
+                out.append(f"{name}: at these parameters the {t.rule} dipole line {t.initial} -> "
+                           f"{t.final} is forbidden and has no intensity. Levels are counted by "
+                           "energy: two have probably crossed since the start.")
             if s.gap == np.inf:
                 out.append(f"{name}: no bound was found for the intensities (chi2 gap inf), "
                            "usually because some of them leave the map unchanged. It is then not "
                            "guaranteed that they minimise chi2 for these parameters.")
             elif s.gap > 1e-3 * (1 + np.sum(s.residual**2)):
                 out.append(f"{name}: the intensities may not be optimal (chi2 gap {s.gap:.2g}).")
-            top = max(np.sum(B**2, axis=-1).max() for B in m.map.fields(self.values(x)))
+            here = self.values(x)                      # applied and exchange field both mix states
+            top = max((np.linalg.norm(B, axis=-1).max() + np.linalg.norm(e)) ** 2
+                      for B, e in zip(m.map.fields(here), m.map._exchange(here)))
             used = {k for t in m.map.transitions for k, _ in (t.initial, t.final)}
             if top > 0 and max(zero.manifolds[k].error for k in used) * top > 0.01:
                 out.append(f"{name}: the field mixes a manifold strongly with other multiplets; "
@@ -1031,6 +1185,21 @@ class _Problem(Problem):
                 out.append(f"{name}: the window is wide, or k_B T large, compared with the photon "
                            "energy. The factors nu (absorption) and nu^3 (emission) and stimulated "
                            "emission are not in the model and change the intensities.")
+        return out + self._small_exchange(x, match)
+
+    def _small_exchange(self, x, match) -> list[str]:
+        """Warnings for free exchange fields that chi2 hardly distinguishes from 0."""
+        out = []
+        for i, name in enumerate(self.names):
+            if ".exchange_" not in name:
+                continue
+            r, without = self.residual(x, match), np.array(x, float)
+            without[i] = 0.0
+            rise = np.sum(self.residual(without, match) ** 2) - r @ r
+            if rise < 25 * (r @ r) / len(r):
+                out.append(f"{name}: setting it to 0 raises chi2 by only {rise:.2g}. Neither its "
+                           "error bar nor profile() shows whether this field is there: see 'small "
+                           "fitted exchange field' in starkfield.fit.infield.")
         return out
 
 
@@ -1063,11 +1232,12 @@ class MapReport:
     model : calculated intensity. chi2, n_data : of its pixels. r_squared : 1 - (residual sum of
     squares)/(sum of squares about the mean of each field). operators : W of each (site,
     transition) in ``blocks``, up to a unitary change of the zero-field states of the groups; its
-    eigenvalues do not depend on that. n_intensities : independent numbers in them. gap : chi2 is
-    at most this much above the minimum over all W >= 0; inf if no bound was found, nan with gains
-    or a nonlinear detector, where the problem is not convex. correlation : of neighbouring
-    normalised residuals, 0 for a good fit. gains : per field. n_effective : pixels that count for
-    features wider than the noise correlation.
+    eigenvalues do not depend on that. With a rule it is Q w Q^+, in the full space of pairs.
+    n_intensities : independent numbers in them. gap : chi2 is at most this much above the minimum
+    over all W >= 0 (all w with a rule); inf if no bound was found, nan with gains or a nonlinear
+    detector, where the problem is not convex. correlation : of neighbouring normalised residuals,
+    0 for a good fit. gains : per field. n_effective : pixels that count for features wider than
+    the noise correlation.
     """
 
     name: str
@@ -1103,6 +1273,9 @@ class InFieldFit:
         :class:`~starkfield.fit.levels.LevelFit`; by default ``offset="auto"``. Their g values go
         into ``g_values``, which know k_par and k_perp.
     g_values, gaps : lists of :class:`GValue` and :class:`Gap`.
+        They and ``levels`` are those of H_0: no exchange field acts on them.
+    exchange : what the exchange field of the maps acts on, ``"moment"`` (k L + g_s S) or
+        ``"spin"`` (g_s S), see the module docstring.
     isotopes : names or :class:`~starkfield.hyperfine.Isotope`. Default: one species without nuclear
         spin. Even isotopes with the same spectrum can be joined in one ``Isotope("even", 0, 0)``.
         Parameters ``"167Er.<name>"``: ``abundance`` (default natural), ``shift`` (cm^-1), and with
@@ -1125,7 +1298,10 @@ class InFieldFit:
                  bounds: Mapping[str, tuple[float, float]] | None = None, levels=None,
                  sigma: float = 1.0, offset: str | None = "auto",
                  g_values: Sequence[GValue] = (), gaps: Sequence[Gap] = (), isotopes=None,
-                 r2: float | None = None, neighbours: int = 1, cutoff: float = 1e-6):
+                 r2: float | None = None, neighbours: int = 1, cutoff: float = 1e-6,
+                 exchange: str = "moment"):
+        if exchange not in ("moment", "spin"):
+            raise ValueError("exchange must be 'moment' or 'spin'")
         maps = [maps] if isinstance(maps, FieldMap) else list(maps)
         species = [isotope(n) if isinstance(n, str) else n for n in (isotopes or [_NONE])]
         owners = [m.name for m in maps] + [n.name for n in species]
@@ -1145,10 +1321,10 @@ class InFieldFit:
                 raise ValueError(f"no tabulated <r^2> for {hamiltonian.ion.name}: give r2 in "
                                  "angstrom^2, or 0 to leave out the diamagnetic term") from None
         self.hamiltonian, self.maps = hamiltonian, maps
+        names, self._ties = list(free), dict(ties or {})
+        given, vary, constant, base, matrix = self._parameters(params, names, self._ties, species)
         self._ion = _Ion(hamiltonian, list(dict.fromkeys(k for k, _ in sides)), r2, species,
-                         neighbours)
-        names = list(free)
-        given, vary, constant, base, matrix = self._parameters(params, names, ties or {}, species)
+                         neighbours, exchange, any(".exchange_" in n for n in vary))
         self._start = {n: given[n] for n in names}
         level_problem = None
         if levels is not None:
@@ -1156,6 +1332,7 @@ class InFieldFit:
         self.problem = _Problem(self._ion, [_MapModel(self._ion, m, cutoff) for m in maps],
                                 level_problem, g_values, gaps, names, constant, vary, base, matrix)
         self._set_bounds(dict(bounds or {}))
+        self._check_rules()
 
     # -------------------------------------------------------- set-up
     def _parameters(self, params, free, ties, species):
@@ -1238,6 +1415,19 @@ class InFieldFit:
         if not np.all(p.lo < p.hi):
             raise ValueError("bounds need lo < hi")
 
+    def _check_rules(self) -> None:
+        """Refuse a rule that has no effect, or cannot hold at the start values."""
+        maps = [m for m in self.problem.maps if any(t.rule for t in m.map.transitions)]
+        if not maps:
+            return
+        group = self.hamiltonian.group
+        if group is None or group.order == 1:
+            raise ValueError("a rule has no effect without a site group: give the Hamiltonian one, "
+                             "e.g. Hamiltonian(ion, 'D2d'), or leave rule=None")
+        zero = self._ion.solve(self.problem.values(self._vector(None)))
+        for m in maps:
+            m.spaces(zero, strict=True)
+
     # -------------------------------------------------------- use
     def fit(self, method: str = "lm", start: Mapping[str, float] | None = None, seed: int = 0,
             n_starts: int = 20, callback: Callable | None = None, **options) -> FitResult:
@@ -1250,6 +1440,8 @@ class InFieldFit:
         costs a full evaluation of the maps.
         :func:`~starkfield.fit.uncertainty.profile` and
         :func:`~starkfield.fit.uncertainty.bootstrap` work on the result; leave-one-out does not.
+        A free ``strain`` or exchange field that starts at exactly 0 is started at 0.05 or 0.1 T
+        instead: chi2 is stationary or has a cusp at 0.
         """
         if method == "stages":
             raise ValueError("method='stages' is for level fits")
@@ -1267,8 +1459,12 @@ class InFieldFit:
             raise ValueError("start outside the bounds: "
                              + ", ".join(problem.names[i] for i in outside))
         for i, n in enumerate(problem.names):
-            if n.endswith(".strain") and x0[i] == 0:                          # a stationary point
-                x0[i] = min(0.05, problem.hi[i] / 2)
+            short = n.partition(".")[2]
+            # leave a stationary point (strain), a cusp (exchange of two opposite sublattices)
+            step = 0.05 if short == "strain" else 0.1 if short.startswith("exchange_") else 0.0
+            if step and x0[i] == 0:                        # downwards if 0 is the upper bound
+                x0[i] = (min(step, problem.hi[i] / 2) if problem.hi[i] > 0
+                         else max(-step, problem.lo[i] / 2))
         found = search(problem, method, x0, seed, n_starts, callback, **options)
         done = object.__new__(_Problem)
         done.__dict__ = dict(problem.__dict__)
@@ -1302,9 +1498,11 @@ class InFieldFit:
         values, zero, solved = problem.evaluate(x)
         out = []
         for m, (_, s) in zip(problem.maps, solved):
-            sizes = m.sizes(zero)
+            sizes = m.sizes(zero, s.spaces)
             operators = [np.tensordot(part, _hermitian_basis([n]), 1)
                          for n, (_, part) in zip(sizes, _by_block(s.v, sizes))]
+            operators = [w if q is None else q @ w @ q.conj().T
+                         for w, q in zip(operators, s.spaces)]
             model = m.response(s.absorbance, m._saturation(values))[0]
             mean = m.raw.sum(axis=1) / np.maximum(m.valid.sum(axis=1), 1)
             total = np.sum((m.raw - mean[:, None])[m.valid] ** 2)
@@ -1323,7 +1521,9 @@ class InFieldFit:
         params : values for any parameters, free or not (ties hold). operators : transition
             operators, matrices in the basis of the ion whose intensities are added, e.g. those of
             :func:`starkfield.optical.dipole_operator`; default: the magnetic dipole
-            (k L + g_s S)_x,y,z. Used for ``intensity="operator"``; other scales are 1.
+            (k L + g_s S)_x,y,z. Used for ``intensity="operator"``; other scales are 1. With a
+            ``rule`` they are projected on the allowed space (W -> Q Q^+ W Q Q^+); an
+            ``"electric"`` rule needs ``operators``.
         noise : standard deviation in units of the largest value of the map, with the correlation
             of the map. The new maps have the corresponding ``sigma``; without noise 1e-6 of the
             maximum.
@@ -1334,17 +1534,29 @@ class InFieldFit:
         if unknown := set(params or {}) - set(values):
             raise ValueError(f"unknown parameters: {', '.join(sorted(unknown))}")
         values |= {n: float(v) for n, v in (params or {}).items() if n in problem.constant}
+
+        def tied(name):            # a tie may follow an overridden constant, also through ties
+            tie = self._ties.get(name)
+            return values[name] if tie is None else sum(c * tied(n) for n, c in tie.items())
+
+        values |= {n: tied(n) for n in self._ties}
         zero, rng = self._ion.solve(values), np.random.default_rng(seed)
+        if operators is None and any(t.rule == "electric" for m in problem.maps
+                                     for t in m.map.transitions):
+            raise ValueError("an electric rule needs operators: the default is the magnetic dipole")
         channels = zero.moments if operators is None else list(operators)
         out = []
         for m in problem.maps:
-            sizes = m.sizes(zero)
-            lines, _ = m.lines(zero, m.sides(zero, values), values, sizes)
+            spaces = m.spaces(zero)
+            sizes = m.sizes(zero, spaces)
+            lines, _ = m.lines(zero, m.sides(zero, values), values, sizes, spaces)
             parts = []
-            for (_, j), n in zip(m.blocks, sizes):
+            for (_, j), n, q in zip(m.blocks, sizes, spaces):
                 w = np.eye(1)
                 if m.map.transitions[j].intensity == "operator":
                     w = self._operator(zero, m.map.transitions[j], channels)
+                    if q is not None:
+                        w = q.conj().T @ w @ q
                 flat = _hermitian_basis([n]).reshape(n * n, -1)
                 parts.append((flat.conj() @ w.ravel()).real)
             shapes, features = lines.components(m.map.nu)
