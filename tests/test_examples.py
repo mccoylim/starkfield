@@ -12,6 +12,9 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from starkfield import Hamiltonian, Ion
+from starkfield.angular import wigner3j
+
 EXAMPLES = Path(__file__).parents[1] / "examples"
 
 
@@ -204,3 +207,103 @@ def test_yb2ti2o7_neutron():
     close(r["lines"], [117.2, 412.2, 78.5], 1)
     close([r["chi_t"][5][0], r["chi_t"][5][2], r["chi_t"][300][0], r["chi_t"][300][2]],
           [1.343, 0.376, 2.419, 0.930], 3)
+
+
+def test_cr_al2o3():
+    r = run("10_cr_al2o3")
+    fits, ground = r["fits"], r["ground"]
+    names = ("no alpha", "alpha", "alpha, iso")
+    assert [(fits[n]["n"], fits[n]["dof"]) for n in names] == [(13, 7), (13, 6), (13, 6)]
+    close([fits[n]["chi2"] for n in names], [586.9, 30.9, 30.7], 1)
+    close([r["rms"][n] for n in ("published", *names)], [743, 287, 67, 67], 0)
+    close([r["parameters"]["alpha"][n] for n in ("10Dq", "B", "C", "K", "Kp", "zeta", "alpha")],
+          [18102, 707, 2759, -211, -342, 160, 138], 0)
+    # ground splitting: positive means |+-3/2> below, as observed (11.46 GHz)
+    close([ground[n]["split_GHz"] for n in ("published", *names)], [1.6, 15.5, 4.9, 5.6], 1)
+    close(r["split_error"], 2.3, 1)
+    np.testing.assert_allclose([value for _, value in r["other_minima"]], [0.1, 66.2],
+                               rtol=0.01, atol=0.1)
+    close([ground[n]["g_par"] for n in names], [1.977, 1.989, 1.978], 3)
+    close([ground[n]["g_perp"] for n in names], [1.978, 1.990, 1.979], 3)
+    close([ground[n]["R1"][0] for n in ("published", *names)], [2.46, 2.37, 2.33, 2.42])
+    close([ground[n]["R2"][0] for n in ("published", *names)], [1.46, 1.46, 1.67, 1.56])
+    close([ground[n]["R1"][1] for n in names], [0.101, 0.007, 0.003], 3)
+
+
+def cr_al2o3():
+    return runpy.run_path(str(EXAMPLES / "10_cr_al2o3.py"))
+
+
+def c_tensor(k, q):
+    """<2 m'|H|2 m> of one d electron for unit B^k_q: C^k_q, plus (-1)^q C^k_-q when q > 0."""
+    def c(q):
+        return 5 * wigner3j(2, k, 2, 0, 0, 0) * np.array(
+            [[(-1) ** a * wigner3j(2, k, 2, -a, q, b) for b in range(-2, 3)]
+             for a in range(-2, 3)])
+    return c(q) + (-1) ** q * c(-q) if q else c(0)
+
+
+def test_cr_al2o3_conversion():
+    """The B^k_q give the trigonal field as defined: elements between cubic d orbitals."""
+    g = cr_al2o3()
+    ten_dq, K, Kp = 18000.0, -300.0, -100.0
+    field = g["trigonal_field"](ten_dq, K, Kp)
+    v = sum(value * c_tensor(int(n[1]), int(n[2])) for n, value in field.items())
+    ket = dict(zip(range(-2, 3), np.eye(5)))
+    # the sign s in the pair (x+, u+) follows the sign of B43; lz = -1 on x+
+    s = np.sign(v[0, 3])                                             # <-2|V|1>
+    x = np.sqrt(2 / 3) * ket[-2] - s * np.sqrt(1 / 3) * ket[1]
+    u = np.sqrt(1 / 3) * ket[-2] + s * np.sqrt(2 / 3) * ket[1]
+    lz = np.diag(np.arange(-2, 3))
+    np.testing.assert_allclose([x @ lz @ x, -(x @ lz @ u) / np.sqrt(2)], [-1, 1], atol=1e-12)
+    np.testing.assert_allclose(
+        [x @ v @ x, -(x @ v @ u) / np.sqrt(2), ket[0] @ v @ ket[0], u @ v @ u],
+        [-0.4 * ten_dq + K, Kp, -0.4 * ten_dq - 2 * K, 0.6 * ten_dq], atol=1e-8)
+    # the same matrix from the package's d^1 ion: each orbital level twice
+    energies = Hamiltonian(Ion.shell(2, 1), "C3v").solve(field).states
+    np.testing.assert_allclose(energies, np.repeat(np.linalg.eigvalsh(v), 2), atol=1e-8)
+
+
+def test_cr_al2o3_operators_and_cubic_limit():
+    g = cr_al2o3()
+    ion = g["model"]()[0]
+    ell = g["one_electron_l"]()
+    assert abs(g["spin_orbit_operator"](ion, ell) - ion.operator("zeta")).max() < 1e-10
+    assert abs(g["orbital_operator"](ion, ell[2]) - ion.operator("Lz")).max() < 1e-10
+    # cubic field only: Tanabe and Sugano's strong-field results for d^3
+    ten_dq, B = 18000.0, 700.0
+    p = {"10Dq": ten_dq, "B": B, "C": 3000.0, "K": 0.0, "Kp": 0.0, "zeta": 0.0}
+    scheme, _, _, at = g["analyse"](p, 1.0)
+    assert set(scheme.degeneracy) == {2}                             # Kramers doublets only
+    dq = ten_dq / 10
+    root = 0.5 * np.sqrt(225 * B**2 + 100 * dq**2 - 180 * B * dq)
+    np.testing.assert_allclose([at["4T2 sigma"], at["4T2 pi"]], ten_dq, atol=1e-6)
+    np.testing.assert_allclose([at["4T1a sigma"], at["4T1a pi"]], 7.5 * B + 15 * dq - root,
+                               atol=1e-6)
+    np.testing.assert_allclose(at["4T1b"], 7.5 * B + 15 * dq + root, atol=1e-6)
+
+
+def test_cr_al2o3_e_and_a():
+    """E and A of 4T2 and 4T1 are found by symmetry, in either order."""
+    g = cr_al2o3()
+    p = {"10Dq": 18000.0, "B": 700.0, "C": 3000.0, "zeta": 0.0}
+    for K, Kp, a_below in ((-206.0, -343.0, False), (235.0, -564.0, True)):
+        scheme, quartet, _, at = g["analyse"]({**p, "K": K, "Kp": Kp}, 1.0)
+        zero = scheme.energies[quartet[:2]].mean()
+        for name, levels in (("4T2", quartet[2:8]), ("4T1a", quartet[8:14])):
+            energy, count = np.unique(np.round(scheme.energies[levels] - zero, 5),
+                                      return_counts=True)
+            e, a = energy[count == 4], energy[count == 2]      # Kramers doublets in E and A
+            np.testing.assert_allclose([at[name + " sigma"], at[name + " pi"]], [e, a],
+                                       atol=1e-4)
+            if name == "4T2":
+                assert (a[0] < e[0]) == a_below
+
+
+def test_cr_al2o3_sign_of_the_splitting():
+    """With |+-1/2> lowest the splitting is negative and g is still that of |+-1/2>."""
+    g = cr_al2o3()
+    p = {"10Dq": 18712.0, "B": 573.0, "C": 3460.0, "K": -298.0, "Kp": 105.0, "zeta": 202.0}
+    out = g["ground_and_g"](p, 0.86, 0.72, 0.86)
+    close(out["split_GHz"], -2.9, 1)
+    close([out["g_par"], out["g_perp"]], [1.987, 1.986], 3)

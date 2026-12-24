@@ -22,6 +22,7 @@ multiplet centre reproduces exactly; "dof" is informative levels minus centres a
 | 7 Ho3+:LiYF4 | Matmon 2016 | rms of 13 hyperfine spacings, magnitudes | 0.063 | 0.064, hyperfine constant not used | equal |
 | 8 171Yb3+ | Kindem 2018, Tiranov 2018 | zero-field spacings, ODMR lines | printed | reproduced; two lines 3.4 MHz off | consistency check |
 | 9 Yb2Ti2O7, neutrons | Gaudet 2015 (preprint) | levels, wavefunctions, g_z and g_perp | g 1.85, 3.62 | 1.99, 3.75, also from their wavefunctions | levels agree; printed g do not follow |
+| 10 Cr3+:Al2O3 (3d3) | Fairbank 1975 levels, Gen 2020 parameters | rms of 13 line and band positions; ground splitting | 743 (their set, our code, not fitted to these data); 11.46 GHz measured | 67 with seven fitted parameters; 4.9 +- 2.3 GHz predicted, which misses the measured 11.46 | levels fit with Trees alpha; the positions do not determine the ground splitting |
 
 The parameter counts differ in case 3 (see there). In the other rows that compare rms, both sides
 have the same data and the same number of crystal-field parameters.
@@ -184,6 +185,52 @@ wavefunction weights that differ from Table II by at most 0.0004. The g values i
 the three excitations (117.2, 412.2, 78.5 mb/sr per ion at Q -> 0, 5 K) and chi T (5 K: 1.343 along
 x, 0.376 along the local [111]; 300 K: 2.419, 0.930 emu K/mol). The paper shows the spectra only as
 figures, so these are not compared and nothing is refitted.
+
+## 10. Cr3+ in Al2O3, ruby (`10_cr_al2o3.py`)
+
+The only d-shell case. The site is C3; for k = 2 and 4 this gives the same field as C3v after a
+turn about the axis. The script's docstring derives B20, B40, B43 from 10Dq and the two trigonal
+matrix elements K, K' (checked on the one-electron d matrix), with F2 = 49 B + 7 C and F4 = 63 C / 5.
+The published set (Gen et al. 2020) has zeta and k reduced by 0.86 between t2 and e; that operator is
+added through `extra=`.
+
+The 13 data are band and line positions from Fairbank et al. (1975), known to us only as printed
+with two decimals in eV by Ogasawara et al. (2020), and R2 - R1 = 29.0 cm^-1. Weights: sigma 1
+cm^-1 for R2 - R1, 40 cm^-1 (the rounding) for all else. A broad band is compared with the centre
+of the E or A part of 4T2 or 4T1, found by symmetry (weights of the levels, so that it stays
+continuous when they mix or cross); vibrational structure is not modelled.
+
+| | published | 6 fitted | 7 fitted (with alpha) | 7 fitted, zeta' = zeta, k = 1 |
+|---|---|---|---|---|
+| rms of 13 positions, cm^-1 | 743 | 287 | 67 | 67 |
+| chi2 (degrees of freedom) | - | 587 (7) | 30.9 (6) | 30.7 (6) |
+| ground splitting, GHz (11.46) | 1.6 | 15.5 | 4.9 | 5.6 |
+| ground g_par, g_perp (1.982, 1.982) | 1.987, 1.987 | 1.977, 1.978 | 1.989, 1.990 | 1.978, 1.979 |
+| \|g_par\| of R1, R2 (2.445, 1.46) | 2.46, 1.46 | 2.37, 1.46 | 2.33, 1.67 | 2.42, 1.56 |
+
+The 743 cm^-1 is a property of the published set, not of the conversion. Gen et al. take 10Dq, B, C
+from Hunault et al., J. Phys. Chem. A 122, 4399 (2018), where 10Dq = 2.32 eV goes with a further
+trigonal term (the effective value there is 2.24 eV) that K, K' do not contain, and where the
+2T2 lines also come out 0.1 eV high. The set was never fitted to these band positions.
+
+Fit with alpha: 10Dq 18102(53), B 707(12), C 2759(38), K -211(54), K' -342(68), zeta 160(34),
+alpha 138(14) cm^-1; in starkfield's names F2 53952, F4 34768, B20 -736, B40 -23128, B43 31216.
+
+Without alpha the model misses 2E by 370 cm^-1, 2T1 by up to 430 and 2T2 by up to 380. With alpha
+the rms falls to 67 cm^-1, but chi2 = 31 on 6 degrees of freedom: the model is still worse than the
+rounding of the data. The ground splitting and all g values were not fitted: |+-3/2> comes out
+lowest, as measured. The last column, which borrows nothing from the published set, gives |g_par| of
+R1 and R2 within 0.1; |g_perp| of R1 comes out 0.003 (measured 0.05) and its ground g values are
+0.003 to 0.004 low. In the other 7-parameter column k = 0.72 is the published one, which was chosen
+to fit g values.
+
+The positions do not determine the ground splitting, and the best fit misses it. It is 4.9 +- 2.3
+GHz from the covariance against 11.46 measured, and other minima of the same fit (chi2 84 and 246,
+the latter with zeta on its upper bound of 500 cm^-1) give 0.1 and 66 GHz. Near the best fit 1 %
+more zeta adds 0.10 GHz, 1 % more K' 0.05 GHz and 1 % more 10Dq takes away 0.05 GHz. Without alpha
+the splitting also depends on how E and A are read while they mix: taking the four states most like
+E instead of the weights gives chi2 576 and 20.6 GHz (checked once, not in the script). The default
+30 starts of each fit reach the same best minimum as 100 starts with two other seeds.
 
 ## What the papers say about their own fits
 
