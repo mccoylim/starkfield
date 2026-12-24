@@ -474,7 +474,8 @@ def _acts(problem: Problem, x: np.ndarray, match, jacobian: np.ndarray, d: np.nd
     """Does a finite step along ``d``, which has no first-order effect, change the data?
 
     The steps go both ways, up to a quarter of the bounds. The residuals are compared with their
-    linear prediction, so what the rank tolerance lets through does not count.
+    linear prediction, so what the rank tolerance lets through does not count. A step to a point
+    where the model has no value (ValueError) is shortened, not counted as without effect.
     """
     width = problem.hi - problem.lo
     reach = np.where(np.isfinite(width), width / 4, np.maximum(np.abs(x), 1.0))
@@ -486,7 +487,15 @@ def _acts(problem: Problem, x: np.ndarray, match, jacobian: np.ndarray, d: np.nd
     for side in (step, -step):
         room = np.where(side * d > 0, problem.hi - x, x - problem.lo)[used] / np.abs(side * d[used])
         t = side * min(1.0, float(room.min()))
-        change = problem.residual(x + t * d, match) - r - t * (jacobian @ d)
+        for _ in range(4):
+            try:
+                there = problem.residual(x + t * d, match)
+                break
+            except ValueError:                              # as for a line without width at a
+                t /= 2                                      # bound: go half as far
+        else:
+            continue
+        change = there - r - t * (jacobian @ d)
         if not np.abs(change).max() <= 1e-6 * size:         # nan counts as an effect
             return True
     return False
