@@ -15,6 +15,8 @@
   without exchange, R1 is split by 12.1 GHz. Moment and spin exchange are not told apart, the pi slope along c
   still disagrees and the bending sigma line stays unexplained.
 - Field-map fits no longer crash when a free strain reaches 0 or when a free width has no line that sees it.
+- Example 02 (Yb3+ in a garnet) gives for each g value that was not measured the range that chi2 <= best + 1 allows,
+  not the spread of eight refits, which was too narrow and depended on the computer.
 
 ## 0.1.0 - unreleased
 
