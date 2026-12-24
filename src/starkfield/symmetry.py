@@ -44,6 +44,7 @@ import numpy as np
 from scipy import sparse
 
 from ._rotations import (
+    block_diagonal,
     projections,
     rotation_matrix,
     su2_from_rotation,
@@ -797,9 +798,9 @@ class PointGroup:
         dim = sum(int(round(2 * j)) + 1 for j in js)
         _check_dense(dim)
         unitaries = [
-            sparse.block_diag([wigner_d_su2(j, u) for j in js], format="csr") for u in self._su2
+            block_diagonal([wigner_d_su2(j, u) for j in js]) for u in self._su2
         ]
-        theta = sparse.block_diag([time_reversal_matrix(j) for j in js], format="csr")
+        theta = block_diagonal([time_reversal_matrix(j) for j in js])
         rng = np.random.default_rng(seed)
         out = []
         for _ in range(count):
@@ -823,7 +824,7 @@ class PointGroup:
             matrices = self.invariant_matrices(j_list)
         keep = [i for i, b in enumerate(basis.blocks) if b.partner >= i]
         blocks = [basis.block_matrices(h) for h in matrices]
-        return _commutant([sparse.block_diag([b[i] for i in keep]).toarray() for b in blocks])
+        return _commutant([block_diagonal([b[i] for i in keep]).toarray() for b in blocks])
 
     def is_minimal(self, j_list, matrices=None) -> bool:
         """True if no block can be split further or merged for ``matrices``.

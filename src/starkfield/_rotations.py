@@ -8,6 +8,7 @@ from __future__ import annotations
 from functools import lru_cache
 
 import numpy as np
+from scipy import sparse
 
 PAULI = (
     np.array([[0, 1], [1, 0]], complex),
@@ -84,3 +85,9 @@ def time_reversal_matrix(j: float) -> np.ndarray:
     m = projections(j)
     signs = (-1.0) ** np.round(j - m).astype(int)
     return np.fliplr(np.eye(len(m))) * signs  # column M has its entry in row -M
+
+
+def block_diagonal(blocks) -> sparse.csr_matrix:
+    """Sparse matrix with the given dense blocks on its diagonal. (scipy 1.20 returns a sparse array
+    instead if all blocks are dense.)"""
+    return sparse.block_diag([sparse.csr_matrix(b) for b in blocks], format="csr")

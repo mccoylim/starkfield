@@ -13,9 +13,8 @@ from collections import Counter
 
 import numpy as np
 import pytest
-from scipy import sparse
 
-from starkfield._rotations import su2_from_rotation, wigner_d_su2
+from starkfield._rotations import block_diagonal, su2_from_rotation, wigner_d_su2
 from starkfield.angular import wigner3j
 from starkfield.field import convert, rotate
 from starkfield.symmetry import (
@@ -184,7 +183,7 @@ def test_blocks_transform_as_their_label(name, parity):
     for op in g.operations:
         det = round(np.linalg.det(op))
         u = su2_from_rotation(det * op)
-        full = sparse.block_diag([(det if parity < 0 else 1) * wigner_d_su2(j, u) for j in js])
+        full = block_diagonal([(det if parity < 0 else 1) * wigner_d_su2(j, u) for j in js])
         for b in blocks:
             trace = sum((v.conj().T @ full @ v).trace() for v in b.rows)
             assert trace == pytest.approx(b.size * characters[b.irrep][g._element(op)], abs=1e-9)

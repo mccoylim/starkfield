@@ -13,10 +13,9 @@ import logging
 import numpy as np
 import pytest
 from scipy import constants as sc
-from scipy import sparse
 
 from starkfield import Hamiltonian, Ion, PointGroup, free_ion
-from starkfield._rotations import su2_from_rotation, wigner_d_su2
+from starkfield._rotations import block_diagonal, su2_from_rotation, wigner_d_su2
 from starkfield.constants import G_S, K_B, MU_B
 from starkfield.optical import (
     Transitions,
@@ -241,7 +240,7 @@ def test_effective_dipole_is_a_polar_vector_of_the_site(group):
     e = np.array([0.3, -0.5, 0.81])
     for g in PointGroup(group).operations:
         u = su2_from_rotation(np.linalg.det(g) * g)
-        rotation = sparse.block_diag([wigner_d_su2(v.J, u) for v in ion.levels]).toarray()
+        rotation = block_diagonal([wigner_d_su2(v.J, u) for v in ion.levels]).toarray()
         left = rotation @ np.tensordot(e, d, 1) @ rotation.conj().T
         np.testing.assert_allclose(left, np.tensordot(g @ e, d, 1), atol=1e-9 * scale)
 

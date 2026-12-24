@@ -17,7 +17,7 @@ import numpy as np
 from scipy import sparse
 from scipy.sparse.csgraph import connected_components
 
-from ._rotations import time_reversal_matrix, wigner_d_su2
+from ._rotations import block_diagonal, time_reversal_matrix, wigner_d_su2
 from .constants import G_S, MU_B
 from .field import CrystalField
 from .ion import _frozen
@@ -154,11 +154,11 @@ class Hamiltonian:
 
         js = [level.J for level in self.ion.levels]
         require(m - m.conj().T, "is not Hermitian")
-        theta = sparse.block_diag([time_reversal_matrix(j) for j in js], format="csr")
+        theta = block_diagonal([time_reversal_matrix(j) for j in js])
         require(theta @ m.conj() - m @ theta, "is not time-even")
         for g in self.group.generators if self.group else ():
             u = PointGroup._lift(g)[0]        # all states have one parity, so it cancels
-            rotation = sparse.block_diag([wigner_d_su2(j, u) for j in js], format="csr")
+            rotation = block_diagonal([wigner_d_su2(j, u) for j in js])
             require(rotation @ m - m @ rotation, f"is not invariant under {self.group.name}")
         return m
 
