@@ -1,0 +1,4 @@
+levels (cm^-1):      [  0.  195.7 254.8 690.3]
+shift (cm^-1):       [ 0.     1.024  0.286 -1.588]
+E along x first order: 0.00e+00 cm^-1
+E along z first order: 5.52e-05 cm^-1
