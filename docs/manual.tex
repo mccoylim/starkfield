@@ -707,6 +707,23 @@ and share their character, so an ``extra'' line can appear in a spectrum. Such a
  \item \code{coupling\_from\_displacement} computes $V$ from moved ligands with the point-charge or superposition model, and \code{read\_phonopy} takes the modes from phonopy~\cite{togo2023}. The coupling is then as uncertain as the ligand model.
 \end{itemize}
 
+\section{Strain and electric fields}
+\label{sec:response}
+
+Strain and a static electric field are small perturbations $\lambda V$ that do not break time reversal. \code{response} builds $V$ and follows the levels, g values and hyperfine transitions.
+
+\listing{response}
+
+A ligand at $\mathbf R$ moves to $(1+e)\mathbf R$; \code{strain\_coupling} gives $\partial B^k_q/\partial e_{ab}$ for the six tensor components (not the engineering shears $2e_{ab}$), and \code{strain\_from\_stress} takes a Voigt compliance matrix. Atoms moving relative to each other inside the unit cell are not included unless you give their displacements.
+
+On a site without inversion symmetry an electric field acts through the effective dipole of the optical transitions, $H_E=+e\,L\,\mathbf E\cdot\mathbf D_{\mathrm{eff}}$, built from the same intensity parameters $A^\lambda_{tp}$ (closure approximation). $L$ is the static local-field factor, 1 unless given. Intensities do not fix the overall sign of $A$, so the sign of a linear Stark shift is unknown with fitted $A$. Ligand motion in the field is a further term, to be added through \code{coupling\_from\_displacement}. A Kramers doublet shifts but does not split.
+
+\begin{itemize}
+ \item \code{level\_response} gives first- and second-order shifts; \code{perturbed} diagonalises exactly without the site symmetry.
+ \item \code{g\_response} gives $d(gg^{\mathrm T})/d\lambda$ of a doublet; \code{transition\_response} the derivative of a hyperfine transition frequency, for example of a clock transition.
+ \item Point charges give orders of magnitude. For Pr$^{3+}$:LaCl$_3$ they grow all $|B^k_q|$ under pressure as $R^{-(k+1)}$, which agrees with the distance exponents found for $k=4,6$~\cite{bungenstock2000}, but $|B^2_0|$ and $|B^4_0|$ of a plain $4f^2$ fit fall~\cite{troester2002}.
+\end{itemize}
+
 \section{Files, command line, plots and export}
 \label{sec:files}
 
@@ -799,6 +816,7 @@ quoted value. This is no claim that they were read. Remarks say where a value wa
 \bibitem{auzel1983} F. Auzel and O. L. Malta, J. Physique 44, 201 (1983). \doi{10.1051/jphys:01983004402020100}
 \bibitem{brown2004} P. J. Brown, in \emph{International Tables for Crystallography}, Vol. C, Sec. 4.4.5 (2004). Not read. The coefficients come from the web tables of the Institut Laue-Langevin.
 \bibitem{buchanan1967} * R. A. Buchanan, K. A. Wickersheim, J. J. Pearson and G. F. Herrmann, Phys. Rev. 159, 245 (1967). \doi{10.1103/PhysRev.159.245}
+\bibitem{bungenstock2000} * C. Bungenstock, Th. Tr\"oster and W. B. Holzapfel, Phys. Rev. B 62, 7945 (2000). \doi{10.1103/PhysRevB.62.7945}
 \bibitem{burdick2003} * G. W. Burdick, Y. Yim and E. S. LaBianca, Mol. Phys. 101, 909 (2003). \doi{10.1080/0026897021000046744}
 \bibitem{capobianco1997} * J. A. Capobianco et al., Chem. Phys. 214, 329 (1997). \doi{10.1016/S0301-0104(96)00318-7}
 \bibitem{carnall1989} * W. T. Carnall, G. L. Goodman, K. Rajnak and R. S. Rana, J. Chem. Phys. 90, 3443 (1989). \doi{10.1063/1.455853}
@@ -837,6 +855,7 @@ quoted value. This is no claim that they were read. Remarks say where a value wa
 \bibitem{stevens1952} K. W. H. Stevens, Proc. Phys. Soc. A 65, 209 (1952). \doi{10.1088/0370-1298/65/3/308}
 \bibitem{tiranov2018} * A. Tiranov et al., Phys. Rev. B 98, 195110 (2018). \doi{10.1103/PhysRevB.98.195110}
 \bibitem{togo2023} A. Togo, J. Phys. Soc. Jpn. 92, 012001 (2023). \doi{10.7566/JPSJ.92.012001}
+\bibitem{troester2002} * Th. Tr\"oster and W. B. Holzapfel, Phys. Rev. B 66, 075114 (2002). \doi{10.1103/PhysRevB.66.075114}
 \end{thebibliography}
 
 \end{document}
