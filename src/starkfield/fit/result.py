@@ -104,8 +104,8 @@ class FitResult:
     equivalents : other parameter sets with the same levels (re-labelled axes).
     sets : chi2 and number of data of each data set. bounds : the box used, name -> (lo, hi).
     certificate : set by ``LevelFit.certify``. warnings : plain sentences.
-    offset : the zero of energy that a level fit used, "auto" resolved (see ``LevelFit``); None for
-        absolute energies and for other fits.
+    offset : the zero of energy used for the levels, "auto" resolved (see ``LevelFit``); None for
+        absolute energies and for fits without levels.
     """
 
     problem: Problem = field(repr=False)

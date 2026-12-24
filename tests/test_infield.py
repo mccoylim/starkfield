@@ -860,7 +860,19 @@ def test_levels_count_from_zero_as_in_a_level_fit(yb, zero, used):
     alone = alone.fit(method="lm", start=start)
     joint = InFieldFit(yb, blank(background=None), {**YB, **SHAPE, **start}, free=free,
                        levels=levels, sigma=0.5).fit()
-    assert alone.offset == used
+    assert joint.offset == alone.offset == used == joint.to_dict()["offset"]
+    assert f"Zero of energy: offset='{used}'" in joint.summary()
     assert (joint.n_offsets, joint.sets["levels"][1]) == (alone.n_offsets, alone.n_data)
     assert joint.chi2 == pytest.approx(alone.chi2, rel=1e-6)
     assert joint.errors == pytest.approx(alone.errors, rel=1e-4)
+
+
+@pytest.mark.parametrize("ground", [0, 1])
+def test_a_wrong_ground_level_is_in_the_first_statement(yb, ground):
+    """The second level observed as the ground level: a level fit says so first, and so does this."""
+    scheme = yb.solve(YB)
+    levels = [Level(scheme.relative[i] - scheme.relative[ground], irrep=scheme.irreps[i])
+              for i in range(ground, 4)]
+    fit = InFieldFit(yb, blank(background=None), {**YB, **SHAPE}, free=["B20"], levels=levels)
+    text = "The calculated ground level is not the observed one: 1 level(s) lie below"
+    assert fit.fit().statements()["best_fit"].startswith(text) is (ground == 1)

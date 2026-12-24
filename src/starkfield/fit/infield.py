@@ -765,6 +765,8 @@ class _Problem(Problem):
         self.units = np.concatenate([np.zeros(0) if levels is None else levels.units, self.spread_,
                                      *(m.sigma[m.valid] for m in maps)])
         self._cached = (None, None)
+        if levels is not None:
+            self.offset = levels.offset                     # the result reports it
 
     @property
     def labels(self) -> list[str]:
@@ -789,6 +791,9 @@ class _Problem(Problem):
 
     def match(self, x):
         return None if self.levels is None else self.levels.match(self._level_x(x))
+
+    def contradiction(self, x, match) -> str:
+        return "" if self.levels is None else self.levels.contradiction(self._level_x(x), match)
 
     # -------------------------------------------------------- residual
     def evaluate(self, x):
