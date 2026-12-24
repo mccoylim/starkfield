@@ -817,6 +817,17 @@ def test_ignored_correlation_is_noticed(yb):
 
 # -------------------------------------------------------------- refusals
 
+def test_simulate_keeps_the_ties_to_an_overridden_value(yb):
+    """Also to a value that is not free, and through a chain of ties."""
+    make = {"free": ["m.nu0"], "r2": 0, "ties": {"m.exchange_z1": {"m.exchange_z0": -1},
+                                                 "m.exchange_x0": {"m.exchange_z1": 0.5}}}
+    given = {**YB, **SHAPE, "m.exchange_z0": 1.0}
+    data = blank(sites=[np.eye(3)] * 2)
+    overridden = InFieldFit(yb, data, given, **make).simulate({"m.exchange_z0": 2.0})[0]
+    direct = InFieldFit(yb, data, {**given, "m.exchange_z0": 2.0}, **make).simulate()[0]
+    assert np.allclose(overridden.intensity, direct.intensity, atol=1e-9 * direct.intensity.max())
+
+
 def test_wrong_input_is_refused(yb):
     p = {**YB, **SHAPE}
     with pytest.raises(ValueError, match="shape"):

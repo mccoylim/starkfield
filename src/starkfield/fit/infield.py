@@ -1173,8 +1173,8 @@ class InFieldFit:
                 raise ValueError(f"no tabulated <r^2> for {hamiltonian.ion.name}: give r2 in "
                                  "angstrom^2, or 0 to leave out the diamagnetic term") from None
         self.hamiltonian, self.maps = hamiltonian, maps
-        names = list(free)
-        given, vary, constant, base, matrix = self._parameters(params, names, ties or {}, species)
+        names, self._ties = list(free), dict(ties or {})
+        given, vary, constant, base, matrix = self._parameters(params, names, self._ties, species)
         self._ion = _Ion(hamiltonian, list(dict.fromkeys(k for k, _ in sides)), r2, species,
                          neighbours, exchange, any(".exchange_" in n for n in vary))
         self._start = {n: given[n] for n in names}
@@ -1368,6 +1368,12 @@ class InFieldFit:
         if unknown := set(params or {}) - set(values):
             raise ValueError(f"unknown parameters: {', '.join(sorted(unknown))}")
         values |= {n: float(v) for n, v in (params or {}).items() if n in problem.constant}
+
+        def tied(name):            # a tie may follow an overridden constant, also through ties
+            tie = self._ties.get(name)
+            return values[name] if tie is None else sum(c * tied(n) for n, c in tie.items())
+
+        values |= {n: tied(n) for n in self._ties}
         zero, rng = self._ion.solve(values), np.random.default_rng(seed)
         channels = zero.moments if operators is None else list(operators)
         out = []
