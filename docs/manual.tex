@@ -714,14 +714,14 @@ Strain and a static electric field are small perturbations $\lambda V$ that do n
 
 \listing{response}
 
-A ligand at $\mathbf R$ moves to $(1+e)\mathbf R$; \code{strain\_coupling} gives $\partial B^k_q/\partial e_{ab}$ for the six tensor components (not the engineering shears $2e_{ab}$), and \code{strain\_from\_stress} takes a Voigt compliance matrix. Atoms moving relative to each other inside the unit cell are not included unless you give their displacements.
+A ligand at $\mathbf R$ moves to $(1+e)\mathbf R$; \code{strain\_coupling} gives $\partial B^k_q/\partial e_{ab}$ for the six tensor components (not the engineering shears $2e_{ab}$), and \code{strain\_from\_stress} takes a Voigt compliance matrix. Atoms moving relative to each other inside the unit cell are not included unless you give their displacements. $(1+e)\mathbf R$ with a symmetric $e$ contains no rotation: for a shear, give the crystal axes and the directions of any field or stress in the frame of the environment before it is rotated.
 
-On a site without inversion symmetry an electric field acts through the effective dipole of the optical transitions, $H_E=+e\,L\,\mathbf E\cdot\mathbf D_{\mathrm{eff}}$, built from the same intensity parameters $A^\lambda_{tp}$ (closure approximation). $L$ is the static local-field factor, 1 unless given. Intensities do not fix the overall sign of $A$, so the sign of a linear Stark shift is unknown with fitted $A$. Ligand motion in the field is a further term, to be added through \code{coupling\_from\_displacement}. A Kramers doublet shifts but does not split.
+On a site without inversion symmetry an electric field acts through the effective dipole of the optical transitions, $H_E=+e\,L_f\,\mathbf E\cdot\mathbf D_{\mathrm{eff}}$, built from the same intensity parameters $A^\lambda_{tp}$ (closure approximation). $L_f$ is here the static local-field factor, 1 unless given. Intensities do not fix the overall sign of $A$, so the sign of a linear Stark shift is unknown with fitted $A$. Ligand motion in the field is a further term, to be added through \code{coupling\_from\_displacement}. A Kramers doublet shifts but does not split.
 
 \begin{itemize}
  \item \code{level\_response} gives first- and second-order shifts; \code{perturbed} diagonalises exactly without the site symmetry.
  \item \code{g\_response} gives $d(gg^{\mathrm T})/d\lambda$ of a doublet; \code{transition\_response} the derivative of a hyperfine transition frequency, for example of a clock transition.
- \item Point charges give orders of magnitude. For Pr$^{3+}$:LaCl$_3$ they grow all $|B^k_q|$ under pressure as $R^{-(k+1)}$, which agrees with the distance exponents found for $k=4,6$~\cite{bungenstock2000}, but $|B^2_0|$ and $|B^4_0|$ of a plain $4f^2$ fit fall~\cite{troester2002}.
+ \item Point charges give orders of magnitude. For Pr$^{3+}$:LaCl$_3$ they have the signs of $B^2_0$, $B^4_0$ and $B^6_0$ of a plain $4f^2$ fit~\cite{troester2002}, with $B^6_0$ six times too small. Under pressure isotropic point charges make every $|B^k_q|$ grow as $R^{-(k+1)}$, but in that fit $|B^2_0|$ and $|B^4_0|$ fall (read from its Fig.~3). A superposition-model analysis gives distance exponents $t_4=5(4)$ and $t_6=7(2)$, to be compared with 5 and 7; the large errors make this a weak check. These exponents are quoted in Table~VIII of~\cite{bungenstock2000} from T. Tr\"oster et al., Phys. Rev. B 48, 2960 (1993), which was not read.
 \end{itemize}
 
 \section{Files, command line, plots and export}

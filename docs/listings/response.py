@@ -28,5 +28,6 @@ A = expand_intensity(A, "C4v")
 for name, field in (("E along x", [1e6, 0, 0]), ("E along z", [0, 0, 1e6])):
     H_E = electric_operator(ion, A, field, group="C4v")     # field in V/m
     first, second = level_response(scheme, H_E)
-    print(name, "first order:", max(float(abs(a).max()) for a in first).__format__(".2e"),
-          "cm^-1")
+    largest = max(float(abs(a).max()) for a in first)
+    largest = 0.0 if largest < 1e-12 else largest        # zero by symmetry, up to rounding
+    print(f"{name} first order: {largest:.2e} cm^-1")

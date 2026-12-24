@@ -52,6 +52,10 @@ def strain_coupling(env: Environment, model: Callable[[Environment], object] | N
     (1 + e) R. Engineering shear strains (2 e_xy) are not used: the derivative "xy" is that for
     e_xy = e_yx = 1, and likewise "yz" and "xz". Combine with :func:`strain_field`.
 
+    A symmetric e holds no rotation. A shear applied in an experiment may also turn the crystal;
+    crystal axes and the directions of fields and stresses must be given in the frame of the
+    environment without that rotation.
+
     ``model`` and ``options`` are those of
     :func:`~starkfield.phonon.coupling_from_displacement` (default: point charges).
 
@@ -167,6 +171,9 @@ def electric_operator(ion, A: Mapping[str, float], E, local_field: float = 1.0,
       the displacements per V/m to :func:`~starkfield.phonon.coupling_from_displacement` and add
       the resulting B^k_q.
     * The quadratic Stark effect of the excited configurations (terms in E^2) is not included.
+
+    The lambda = 0 term of D_eff, which shifts all states of l^n alike (on polar sites; it cancels
+    in transitions within l^n), is left out.
 
     With ``group``, A is checked against the site symmetry: a site with inversion allows none.
     """
@@ -301,6 +308,9 @@ def transition_response(hamiltonian: Hamiltonian, params, V, isotope, levels: Se
     ``ValueError`` if a state is degenerate, cannot be followed, or if the two differences
     disagree by more than 1e-4 of the value (plus rounding): then ``step`` is too large for a
     nearby crossing.
+
+    Near a crossing the slope at lambda = 0 holds only over a tiny range of lambda (171Yb at
+    B = 1e-6 T): a smaller ``step`` is needed, and the value must not be extrapolated.
     """
     if "method" in options:
         raise ValueError("only the second-order method is used here")

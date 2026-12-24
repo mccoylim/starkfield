@@ -114,9 +114,9 @@ def test_rotated_isotropic_solid():
     stress = np.array([[1.0, 0.4, -0.2], [0.4, -0.5, 0.7], [-0.2, 0.7, 0.3]])
     R = Rotation.from_euler("zyz", [0.3, 0.9, 1.7]).as_matrix()
     e = strain_from_stress(stress, s)
-    assert np.allclose(strain_from_stress(R @ stress @ R.T, s), R @ e @ R.T, atol=1e-14)
+    assert np.allclose(strain_from_stress(R @ stress @ R.T, s), R @ e @ R.T, rtol=0, atol=1e-14)
     expected = (1.3 * stress - 0.3 * np.trace(stress) * np.eye(3)) / 120.0       # Hooke
-    assert np.allclose(e, expected, atol=1e-14)
+    assert np.allclose(e, expected, rtol=0, atol=1e-14)
 
 
 def test_cubic_closed_forms():
@@ -127,7 +127,8 @@ def test_cubic_closed_forms():
     stiffness[3:, 3:] = c44 * np.eye(3)
     s = np.linalg.inv(stiffness)
     bulk = (c11 + 2 * c12) / 3
-    assert np.allclose(strain_from_stress(-2.0 * np.eye(3), s), 2.0 / (-3 * bulk) * np.eye(3))
+    assert np.allclose(strain_from_stress(-2.0 * np.eye(3), s), 2.0 / (-3 * bulk) * np.eye(3),
+                       rtol=0, atol=1e-15)                    # strains are about 0.01
     shear = strain_from_stress([0, 0, 0, 0, 0, 1.5], s)
     assert shear[0, 1] == shear[1, 0] == pytest.approx(1.5 / (2 * c44))
     assert np.abs(shear).sum() == pytest.approx(2 * shear[0, 1])
@@ -147,7 +148,7 @@ def test_electric_operator_units_and_sign():
     assert ev == pytest.approx(8065.544, abs=1e-3)
     expected = 2.0 * ev * 0.01 * np.tensordot(E, dipole_operator(ion, ODD), 1)     # D in m
     assert np.allclose(h, expected, rtol=1e-12, atol=0)
-    assert np.allclose(h, h.conj().T)
+    assert np.allclose(h, h.conj().T, rtol=0, atol=1e-12 * np.abs(h).max())
 
 
 def test_no_linear_stark_shift_without_odd_parameters():
@@ -175,7 +176,7 @@ def test_inversion_partners_have_opposite_stark_shifts():
     plus = level_response(scheme, electric_operator(ion, ODD, E))[0]
     minus = level_response(scheme, electric_operator(ion, {n: -v for n, v in ODD.items()}, E))[0]
     assert max(np.abs(a).max() for a in plus) > 1e-4
-    assert np.allclose(np.concatenate(plus), -np.concatenate(minus), atol=1e-12)
+    assert np.allclose(np.concatenate(plus), -np.concatenate(minus), rtol=0, atol=1e-12)
 
 
 # ---------------------------------------------------------------- levels
@@ -210,19 +211,37 @@ def test_first_and_second_order_against_differences(ion):
         start += d
         for sign, exact in ((1, plus), (-1, minus)):
             model = np.sort(zero[i] + sign * h * a[i] + h**2 * b[i])
-            assert np.allclose(exact[i], model, atol=1e-7)
+            # third order (h^3 V^3 / gap^2) is below 1e-8 cm^-1, second order about 1e-5
+            assert np.allclose(exact[i], model, rtol=0, atol=1e-7)
 
 
 def test_perturbed_takes_a_matrix_and_tied_parameters():
     ham = Hamiltonian(Ion("Yb3+", basis="multiplet"), "Oh")
     params = {"B40": 200.0, "B60": 30.0}
     levels = perturbed(ham, params, {}).states
-    assert np.allclose(levels, ham.solve(params).states, atol=1e-9)
+    assert np.allclose(levels, ham.solve(params).states, rtol=0, atol=1e-9)
     V = electric_operator(ham.ion, ODD, [1e7, 0, 0])
     direct = np.linalg.eigvalsh(ham.matrix(params) + V)
-    assert np.allclose(perturbed(ham, params, V).states, direct, atol=1e-9)
+    assert np.allclose(perturbed(ham, params, V).states, direct, rtol=0, atol=1e-9)
     with pytest.raises(ValueError, match="time-even"):
         perturbed(ham, params, ham.ion.operator("Jz").toarray())
+
+
+def test_second_order_where_first_order_vanishes():
+    """Odd q does not split an S4 non-Kramers doublet in first order, but its two states are
+    coupled through the other levels: the second-order matrix has to be diagonalised."""
+    ham = Hamiltonian(Ion("Ho3+", basis="multiplet"), "S4")
+    params = {"B20": 410.0, "B40": -615.0, "B44": 787.0, "B60": -27.0, "B64": 640.0}
+    scheme = ham.solve(params)
+    V = {"B21": 30.0, "B21i": 17.0, "B43": 40.0, "B43i": -23.0}
+    first, second = level_response(scheme, V)
+    i = int(np.flatnonzero(scheme.degeneracy == 2)[0])
+    assert np.abs(first[i]).max() < 1e-9 and np.ptp(second[i]) > 1.0
+    h = 1e-3
+    exact = perturbed(ham, params, {n: h * v for n, v in V.items()})
+    start = int(scheme.degeneracy[:i].sum())
+    shift = (exact.states[start:start + 2] - scheme.states[start:start + 2]) / h**2
+    assert np.allclose(shift, np.sort(second[i]), rtol=0, atol=2e-3 * np.abs(second[i]).max())
 
 
 # ---------------------------------------------------------------- g values
@@ -242,7 +261,7 @@ def test_g_response_of_a_kramers_doublet():
     for i in (0, 2):
         analytic = g_response(scheme, V, i)
         assert np.abs(analytic).max() > 1e-2
-        assert np.allclose(analytic, g_numeric(ham, AYB, V, (i,)), atol=1e-6)
+        assert np.allclose(analytic, g_numeric(ham, AYB, V, (i,)), rtol=0, atol=1e-6)
 
 
 def test_g_response_of_a_non_kramers_doublet():
@@ -257,7 +276,7 @@ def test_g_response_of_a_non_kramers_doublet():
     pair = [j for j in range(len(split))
             if np.sum(np.abs(scheme.states_of(i).conj().T @ split.states_of(j)) ** 2) > 0.5]
     assert len(pair) == 2 and np.abs(analytic).max() > 1e-2
-    assert np.allclose(analytic, g_numeric(ham, params, V, pair), atol=1e-5)
+    assert np.allclose(analytic, g_numeric(ham, params, V, pair), rtol=0, atol=1e-5)
 
 
 # ---------------------------------------------------------------- spin transitions
@@ -295,6 +314,19 @@ def test_transition_response_guards():
     assert transition_response(ham, AYB, {}, "171Yb", [0], 0, 3, B=[0, 0, 0.1]) == 0.0
 
 
+@pytest.mark.parametrize("V, B, pair, step, message", [
+    # at 1e-7 T the pair is split by less than V mixes it
+    ({"B22": 1.0, "B20": 0.3}, 1e-7, (0, 1), 1e-2, "cannot be followed"),
+    # steps of 10 cm^-1 against splittings of 100 cm^-1: not linear enough
+    ({"B20": 40.0, "B44": 25.0}, 0.0, (0, 3), 10.0, "two steps disagree"),
+    # steps far above the splittings: the doublet is spread over all others
+    ({"B21": 1.0}, 0.0, (0, 3), 1e3, "mixes strongly")])
+def test_transition_response_refuses(V, B, pair, step, message):
+    ham = Hamiltonian(Ion("Yb3+", basis="multiplet"), "D2d")
+    with pytest.raises(ValueError, match=message):
+        transition_response(ham, AYB, V, "171Yb", [0], *pair, B=[0, 0, B], step=step)
+
+
 # ---------------------------------------------------------------- literature
 
 PRCL3 = """data_PrCl3
@@ -330,18 +362,19 @@ Cl1 Cl 0.3883 0.3037 0.25
 """
 
 
-def test_pressure_on_pr_in_lacl3(tmp_path):
-    """Point charges against Pr3+:LaCl3 under pressure.
+def test_point_charges_against_pr_in_lacl3(tmp_path):
+    """Point charges against the fitted field of Pr3+:LaCl3: signs, and rank 6 within 10x.
 
-    Structure: PrCl3, G. Meyer, T. Schleid, K. Kraemer, J. Less-Common Met. 149, 67 (1989),
-    COD 1530415. Ambient 4f2 fit: T. Troester and W. B. Holzapfel, Phys. Rev. B 66, 075114
-    (2002), Table II. Distance exponents t_k of the superposition model from pressure:
-    C. Bungenstock, T. Troester, W. B. Holzapfel, Phys. Rev. B 62, 7945 (2000), Table VIII,
-    Pr3+:LaCl3 t4 = 5(4), t6 = 7(2); point charges have t_k = k + 1.
+    Structure: not LaCl3 itself. It is the UCl3-type framework of Pr1.29Cl3 ("PrCl2.3"), G. Meyer,
+    T. Schleid, K. Kraemer, J. Less-Common Met. 149, 67 (1989), COD 1530415, without the partly
+    occupied site on the channel axis. The LaCl3 cell, a = 7.4779 and c = 4.3745 angstrom (B.
+    Morosin, J. Chem. Phys. 49, 3007 (1968), as quoted by Wikipedia), with the same x, y would
+    give B20 +3 %, B40 -16 %, B60 -5 %, |B66| -7 %: no sign or conclusion changes.
+    Fit: T. Troester and W. B. Holzapfel, Phys. Rev. B 66, 075114 (2002), Table II, 4f2 only.
 
-    Not tested because they disagree: in the same 4f2 fit (Fig. 3 of the 2002 paper, read from
-    the figure) |B20| and |B40| fall between 0 and 8 GPa, while point charges with isotropic
-    compression make every |B^k| grow.
+    Pressure is not tested. In that fit (Fig. 3, triangles, read from the figure) |B20| and |B40|
+    fall between 0 and 8 GPa, while point charges with isotropic compression make every |B^k|
+    grow.
     """
     path = tmp_path / "PrCl3.cif"
     path.write_text(PRCL3)
@@ -355,6 +388,3 @@ def test_pressure_on_pr_in_lacl3(tmp_path):
     # charges give
     six = [abs(complex(field.get("B66", 0), field.get("B66i", 0))), abs(field["B60"])]
     assert all(0.1 < x / abs(measured[n]) < 10 for x, n in zip(six, ("B66", "B60")))
-    squeeze = strain_field(strain_coupling(env, ion="Pr3+"), -np.eye(3))
-    for name, (t, error) in {"B40": (5, 4), "B60": (7, 2)}.items():
-        assert abs(squeeze[name] / field[name] - t) <= error
