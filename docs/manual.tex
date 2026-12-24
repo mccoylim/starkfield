@@ -784,6 +784,7 @@ This list collects what is approximate, assumed or not checked.
  \item Neutron cross-sections use the dipole approximation. A broad quasi-elastic line lacks the detailed-balance factor.
  \item There are no two-photon and no vibronic intensities except through \code{phonon}, where the dipole itself does not depend on the displacement.
  \item Field maps leave out the factor $\nu$ of absorption, $\nu^3$ of emission and stimulated emission. The diamagnetic term keeps only its anisotropic part.
+ \item Field maps have no exchange field, so crystals with magnetic order are outside their model. A transition operator that is fitted freely cannot be told the selection rule of a polarisation. The slopes of broad lines may then have several solutions. Computed magnetic-dipole intensities obey the rules.
  \item The hyperfine Hamiltonian has no diamagnetic term. The lattice quadrupole term assumes that $B^2_q$ is purely electrostatic, which measured values are only roughly.
  \item \code{find\_zefoz} and \code{continuous\_shape\_measure} search from many starts, without proof of completeness.
 \end{itemize}
