@@ -35,3 +35,5 @@ First version.
   the level fit refuses a problem with a magnetic field; extra operators cannot be named `Lx` ... `Jz`.
 - Vibronic models keep a copy of their couplings and check their size before using memory; phonons must
   be finite and orthogonal at each q-point; diffraction refuses inconsistent input; plot layout fixes.
+- Field maps in emission: magnetic-dipole intensities for circular light belonged to the opposite
+  helicity. Linear and unpolarised light were right.
