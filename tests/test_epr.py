@@ -522,6 +522,74 @@ def test_quadratic_terms_larger_than_linear():
     assert count > 10
 
 
+def parabola_and_line(B0, a, dip, height, slope):
+    """Levels 0, nu + a (B - B0)^2 - dip and nu - slope (B - root), nu = 9.5 GHz. The upper two
+    cross where the first is ``height`` above nu, so f of the pair (0, 1) follows the parabola
+    and then the line down to the returned root."""
+    root = B0 + np.sqrt((dip + height) / a) + height / slope
+    H2 = np.zeros((3, 3, 3, 3))
+    H2[2, 2] = np.diag([0, a, 0])
+    D = np.diag([0, -2 * a * B0, -slope])
+    H0 = np.diag([0, 9.5 + a * B0**2 - dip, 9.5 + slope * root])
+    return SpinSystem(H0, [0 * D, 0 * D, D], H2), root
+
+
+def test_two_roots_within_the_tolerance_are_not_dropped():
+    """Two roots that come as one tangent line, and a third root with |f| <= 3 tolerance all the
+    way to them: the pair is kept, because its part cannot be proved to have no root."""
+    system, root = parabola_and_line(B0=0.01, a=1.0, dip=5e-6, height=2e-4, slope=0.01)
+    pair, third = [r for r in resonance_fields(system, 9.5, Z, 0.1, tolerance=1e-4)
+                   if (r.lower, r.upper) == (0, 1)]
+    assert pair.tangent and abs(pair.B - 0.01) <= np.sqrt(5e-6 / 1.0)
+    assert not third.tangent and third.B == pytest.approx(root, abs=1e-9)
+
+
+def test_a_near_miss_far_from_a_root_is_kept():
+    """f misses zero by less than the tolerance, and rises to 100 tolerances before it falls to
+    a root: the miss has no root, but nothing connects it to the other one."""
+    system, root = parabola_and_line(B0=0.01, a=10.0, dip=-3e-5, height=1e-2, slope=1.0)
+    miss, other = [r for r in resonance_fields(system, 9.5, Z, 0.1, tolerance=1e-4)
+                   if (r.lower, r.upper) == (0, 1)]
+    assert miss.tangent and miss.B == pytest.approx(0.01, abs=1e-6)
+    assert not other.tangent and other.B == pytest.approx(root, abs=1e-9)
+
+
+def test_roots_close_together_keep_their_own_fields():
+    """Two pairs that are resonant 0.5 microtesla apart."""
+    B0 = (0.3, 0.3 + 5e-7)
+    D = np.diag([0.0, 30.0, 40.0])
+    H0 = np.diag([0.0, 9.5 - 30 * B0[0], 9.5 - 40 * B0[1]])
+    lines = resonance_fields(SpinSystem(H0, [0 * D, 0 * D, D]), 9.5, Z, 0.5)
+    close = [r for r in lines if abs(r.B - 0.3) < 1e-4]
+    assert [r.B for r in close] == pytest.approx(B0, abs=1e-10, rel=0)
+    assert [r.slope for r in close] == pytest.approx([30.0, 40.0])
+
+
+def test_root_just_outside_the_range():
+    """Outside [0, b_max] by less than the tolerance in frequency: an ordinary line at the end."""
+    system = SpinSystem.from_tensors(g=2 * np.eye(3))
+    for beyond, count in [(5e-7, 1), (3e-6, 0)]:
+        lines = resonance_fields(system, 0.5 * GAMMA + beyond, Z, 0.25)
+        assert [(r.B, r.tangent) for r in lines] == [(0.25, False)] * count
+
+
+def test_flat_line_of_degenerate_levels():
+    """An uncoupled spin and a line of 1.1e-3 GHz/T: too many parts at the default tolerance.
+    Without that spin, or with a larger tolerance, the same line."""
+    def system(m):
+        D = np.kron(np.diag([0.0, 1.1e-3, 100.0]), np.eye(m))
+        H0 = np.kron(np.diag([0.0, 9.5 - 1.1e-3 * 0.3, 500.0]), np.eye(m))
+        return SpinSystem(H0, [0 * D, 0 * D, D])
+
+    copies = 2
+    with pytest.raises(ValueError, match="degenerate"):
+        resonance_fields(system(copies), 9.5, Z, 1.0)
+    one, = resonance_fields(system(1), 9.5, Z, 1.0)
+    loose, = resonance_fields(system(copies), 9.5, Z, 1.0, tolerance=1e-3)
+    assert loose.B == pytest.approx(one.B, abs=1e-9) == pytest.approx(0.3, abs=1e-9)
+    assert loose.intensity == pytest.approx(one.intensity) and loose.states == (copies, copies)
+
+
 # ---------------------------------------------------------------- published line positions
 
 # Ruby at 9.5 GHz. T. Chang, D. Foster and A. H. Kahn, NBS Special Publication 260-59 (1978),

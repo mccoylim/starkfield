@@ -22,11 +22,12 @@ and L = spread(D1) + 2 m C.
 R falls with r, so this ends. A root is never in an excluded part. So every root B* in [0, b_max]
 lies in a part of kind 2 (monotonic), where it is the one root and is located, or in a run of parts
 of kind 3, on which |f| <= 3 tolerance throughout and for which a field is returned. A double root,
-and a miss by less than the tolerance, give a resonance with ``tangent=True``; a miss by more than
-2 tolerance gives none; two roots between which |f| stays below 3 tolerance may come as one or as
-two. Of two candidates of the same levels, one is dropped only if (a) they are one root to
-rounding, or (b) it has no change of sign, the bounds keep |f| <= 3 tolerance from it to the
-other, and they prove that its own part holds no root.
+and a miss by less than the tolerance, give a resonance with ``tangent=True`` (but at the ends 0
+and b_max, where f is not flat, a root outside by less than the tolerance is returned at the end as
+an ordinary line); a miss by more than 2 tolerance gives none; two roots between which |f| stays
+below 3 tolerance may come as one or as two. Of two candidates of the same levels, one is dropped
+only if (a) they are one root to rounding, or (b) it has no change of sign, the bounds keep |f| <=
+3 tolerance from it to the other, and they prove that its own part holds no root.
 Roots of one direction within 1e-9 T of each other are put at one field.
 The tolerance is raised to ten times the rounding error of the eigenvalues where that is larger.
 
@@ -241,7 +242,9 @@ def _search(p: _Problem):
         k, a, b, active = (np.concatenate([c[x] for c in children]) for x in range(4))
         if len(k) > _MOST:
             raise ValueError("too many intervals: the resonance condition holds, or nearly, over a "
-                             "range of fields (or the tolerance is far too small)")
+                             "range of fields. This happens for exactly degenerate levels with a "
+                             "nearly flat line: remove the uncoupled spin that doubles them, or "
+                             "give a larger tolerance")
     join = lambda rows: tuple(np.concatenate(column) for column in zip(*rows))
     return join(mono), join(terminal)
 
@@ -511,6 +514,14 @@ def resonance_fields(system, frequency: float, direction, b_max: float, *, b1="p
     tolerance : frequency resolution in GHz: a double root, or a miss by less than it, is
         returned with ``tangent=True`` (the module docstring states this exactly and proves that
         no root is missed). Levels count as degenerate only if they agree to rounding.
+        A root outside [0, b_max] by less than the tolerance in frequency is returned at that
+        end, as an ordinary line.
+
+    The second-order bound needs separate levels. With exactly degenerate ones (a spin that is
+    not coupled, for example) a nearly flat line, below about 0.001 to 0.003 GHz/T where dH/dB
+    spreads over 100 GHz/T, can take many seconds or raise ``ValueError``. Then leave out the
+    uncoupled spin (positions, slopes and intensities are the same, only ``states`` differs), or
+    give a larger ``tolerance`` (1e-3 GHz is enough in the case above).
     """
     n = _unit(direction)
     if len(n) != 1:
