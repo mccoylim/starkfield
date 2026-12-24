@@ -15,6 +15,8 @@ import pytest
 
 from starkfield import Hamiltonian, Ion
 from starkfield.angular import wigner3j
+from starkfield.constants import MU_B
+from starkfield.magnetism import zeeman_operators
 
 EXAMPLES = Path(__file__).parents[1] / "examples"
 
@@ -410,6 +412,26 @@ def positions(name, fields, starts, width):
 def slope_of(B, x, low, high):
     keep = (B > low - 1e-6) & (B < high + 1e-6)
     return np.polyfit(B[keep], x[keep], 1)[0]
+
+
+def test_nd_ndgao3_nonlinear_zeeman_effect_is_small():
+    """The whole basis against second-order perturbation theory, and far below the 8 GHz observed."""
+    h = Hamiltonian(Ion("Nd3+"), "Cs")
+    scheme = h.solve(runpy.run_path(str(EXAMPLES / f"{NDGAO3}.py"))["parameters"]())
+    z = scheme.vectors.conj().T @ (zeeman_operators(h.ion)[2] @ scheme.vectors)
+    e, shift = scheme.states, {}
+    for name in ("4I9/2", "4F3/2"):
+        i = int(scheme.degeneracy[:scheme.multiplet(name).indices[0]].sum())
+        others = np.setdiff1d(np.arange(len(e)), [i, i + 1])
+        pair = np.linalg.eigh(z[i:i + 2, i:i + 2])[1]
+        across = np.abs(z[others, i:i + 2] @ pair)**2
+        # both states of a Kramers doublet move alike
+        shift[name] = (across / (e[i] - e[others])[:, None]).sum(0) * (MU_B * 0.8)**2 * 29.9792458
+        assert shift[name][0] == pytest.approx(shift[name][1], rel=1e-6)
+    expected = shift["4F3/2"][0] - shift["4I9/2"][0]
+    found = run(NDGAO3)["nonlinear"]
+    assert found == pytest.approx(expected, rel=0.02)
+    assert 0 < found < 0.1
 
 
 def test_nd_ndgao3_sigma_c_bends():

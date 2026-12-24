@@ -286,8 +286,16 @@ field might be constant. Positions are free, so only slopes count.
 - B along b, pi, one narrow line, agrees to within 7 %.
 - B along c, sigma: the upper branch bends and one ion in a constant field cannot do that. Read from
   the spectra alone its slope is 23, 15 and 1 GHz/T near 0.2, 0.4 and 0.7 T, while the lower branch
-  stays at 24-26. The cause is unknown to us. The fitted 1.003 averages the two and depends on the
-  fields used.
+  stays at 24-26. The fitted 1.003 averages the two and depends on the fields used.
+- The bending is not the nonlinear Zeeman effect. At 0.8 T the line is about 8 GHz below its straight
+  continuation. The Zeeman term in the whole 4f3 basis (364 states) moves it by 0.04 GHz, upwards, and
+  by 0.4 GHz at 2.4 T, about the applied and the exchange field together. The next level is 88 cm^-1
+  above the ground doublet and 121 cm^-1 above the excited one, too far to be mixed in by such fields.
+- The paper suspects a changing exchange field: ions of the other sublattice, whose exchange field is
+  nearly cancelled by the applied one, are thermally excited. We tried this with a two-sublattice mean
+  field on the four branches along c. It gives a bend of roughly the right size only at about 0.5 K, not at the
+  40 mK of the experiment, and it also bends the upper pi branch, which the data do not show. So the
+  cause remains open.
 - B along c, pi: the ratio depends on whether both branches must meet at B = 0, as they do in the
   model: about 1.05-1.18 (a direct fit with a free intercept goes down to 1.05).
 - If the branches meet, the two slopes along c give g_c = 2.74 (2.59-2.82) for the ground doublet
