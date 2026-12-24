@@ -12,8 +12,8 @@ uncertainties and, where the mathematics allows it, a certificate of optimality.
 
 ## Rules for every module
 
-1. Dependencies: numpy and scipy only. Optional: matplotlib, imported inside plotting functions, and h5py, imported when an
-   `.h5` file is written.
+1. Dependencies: numpy and scipy only. Optional: matplotlib, imported inside plotting functions; h5py and openpyxl, imported when
+   such a file is read or written; PySide6 and pyqtgraph, imported only in `gui/`.
 2. No printing (use `logging.getLogger(__name__)`; examples and the command line may print), no global side effects, no writes
 unless the
    caller gives a path. No absolute paths, e-mail addresses, host names or collaborator names.
@@ -186,6 +186,46 @@ optical and phonon spectra; `coupling_from_displacement`, `Phonons` and `read_ph
 `plot.py` : `plot_levels, plot_zeeman, plot_residuals, plot_correlations, plot_matrix(hamiltonian, params), plot_spectrum,
 plot_map`, drawn
 into given axes; `wavelength_color(nm)` for display.
+
+
+### Measured data of every kind (version 1.2)
+
+The rule for all of it: the user says what was measured, the program says what follows from it. Nothing is guessed silently.
+Every assumption that is made for the user (free-ion set, estimated sigma, start values, sign) is named in the result.
+
+`readers/` : `read(path) -> Table`, `read_all`, `formats`, `detect`, and the decorator `reader` for further formats (also through the
+entry-point group `starkfield.readers`). One module per family: `text.py` (delimited text, spreadsheets, HDF5, npz), `optical.py`,
+`magnetic.py` (magnetometers, calorimeters, EPR), `neutron.py`. numpy and the standard library only; h5py and openpyxl are optional and
+imported inside the reader. A reader is built from a published description of the format or from files that are free to use, never
+from code with an incompatible licence, and its docstring names that source and says whether it was tested on a real file.
+
+`fit/datasets.py` : what a measurement of each kind means for a Hamiltonian. `DataSet` is the base class; the kinds are
+- `Levels` : level energies, irreps and g values (the matching and the shifts are those of `LevelFit`);
+- `OpticalSpectrum` : absorption or emission against energy at a temperature;
+- `NeutronSpectrum` : intensity against energy transfer at T, Ei, |Q| (or a range of Q), with a resolution function;
+- `Magnetization`, `Susceptibility` (chi, chi T or 1/chi), `HeatCapacity` : powder or along a direction;
+- `GValues`, `ResonanceFields` : g values and EPR line fields against the direction of B.
+A `DataSet` has a `name`, `sigma`, its own nonlinear parameters (`<name>.fwhm` ...) with start and bounds, and linear terms (scale,
+backgrounds, a lattice heat capacity) that are eliminated inside each evaluation, each with an optional prior (value, sigma).
+`kind` registers the class under a name (entry-point group `starkfield.datasets`), so that a laboratory can add its own.
+
+`fit/data.py` : `DataFit(hamiltonian, [data sets], params, free="auto", ties=, bounds=, k=)` and `.fit(method, ...)` -> `FitResult`.
+- One evaluation solves the Hamiltonian once for all data sets (`Model`: levels, states, states in a field, each kept).
+- `free="auto"` frees the crystal-field parameters that the group allows; free-ion parameters stay at the values of `params`.
+- Unknown sigmas are estimated from the scatter of the residual of that data set, and the result says so.
+- The search starts from the level data where there are any, else from a spectrum broadened first and sharpened in steps.
+- `result.sets` gives chi2 and points of each data set. `result.information` says for each parameter what error the data would give
+  without each data set (from the Jacobian, no new fit). Parameters that the data do not determine are named with the combinations that
+  are determined, and get no error bar.
+
+`recipe.py` : from a file to a `DataSet`: format, part, which column is what, units, then named steps in order (`crop`, `mask`,
+`scale`, `shift`, `subtract`, `rebin`, `air_to_vacuum`, `molar`, `demagnetise` ...; decorator `step`, entry-point group
+`starkfield.steps`). A recipe is plain JSON, so a laboratory keeps one per instrument, and a project file repeats the recipe that it used.
+`io.Problem.data` : list of data sets (file relative to the project file, recipe, kind, conditions). `Problem.data_fit()` builds the fit.
+`report.py` : a result with its data as one HTML file, CSV tables and the script that repeats the fit.
+`gui/` : desktop program, `starkfield gui [project]`, extra `[gui]` (PySide6, pyqtgraph). `gui/state.py` holds everything that is not
+drawing and imports no Qt. The program only does what the package does: whatever it can do is written to the project file and can be
+repeated from the command line. Fits run in a process of their own and can be stopped.
 
 ## Optimality: what is claimed
 
