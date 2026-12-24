@@ -229,7 +229,7 @@ class _Side:
     overlap: np.ndarray
     centre: float
     rest: np.ndarray
-    magnetic: np.ndarray | float
+    magnetic: np.ndarray
 
 
 def _electronuclear(ion: _Ion, zero: _ZeroField, key, levels, B, nucleus: Isotope, values,
@@ -266,7 +266,7 @@ def _electronuclear(ion: _Ion, zero: _ZeroField, key, levels, B, nucleus: Isotop
         energies, w = np.linalg.eigh(h)
         states = (inner @ w.reshape(len(B), n, -1)).reshape(len(B), -1, d, n * d)
     overlap = np.tensordot(reference.conj(), states, (0, 1)).transpose(1, 0, 2, 3)
-    mean = 0.0
+    mean = np.zeros((len(B), energies.shape[1]))   # zeros: a zero strain may move in a derivative
     if magnetic:
         c = states.reshape(len(B), len(manifold.H0), -1)
         mean = np.sum(c.conj() * (field_terms @ c), axis=1).real.reshape(len(B), d, -1).sum(axis=1)
