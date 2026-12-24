@@ -8,6 +8,9 @@
   missed; line strengths, field-swept and powder spectra, rotation patterns.
 - `InFieldFit`: a constant exchange field on each site (`exchange_x0`, ...; in tesla), on the magnetic moment or on
   the spin only (`exchange="moment" | "spin"`), for magnetically ordered crystals.
+- Field-map fits: `Transition(rule="electric" | "magnetic")` restricts the fitted transition operator
+  to what the site group allows for the polarisation of the light. New `PointGroup.vector_operators`.
+  A zero polarisation vector is now refused.
 
 ## 0.1.0 - unreleased
 

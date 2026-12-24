@@ -336,6 +336,7 @@ class PointGroup:
         self.order = len(self.operations)
         self._build_double_group()
         self._row_cache: dict[tuple[float, int], dict] = {}
+        self._d_cache: dict[tuple[float, int], np.ndarray] = {}
 
     def __repr__(self) -> str:
         setting = f", setting={self.setting!r}" if self.setting else ""
@@ -644,6 +645,52 @@ class PointGroup:
         target = self.irreps[i].characters.conj()
         return next(p for p, other in enumerate(self.irreps)
                     if np.allclose(other.characters, target, atol=1e-8))
+
+    # ------------------------------------------------------------ vector operators
+
+    @np.errstate(under="ignore")
+    def vector_operators(self, j_list, bra: np.ndarray, ket: np.ndarray,
+                         axial: bool = False) -> np.ndarray:
+        """Basis (n, 3, n_bra, n_ket) of the matrix elements <t|T_a|s> that a vector operator T of the
+        ion can have on this site, between the states ``bra`` |t> and ``ket`` |s>.
+
+        The columns of ``bra`` and ``ket`` are orthonormal states in the |J M> basis of ``j_list``
+        (as for :meth:`adapted_basis`); each set must be closed under the group, and both of one
+        parity, which then cancels. Invariance means U(g) T_a U(g)^+ = sum_b R_ba T_b for every
+        operation g, with R = g for a polar vector (electric dipole) and R = det(g) g for an axial
+        one (``axial``: magnetic dipole, L, S). The result is an orthonormal basis, in
+        C^(3 n_bra n_ket), of the range of the projector 1/|G| sum_g R x U_bra x conj(U_ket); n = 0
+        if the group forbids every component.
+
+        >>> from starkfield import Hamiltonian, Ion
+        >>> h = Hamiltonian(Ion("Yb3+", basis="multiplet"), "D2d")
+        >>> ground = h.solve({"B20": 100.0}).states_of(0)
+        >>> len(h.group.vector_operators(h.ion, ground, ground))       # electric, one doublet
+        1
+        >>> len(PointGroup("Ci").vector_operators(h.ion, ground, ground))        # parity
+        0
+        """
+        js = _j_values(j_list)
+        offsets = np.cumsum([0, *(int(round(2 * j)) + 1 for j in js)])
+        size = bra.shape[1] * ket.shape[1]
+        total = np.zeros((3 * size, 3 * size), complex)
+        for i, g in enumerate(self.operations):
+            u, det = self._lift(g)                  # u: the proper rotation det(g) g
+            on_states = []
+            for states in (bra, ket):
+                image = np.zeros(states.shape, complex)
+                for j, a, b in zip(js, offsets, offsets[1:]):
+                    if (j, i) not in self._d_cache:
+                        self._d_cache[j, i] = wigner_d_su2(j, u)
+                    image[a:b] = self._d_cache[j, i] @ states[a:b]
+                matrix = states.conj().T @ image
+                if not np.allclose(matrix.conj().T @ matrix, np.eye(len(matrix)), atol=1e-6):
+                    raise ValueError(f"the states are not closed under {self.name}")
+                on_states.append(matrix)
+            total += np.kron(det * g if axial else g,
+                             np.kron(on_states[0], on_states[1].conj()))
+        values, vectors = np.linalg.eigh((total + total.conj().T) / (2 * self.order))
+        return vectors[:, values > 0.5].T.reshape(-1, 3, bra.shape[1], ket.shape[1])
 
     # ------------------------------------------------------------ symmetry-adapted basis
 

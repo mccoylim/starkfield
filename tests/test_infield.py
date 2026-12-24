@@ -8,6 +8,7 @@ from scipy import constants as sc
 from scipy.special import sph_harm_y
 
 from starkfield import Hamiltonian, Ion
+from starkfield._rotations import block_diagonal, rotation_matrix, wigner_d_su2
 from starkfield.constants import A0_ANGSTROM, G_S, GHZ, K_B, MU_B
 from starkfield.fit import infield
 from starkfield.fit.infield import FieldMap, Gap, GValue, InFieldFit, Transition
@@ -15,7 +16,8 @@ from starkfield.fit.intensity import _hermitian_basis
 from starkfield.fit.levels import Level, LevelFit
 from starkfield.fit.uncertainty import bootstrap, coverage, leave_one_out, profile
 from starkfield.hyperfine import _MAGNETIC, Isotope, _couplings
-from starkfield.optical import from_wavenumber, voigt
+from starkfield.optical import (Transitions, dipole_operator, expand_intensity, from_wavenumber,
+                                intensity_basis, voigt)
 from starkfield.radial import radial_integrals
 
 YB = {"zeta": 2900.0, "B20": 250.0, "B40": -400.0, "B44": 600.0, "B60": 300.0, "B64": -200.0}
@@ -200,11 +202,13 @@ def test_agrees_with_the_earlier_implementation(yb):
     assert np.abs(y - old).max() < 5e-6
 
 
-def test_a_line_counts_the_same_in_any_basis_of_its_doublets(yb):
+@pytest.mark.parametrize("rule", [None, "electric"])
+def test_a_line_counts_the_same_in_any_basis_of_its_doublets(yb, rule):
     """The operator W turns with the basis; spectra, residuals and eigenvalues of W do not."""
-    fit = InFieldFit(yb, blank(), {**YB, **SHAPE}, free=["B20"])
+    line = replace(LINE, rule=rule, polarization=[[1, 0, 0]])
+    fit = InFieldFit(yb, blank(transitions=line), {**YB, **SHAPE}, free=["B20"])
     data = fit.simulate(noise=0.02, operators=channels(yb.ion, 2))[0]
-    fit = InFieldFit(yb, data, {**YB, **SHAPE}, free=["B20"])
+    fit = InFieldFit(yb, replace(data, transitions=[line]), {**YB, **SHAPE}, free=["B20"])
     values = fit.problem.constant | {"B20": YB["B20"]}
     scheme, turned = yb.solve(YB), []
     rng = np.random.default_rng(1)
@@ -216,7 +220,11 @@ def test_a_line_counts_the_same_in_any_basis_of_its_doublets(yb):
     for s in (scheme, replace(scheme, vectors=vectors)):
         zero = infield._ZeroField(fit._ion, s, values)
         solution = m.solve(zero, m.sides(zero, values), values)
-        w = np.tensordot(solution.v, _hermitian_basis([4]), 1)
+        q = solution.spaces[0]
+        n = m.sizes(zero, solution.spaces)[0]
+        assert n == (4 if rule is None else 1)
+        w = np.tensordot(solution.v, _hermitian_basis([n]), 1)
+        w = w if q is None else q @ w @ q.conj().T
         turned.append((solution.residual, np.linalg.eigvalsh(w), w))
     assert np.allclose(turned[0][0], turned[1][0], atol=1e-5)
     assert np.sum(turned[0][0] ** 2) == pytest.approx(np.sum(turned[1][0] ** 2), rel=1e-10)
@@ -393,6 +401,7 @@ def test_whitening_makes_the_noise_white(yb):
 
 SECOND = Transition(("2F7/2", 0), ("2F5/2", 1))
 UNIFORM = Transition(("2F7/2", 0), ("2F5/2", 0), intensity="uniform")
+SIGMA = Transition(("2F7/2", 0), ("2F5/2", 0), rule="electric", polarization=[[1, 0, 0]])
 CASES = {
     # name: (options of the map, values, free parameters and their displacements)
     "background": ({"background": 2}, {}, {"m.nu0": 0.05, "m.gauss": 0.1, "B20": 8}),
@@ -423,6 +432,16 @@ CASES = {
                         {"m.weight1": 0.1, "m.nu0": 0.05}),
     "rotation": ({"scan": "theta", "field": np.linspace(0, 90, 13), "field_unit": "deg",
                   "direction": (0, 0.2)}, {"m.B": 5.0}, {"m.B": 0.1, "m.nu0": 0.05}),
+    "electric rule": ({"transitions": SIGMA}, {},
+                      {"m.nu0": 0.05, "m.gauss": 0.1, "B20": 8, "B44": 8}),
+    "magnetic rule, two sites": (
+        {"transitions": Transition(("2F7/2", 0), ("2F5/2", 0), rule="magnetic",
+                                   polarization=[[1, 0, 0]]), "sites": [np.eye(3), TWO_FOLD]},
+        {}, {"m.nu0": 0.05, "B20": 8, "k_par": 0.02}),
+    "rule on two levels": ({"transitions": Transition(("2F7/2", 0), ("2F5/2", (0, 1)),
+                                                      rule="electric", polarization=[[1, 0, 0]]),
+                            "spectral": np.linspace(-60, 90, 401)}, {"m.gauss": 4.0},
+                           {"m.nu0": 0.3, "m.gauss": 0.3}),
     "correlated": ({"correlation": 0.6}, {}, {"m.nu0": 0.05, "m.gauss": 0.1, "B20": 8}),
     "missing pixels": ({}, {}, {"m.nu0": 0.05, "m.gauss": 0.1, "B20": 8}),
     "correlated, missing": ({"correlation": 0.6}, {}, {"m.nu0": 0.05, "m.gauss": 0.1, "B20": 8}),
@@ -509,7 +528,7 @@ def test_recovery(yb, name):
 
 
 @pytest.mark.parametrize("name", [n for n, c in CASES.items() if c[0].get("transitions") is UNIFORM
-                                  or n == "magnetic dipole"])
+                                  or n in ("magnetic dipole", "electric rule")])
 def test_jacobian_by_differences(yb, name):
     """With one intensity per line pattern the projection is smooth and each column can be checked,
     at the planted parameters, where hyperfine states are degenerate in zero field."""
@@ -1272,3 +1291,442 @@ def test_exchange_fields_that_a_free_operator_cannot_tell_apart(yb):
         assert best < 1.2 * data.intensity.size < 10 * best < chi2(fit, 0.0, 0.0)
         for image in images:
             assert chi2(fit, *image) == pytest.approx(best, rel=1e-6), image
+
+
+# -------------------------------------------------------------- selection rules
+
+#: crystal-field groups for the rules: E irreps and three-fold levels in C3v, D3, Td and O.
+RULE_GROUPS = ["Cs", "C2v", "D2d", "S4", "C3v", "D3", "Td"]
+AXES = np.eye(3)
+
+
+def site(group, ion="Yb3+", seed=3):
+    """Hamiltonian, random parameters allowed by the group, and the levels of two multiplets."""
+    basis, pair = (("full", ("2F7/2", "2F5/2")) if ion == "Yb3+"
+                   else ("term", ("3H4", "3H5")))
+    h = Hamiltonian(Ion(ion, basis=basis), group)
+    rng = np.random.default_rng(seed)
+    p = {"zeta": 2900.0 if ion == "Yb3+" else 750.0}
+    p |= {n: float(rng.uniform(-400, 400)) for n in h.group.free_parameters(2 * h.ion.l)}
+    scheme = h.solve(p)
+    levels = [[(int(i), scheme.states_of(i), scheme.irreps[i])
+               for i in scheme.multiplet(label).indices] for label in pair]
+    return h, p, levels
+
+
+def allowed(h, final, initial, rule, e):
+    """Q of the line initial -> final (entries of ``site``) for the light vector e."""
+    light = np.atleast_2d(e) / np.linalg.norm(e)
+    operators = h.group.vector_operators(h.ion, final[1], initial[1], axial=rule == "magnetic")
+    return infield._allowed(operators, light)
+
+
+def elements(final, initial, operator):
+    """conj <t|D|s> as a vector over the pairs (t, s), the d of the module."""
+    return (final[1].conj().T @ operator @ initial[1]).conj().ravel()
+
+
+def outside(q, d):
+    """Length of the part of d that is not in the span of the orthonormal columns of q."""
+    return np.linalg.norm(d - q @ (q.conj().T @ d))
+
+
+def multiplicity_dimension(group, final, initial, rule, axis):
+    """Dimension of the allowed space from characters alone: the multiplicities in
+    Gamma_f x Gamma_i* of the irreps that the vector ``axis`` contains."""
+    irreps = {i.label: i for i in group.irreps}
+
+    def character(level):
+        chi = sum(irreps[name].characters for name in level[2].split("+"))
+        return chi * (level[1].shape[1] / chi[0].real)        # 2 if time reversal doubles it
+
+    pauli = [np.array([[0, 1], [1, 0]]), np.array([[0, -1j], [1j, 0]]), np.diag([1, -1])]
+    rotations = np.array([[[np.trace(a @ u @ b @ u.conj().T).real / 2 for b in pauli]
+                           for a in pauli] for u in group._su2])
+    if rule == "electric":
+        rotations = rotations * group._det[:, None, None]
+    product = character(final) * character(initial).conj()
+    n = 0
+    for irrep in group.irreps:
+        projected = irrep.dim * np.tensordot(irrep.characters.conj(), rotations @ axis, 1)
+        if np.linalg.norm(projected) > 1e-6 * len(rotations):
+            n += int(round(np.vdot(irrep.characters, product).real / len(rotations)))
+    return n
+
+
+@pytest.mark.parametrize("ion", ["Yb3+", "Pr3+"])
+@pytest.mark.parametrize("group", RULE_GROUPS + ["O"])
+def test_dimension_of_the_allowed_space_is_that_of_character_theory(group, ion):
+    h, _, (ground, excited) = site(group, ion)
+    seen = set()
+    for i in ground:
+        for f in excited:
+            for rule in ("electric", "magnetic"):
+                for axis in AXES:
+                    n = allowed(h, f, i, rule, axis).shape[1]
+                    assert n == multiplicity_dimension(h.group, f, i, rule, axis), (i[2], f[2])
+                    seen.add(min(n, 1))
+    assert 1 in seen                       # with one doublet irrep (Cs, C2v) no line is forbidden
+
+
+@pytest.mark.parametrize("group", RULE_GROUPS)
+def test_moments_and_induced_dipoles_obey_their_rules(group):
+    """L + g_s S under "magnetic", and the crystal-field induced electric dipole of optical.py
+    under "electric": both lie in the space, for real and circular light."""
+    h, _, (ground, excited) = site(group)
+    rng = np.random.default_rng(4)
+    A = expand_intensity({n: float(rng.normal()) for n in intensity_basis(h.group)}, h.group)
+    operators = {
+        "magnetic": np.array([(h.ion.operator("L" + a) + G_S * h.ion.operator("S" + a)).toarray()
+                              for a in "xyz"]),
+        "electric": dipole_operator(h.ion, A, h.group) / np.abs(list(A.values())).max()}
+    largest = {rule: 0.0 for rule in operators}
+    for e in [*AXES, rng.normal(size=3), np.array([1, 1j, 0]), rng.normal(size=3) + 1j]:
+        e = e / np.linalg.norm(e)
+        for i in ground:
+            for f in excited:
+                for rule, vector in operators.items():
+                    d = elements(f, i, np.tensordot(e, vector, 1))
+                    assert outside(allowed(h, f, i, rule, e), d) < 1e-8
+                    largest[rule] = max(largest[rule], np.linalg.norm(d))
+    assert min(largest.values()) > 0.1
+
+
+def test_mirror_separates_the_two_polarisations():
+    """Cs: light along the mirror normal and light in the mirror plane reach orthogonal spaces,
+    and the moment along x has nothing in the space of z."""
+    h, _, (ground, excited) = site("Cs")
+    for i in ground:
+        for f in excited:
+            for rule in ("electric", "magnetic"):
+                z, x, y = (allowed(h, f, i, rule, AXES[a]) for a in (2, 0, 1))
+                assert z.shape[1] == x.shape[1] == y.shape[1] == 2
+                assert np.abs(z.conj().T @ np.hstack([x, y])).max() < 1e-10
+            d = elements(f, i, (h.ion.operator("Lx") + G_S * h.ion.operator("Sx")).toarray())
+            assert outside(z, d) == pytest.approx(np.linalg.norm(d), rel=1e-10)
+
+
+@pytest.mark.parametrize("group, expected", [
+    # (rule, light along z or in the plane): n for two doublets of the same and of different irreps.
+    # D2d: E1/2 x E1/2 = A1 + A2 + E and E1/2 x E3/2 = B1 + B2 + E; polar z is B2, axial z is A2.
+    ("D2d", {("electric", 2): (0, 1), ("electric", 0): (1, 1),
+             ("magnetic", 2): (1, 0), ("magnetic", 0): (1, 1)}),
+    # S4: the same with twice the numbers; polar z is B, axial z is A.
+    ("S4", {("electric", 2): (0, 2), ("electric", 0): (2, 2),
+            ("magnetic", 2): (2, 0), ("magnetic", 0): (2, 2)})])
+def test_selection_rules_of_kramers_doublets(group, expected):
+    h, _, (ground, excited) = site(group)
+    found = set()
+    for i in ground:
+        for f in excited:
+            found.add(i[2] == f[2])
+            for (rule, axis), n in expected.items():
+                for a in (axis,) if axis == 2 else (0, 1):
+                    assert allowed(h, f, i, rule, AXES[a]).shape[1] == n[i[2] != f[2]]
+    assert found == {True, False}
+
+
+@pytest.mark.parametrize("group, ion", [("D2d", "Yb3+"), ("C3v", "Pr3+"), ("D3", "Yb3+"),
+                                        ("Td", "Pr3+"), ("O", "Pr3+")])
+def test_first_order_change_keeps_the_representation(group, ion):
+    """Under ``_ZeroField.moved`` the states of a group of levels still transform with the same
+    matrices, so the Q of the solved point stays valid: D B' = B' U exactly, for a large step."""
+    h, p, (ground, excited) = site(group, ion)
+    pair = ("2F7/2", "2F5/2") if ion == "Yb3+" else ("3H4", "3H5")
+    line = Transition((pair[0], (1, 2)), (pair[1], (0, 1)))
+    fit = InFieldFit(h, blank(transitions=line), {**p, **SHAPE}, free=["m.nu0"])
+    zero = fit._ion.solve(fit.problem.values(fit._vector(None)))
+
+    def states(z):
+        return [z.manifolds[k].vectors @ z.manifolds[k].group(i)[0]
+                for k, i in (line.final, line.initial)]
+
+    for g in h.group.operations:
+        u = h.group._lift(g)[0]
+        D = block_diagonal([wigner_d_su2(level.J, u) for level in h.ion.levels]).toarray()
+        kept = [b.conj().T @ D @ b for b in states(zero)]
+        for name in h.group.free_parameters(2 * h.ion.l):
+            for U, b, old in zip(kept, states(zero.moved(name, (25.0,))[0]), states(zero)):
+                assert np.abs(D @ b - b @ U).max() < 1e-9
+                if name != "B20":
+                    assert np.abs(b - old).max() > 1e-6                              # it moved
+
+
+# ---------------------------------------------------- rules inside the fit
+
+def induced(h, e, seed=8):
+    """The electric dipole along e for random intensity parameters allowed at the site."""
+    rng = np.random.default_rng(seed)
+    A = expand_intensity({n: float(rng.normal()) for n in intensity_basis(h.group)}, h.group)
+    d = np.tensordot(np.asarray(e, float), dipole_operator(h.ion, A, h.group), 1)
+    return d / np.abs(d).max()
+
+
+def test_a_rule_keeps_the_fit_and_sharpens_it(yb):
+    """A map of an allowed operator is fitted to the noise level with and without the rule; the rule
+    leaves one intensity, the same chi2 within the lost freedom and smaller errors."""
+    truth = {**YB, **SHAPE}
+    free = {"m.nu0": 0.03, "m.gauss": 0.05, "B20": 6.0, "B44": -8.0}
+    operators = [induced(yb, AXES[0])]
+    ideal = InFieldFit(yb, blank(transitions=SIGMA), truth, free=list(free))
+    free_data = InFieldFit(yb, blank(), truth, free=list(free)).simulate(operators=operators)[0]
+    with_rule = ideal.simulate(operators=operators)[0]
+    assert np.allclose(with_rule.intensity, free_data.intensity,
+                       atol=1e-10 * free_data.intensity.max())     # nothing is projected away
+    data = ideal.simulate(noise=0.02, operators=operators)[0]
+    start = truth | {n: truth[n] + d for n, d in free.items()}
+    found = {}
+    for name, transition in (("free", LINE), ("rule", SIGMA)):
+        fit = InFieldFit(yb, replace(data, transitions=[transition]), start, free=list(free))
+        result = fit.fit()
+        found[name] = result, fit.report(result)[0], fit
+    (loose, loose_report, _), (tight, tight_report, fit) = found["free"], found["rule"]
+    assert tight_report.n_intensities == 1 < loose_report.n_intensities
+    lost = loose_report.n_intensities - tight_report.n_intensities
+    assert tight.dof == loose.dof + lost
+    assert -1e-3 < tight.chi2 - loose.chi2 < lost + 5 * np.sqrt(2 * lost)
+    assert tight_report.gap < 1e-4
+    for n in free:
+        assert abs(tight.values[n] - truth[n]) < 4 * tight.errors[n], n
+        assert tight.errors[n] < 1.001 * loose.errors[n], n
+    assert sum(tight.errors[n] / loose.errors[n] for n in free) < 0.99 * len(free)
+    zero = fit.problem.evaluate(tight.x)[1]
+    W = fit._operator(zero, SIGMA, operators)
+    assert np.allclose(tight_report.operators[0], W, atol=0.05 * np.trace(W).real)
+
+
+def test_a_rule_and_an_exchange_field_together(yb):
+    """The rule belongs to the site without exchange, which mixes the states like an applied field:
+    nothing of an allowed operator is projected away, and the field of two opposite sublattices is
+    found."""
+    operators, free = [induced(yb, AXES[0])], ["m.exchange_z0", "m.nu0"]
+    truth = {**YB, **SHAPE, "m.exchange_x0": 0.9, "m.exchange_z0": 1.5}
+    make = {"free": free, "ties": OPPOSITE}
+    ruled, unruled = (InFieldFit(yb, blank(transitions=t, sites=[np.eye(3)] * 2), truth, **make)
+                      for t in (SIGMA, LINE))
+    y = ruled.simulate(operators=operators)[0].intensity
+    assert np.allclose(y, unruled.simulate(operators=operators)[0].intensity,
+                       atol=1e-10 * y.max())
+    data = ruled.simulate(noise=0.02, operators=operators)[0]
+    fit = InFieldFit(yb, data, truth | {"m.exchange_z0": 1.1, "m.nu0": 0.05}, **make)
+    result = fit.fit()
+    assert fit.report(result)[0].n_intensities <= 2
+    for n in free:
+        assert abs(result.values[n] - truth.get(n, 0)) < 4 * result.errors[n] < 0.1, n
+
+
+def test_given_operators_are_projected(yb):
+    """D2d, doublets of different irreps: the dipole along z lies outside the space of x, so the
+    rule leaves it out of an operator that has both; without the rule it is seen."""
+    scheme = yb.solve(YB)
+    ground, excited = (scheme.multiplet(label).indices for label in ("2F7/2", "2F5/2"))
+    other = next(k for k, i in enumerate(excited) if scheme.irreps[i] != scheme.irreps[ground[0]])
+    x, z = induced(yb, AXES[0]), induced(yb, AXES[2])
+    p = {**YB, **SHAPE}
+    spectra = {}
+    for rule in ("electric", None):
+        line = Transition(("2F7/2", 0), ("2F5/2", other), rule=rule, polarization=[[1, 0, 0]])
+        fit = InFieldFit(yb, blank(transitions=line), p, free=["B20"])
+        spectra[rule] = [fit.simulate(operators=[o])[0].intensity for o in (x, x + z)]
+    allowed_part, both = spectra["electric"]
+    assert allowed_part.max() > 0
+    assert np.allclose(both, allowed_part, atol=1e-10 * allowed_part.max())
+    allowed_part, both = spectra[None]
+    assert np.abs(both - allowed_part).max() > 0.1 * allowed_part.max()
+    with pytest.raises(ValueError, match="needs operators"):
+        InFieldFit(yb, blank(transitions=SIGMA), p, free=["B20"]).simulate()
+
+
+def test_refused_rules(yb):
+    for kwargs, message in [({"rule": "e1"}, "rule must be"),
+                            ({"rule": "electric", "intensity": "md"}, "needs intensity"),
+                            ({"rule": "magnetic", "intensity": "uniform"}, "needs intensity"),
+                            ({"polarization": [[0, 0, 0]]}, "non-zero"),
+                            ({"polarization": [[1, 0]]}, "non-zero")]:
+        with pytest.raises(ValueError, match=message):
+            Transition(("2F7/2", 0), ("2F5/2", 0), **kwargs)
+
+    def build(h, transition, p, **options):
+        return InFieldFit(h, blank(transitions=transition, **options), {**p, **SHAPE},
+                          free=["m.nu0"])
+
+    for group in ("Oh", "D2h", "Ci"):                              # inversion: no electric dipole
+        h, p, _ = site(group)
+        line = Transition(("2F7/2", 0), ("2F5/2", 0), rule="electric")
+        with pytest.raises(ValueError, match="forbidden by " + group):
+            build(h, line, p)
+    for group in (None, "C1"):                                     # a rule without any effect
+        with pytest.raises(ValueError, match="without a site group"):
+            build(Hamiltonian(yb.ion, group), SIGMA, YB)
+        build(Hamiltonian(yb.ion, group), LINE, YB)
+    scheme = yb.solve(YB)
+    ground, excited = (scheme.multiplet(label).indices for label in ("2F7/2", "2F5/2"))
+    same = next(k for k, i in enumerate(excited) if scheme.irreps[i] == scheme.irreps[ground[0]])
+    pi = Transition(("2F7/2", 0), ("2F5/2", same), rule="electric", polarization=[[0, 0, 1]])
+    with pytest.raises(ValueError, match="forbidden by D2d .* at the start values"):
+        build(yb, pi, YB)
+
+    quarter = np.array([[0, -1, 0], [1, 0, 0], [0, 0, 1]])          # about z: x becomes y
+    line = replace(pi, polarization=[[1, 0, 0]])
+    shared = {"sites": [np.eye(3), quarter], "shared_operator": True}
+    with pytest.raises(ValueError, match="same operators"):
+        build(yb, line, YB, **shared)
+    build(yb, line, YB, sites=[np.eye(3), quarter]).residual()       # own operators: accepted
+    build(yb, replace(pi, polarization=None), YB, **shared).residual()      # x, y and z together
+
+
+def test_a_site_that_the_rule_forbids_is_dark(yb):
+    """Light along z for one site and in the plane for its image: only the second contributes."""
+    scheme = yb.solve(YB)
+    ground, excited = (scheme.multiplet(label).indices for label in ("2F7/2", "2F5/2"))
+    same = next(k for k, i in enumerate(excited) if scheme.irreps[i] == scheme.irreps[ground[0]])
+    line = Transition(("2F7/2", 0), ("2F5/2", same), rule="electric", polarization=[[0, 0, 1]])
+    turn = np.array([[1, 0, 0], [0, 0, -1], [0, 1, 0]])            # about x: z becomes y
+    p = {**YB, **SHAPE, "m.nu0": 0.3}
+    operators = [induced(yb, AXES[1])]
+    spectra = {}
+    for name, sites in (("both", [np.eye(3), turn]), ("second", [turn])):
+        fit = InFieldFit(yb, blank(transitions=line, sites=sites), p, free=["B20"])
+        spectra[name] = fit.simulate(operators=operators)[0]
+    assert spectra["both"].intensity.max() > 0
+    assert np.allclose(spectra["both"].intensity, spectra["second"].intensity,
+                       atol=1e-12 * spectra["both"].intensity.max())
+    fit = InFieldFit(yb, blank(transitions=line, sites=[np.eye(3), turn]), p, free=["B20"])
+    data = fit.simulate(noise=0.02, operators=operators)[0]
+    report = InFieldFit(yb, data, p, free=["B20"]).report(p)[0]
+    assert np.abs(report.operators[0]).max() == 0 and np.abs(report.operators[1]).max() > 0
+    assert report.n_intensities == 1 and report.gap < 1e-4
+
+
+def pi_line(level, rule="electric", polarization=(0, 0, 1)):
+    return Transition(("2F7/2", 0), ("2F5/2", level), rule=rule, polarization=[polarization])
+
+
+@pytest.mark.parametrize("truth, level, noise", [(-160.0, 2, 0.02), (-450.0, 2, 0.02),
+                                                 (-125.0, 1, 1.0)])
+def test_a_level_crossing_does_not_lose_the_fit(yb, truth, level, noise):
+    """z-polarised line to excited level 1: allowed at the start B20 = -20, but excited levels 1
+    and 2 cross on the way to the truth, where level 1 has the irrep of the ground level."""
+    free = ["B20", "B44", "m.nu0"]
+    values = {**YB, **SHAPE, "B20": truth}
+    data = InFieldFit(yb, blank(transitions=pi_line(level)), values, free=free).simulate(
+        noise=noise, operators=[induced(yb, AXES[2])])[0]
+    fit = InFieldFit(yb, replace(data, transitions=[pi_line(1)]), {**values, "B20": -20.0},
+                     free=free)
+    before = np.sum(fit.residual() ** 2)
+    result = fit.fit()
+    assert np.isfinite(result.chi2) and result.chi2 < before
+    dark = not fit.report(result)[0].operators[0].any()
+    assert dark == any("is forbidden" in w for w in result.warnings)
+    found = profile(result, "B20")                       # refits on both sides of the crossing
+    assert np.all(np.isfinite(found.chi2))
+
+
+def test_a_forbidden_line_at_the_end_of_a_fit_is_reported(yb):
+    """Started where the line is forbidden (start=), the fit has nothing to go on and says so."""
+    values = {**YB, **SHAPE, "B20": -20.0}
+    free = ["B20", "m.nu0"]
+    data = InFieldFit(yb, blank(transitions=pi_line(1)), values, free=free).simulate(
+        noise=0.02, operators=[induced(yb, AXES[2])])[0]
+    fit = InFieldFit(yb, data, values, free=free)
+    assert not [w for w in fit.fit().warnings if "forbidden" in w]
+    result = fit.fit(start={"B20": -160.0})
+    assert [w for w in result.warnings if "is forbidden and has no intensity" in w]
+    assert np.isfinite(result.chi2) and fit.report(result)[0].n_intensities == 0
+
+
+def test_shared_sites_that_differ_after_a_crossing_take_the_sum():
+    """Pr3+ in D2d, (1, 0, 1) on two sites a quarter turn apart about z. Level 3 of 3H5 is a B2
+    singlet at B20 = 0, reached by z alone, which both sites see alike; at B20 = 200 it is an E
+    doublet, reached by x for one site and y for the other: the operator then has both."""
+    h, p, _ = site("D2d", "Pr3+")
+    line = Transition(("3H4", 0), ("3H5", 3), rule="electric", polarization=[[1, 0, 1]])
+    quarter = np.array([[0, -1, 0], [1, 0, 0], [0, 0, 1]])
+    sites = {"sites": [np.eye(3), quarter], "shared_operator": True}
+
+    def build(B20):
+        return InFieldFit(h, blank(transitions=line, **sites), {**p, **SHAPE, "B20": B20},
+                          free=["B20"])
+
+    with pytest.raises(ValueError, match="same operators"):
+        build(200.0)
+    fit = build(0.0)
+    for B20, shape in ((0.0, (1, 1)), (200.0, (2, 2))):
+        _, _, solved = fit.problem.evaluate(np.array([B20]))
+        assert solved[0][1].spaces[0].shape == shape
+
+
+@pytest.mark.parametrize("sign", [1, -1])
+def test_rule_on_a_general_site_rotation(yb, sign):
+    """Site R with light e and field along n is the unrotated site with R^T e and R^T n (det R) n:
+    fields are axial vectors. R is general (R and R^T differ), proper or improper."""
+    R = sign * rotation_matrix((1, 2, 3), 0.7)
+    e = np.array([1.0, 0.4 + 0.3j, -0.7])
+    n = np.array([0.5, -0.2, 0.8])
+    p = {**YB, **SHAPE}
+    spectra = []
+    for sites, light, direction in (([R], e, n), ([np.eye(3)], R.T @ e, sign * R.T @ n)):
+        data = blank(transitions=pi_line(0, polarization=light), sites=sites, direction=direction)
+        fit = InFieldFit(yb, data, p, free=["B20"])
+        spectra.append(fit.simulate(operators=channels(yb.ion, 1))[0].intensity)
+    assert spectra[0].max() > 0
+    assert np.allclose(spectra[0], spectra[1], atol=1e-9 * spectra[1].max())
+
+
+def test_circular_light_in_emission_is_the_conjugate_amplitude(yb):
+    """A photon e is absorbed with <u|e.D|l> and emitted with <l|e*.D|u>. Line strengths of both
+    from optical.Transitions, in a field along z where the helicities differ. The groups are the
+    whole multiplets: the field mixes their levels."""
+    e = np.array([1, 1j, 0]) / np.sqrt(2)
+    rng = np.random.default_rng(8)
+    A = expand_intensity({n: float(rng.normal()) for n in intensity_basis(yb.group)}, yb.group)
+    A = {name: value / max(map(abs, A.values())) for name, value in A.items()}
+    D = dipole_operator(yb.ion, A, yb.group)
+    states = Transitions(yb.solve(YB), A=A, group=yb.group).zeeman([0.0, 0.0, 4.0])
+    strength = np.abs(np.tensordot(e, states.ed, 1)) ** 2       # [upper, lower]: absorption of e
+    nu = yb.solve(YB).relative[4] + np.linspace(-9, 9, 181)
+    E, T, gauss = states.energies, 40.0, 0.5
+    lower, upper = ("2F7/2", range(4)), ("2F5/2", range(3))
+    for kind, photon, initial, final in (("absorption", e, (0, 8), (8, 14)),
+                                         ("emission", e.conj(), (8, 14), (0, 8))):
+        manifold = E[:8] if kind == "absorption" else E[8:]
+        partition = np.exp(-(manifold - manifold[0]) / (K_B * T)).sum()
+        expected = sum(
+            np.exp(-(E[i] - manifold[0]) / (K_B * T)) / partition
+            * strength[max(i, f), min(i, f)] * voigt(nu - abs(E[f] - E[i]), gauss)
+            for i in range(*initial) for f in range(*final))
+        groups = (lower, upper) if kind == "absorption" else (upper, lower)
+        line = Transition(*groups, rule="electric", polarization=[e])
+        p = {**YB, "m.T": T, "m.gauss": gauss, "m.offset": 0.0}
+        how = {"kind": kind, "absolute": True, "direction": (0, 0), "background": None}
+        operator = [np.tensordot(photon, D, 1)]
+        data = blank(nu, np.array([4.0]), line, **how)
+        y = InFieldFit(yb, data, p, free=["B20"], r2=0).simulate(operators=operator)[0]
+        assert np.abs(y.intensity[:, 0] - expected).max() < 2e-3 * expected.max(), kind
+        other = replace(y, transitions=[replace(line, polarization=[e.conj()])])
+        right, wrong = (InFieldFit(yb, m, p, free=["B20"], r2=0).report(p)[0].r_squared
+                        for m in (y, other))
+        assert right > 1 - 1e-9 and wrong < 0.5, kind
+
+
+@pytest.mark.parametrize("group, ion, rule", [
+    ("C3v", "Pr3+", "electric"), ("C3v", "Pr3+", "magnetic"), ("Td", "Pr3+", "magnetic"),
+    ("D3", "Yb3+", "electric")])
+def test_gradient_with_a_rule_and_degenerate_levels(group, ion, rule):
+    """J^T r against differences of chi2 with free crystal-field parameters, k_par and two sites;
+    both levels are degenerate (E doublets, T triplets)."""
+    h, p, multiplets = site(group, ion)
+    (low, i), (high, f) = [next((k, level) for k, level in enumerate(levels)
+                                if level[1].shape[1] > 1) for levels in multiplets]
+    pair = ("2F7/2", "2F5/2") if ion == "Yb3+" else ("3H4", "3H5")
+    line = Transition((pair[0], low), (pair[1], high), rule=rule)
+    assert allowed(h, f, i, rule, AXES).shape[1] >= 1
+    names = [*h.group.free_parameters(6)[:2], "k_par", "m.nu0"]
+    p = {**p, **SHAPE, "m.gauss": 2.0, "m.T": 300.0, "k_par": 1.0}
+    data = blank(np.linspace(-20, 20, 201), np.array([0.0, 2.0, 5.0]), line,
+                 sites=[np.eye(3), TWO_FOLD])
+    data = InFieldFit(h, data, p, free=names).simulate(
+        noise=0.02, operators=channels(h.ion, 1, 5))[0]
+    start = p | {n: p[n] + d for n, d in zip(names, (1.0, -1.0, 0.02, 0.1))}
+    j, k = chi2_slopes(InFieldFit(h, data, start, free=names), [2e-2, 2e-2, 2e-4, 2e-3])
+    assert j == pytest.approx(k, rel=5e-3, abs=1e-3 * np.abs(k).max())

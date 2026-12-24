@@ -89,8 +89,9 @@ fractional parentage.
 
 `symmetry.py` : `PointGroup("D2d")` for all 32 groups: Schoenflies and Hermann-Mauguin names, operations, double-group
 irreps, `allowed_parameters(kmax=6)`, `constraints()` (ties, e.g. B44 = sqrt(5/14) B40 in O_h),
-`free_parameters(kmax=6)` (those without a tie), `level_irreps(J, parity)`, `stark_count(J)`, `adapted_basis(j_list, parity)`. All
-computed from the generators, not typed in.
+`free_parameters(kmax=6)` (those without a tie), `level_irreps(J, parity)`, `stark_count(J)`, `adapted_basis(j_list, parity)`,
+`vector_operators(j_list, bra, ket, axial=False)` (basis of the matrix elements that a polar or axial vector operator of the ion
+can have between two sets of states). All computed from the generators, not typed in.
 
 `field.py` : `CrystalField(params, group=None, convention="starkfield", ...)`; `convert(params, from_, to, ion=None)`,
 `rotate(params, R)`, `strength(params)` (N_v and S_k), `rescale(params, ion_from, ion_to, rk_from=, rk_to=)`,
@@ -175,6 +176,8 @@ optical and phonon spectra; `coupling_from_displacement`, `Phonons` and `read_ph
   angle, levels (`LevelFit`), `GValue` and `Gap` data.
   Transition strengths, background and gains are solved inside each evaluation; the errors allow for correlated pixels. `MapReport` per map.
   Constant exchange field per site, on k L + g_s S or g_s S; not self-consistent.
+  With `Transition(rule="electric" | "magnetic")` the matrix is Q w Q^+, the space that the zero-field site group allows for
+  the light of the photon.
 - `_field_states.py` : states and line positions in a field for `infield.py`: Zeeman and diamagnetic terms inside the multiplets of a
   transition, all others in second order, then the nuclear terms.
 - `intensity.py` : `linear_fit` (least squares, optionally non-negative) and `psd_fit` (positive-semidefinite transition matrices,
