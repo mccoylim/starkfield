@@ -819,11 +819,95 @@ def test_wrong_input_is_refused(yb):
         InFieldFit(yb, [blank(), blank()], p, free=["B20"])
 
 
-def test_sigma_is_estimated_from_neighbouring_pixels():
+def test_sigma_is_estimated_from_differences_of_pixels():
     rng = np.random.default_rng(0)
     wide = np.exp(-(NU / 3) ** 2)[:, None] * np.ones(60)
     data = FieldMap(NU, np.arange(60.0), wide + 0.05 * rng.normal(size=wide.shape), LINE)
     assert data.sigma == pytest.approx(0.05, rel=0.05)
+
+
+def noisy_lines(rho=0.0, snr=30, n=512, fields=20, seed=0):
+    """Gaussian lines of 4 pixels FWHM all over the window, plus AR(1) noise of unit variance."""
+    rng = np.random.default_rng(seed)
+    x = np.arange(n)[:, None, None]
+    centres = rng.uniform(0, n, (n // 8, fields))
+    heights = snr * rng.uniform(0.3, 1, (n // 8, fields))
+    y = np.sum(heights * np.exp(-4 * np.log(2) * ((x - centres) / 4) ** 2), axis=1)
+    noise = rng.normal(size=(n, fields))
+    for i in range(1, n):
+        noise[i] = rho * noise[i - 1] + np.sqrt(1 - rho**2) * noise[i]
+    return y + noise
+
+
+def estimate(y, **options):
+    return FieldMap(np.arange(len(y)), np.arange(y.shape[1]), y, LINE, **options).sigma
+
+
+@pytest.mark.parametrize("rho", [0.0, 0.5])
+def test_sigma_of_a_map_full_of_lines(rho):
+    """Unit noise is recovered within its scatter (about 1.5 % here); first differences give 2.6
+    (rho = 0) and 3.3 (rho = 0.5) on these maps, because they count the slopes as noise."""
+    assert estimate(noisy_lines(rho), correlation=rho) == pytest.approx(1, rel=0.05)
+
+
+def test_sigma_with_correlation_that_is_not_given_is_too_small():
+    """Fifth differences c of AR(1) noise have the variance sum c_i c_j rho^|i-j|, not sum c_i^2:
+    the estimate is low by the square root of the ratio."""
+    rho, c = 0.5, np.array([1, -5, 10, -10, 5, -1])
+    low = np.sqrt(c @ rho ** np.abs(np.subtract.outer(range(6), range(6))) @ c / (c @ c))
+    assert low == pytest.approx(0.60, abs=0.005)                      # the docstring number
+    assert estimate(noisy_lines(rho, snr=0)) == pytest.approx(low, rel=0.05)
+
+
+def test_sigma_with_gaps_and_short_spectra():
+    y = noisy_lines()
+    rng = np.random.default_rng(1)
+    y[rng.random(y.shape) < 0.3] = np.nan
+    y[100:150] = np.nan
+    assert estimate(y) == pytest.approx(1, rel=0.15)                  # few complete stencils
+    noise = rng.normal(size=(10, 400))
+    for pixels in (2, 4, 10):                                         # lower orders, then the fifth
+        assert estimate(noise[:pixels]) == pytest.approx(1, rel=0.15)
+    noise[1::2] = np.nan                                              # no two neighbours
+    with pytest.raises(ValueError, match="noiseless"), pytest.warns(RuntimeWarning):
+        estimate(noise)
+
+
+def test_default_sigma_uses_a_high_order_only_with_enough_stencils():
+    """A large map with 30 % of the pixels masked has over 1000 complete fifth differences: they are
+    used (a lower order would count the lines). One spectrum with a single run of six pixels has one:
+    a lower order is used (from one value no spread follows)."""
+    y = noisy_lines()
+    y[np.random.default_rng(1).random(y.shape) < 0.3] = np.nan
+    assert estimate(y) == pytest.approx(1, rel=0.08)
+    fine = np.arange(161) / 8               # 8 x interpolated: differences vanish up to round-off
+    rough = np.random.default_rng(4).normal(size=(22, 13))
+    with pytest.raises(ValueError, match="interpolated"):
+        estimate(np.stack([np.interp(fine, np.arange(22), w) for w in rough.T], axis=1))
+    one = np.random.default_rng(2).normal(size=(600, 1))
+    one[5::6] = np.nan
+    one[5] = 0.0
+    assert estimate(one) == pytest.approx(1, rel=0.2)
+
+
+@pytest.mark.parametrize("shape", [(161, 13), (10, 13)])
+def test_doubtful_default_sigma_is_reported(yb, caplog, shape):
+    rng = np.random.default_rng(3)
+    white = rng.normal(size=(shape[0] + 1, shape[1]))
+    assert not FieldMap(np.arange(shape[0]), np.arange(13), white[1:], LINE).doubtful_sigma
+    assert not caplog.records
+    x = np.arange(shape[0]) / 4                        # linear interpolation onto a 4 x finer grid
+    smoothed = np.stack([np.interp(x, np.arange(len(white)), w) for w in white.T], axis=1)
+    data = FieldMap(np.arange(shape[0]), np.arange(13), smoothed, LINE)
+    assert data.doubtful_sigma and data.sigma < 0.3           # the noise is about 0.8
+    assert "unreliable" in caplog.text
+
+
+def test_doubtful_default_sigma_is_in_the_warnings_of_a_fit(yb):
+    fit = planted(yb, next(iter(CASES)))[0]
+    assert not [w for w in fit.fit().warnings if "unreliable" in w]
+    fit.maps[0].doubtful_sigma = True
+    assert [w for w in fit.fit().warnings if "unreliable" in w]
 
 
 def test_missing_bound_of_the_intensities_is_reported(yb, monkeypatch):
