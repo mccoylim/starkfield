@@ -71,6 +71,7 @@ from .field import _convention, convert, unit_factor
 from .freeion import free_ion
 from .hamiltonian import Hamiltonian
 from .ion import Ion
+from .readers.text import decimal_comma, decode, guess_delimiter
 from .symmetry import PointGroup
 
 log = logging.getLogger(__name__)
@@ -546,38 +547,24 @@ def load_result(path: str | Path) -> dict:
 _COMMENTS = "#%!'\""
 
 
-def _is_number(word: str) -> bool:
-    try:
-        float(word or 0)                                           # "" after a trailing comma
-    except ValueError:
-        return False
-    return True
-
-
 def _table(path, delimiter: str | None) -> np.ndarray:
     """Rows of numbers of a text file; words are allowed above the first row only."""
-    lines = Path(path).read_text(encoding="utf-8-sig", errors="replace").splitlines()
+    lines = decode(Path(path).read_bytes()).splitlines()
     lines = [(i, s.strip()) for i, s in enumerate(lines, 1)
              if s.strip() and s.strip()[0] not in _COMMENTS]
     if delimiter is None:
-        last = lines[-1][1] if lines else ""
-        delimiter = next((d for d in "\t;" if d in last), None)
-        if delimiter is None and "," in last and all(map(_is_number, last.split(","))):
-            delimiter = ","
+        delimiter = guess_delimiter(lines[-1][1] if lines else "")
     split = []
     for number, line in lines:
         words = [w.strip() for w in line.split(delimiter)] if delimiter else line.split()
         while words and not words[-1]:                              # a trailing delimiter
             words.pop()
         split.append((number, line, words))
-    # the decimal sign is that of the rows of numbers; a header may hold any dot or comma
-    decimal_comma = delimiter in ("\t", ";", None) and not any(
-        "." in line for _, line, words in split
-        if all(w and _is_number(w.replace(",", ".")) for w in words))
+    comma = decimal_comma([(line, words) for _, line, words in split], delimiter)
     rows: list = []
     for number, line, words in split:
         try:
-            row = [float(w.replace(",", ".") if decimal_comma else w) for w in words]
+            row = [float(w.replace(",", ".") if comma else w) for w in words]
         except ValueError:
             if rows:
                 raise ValueError(f"{path}, line {number}: not a row of numbers: {line!r}") from None

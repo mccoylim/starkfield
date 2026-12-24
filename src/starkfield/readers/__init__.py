@@ -13,6 +13,9 @@ the header. ``formats()`` lists what is known. A laboratory adds its own format 
 An installed package offers its readers to every program that uses starkfield through the entry-point
 group ``starkfield.readers``; each entry point names a module that registers readers when imported.
 
+A reader keeps everything it cannot read as a number, and says so: columns of words are in
+``Table.text``, and ``Table.notes`` tells what was set aside or assumed.
+
 A reader never guesses physics. It reports the columns and units that the file states, and an empty
 unit where the file states none; which column is the energy, and in which unit, is chosen later.
 """
@@ -31,7 +34,10 @@ log = logging.getLogger(__name__)
 __all__ = ["Table", "Format", "reader", "read", "read_all", "formats", "detect"]
 
 #: Modules of this package that register readers.
-_BUILT_IN: tuple[str, ...] = ()
+_BUILT_IN: tuple[str, ...] = (
+    "text",
+    "magnetic",
+)
 _HEAD = 8192                                             # bytes that a ``sniff`` function gets
 
 
@@ -41,6 +47,8 @@ class Table:
 
     columns : name -> 1-D float array; a map is in long form, one row per point, nan where a value
         is missing. units : name -> unit as written in the file, "" if it states none.
+    text : name -> list of str, columns of words (sample names, times, comments), as long as the
+        numeric ones. notes : plain sentences on what a reader set aside or assumed.
     meta : header values (str, float, int or lists of them). label : which part of the file this is
         (sheet, scan, frame), "" if there is only one. source, format : file name without its
         folder, and the name of the reader; filled in by :func:`read_all`.
@@ -52,13 +60,19 @@ class Table:
     label: str = ""
     source: str = ""
     format: str = ""
+    text: dict[str, list[str]] = field(default_factory=dict)
+    notes: list[str] = field(default_factory=list)
 
     def __post_init__(self):
         self.columns = {str(n): np.asarray(c, float) for n, c in self.columns.items()}
         if not self.columns or any(c.ndim != 1 for c in self.columns.values()):
             raise ValueError("a table needs one-dimensional columns")
-        if len({len(c) for c in self.columns.values()}) != 1:
+        self.text = {str(n): [str(w) for w in c] for n, c in self.text.items()}
+        self.notes = [str(n) for n in self.notes]
+        if len({len(c) for c in [*self.columns.values(), *self.text.values()]}) != 1:
             raise ValueError("the columns of a table must have the same length")
+        if both := set(self.text) & set(self.columns):
+            raise ValueError(f"columns of numbers and of words: {', '.join(sorted(both))}")
         if unknown := set(self.units) - set(self.columns):
             raise ValueError(f"units for unknown columns: {', '.join(sorted(unknown))}")
         self.units = {n: str(self.units.get(n, "")) for n in self.columns}
@@ -85,6 +99,7 @@ class Format:
     extensions: tuple[str, ...] = ()
     sniff: Callable[[bytes], bool] | None = None
     needs: str = ""
+    fallback: bool = False             # yields to any other format that fits
 
 
 _FORMATS: dict[str, Format] = {}
@@ -93,7 +108,7 @@ _loaded = False
 
 def reader(name: str, *, title: str = "", extensions: tuple[str, ...] = (),
            sniff: Callable[[bytes], bool] | None = None, needs: str = "",
-           replace: bool = False) -> Callable:
+           replace: bool = False, fallback: bool = False) -> Callable:
     """Decorator that registers ``function(path, **options) -> list[Table]`` as format ``name``."""
     def register(function):
         if name in _FORMATS and not replace:
@@ -101,7 +116,7 @@ def reader(name: str, *, title: str = "", extensions: tuple[str, ...] = (),
         endings = tuple(e.lower() for e in extensions)
         if wrong := [e for e in endings if not e.startswith(".")]:
             raise ValueError(f"an extension starts with a dot: {', '.join(wrong)}")
-        _FORMATS[name] = Format(name, title or name, function, endings, sniff, needs)
+        _FORMATS[name] = Format(name, title or name, function, endings, sniff, needs, fallback)
         return function
     return register
 
@@ -130,13 +145,17 @@ def formats() -> Mapping[str, Format]:
 def detect(path: str | Path) -> list[str]:
     """Names of the formats that fit the file: by its content, else by its extension."""
     path = Path(path)
+    suffix = path.suffix.lower()
     known = formats().values()
     with path.open("rb") as file:
         head = file.read(_HEAD)
-    if by_content := [f.name for f in known if f.sniff and f.sniff(head)]:
-        endings = [n for n in by_content if path.suffix.lower() in _FORMATS[n].extensions]
-        return endings or by_content
-    return [f.name for f in known if path.suffix.lower() in f.extensions]
+    found = [f for f in known if f.sniff and f.sniff(head)]
+    if found:
+        found = [f for f in found if suffix in f.extensions] or found
+    else:                       # a format that looks at the content has already said no
+        found = [f for f in known if suffix in f.extensions]
+        found = [f for f in found if not f.sniff] or found
+    return [f.name for f in ([f for f in found if not f.fallback] or found)]
 
 
 def read_all(path: str | Path, format: str | None = None, **options) -> list[Table]:
@@ -173,4 +192,6 @@ def read(path: str | Path, format: str | None = None, part: int | str | None = N
         if len(found) != 1:
             raise ValueError(f"{len(found)} tables are called {part!r}")
         return found[0]
+    if not -len(tables) <= part < len(tables):
+        raise ValueError(f"{Path(path).name} holds {len(tables)} tables; there is no part {part}")
     return tables[part]

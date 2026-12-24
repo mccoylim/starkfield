@@ -52,3 +52,38 @@ and two-ion transitions in an antiferromagnetic stoichiometric rare-earth crysta
 International, https://creativecommons.org/licenses/by/4.0/. Changes made: three of the four files (sigma and pi with B ||
 c, pi with B || b), cropped to 205-300 GHz and to B = 0-0.85 T (c) or 1.8-3.0 T (b), mean of 5 frequency pixels, stored as
 16-bit floats, by `tools/make_ndgao3_fieldmap.py`. The authors do not endorse starkfield or this use.
+
+## EasySpin (MIT)
+
+https://github.com/StollLab/EasySpin. The Bruker BES3T and ESP/WinEPR readers (`src/starkfield/readers/magnetic.py`)
+are ported from its `eprload_BrukerBES3T.m` and `eprload_BrukerESP.m`, under this licence:
+
+    MIT License
+    
+    Copyright (c) 2006-2024 Stefan Stoll and other contributors
+    
+    Permission is hereby granted, free of charge, to any person obtaining a copy
+    of this software and associated documentation files (the "Software"), to deal
+    in the Software without restriction, including without limitation the rights
+    to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+    copies of the Software, and to permit persons to whom the Software is
+    furnished to do so, subject to the following conditions:
+    
+    The above copyright notice and this permission notice shall be included in all
+    copies or substantial portions of the Software.
+    
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+    OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+    SOFTWARE.
+
+## Instrument files used in the tests (CC-BY 4.0)
+
+`tests/data/magnetic/` holds files, some cut to a few rows, from Zenodo under Creative Commons Attribution 4.0
+International, https://creativecommons.org/licenses/by/4.0/: doi:10.5281/zenodo.19241586 (heat_capacity.dat),
+10.5281/zenodo.16948314 (mpms_rso.dat), 10.5281/zenodo.15305524 (acms.dat), 10.5281/zenodo.19493154 (mpms3.dat),
+10.5281/zenodo.6418626 (bes3t_cw.*) and 10.5281/zenodo.3794037 (winepr_cw.*). Authors, original names and changes are in
+`tests/data/magnetic/README.md`. The authors do not endorse starkfield or this use.
