@@ -319,7 +319,8 @@ correlated, so the quoted statistical errors (below 0.02) are too small; use the
 The comparison of `response` with a measured strain coefficient. Calvo et al. (1974) squeezed the
 crystal along [110] and followed the g value of the cubic centre's Gamma7 doublet, dg/g =
 A sin^2(theta) + B with the field in the (110) plane at theta from [001]. B is the response to the
-tetragonal strain alone, 2A/3 + B to the trigonal strain alone (the hydrostatic part is negligible). Within J = 7/2 only the Gamma7 to
+tetragonal strain alone, 2A/3 + B to the trigonal strain alone (the hydrostatic part is
+negligible). Within J = 7/2 only the Gamma7 to
 Gamma8 splitting of the cubic field enters (604 cm^-1, quoted by the paper). The model is eight F-
 point charges at a sqrt(3)/4 that follow the crystal, with the package's radial integrals; no
 parameter is fitted, so both numbers are predictions (2 data, 0 free).
@@ -338,8 +339,8 @@ parameter is fitted, so both numbers are predictions (2 data, 0 free).
   zeta e_xy a/4: zeta from -0.5 to 0.5 gives ratios -1.1 to -5.4 (bare charges; B does not move).
   The measured ratio needs zeta about -0.03 to +0.16 (shielded: -0.07 to +0.10); no value of zeta
   was opened.
-- The strength does not agree: bare charges are 1.7 and 1.9 times too large, shielded ones 0.7
-  times too small. The paper's factor 0.787 for further shells would bring the bare sizes to about
+- The strength does not agree: bare charges give 1.7 and 1.9 times the measured sizes, shielded ones 0.7
+  times. The paper's factor 0.787 for further shells would bring the bare sizes to about
   1.4-1.5. We do not pick a model; relaxation and covalency are left out too.
 - The paper's printed 2A/3 + B is twice too large. It has G5(2) = -G3(2) (Eq. (9)), so its
   coefficients in Eq. (10), -1.290 and -0.2108, give a rank-2 ratio of -6.12, where geometry gives
