@@ -845,8 +845,8 @@ def estimate(y, **options):
 
 @pytest.mark.parametrize("rho", [0.0, 0.5])
 def test_sigma_of_a_map_full_of_lines(rho):
-    """Unit noise is recovered within its scatter (about 1.5 % here); first differences give 1.9
-    (rho = 0) and 2.4 (rho = 0.5) on these maps, because they count the slopes as noise."""
+    """Unit noise is recovered within its scatter (about 1.5 % here); first differences give 2.6
+    (rho = 0) and 3.3 (rho = 0.5) on these maps, because they count the slopes as noise."""
     assert estimate(noisy_lines(rho), correlation=rho) == pytest.approx(1, rel=0.05)
 
 
