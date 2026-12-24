@@ -55,7 +55,7 @@ Some things it does not do.
 \begin{itemize}
  \item It does not predict crystal fields from first principles. Point charges give an estimate, and a poor one
    (Section~\ref{sec:cif}).
- \item It treats one ion. Exchange with other ions enters only as a molecular field (Section~\ref{sec:magnetism}).
+ \item It treats one ion. Exchange with other ions enters only as a molecular field (Sections~\ref{sec:magnetism} and~\ref{sec:infield}).
  \item It keeps one configuration. States such as 4f$^{n-1}$5d are left out, apart from the effective parameters that
    describe their influence.
  \item It does not decide whether a model is right. A good fit can have wrong parameters. Section~\ref{sec:certified} shows an example.
@@ -784,7 +784,7 @@ This list collects what is approximate, assumed or not checked.
 \begin{itemize}
  \item One configuration, one ion. The crystal field is a one-electron operator. Relativistic one-electron terms are available (\code{spin\_dependent}), while two-electron (correlation) crystal-field terms are not.
  \item In the bases \code{"term"} and \code{"multiplet"} operators are projected. Everything outside is lost.
- \item A molecular field is isotropic and has one sublattice.
+ \item The molecular field of the susceptibility is isotropic and has one sublattice.
 \end{itemize}
 
 \textbf{Data in the package}
@@ -814,7 +814,7 @@ This list collects what is approximate, assumed or not checked.
  \item Neutron cross-sections use the dipole approximation. A broad quasi-elastic line lacks the detailed-balance factor.
  \item There are no two-photon and no vibronic intensities except through \code{phonon}, where the dipole itself does not depend on the displacement.
  \item Field maps leave out the factor $\nu$ of absorption, $\nu^3$ of emission and stimulated emission. The diamagnetic term keeps only its anisotropic part.
- \item Field maps have no exchange field, so crystals with magnetic order are outside their model. A transition operator that is fitted freely cannot be told the selection rule of a polarisation. The slopes of broad lines may then have several solutions. Computed magnetic-dipole intensities obey the rules.
+ \item Field maps take a constant exchange field on each site. It does not depend on the applied field or the temperature, so it holds only while the ordered moments do not turn. A small fitted exchange field is not a detection (\code{starkfield.fit.infield}). A transition operator that is fitted freely cannot be told the selection rule of a polarisation. The slopes of broad lines may then have several solutions. Computed magnetic-dipole intensities obey the rules.
  \item The hyperfine Hamiltonian has no diamagnetic term. The lattice quadrupole term assumes that $B^2_q$ is purely electrostatic, which measured values are only roughly.
  \item \code{find\_zefoz} and \code{continuous\_shape\_measure} search from many starts, without proof of completeness.
 \end{itemize}

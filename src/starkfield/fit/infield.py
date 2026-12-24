@@ -26,11 +26,21 @@ What the data cannot tell apart:
   are weak, see the difference. With ``"spin"`` they differ as far as the two levels of a line
   have different ratios of spin and moment.
 - Two sublattices on identical sites with opposite B_ex: exchanging them changes nothing, so the
-  sign of B_ex is not determined. At B_ex = 0 the two share the intensity arbitrarily and chi2 has
-  a cusp on which a fit can stay: a fit that starts at exactly 0 is started at 0.1 T.
+  sign of B_ex is not determined.
 - A free operator W turns with a symmetry operation of the site. If it leaves the applied field
   unchanged, B_ex and its image give the same map (e.g. either sign of B_ex perpendicular to B on
   a twofold axis).
+
+**A small fitted exchange field is not a detection.** Near B_ex = 0 chi2 is often not a parabola.
+With free operators it can have a cusp with its maximum at 0, where a small B_ex brings in parts of
+W that the data leave open at B_ex = 0: two opposite sublattices, a spectrum at B = 0, or B_ex
+across a symmetry axis that holds B. Noise alone then gives a field with a small error bar. In 200
+simulations without exchange of two sublattices with free operators, 15 % gave a field above 3
+error bars and 17.5 % a rise of chi2 above 9 in the fit without it (0.27 % for a parabola), and
+:func:`~starkfield.fit.uncertainty.profile`, which steps outwards, can jump over the cusp. To
+decide, compare that rise with those for data simulated without exchange: add noise like that of
+the data to ``report().model`` of the fit without it, fit with and without, and repeat. The fit
+warns if setting a free exchange component to 0 raises chi2 by less than 25 times chi2 per point.
 
 **Intensities.** The transition operator between a group of initial and a group of final zero-field
 levels is unknown, so a line a -> b has the intensity p_a sum_c |<b|D_c|a>|^2 = p_a u^+ W u, with
@@ -1028,6 +1038,21 @@ class _Problem(Problem):
                 out.append(f"{name}: the window is wide, or k_B T large, compared with the photon "
                            "energy. The factors nu (absorption) and nu^3 (emission) and stimulated "
                            "emission are not in the model and change the intensities.")
+        return out + self._small_exchange(x, match)
+
+    def _small_exchange(self, x, match) -> list[str]:
+        """Warnings for free exchange fields that chi2 hardly distinguishes from 0."""
+        out = []
+        for i, name in enumerate(self.names):
+            if ".exchange_" not in name:
+                continue
+            r, without = self.residual(x, match), np.array(x, float)
+            without[i] = 0.0
+            rise = np.sum(self.residual(without, match) ** 2) - r @ r
+            if rise < 25 * (r @ r) / len(r):
+                out.append(f"{name}: setting it to 0 raises chi2 by only {rise:.2g}. Neither its "
+                           "error bar nor profile() shows whether this field is there: see 'small "
+                           "fitted exchange field' in starkfield.fit.infield.")
         return out
 
 
@@ -1253,6 +1278,8 @@ class InFieldFit:
         costs a full evaluation of the maps.
         :func:`~starkfield.fit.uncertainty.profile` and
         :func:`~starkfield.fit.uncertainty.bootstrap` work on the result; leave-one-out does not.
+        A free ``strain`` or exchange field that starts at exactly 0 is started at 0.05 or 0.1 T
+        instead: chi2 is stationary or has a cusp at 0.
         """
         if method == "stages":
             raise ValueError("method='stages' is for level fits")

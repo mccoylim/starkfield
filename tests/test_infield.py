@@ -25,6 +25,9 @@ TILTED = (0.6, 0.3)
 LINE = Transition(("2F7/2", 0), ("2F5/2", 0))
 SHAPE = {"m.nu0": 0.3, "m.gauss": 0.6, "m.T": 6.0}
 TWO_FOLD = np.diag([1.0, -1.0, -1.0])
+#: A rotation by 1 rad about (1, 2, 3): not symmetric, unlike a two-fold rotation.
+_AXIS = np.cross(np.eye(3), np.array([1.0, 2.0, 3.0]) / np.sqrt(14))
+TURNED = np.eye(3) + np.sin(1.0) * _AXIS + (1 - np.cos(1.0)) * _AXIS @ _AXIS
 #: Two antiferromagnetic sublattices.
 OPPOSITE = {f"m.exchange_{a}1": {f"m.exchange_{a}0": -1} for a in "xz"}
 
@@ -908,21 +911,25 @@ def test_a_wrong_ground_level_is_in_the_first_statement(yb, ground, sigma):
 
 # -------------------------------------------------------------- exchange field
 
-@pytest.mark.parametrize("mode, spin_nucleus", [("moment", True), ("spin", False)])
-def test_exchange_field_is_the_full_diagonalisation(yb, mode, spin_nucleus):
-    """Tilted applied and exchange fields, another exchange field on each of two sites, orbital
-    reduction and diamagnetic term against the undivided Hamiltonian; the nucleus does not see the
-    exchange field."""
-    odd = Isotope("odd", 1.5, 0.9, 1.5, 1.0) if spin_nucleus else None
+@pytest.mark.parametrize("mode", ["moment", "spin"])
+@pytest.mark.parametrize("whole", [True, False])
+def test_exchange_field_is_the_full_diagonalisation(yb, mode, whole):
+    """Tilted applied and exchange fields, another exchange field on each of two sites, the second
+    turned by a general rotation, orbital reduction and diamagnetic term against the undivided
+    Hamiltonian. With all states in the manifold and a nucleus of large moment the two agree to
+    rounding, so the nucleus does not see the exchange field; with one multiplet each, to the third
+    order of the fields."""
+    odd = Isotope("odd", 1.5, 30.0, 1.5, 1.0) if whole else None
+    line = Transition((None, 0), (None, 4)) if whole else LINE
     exchange = np.array([[1.5, -0.7, 2.0], [-0.4, 1.1, -1.2]])
     p = {**YB, "k_par": 0.9, "k_perp": 1.1, "m.T": 9.0, "m.gauss": 0.3, "m.offset": 0.2}
     p |= {f"m.exchange_{a}{s}": exchange[s, i] for s in range(2) for i, a in enumerate("xyz")}
     if odd:
         p |= {"odd.r3": 13.0, "odd.kappa": -0.1, "odd.Pzz": 0.4, "odd.Pxx": -0.4}
     nu = yb.solve(YB).relative[4] + np.linspace(-12, 12, 241)
-    data = blank(nu, np.array([0.0, 1.0, 2.5]), absolute=True, background=None,
-                 sites=[np.eye(3), TWO_FOLD])
-    fit = InFieldFit(yb, data, p, free=["B20"], r2=0.5, neighbours=3, cutoff=0, exchange=mode,
+    data = blank(nu, np.array([0.0, 1.0, 2.5]), line, absolute=True, background=None,
+                 sites=[np.eye(3), TURNED])
+    fit = InFieldFit(yb, data, p, free=["B20"], r2=0.5, neighbours=6, cutoff=0, exchange=mode,
                      isotopes=[odd] if odd else None)
     operators = channels(yb.ion, 2)
     y = fit.simulate(operators=operators)[0].intensity.T
@@ -934,8 +941,8 @@ def test_exchange_field_is_the_full_diagonalisation(yb, mode, spin_nucleus):
         yb, YB, fields[s], nu - 0.2, projected, k=(0.9, 1.1), r2=0.5, T=9.0, gauss=0.3,
         initial=(0, 8), final=(8, 14), nucleus=odd, exchange=exchange[s] @ rotation,
         spin=mode == "spin", options={"r3": 13.0, "kappa": -0.1, "lattice": lattice})
-        for s, rotation in enumerate([np.eye(3), TWO_FOLD]))
-    assert np.abs(y - direct).max() < 1e-3 * direct.max()
+        for s, rotation in enumerate([np.eye(3), TURNED]))
+    assert np.abs(y - direct).max() < (1e-8 if whole else 1e-5) * direct.max()
 
 
 def test_exchange_on_the_moment_is_an_applied_field(yb):
@@ -1043,6 +1050,52 @@ def test_free_exchange_at_zero_changes_nothing(yb, name):
     other = b.jacobian(np.r_[x, 0])
     assert np.allclose(other[:, :-1], j, atol=1e-6 * np.abs(j).max())
     assert np.abs(other[:, -1]).max() > 0
+
+
+@pytest.mark.parametrize("mode", ["moment", "spin"])
+def test_g_values_do_not_see_the_exchange_field(yb, mode):
+    """g of the ground doublet is that of the applied field, from the matrix elements themselves."""
+    v = yb.solve(YB).vectors[:, :2]
+    m = v.conj().T @ (yb.ion.operator("Lz") + G_S * yb.ion.operator("Sz")) @ v
+    fit = InFieldFit(yb, blank(), {**YB, **SHAPE, "m.exchange_z0": 3.0}, free=["B20"],
+                     exchange=mode,
+                     g_values=[GValue(("2F7/2", 0), (0, 0, 1), 2 * np.linalg.eigvalsh(m)[1], 1e-3)])
+    assert fit.residual()[0] == pytest.approx(0, abs=1e-6)
+
+
+def test_the_exchange_field_counts_in_the_mixing_warning():
+    """Two multiplets that meet, no applied field: the exchange field alone couples them."""
+    ion = Hamiltonian(Ion("Yb3+"), None)
+
+    def warned(exchange):
+        p = {"zeta": 1e-9, "B20": 1.0, **SHAPE, "m.exchange_z0": exchange}
+        fit = InFieldFit(ion, blank(field=np.array([0.0])), p, free=["B20"])
+        return any("mixes a manifold" in w for w in fit.problem.warnings(np.array([1.0])))
+    assert warned(1.0) and not warned(0.0)
+
+
+def test_a_small_exchange_field_is_not_a_detection(yb):
+    """Free operator, B on the fourfold axis and B_ex across it: chi2 has a cusp with its maximum
+    at B_ex = 0, and noise alone gives a field of more than 3 error bars. The fit says so, and says
+    nothing of the kind for a real field."""
+    free, axial = ["m.exchange_x0"], blank(direction=(0.0, 0.0))
+    fits = {}
+    for truth in (0.0, 1.5):
+        given = {**YB, **SHAPE, "m.exchange_x0": truth}
+        data = InFieldFit(yb, axial, given, free=free).simulate(
+            noise=0.02, seed=1, operators=channels(yb.ion, 1, 5))[0]
+        fit = InFieldFit(yb, data, {**YB, **SHAPE}, free=free)
+        fits[truth] = fit, fit.fit()
+        assert any("raises chi2 by only" in w for w in fits[truth][1].warnings) is (truth == 0)
+    fit, result = fits[0.0]
+    assert abs(result.values[free[0]]) > 3 * result.errors[free[0]]
+
+    def chi2(x):
+        r = fit.residual({free[0]: x})
+        return r @ r
+    zero, h = chi2(0.0), 1e-4
+    assert chi2(h) == pytest.approx(chi2(-h), rel=1e-10) and chi2(h) < zero
+    assert (zero - chi2(2 * h)) / (zero - chi2(h)) == pytest.approx(2, rel=0.05)  # parabola: 4
 
 
 def test_wrong_exchange_input_is_refused(yb):
