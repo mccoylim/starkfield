@@ -1,4 +1,4 @@
-"""Zeeman levels, g tensors, magnetisation, susceptibility, heat capacity and entropy.
+"""Zeeman levels, g tensors, magnetisation, susceptibility and thermal quantities of a level system.
 
 The magnetic moment of one ion is mu = -mu_B (k L + g_s S), k the orbital reduction factor, so
 H_Z = mu_B B.(k L + g_s S). In the "multiplet" and "term" bases L and S are projected on the
@@ -23,7 +23,7 @@ from .levels import above_ground, equal_groups, finite_vector, populations
 
 __all__ = ["GTensor", "ZeemanPath", "g_tensor", "zeeman_operators", "zeeman_levels",
            "magnetization", "sphere_quadrature", "powder_magnetization", "susceptibility",
-           "inverse_susceptibility", "heat_capacity", "entropy"]
+           "inverse_susceptibility", "heat_capacity", "entropy", "partition_function"]
 
 _AXES = "xyz"
 
@@ -377,3 +377,15 @@ def entropy(levels, T, degeneracy=None):
     p = np.array([populations(e, t) for t in np.atleast_1d(T)])
     out = -N_A * K_B_SI * np.sum(p * np.log(p, where=p > 0, out=np.zeros_like(p)), axis=1)
     return float(out[0]) if np.ndim(T) == 0 else out
+
+
+def partition_function(levels, T, degeneracy=None):
+    """Partition function Z = sum_n exp(-(E_n - E_0)/(k_B T)) over the states, no unit.
+
+    The energies are counted from the ground level E_0, so Z is the degeneracy of the ground level
+    at T = 0 and tends to the number of states at high T. Arguments as in :func:`heat_capacity`.
+    """
+    e = _state_energies(levels, degeneracy)
+    # the population of a ground state is 1/Z, because its Boltzmann factor is 1
+    out = [1 / populations(e, t).max() for t in np.atleast_1d(T)]
+    return float(out[0]) if np.ndim(T) == 0 else np.array(out)

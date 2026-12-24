@@ -508,6 +508,7 @@ Practical notes.
  \item A powder average needs directions. \code{n} sets their number. Compare two values of \code{n}, as in the example.
  \item \code{molecular\_field} adds $B_{\mathrm{eff}}=B+\lambda M$ with $\lambda$ in tesla per $\muB$. This is a mean-field picture and knows nothing about magnetic order of several sublattices.
  \item \code{heat\_capacity} is the electronic Schottky part. Lattice and nuclear contributions are missing.
+ \item \code{partition\_function} gives $Z=\sum_n\mathrm e^{-(E_n-E_0)/k_{\mathrm B}T}$ over all states, with energies from the ground level $E_0$. It takes the same arguments as \code{heat\_capacity} and \code{entropy}.
  \item \code{zeeman\_levels} follows each state along a path of fields and keeps its number at crossings. Take steps small enough to resolve anticrossings.
 \end{itemize}
 
