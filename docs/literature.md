@@ -23,6 +23,7 @@ multiplet centre reproduces exactly; "dof" is informative levels minus centres a
 | 8 171Yb3+ | Kindem 2018, Tiranov 2018 | zero-field spacings, ODMR lines | printed | reproduced; two lines 3.4 MHz off | consistency check |
 | 9 Yb2Ti2O7, neutrons | Gaudet 2015 (preprint) | levels, wavefunctions, g_z and g_perp | g 1.85, 3.62 | 1.99, 3.75, also from their wavefunctions | levels agree; printed g do not follow |
 | 10 Cr3+:Al2O3 (3d3) | Fairbank 1975 levels, Gen 2020 parameters | rms of 13 line and band positions; ground splitting | 743 (their set, our code, not fitted to these data); 11.46 GHz measured | 67 with seven fitted parameters; 4.9 +- 2.3 GHz predicted, which misses the measured 11.46 | levels fit with Trees alpha; the positions do not determine the ground splitting |
+| 11 U3+:LaCl3 | Carnall 1989 (ANL-89/39) | calculated levels; rms, 82 levels | their calculated column: 25.15 | levels from their parameters to 1.26 rms; 25.26; 25.01 with their 17 parameters refitted | their fit comes out; ground g not reproduced (3.88, 2.15; EPR 4.153, 1.520) |
 
 The parameter counts differ in case 3 (see there). In the other rows that compare rms, both sides
 have the same data and the same number of crystal-field parameters.
@@ -232,6 +233,38 @@ the splitting also depends on how E and A are read while they mix: taking the fo
 E instead of the weights gives chi2 576 and 20.6 GHz (checked once, not in the script). The default
 30 starts of each fit reach the same best minimum as 100 starts with two other seeds.
 
+## 11. U3+ in LaCl3 (`11_u_lacl3.py`)
+
+The only 5f case. The report prints the free-ion and D3h crystal-field parameters, 151 calculated
+levels up to 25800 cm^-1 and 82 observed ones. From the printed parameters we reproduce the printed
+calculated column with an rms of 1.26 cm^-1 after one common shift, which the report does not give.
+Rounding to integers explains about 0.3 of this; the rest is not explained. This needs the old Crosswhite tables of the magnetic operators (`M0_cw` ...
+`P6_cw`): with the correct operators the rms is 18.84. T4 is hard to read in the scan; 188 gives the
+agreement above, 88 gives 31.15. The sign of B66 cannot be tested, as it is a turn of the axes by 30
+degrees. Four levels differ by more than 2 cm^-1 (printed 41, 228, 419, 9882; ours 43.2, 230.5,
+421.3, 9893.5). For 9882 the printed E - C of -3 points to a misprint of 9892; five rows of the
+table do not add up in this way.
+
+Against experiment the printed calculated column has an rms of 25.15 and our levels from the printed
+parameters 25.26. The report quotes a deviation sqrt(sum/(n - p)) of 29 with n = 82; its columns give
+28.26 with p = 17, the parameters it shows as varied. Keeping the report's assignment of every level,
+a refit of B20, B40, B60, B66 and the common shift (free-ion values as printed; 77 degrees of
+freedom) moves them by less than 10 cm^-1 and does not lower the rms (25.26), and eight random starts
+reach nothing lower. Refitting all 17 parameters of the report and the shift (64 degrees of freedom,
+P4 = 0.5 P2 and P6 = 0.1 P2 tied, T8 and M^k held as there) gives 25.01: every value stays within
+half of its printed error, and our errors, scaled by sqrt(chi2/dof), are within 15 % of the printed
+ones. The 0.14 cm^-1 below their column is not a better description of the data. Other assignments of
+the levels were not searched, and no certificate is given.
+
+The ground doublet's g values were not fitted by the report or here. Measured by EPR: |g_par| =
+4.153, |g_perp| = 1.520. Printed parameters: 3.88, 2.15; after the refits 3.86, 2.16. This is a
+disagreement of the model with experiment. Reducing B66 alone (0.8 B66: 4.21, 1.89; 0.6 B66: 4.55,
+1.55) does not give both at one value. The same parameters put the other levels of the ground
+multiplet at 183, 187, 378 and 398 cm^-1, where 208, 245, 440 and 451 are measured: a fit to 82
+levels up to 25800 cm^-1 describes this multiplet poorly, and g depends strongly on its wave
+functions (half of B60 gives 2.81, 2.70). So the g values were weakly determined from the start; which
+term is missing is not known.
+
 ## What the papers say about their own fits
 
 | Paper | Objective and weights | Data counted | rms | Where |
@@ -246,6 +279,7 @@ E instead of the weights gives chi2 576 and 20.6 GHz (checked once, not in the s
 | Kindem 2018 | excited-state tensors fitted to absorption spectra; ground state from earlier EPR | - | none | pp. 024404-4, -5 |
 | Tiranov 2018 | A eigenvalues from ODMR and hole burning; orientations fitted to spectra in a field; g from earlier work | - | none | pp. 195110-5 to -7 |
 | Gaudet 2015 | chi^2 between calculated and measured S(Q, w) | one Q-integrated cut at 5 K | none | preprint pp. 3-5 |
+| Carnall 1989 | least squares; weights not stated; common barycentre not printed | 82 levels (84 in the text) | sigma = 29 | Table 3; p. 11 |
 | Burdick 2003 | standard deviation weighted by the experimental intensity | intensities not printed | eq. (7) | p. 911 |
 
 ## Not done

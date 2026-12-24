@@ -5,6 +5,7 @@ the --full runs are marked slow.
 """
 import contextlib
 import io
+import json
 import runpy
 from functools import lru_cache
 from pathlib import Path
@@ -307,3 +308,47 @@ def test_cr_al2o3_sign_of_the_splitting():
     out = g["ground_and_g"](p, 0.86, 0.72, 0.86)
     close(out["split_GHz"], -2.9, 1)
     close([out["g_par"], out["g_perp"]], [1.987, 1.986], 3)
+
+
+def test_u_lacl3():
+    r = run("11_u_lacl3")
+    assert (r["rows"], r["observed"]) == (151, 82)          # Table 3 says 82 levels fitted
+    checks = r["printed_rms"]
+    close([checks["old operators (cw)"], checks["correct operators"], checks["cw, T4 = 88"]],
+          [1.26, 18.84, 31.15])
+    # B66 -> -B66 is a turn of the axes by 30 degrees: no level can tell the sign
+    np.testing.assert_allclose(checks["cw, B66 reversed"], checks["old operators (cw)"], rtol=1e-9)
+    assert r["beyond_2"] == 4
+    assert [printed for printed, _ in r["misprints"]] == [41, 228, 419, 9882]
+    close([r["theirs_rms"], r["ours_rms"], r["four_rms"], r["every_rms"]],
+          [25.15, 25.26, 25.26, 25.01])
+    close(r["sigma_17"], 28.26)
+    assert (r["four_dof"], r["every_dof"]) == (77, 64)       # 82 - 4 - 1 and 82 - 17 - 1
+    close(r["lowest_other"], 25.26)
+    printed = json.loads((EXAMPLES / "literature" / "u_lacl3_carnall1989.json")
+                         .read_text(encoding="utf-8"))
+    values = {**printed["free_ion"]["values"], **printed["parameters"]["values"]}
+    errors = {**printed["free_ion"]["errors"], **printed["parameters"]["errors"]}
+    for name, value in r["every"].items():                   # the report's fit is reproduced
+        key = name.removesuffix("_cw")
+        assert abs(value - values[key]) < 0.5 * errors[key], name
+        np.testing.assert_allclose(r["every_errors"][name], errors[key], rtol=0.15, err_msg=name)
+    close(r["g_theirs"], [3.88, 2.15])
+    close(r["g_every"], [3.86, 2.16])
+    close([r["g_scaled"][0.8], r["g_scaled"][0.6]], [[4.21, 1.89], [4.55, 1.55]])
+    assert r["g_measured"] == (4.153, 1.520)
+
+
+def test_u_lacl3_table():
+    """Transcription: the printed E - C column against the two energy columns."""
+    data = json.loads((EXAMPLES / "literature" / "u_lacl3_carnall1989.json")
+                      .read_text(encoding="utf-8"))
+    wrong = []
+    for name, rows in data["levels"].items():
+        for row, calc, diff in zip(rows, data["published_calculated"][name],
+                                   data["published_difference"][name], strict=True):
+            assert (row[0] is None) == (diff is None), (name, calc)
+            if row[0] is not None and row[0] - calc != diff:
+                wrong.append(calc)
+    # five rows of the report do not add up (checked on the page images): kept as printed
+    assert wrong == [228, 439, 4455, 9882, 22754]
