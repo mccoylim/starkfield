@@ -1,8 +1,10 @@
 """States of an ion in a magnetic field, for :mod:`starkfield.fit.infield`.
 
-The Zeeman and diamagnetic terms act inside the multiplets of a transition, all other states in
-second order (van Vleck). The nuclear terms follow, between the states in the field of a few
-neighbouring levels. Parameters are changed by first-order perturbation theory.
+The Zeeman, exchange and diamagnetic terms act inside the multiplets of a transition, all other
+states in second order (van Vleck). The nuclear terms follow, between the states in the field of a
+few neighbouring levels. Parameters are changed by first-order perturbation theory.
+
+With an exchange field, the "field" F is the 6-vector (B, B_ex) with three operators each, else B.
 """
 from __future__ import annotations
 
@@ -24,9 +26,9 @@ _TENSOR = {"Pxx": (0, 0), "Pyy": (1, 1), "Pzz": (2, 2), "Pxy": (0, 1), "Pxz": (0
 
 @dataclass(eq=False)
 class _Manifold:
-    """Zero-field states |p> of some multiplets, and H(B) between them (cm^-1).
+    """Zero-field states |p> of some multiplets, and H(F) between them (cm^-1).
 
-    H(B) = H0 + sum_a B_a Z_a + sum_ab B_a B_b H2_ab; ``ranks[i]`` are the positions of the states
+    H(F) = H0 + sum_a F_a Z_a + sum_ab F_a F_b H2_ab; ``ranks[i]`` are the positions of the states
     of level i. ``rest``: the other states |q>, with their distances ``gap`` = E_p - E_q, the
     couplings ``across`` = <q|Z_a|p> and ``mixed`` = across / gap. ``error``: weight of other
     multiplets that the field mixes in, per T^2; inf if one of them is degenerate with a |p>.
@@ -62,11 +64,12 @@ class _Manifold:
                              f"{len(self.ranks)} levels")
         return np.concatenate([self.ranks[i] for i in levels])
 
-    def in_field(self, B: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-        """Energies (n_B, m), eigenvectors (n_B, m, m) and H(B) - H0 at the fields (n_B, 3)."""
-        m = len(self.H0)
-        square = (B[:, :, None] * B[:, None, :]).reshape(len(B), 9)
-        h = (B @ self.Z.reshape(3, -1) + square @ self.H2.reshape(9, -1)).reshape(-1, m, m)
+    def in_field(self, F: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """Energies (n_B, m), eigenvectors (n_B, m, m) and H(F) - H0 at the fields F (n_B, 3), or
+        (n_B, 6) with the exchange field in the last three."""
+        m, n = len(self.H0), F.shape[1]
+        square = (F[:, :, None] * F[:, None, :]).reshape(len(F), n * n)
+        h = (F @ self.Z.reshape(n, -1) + square @ self.H2.reshape(n * n, -1)).reshape(-1, m, m)
         return *np.linalg.eigh(self.H0 + h), h
 
 
@@ -77,6 +80,11 @@ class _ZeroField:
         self.model, self.scheme = model, scheme
         self.moments = [values["k_par" if a == "z" else "k_perp"] * model.ion.operator("L" + a)
                         + G_S * model.ion.operator("S" + a) for a in "xyz"]      # -mu_a / mu_B
+        self.operators = self.moments          # of F: those of B, then those of B_ex if there is one
+        if model.exchange_varies or any(v for n, v in values.items() if ".exchange_" in n):
+            self.operators = self.moments + (
+                self.moments if model.exchange == "moment"
+                else [G_S * model.ion.operator("S" + a) for a in "xyz"])
         self.states = scheme.states
         self.manifolds = {key: self._manifold(key) for key in model.keys}
 
@@ -88,13 +96,14 @@ class _ZeroField:
         inside = np.concatenate([np.arange(starts[i], starts[i + 1]) for i in levels])
         outside = np.setdiff1d(np.arange(len(self.states)), inside)
         v, rest = scheme.vectors[:, inside], scheme.vectors[:, outside]
-        images = np.array([MU_B * (m @ v) for m in self.moments])
+        images = np.array([MU_B * (m @ v) for m in self.operators])
         across = rest.conj().T @ images                                       # <q|Z_a|p>
         gap = self.states[inside] - self.states[outside][:, None]
         near = np.abs(gap) < 1e-6
         gap = np.where(near, np.inf, gap)
         mixed = across / gap
-        h2 = _symmetric_product(mixed, across) / 2 - self._diamagnetic(v, v)
+        h2 = _symmetric_product(mixed, across) / 2
+        h2[:3, :3] -= self._diamagnetic(v, v)                      # of the applied field only
         lost = np.any(np.abs(across[:, near]) > 1e-6 * MU_B)
         error = np.inf if lost else float(np.max(np.sum(np.abs(mixed) ** 2, axis=1), initial=0.0))
         sizes = np.r_[0, np.cumsum(scheme.degeneracy[levels])]
@@ -133,7 +142,7 @@ class _ZeroField:
         image, rest = operator @ m.vectors, m.rest.conj().T
         h0, t = m.vectors.conj().T @ image, (rest @ image) / m.gap
         v = m.rest @ t
-        images = [MU_B * (moment @ v) for moment in self.moments]
+        images = [MU_B * (operator_a @ v) for operator_a in self.operators]
         z = np.array([m.vectors.conj().T @ i for i in images])
         across = np.array([rest @ i - t @ za for i, za in zip(images, m.Z)])
         mixed = np.array([da - x @ h0 + rest @ (operator @ (m.rest @ x))
@@ -141,7 +150,7 @@ class _ZeroField:
         h2 = (_symmetric_product(mixed, m.across) + _symmetric_product(m.mixed, across)) / 2
         if self.model.r2:
             dia = self._diamagnetic(m.vectors, v)
-            h2 = h2 - dia - dia.conj().transpose(0, 1, 3, 2)
+            h2[:3, :3] = h2[:3, :3] - dia - dia.conj().transpose(0, 1, 3, 2)
         return {"vectors": v, "H0": h0, "Z": z + z.conj().transpose(0, 2, 1), "H2": h2}
 
     def g_value(self, datum) -> float:
@@ -150,7 +159,8 @@ class _ZeroField:
         states, _ = manifold.group(datum.level[1])
         if states.shape[1] != 2:
             raise ValueError(f"g value of {datum.level}: the level is not a doublet")
-        return g_tensor(states.conj().T @ (manifold.Z / MU_B) @ states).along(datum.direction)
+        zeeman = manifold.Z[:3] / MU_B                     # of the applied field, without exchange
+        return g_tensor(states.conj().T @ zeeman @ states).along(datum.direction)
 
     def gap(self, datum) -> float:
         """Energy difference for a ``Gap``."""
@@ -167,9 +177,11 @@ def _symmetric_product(x, y) -> np.ndarray:
 class _Ion:
     """Everything about the ion that does not depend on the parameters."""
 
-    def __init__(self, hamiltonian: Hamiltonian, keys, r2: float, species, neighbours: int):
+    def __init__(self, hamiltonian: Hamiltonian, keys, r2: float, species, neighbours: int,
+                 exchange: str, exchange_varies: bool):
         self.hamiltonian, self.ion, self.keys, self.r2 = hamiltonian, hamiltonian.ion, keys, r2
         self.species, self.neighbours = species, neighbours
+        self.exchange, self.exchange_varies = exchange, exchange_varies
         self.quadrupole = _cartesian_quadrupole(self.ion)
         self._nuclei: dict = {}
 
@@ -209,7 +221,8 @@ class _Side:
     """States on one side of a transition: energies (n_B, n) (cm^-1), coefficients (n_B, m, d_I, n)
     in the basis |p> x |m_I>, overlaps (n_B, n_group, d_I, n) with the group, mean energy of the
     group, and the electronic energies (n_B, rest) of the manifold that are not among them.
-    ``magnetic`` : (n_B, n) mean value of the field terms of the electrons in each state, or 0."""
+    ``magnetic`` : (n_B, n) mean value of the field terms (applied and exchange) of the electrons
+    in each state, or 0."""
 
     energies: np.ndarray
     states: np.ndarray
@@ -221,7 +234,9 @@ class _Side:
 
 def _electronuclear(ion: _Ion, zero: _ZeroField, key, levels, B, nucleus: Isotope, values,
                     magnetic: bool) -> _Side:
-    """Electronic states in the field, then the nuclear terms between those near the group."""
+    """Electronic states in the field, then the nuclear terms between those near the group.
+
+    B : (n_B, 3), or (n_B, 6) with the exchange field, which does not act on the nuclei."""
     manifold = zero.manifolds[key]
     reference, centre = manifold.group(levels)
     e, v, field_terms = manifold.in_field(B)
@@ -242,7 +257,7 @@ def _electronuclear(ion: _Ion, zero: _ZeroField, key, levels, B, nucleus: Isotop
             part = manifold.vectors.conj().T @ (electron @ manifold.vectors)
             h += np.multiply.outer(inner.conj().transpose(0, 2, 1) @ part @ inner,
                                    nuclear).transpose(0, 1, 3, 2, 4)
-        own = c.nuclear + np.tensordot(B, c.nuclear_zeeman, 1)                # (n_B, d, d)
+        own = c.nuclear + np.tensordot(B[:, :3], c.nuclear_zeeman, 1)         # (n_B, d, d)
         i = np.arange(n)
         h[:, i, :, i, :] += own
         h = h.reshape(len(B), n * d, n * d) * GHZ

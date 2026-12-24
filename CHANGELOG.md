@@ -6,6 +6,8 @@
   derivatives of g tensors and of hyperfine transitions.
 - `epr`: all resonance fields of a `SpinSystem` in a field range, with a bound that shows that none is
   missed; line strengths, field-swept and powder spectra, rotation patterns.
+- `InFieldFit`: a constant exchange field on each site (`exchange_x0`, ...; in tesla), on the magnetic moment or on
+  the spin only (`exchange="moment" | "spin"`), for magnetically ordered crystals.
 
 ## 0.1.0 - unreleased
 

@@ -174,6 +174,7 @@ optical and phonon spectra; `coupling_from_displacement`, `Phonons` and `read_ph
 - `infield.py` : `InFieldFit(hamiltonian, [FieldMap(...), ...], params, free=...)`, joint fit of intensity maps against field or
   angle, levels (`LevelFit`), `GValue` and `Gap` data.
   Transition strengths, background and gains are solved inside each evaluation; the errors allow for correlated pixels. `MapReport` per map.
+  Constant exchange field per site, on k L + g_s S or g_s S; not self-consistent.
 - `_field_states.py` : states and line positions in a field for `infield.py`: Zeeman and diamagnetic terms inside the multiplets of a
   transition, all others in second order, then the nuclear terms.
 - `intensity.py` : `linear_fit` (least squares, optionally non-negative) and `psd_fit` (positive-semidefinite transition matrices,
