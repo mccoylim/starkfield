@@ -14,7 +14,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from starkfield import Hamiltonian, Ion
+from starkfield import Hamiltonian, Ion, LevelFit, PointGroup
 from starkfield.angular import wigner3j
 from starkfield.constants import G_S, K_B, MU_B
 from starkfield.fit import infield
@@ -65,16 +65,40 @@ def test_yb_garnet():
     check_open_ground(r)
 
 
+def yb_garnet_with_g():
+    """The fit of examples/02_yb_garnet.py to levels and ground g, built here from its data."""
+    path = EXAMPLES / "literature" / "yb_yag_buchanan1967.json"
+    data = json.loads(path.read_text(encoding="utf-8"))
+    levels = {m: [{"energy": e, "sigma": s} for e, s, _ in rows]
+              for m, rows in data["levels"].items()}
+    levels["2F7/2"][0].update(g=data["g_values"][0]["principal"], g_sigma=0.05)
+    return LevelFit("Yb3+", levels, "D2", free=["zeta", *PointGroup("D2").allowed_parameters()],
+                    bounds={"zeta": (2700, 3100)})
+
+
 @pytest.mark.slow
 def test_yb_garnet_full():
     r = run("02_yb_garnet", full=True)
     assert (r["exact"], r["hits"], r["one_set"]) == (100, 22, True)
     check_open_ground(r)
-    # two flat directions remain with g: differences of 0.01 between computers were seen
-    ends = {"next_low": [0.73, 1.84, 2.70], "next_high": [2.33, 2.61, 3.39],
-            "upper_low": [0.20, 1.45, 2.59], "upper_high": [0.32, 1.90, 2.82]}
-    for key, expected in ends.items():
-        np.testing.assert_allclose(r[key], expected, rtol=0, atol=0.03, err_msg=key)
+    # the ends of what chi2 <= best + 1 allows, for each g of the two unmeasured doublets
+    close(r["next_low"], [0.10, 1.40, 2.50])
+    close(r["next_high"], [2.51, 2.90, 5.80])
+    close(r["upper_low"], [0.00, 1.30, 2.47])
+    close(r["upper_high"], [0.37, 1.85, 2.89])
+    assert np.all((r["next_low"] <= r["g_next"]) & (r["g_next"] <= r["next_high"]))
+    assert np.all((r["upper_low"] <= r["g_upper"]) & (r["g_upper"] <= r["upper_high"]))
+    # every end is reached: LevelFit's own residuals and g tensors at the parameters found
+    model = yb_garnet_with_g()
+    assert r["limit"] == r["chi2_with_g"] + 1
+    bounds = dict(zip(model.problem.names, zip(model.problem.lo, model.problem.hi)))
+    assert len(r["end_points"]) == 12
+    for (doublet, which, _), (g, params) in r["end_points"].items():
+        assert np.sum(model(params) ** 2) <= r["limit"] + 1e-5
+        scheme = model.hamiltonian.solve(params)
+        level = (0, 1, 4)[doublet]
+        np.testing.assert_allclose(scheme.g_tensor(level).values[which], g, atol=1e-6)
+        assert all(low < params[name] < high for name, (low, high) in bounds.items())
 
 
 def check_liyf4(r):

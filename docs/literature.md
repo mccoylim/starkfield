@@ -49,11 +49,23 @@ reproduce every level spread the ground |g| over about 1.0-2.6, 2.7-4.2, 3-5 (12
 these ranges differ between computers, by up to 0.6. Adding the three measured g values (9 data,
 10 unknowns) the best chi2 is 0.451 (errors of 0.05 on g are our assumption), found from 2 of 12
 starts and 22 of 100; these are one parameter set up to the choice of axes. No start reaches the
-measured g exactly, and 2 first-order flat directions remain, so there are no error bars. Moving
-each g by +-0.05 (`--full`) changes the second 2F7/2 doublet's g over 0.7-2.3, 1.8-2.6, 2.7-3.4, and
-the lowest 2F5/2 doublet's over 0.2-0.3, 1.5-1.9, 2.6-2.8. These come from one local refit from the
-best fit for each of the 8 sign choices, so with 2 flat directions they are lower bounds of the true
-spreads. The ten-parameter fits of the 1967 companion paper were not read and are not compared.
+measured g exactly, and 2 first-order flat directions remain, so there are no error bars.
+
+What do these data then say about the two doublets whose g values were not measured? `--full` takes
+every parameter set in the bounds with chi2 <= 1.45, the best plus 1, and looks for the smallest and
+the largest of each principal g value (ordered by size, each on its own). For one quantity this is
+the usual 68 % interval, if the errors are right.
+
+| doublet | smallest g | middle g | largest g |
+|---|---|---|---|
+| second of 2F7/2 | 0.10-2.51 | 1.40-2.90 | 2.50-5.80 |
+| lowest of 2F5/2 | 0.00-0.37 | 1.30-1.85 | 2.47-2.89 |
+
+The g values of the second doublet are practically not determined. No end lies on a parameter bound.
+The ends come from 1800 local searches and are not certified, so the true ranges can only be wider.
+`tests/test_examples.py` checks with `LevelFit` that a parameter set reaches each end with a chi2
+inside the limit. The ten-parameter fits of the 1967 companion paper were not read and are not
+compared.
 
 ## 3. Er3+ in LiYF4 (`03_er_liyf4.py`, `--full`)
 
