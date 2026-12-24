@@ -161,9 +161,12 @@ class FieldMap:
         parameter s = ``saturation``.
     background : degree of a polynomial in the photon energy for each field, or None.
     gains : fit a relative gain for each field (mean 1; linear response only).
-    sigma : standard deviation of a pixel, a number or an array like ``intensity``. Default:
-        estimated from the differences of neighbours, which assumes smooth spectra. Lines a few
-        pixels wide or lines all over the window make it 10 to 30 % too large.
+    sigma : standard deviation of a pixel, a number or an array like ``intensity``. Default: one
+        number from the fifth differences along the spectra (1.4826 MAD), which removes smooth
+        structure. Within about 5 % for lines of 4 pixels FWHM up to a signal to noise of 30, of
+        8 pixels up to 100; narrower or stronger lines make it too large. Noise with a positive
+        correlation that is not given as ``correlation`` makes it too small: by a quarter for
+        rho = 0.3, by 40 % for rho = 0.5.
     correlation : rho of neighbouring pixels of a spectrum, see the module docstring.
 
     Parameters of a map, in cm^-1, T, K and radians, as ``"<name>.<parameter>"``
@@ -232,9 +235,17 @@ class FieldMap:
             raise ValueError("sites must be 3 x 3 rotation matrices")
         self.sites = [r * np.sign(np.linalg.det(r)) for r in self.sites]      # axial vectors
         if self.sigma is None:
-            d = np.diff(self.intensity, axis=0)
+            # differences of high order remove the lines and slopes, the median ignores the rest;
+            # masked pixels may leave too few complete stencils, then a lower order is used
+            enough = np.isfinite(np.diff(self.intensity, axis=0)).sum() / 2
+            for order in range(5, 0, -1):
+                d = np.diff(self.intensity, n=order, axis=0)
+                if np.isfinite(d).sum() >= min(enough, 50):
+                    break
+            c = np.array([(-1) ** i * math.comb(order, i) for i in range(order + 1)])
+            lag = np.abs(np.subtract.outer(np.arange(order + 1), np.arange(order + 1)))
             spread = 1.4826 * np.nanmedian(np.abs(d - np.nanmedian(d)))       # 1.4826 MAD: normal
-            self.sigma = float(spread / math.sqrt(2 * (1 - self.correlation)))
+            self.sigma = float(spread / math.sqrt(c @ self.correlation**lag @ c))
         if not np.all((np.asarray(self.sigma) > 0) & np.isfinite(self.sigma)):
             raise ValueError("sigma must be positive and finite (give it for noiseless data)")
 

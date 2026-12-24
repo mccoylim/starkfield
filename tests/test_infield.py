@@ -819,11 +819,58 @@ def test_wrong_input_is_refused(yb):
         InFieldFit(yb, [blank(), blank()], p, free=["B20"])
 
 
-def test_sigma_is_estimated_from_neighbouring_pixels():
+def test_sigma_is_estimated_from_differences_of_pixels():
     rng = np.random.default_rng(0)
     wide = np.exp(-(NU / 3) ** 2)[:, None] * np.ones(60)
     data = FieldMap(NU, np.arange(60.0), wide + 0.05 * rng.normal(size=wide.shape), LINE)
     assert data.sigma == pytest.approx(0.05, rel=0.05)
+
+
+def noisy_lines(rho=0.0, snr=30, n=512, fields=20, seed=0):
+    """Gaussian lines of 4 pixels FWHM all over the window, plus AR(1) noise of unit variance."""
+    rng = np.random.default_rng(seed)
+    x = np.arange(n)[:, None, None]
+    centres = rng.uniform(0, n, (n // 8, fields))
+    heights = snr * rng.uniform(0.3, 1, (n // 8, fields))
+    y = np.sum(heights * np.exp(-4 * np.log(2) * ((x - centres) / 4) ** 2), axis=1)
+    noise = rng.normal(size=(n, fields))
+    for i in range(1, n):
+        noise[i] = rho * noise[i - 1] + np.sqrt(1 - rho**2) * noise[i]
+    return y + noise
+
+
+def estimate(y, **options):
+    return FieldMap(np.arange(len(y)), np.arange(y.shape[1]), y, LINE, **options).sigma
+
+
+@pytest.mark.parametrize("rho", [0.0, 0.5])
+def test_sigma_of_a_map_full_of_lines(rho):
+    """Unit noise is recovered within its scatter (about 1.5 % here); first differences give 1.9
+    (rho = 0) and 2.4 (rho = 0.5) on these maps, because they count the slopes as noise."""
+    assert estimate(noisy_lines(rho), correlation=rho) == pytest.approx(1, rel=0.05)
+
+
+def test_sigma_with_correlation_that_is_not_given_is_too_small():
+    """Fifth differences c of AR(1) noise have the variance sum c_i c_j rho^|i-j|, not sum c_i^2:
+    the estimate is low by the square root of the ratio."""
+    rho, c = 0.5, np.array([1, -5, 10, -10, 5, -1])
+    low = np.sqrt(c @ rho ** np.abs(np.subtract.outer(range(6), range(6))) @ c / (c @ c))
+    assert low == pytest.approx(0.60, abs=0.005)                      # the docstring number
+    assert estimate(noisy_lines(rho, snr=0)) == pytest.approx(low, rel=0.05)
+
+
+def test_sigma_with_gaps_and_short_spectra():
+    y = noisy_lines()
+    rng = np.random.default_rng(1)
+    y[rng.random(y.shape) < 0.3] = np.nan
+    y[100:150] = np.nan
+    assert estimate(y) == pytest.approx(1, rel=0.15)                  # few complete stencils
+    noise = rng.normal(size=(10, 400))
+    for pixels in (2, 4, 10):                                         # lower orders, then the fifth
+        assert estimate(noise[:pixels]) == pytest.approx(1, rel=0.15)
+    noise[1::2] = np.nan                                              # no two neighbours
+    with pytest.raises(ValueError, match="noiseless"), pytest.warns(RuntimeWarning):
+        estimate(noise)
 
 
 def test_missing_bound_of_the_intensities_is_reported(yb, monkeypatch):
