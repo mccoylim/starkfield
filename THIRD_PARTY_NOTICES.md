@@ -42,3 +42,13 @@ the tests come from qlanth, under this licence:
     The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
     
     THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+## NdGaO3 field maps (CC-BY 4.0)
+
+`examples/literature/nd_ndgao3_hiraishi2026.npz` is derived from M. Hiraishi, G. A. Hunter-Smith, G. G. G. King,
+A. A. Turrini, J.-R. Soh, H. M. Rønnow, L. S. Trainor and J. J. Longdell, "Data for: Optical spectroscopy of single-
+and two-ion transitions in an antiferromagnetic stoichiometric rare-earth crystal", Zenodo, doi:10.5281/zenodo.17584847
+(paper: Phys. Rev. B 113, 094450 (2026), doi:10.1103/v44b-jszm), licensed under Creative Commons Attribution 4.0
+International, https://creativecommons.org/licenses/by/4.0/. Changes made: three of the four files (sigma and pi with B ||
+c, pi with B || b), cropped to 205-300 GHz and to B = 0-0.85 T (c) or 1.8-3.0 T (b), mean of 5 frequency pixels, stored as
+16-bit floats, by `tools/make_ndgao3_fieldmap.py`. The authors do not endorse starkfield or this use.
