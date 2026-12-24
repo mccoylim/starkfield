@@ -4,6 +4,8 @@
 
 - `response`: coupling to strain, stress and electric fields; first- and second-order shifts of levels,
   derivatives of g tensors and of hyperfine transitions.
+- `epr`: all resonance fields of a `SpinSystem` in a field range, with a bound that shows that none is
+  missed; line strengths, field-swept and powder spectra, rotation patterns.
 
 ## 0.1.0 - unreleased
 
