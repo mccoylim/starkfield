@@ -290,6 +290,7 @@ def test_partition_function_two_levels():
     assert partition_function([0.0, gap], T, degeneracy=[2, 4]) == pytest.approx(exact)
     # the energies count from the ground level, whatever zero the input has
     assert partition_function([200.0, 200.0 + gap], T, degeneracy=[2, 4]) == pytest.approx(exact)
+    assert partition_function([gap, 0.0], T, degeneracy=[4, 2]) == pytest.approx(exact)
     assert partition_function([0.0, gap], 1e9, degeneracy=[2, 4]) == pytest.approx(6, rel=1e-7)
     assert isinstance(partition_function([0.0, gap], 3.0, degeneracy=1), float)
 

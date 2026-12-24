@@ -848,18 +848,20 @@ def test_single_level_with_its_own_shift_beside_a_map(yb):
     assert a.sets["levels"][1] == b.sets["levels"][1] == 4
 
 
-@pytest.mark.parametrize("zero, used", [(Level(0.0, sigma=0.5), "common"), (0.0, "ground")])
-def test_levels_count_from_zero_as_in_a_level_fit(yb, zero, used):
+@pytest.mark.parametrize("zero, options, used", [
+    (Level(0.0, sigma=0.5), {}, "common"), (0.0, {}, "ground"),
+    (0.0, {"offset": "common"}, "common")])
+def test_levels_count_from_zero_as_in_a_level_fit(yb, zero, options, used):
     """A map of zeros says nothing (no background, no intensity), so the levels alone decide."""
     free = ["B20", "B40"]
     e = yb.solve(YB).relative[1:]
     levels = [zero, *(e + 0.5 * np.random.default_rng(0).normal(size=e.size))]
     start = {"B20": 260.0, "B40": -390.0}
-    alone = LevelFit(yb.ion, levels, "D2d", free=free, sigma=0.5,
+    alone = LevelFit(yb.ion, levels, "D2d", free=free, sigma=0.5, **options,
                      fixed={n: v for n, v in YB.items() if n not in free})
     alone = alone.fit(method="lm", start=start)
     joint = InFieldFit(yb, blank(background=None), {**YB, **SHAPE, **start}, free=free,
-                       levels=levels, sigma=0.5).fit()
+                       levels=levels, sigma=0.5, **options).fit()
     assert joint.offset == alone.offset == used == joint.to_dict()["offset"]
     assert f"Zero of energy: offset='{used}'" in joint.summary()
     assert (joint.n_offsets, joint.sets["levels"][1]) == (alone.n_offsets, alone.n_data)
@@ -867,11 +869,13 @@ def test_levels_count_from_zero_as_in_a_level_fit(yb, zero, used):
     assert joint.errors == pytest.approx(alone.errors, rel=1e-4)
 
 
+@pytest.mark.parametrize("sigma", [None, 1.0])           # offset "ground" and "common"
 @pytest.mark.parametrize("ground", [0, 1])
-def test_a_wrong_ground_level_is_in_the_first_statement(yb, ground):
+def test_a_wrong_ground_level_is_in_the_first_statement(yb, ground, sigma):
     """The second level observed as the ground level: a level fit says so first, and so does this."""
     scheme = yb.solve(YB)
-    levels = [Level(scheme.relative[i] - scheme.relative[ground], irrep=scheme.irreps[i])
+    levels = [Level(scheme.relative[i] - scheme.relative[ground], irrep=scheme.irreps[i],
+                    sigma=sigma if i == ground else None)
               for i in range(ground, 4)]
     fit = InFieldFit(yb, blank(background=None), {**YB, **SHAPE}, free=["B20"], levels=levels)
     text = "The calculated ground level is not the observed one: 1 level(s) lie below"
