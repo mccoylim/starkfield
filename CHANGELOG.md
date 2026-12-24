@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.0 - unreleased
+
+- `response`: coupling to strain, stress and electric fields; first- and second-order shifts of levels,
+  derivatives of g tensors and of hyperfine transitions.
+
 ## 0.1.0 - unreleased
 
 First version.

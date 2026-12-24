@@ -63,6 +63,7 @@ There is also a command line: `starkfield template --out yb.txt`, then `starkfie
 | Levels and wave functions, g tensors, magnetisation, susceptibility, heat capacity | `hamiltonian`, `levels`, `magnetism` |
 | Fits of levels, intensities, field maps or your own data; errors; certificates | `fit` |
 | Optical lines (magnetic and electric dipole, Judd-Ofelt), neutron spectra | `optical`, `neutron` |
+| Strain, stress and electric fields | `response` |
 | Hyperfine levels, spin Hamiltonians, clock transitions | `hyperfine` |
 | Structures: CIF files, ligands, point charges, superposition model | `cif`, `environment`, `ligand_field` |
 | Coupling to phonons, nuclear diffraction | `phonon`, `diffraction` |

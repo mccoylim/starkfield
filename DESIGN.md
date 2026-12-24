@@ -107,6 +107,8 @@ user, `truncate=` drops high free-ion states, `.export(path, params=None, overwr
 `levels.py` : `LevelScheme`: `energies`, `vectors`, `degeneracy`, `irreps`, `multiplet(label)`, `composition(i)`,
 `states_of(i)`, `to_table()`, `to_latex()`, `to_csv()`, `eigenvector_table()`, `g_tensor(i)`, `truncation_error`.
 
+`response.py` : `strain_coupling, strain_field, strain_from_stress, electric_operator, level_response, perturbed, g_response,
+transition_response`: levels, g tensors and hyperfine transitions under strain, stress and electric fields;
 `magnetism.py` : `zeeman_levels, g_tensor, magnetization, powder_magnetization, heat_capacity, entropy, partition_function`;
 `susceptibility(hamiltonian, params, T, method="vanvleck" | "field", units="cgs" | "si", molecular_field=0, B=None)`, the tensor
 dM_a/dH_b
