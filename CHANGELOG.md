@@ -6,6 +6,9 @@
   derivatives of g tensors and of hyperfine transitions.
 - `epr`: all resonance fields of a `SpinSystem` in a field range, with a bound that shows that none is
   missed; line strengths, field-swept and powder spectra, rotation patterns.
+- Field-map fits: `Transition(rule="electric" | "magnetic")` restricts the fitted transition operator
+  to what the site group allows for the polarisation of the light. New `PointGroup.vector_operators`.
+  A zero polarisation vector is now refused.
 
 ## 0.1.0 - unreleased
 
