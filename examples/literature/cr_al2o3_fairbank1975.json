@@ -1,0 +1,105 @@
+{
+ "title": "Cr3+ in Al2O3 (ruby): levels of 3d3 and one published parameter set",
+ "ion": "Cr3+",
+ "host": "Al2O3",
+ "site_symmetry": "C3",
+ "symmetry_used": "C3v",
+ "citation": "W. M. Fairbank, G. K. Klauminzer and A. L. Schawlow, Phys. Rev. B 11, 60 (1975), as tabulated (in eV) by K. Ogasawara, K. C. Mishra and J. Collins, ECS J. Solid State Sci. Technol. 9, 016011 (2020), CC BY 4.0",
+ "doi": "10.1149/2.0152001JSS",
+ "table": "Table III, p. 016011-4 (rows 'Experimental (Fairbank et al.)'); Table V repeats them",
+ "units": "cm^-1",
+ "temperature_K": null,
+ "levels": {
+  "2E": [
+   [14417.8, 40, null],
+   [14446.8, 40, null]
+  ],
+  "2T1": [
+   [14921, 40, null],
+   [14921, 40, null],
+   [15163, 40, null]
+  ],
+  "4T2 sigma": [
+   [17986, 40, null]
+  ],
+  "4T2 pi": [
+   [18389, 40, null]
+  ],
+  "2T2": [
+   [20970, 40, null],
+   [21051, 40, null],
+   [21374, 40, null]
+  ],
+  "4T1a sigma": [
+   [24277, 40, null]
+  ],
+  "4T1a pi": [
+   [25084, 40, null]
+  ],
+  "4T1b": [
+   [39037, 40, null]
+  ]
+ },
+ "r_lines": {
+  "R1_nm": 693.587,
+  "R1_source": "arXiv:2007.07493, caption of Fig. 1 (R1 excitation line, zero field)",
+  "R2_minus_R1_meV": 3.6,
+  "R2_source": "M. Gen et al., Phys. Rev. Research 2, 033257 (2020), 10.1103/PhysRevResearch.2.033257, p. 033257-1"
+ },
+ "ground_state": {
+  "splitting_GHz": 11.46,
+  "lower": "|+-3/2>",
+  "g_par": 1.9817,
+  "g_perp": 1.9819,
+  "source": "arXiv:2007.07493, Sec. II (g at room temperature) and Fig. 1 (splitting at low temperature)"
+ },
+ "excited_g_magnitudes": {
+  "R1 (E bar)": {
+   "g_par": 2.445,
+   "g_perp": 0.0515
+  },
+  "R2 (2A bar)": {
+   "g_par": 1.46,
+   "g_perp": 0.0
+  },
+  "source": "arXiv:2007.07493, Sec. II, quoting earlier measurements"
+ },
+ "parameters": {
+  "convention": "10Dq, B, C, K, K', zeta in eV (Gen et al.)",
+  "values": {
+   "10Dq": 2.32,
+   "B": 0.071,
+   "C": 0.429,
+   "K": -0.037,
+   "Kp": -0.013,
+   "zeta": 0.025
+  },
+  "errors": null,
+  "source": "M. Gen et al., Phys. Rev. Research 2, 033257 (2020), 10.1103/PhysRevResearch.2.033257, pp. 033257-3 and -4",
+  "zeta_ratio": 0.86,
+  "k": 0.72,
+  "k_ratio": 0.86,
+  "note": "K, K' are matrix elements of the trigonal field (definitions in examples/10_cr_al2o3.py); zeta' = 0.86 zeta and k' = 0.86 k for the t2-e matrix elements. Their K, K', zeta, k were chosen to reproduce the R-line splitting, the R-line g values and high-field Zeeman data.",
+  "starkfield": {
+   "B20": 476,
+   "B40": -24584,
+   "B43": 31986
+  },
+  "conversion": "see examples/10_cr_al2o3.py"
+ },
+ "free_ion": {},
+ "g_values": [],
+ "hyperfine": {},
+ "published_fit": {
+  "rms": null,
+  "n_levels": null,
+  "n_parameters": null
+ },
+ "transcribed_from": "secondary: Table III of Ogasawara et al. 2020 for the levels of Fairbank et al.; R lines, ground state and parameters from the papers named",
+ "checked": "2026-12-23: page images of the three sources",
+ "notes": [
+  "Energies of the bands are the printed eV values times 8065.544 cm^-1/eV; the second number is their rounding (0.005 eV), about 40 cm^-1. 2E: R1 from 693.587 nm, R2 = R1 + 3.6 meV.",
+  "C3v is used for the site of symmetry C3: for k = 2 and 4 the only extra parameter of C3, the imaginary part of B43, is a turn about the axis.",
+  "The broad 4T2 and 4T1 entries are band maxima, which include vibrational structure that the model does not have."
+ ]
+}
