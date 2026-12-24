@@ -41,6 +41,7 @@ and no gain together with a saturating detector.
 """
 from __future__ import annotations
 
+import logging
 import math
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
@@ -59,6 +60,8 @@ from ._field_states import _TENSOR, _electronuclear, _Ion, _Side, _ZeroField
 from .intensity import _by_block, _features, _hermitian_basis, _psd_gap, _solve_psd, _tangent
 from .levels import LevelFit
 from .result import FitResult, analyse
+
+log = logging.getLogger(__name__)
 
 __all__ = ["FieldMap", "Transition", "GValue", "Gap", "InFieldFit", "MapReport"]
 
@@ -127,6 +130,22 @@ class Gap:
     sigma: float
 
 
+_DOUBT = ("the default sigma is unreliable: lines too narrow or strong for it, or a smoothed or "
+          "resampled spectrum. Give sigma.")
+
+
+def _difference_noise(y: np.ndarray, order: int, rho: float) -> float:
+    """Noise from the differences of this order along axis 0, for AR(1) noise of correlation rho."""
+    d = np.diff(y, n=order, axis=0)
+    c = np.array([(-1) ** i * math.comb(order, i) for i in range(order + 1)])
+    lag = np.abs(np.subtract.outer(np.arange(order + 1), np.arange(order + 1)))
+    spread = 1.4826 * np.nanmedian(np.abs(d - np.nanmedian(d)))               # 1.4826 MAD: normal
+    largest = np.abs(y[np.isfinite(y)]).max(initial=0)
+    if spread <= 1e-12 * largest:      # round-off of exact zeros, as after linear interpolation
+        return 0.0
+    return float(spread / math.sqrt(c @ rho**lag @ c))
+
+
 @dataclass(eq=False)
 class FieldMap:
     """Intensity against photon energy and field (or field angle).
@@ -163,10 +182,14 @@ class FieldMap:
     gains : fit a relative gain for each field (mean 1; linear response only).
     sigma : standard deviation of a pixel, a number or an array like ``intensity``. Default: one
         number from the fifth differences along the spectra (1.4826 MAD), which removes smooth
-        structure. Within about 5 % for lines of 4 pixels FWHM up to a signal to noise of 30, of
-        8 pixels up to 100; narrower or stronger lines make it too large. Noise with a positive
-        correlation that is not given as ``correlation`` makes it too small: by a quarter for
-        rho = 0.3, by 40 % for rho = 0.5.
+        structure. It assumes white noise, or the AR(1) form of ``correlation``: for smoothed or
+        resampled (interpolated) spectra give sigma, the default can be many times too small.
+        Within about 5 % for Gaussian lines of moderate density, of 4 pixels FWHM up to a signal
+        to noise of 30, of 8 pixels up to 100. Narrower or stronger lines make it too large, and
+        Lorentzian or very crowded lines of 4 pixels can be 10 to 40 % too large at 30. Positive
+        correlation that is not given makes it too small: by a quarter for rho = 0.3, by 40 %
+        for rho = 0.5. If third and fifth differences disagree, a warning is logged and added to
+        those of a fit; this does not find every case.
     correlation : rho of neighbouring pixels of a spectrum, see the module docstring.
 
     Parameters of a map, in cm^-1, T, K and radians, as ``"<name>.<parameter>"``
@@ -201,6 +224,7 @@ class FieldMap:
     correlation: float = 0.0
     nu: np.ndarray = field(init=False, repr=False)
     axis: np.ndarray = field(init=False, repr=False)
+    doubtful_sigma: bool = field(init=False, repr=False, default=False)
 
     def __post_init__(self):
         if isinstance(self.transitions, Transition):
@@ -242,12 +266,17 @@ class FieldMap:
                 d = np.diff(self.intensity, n=order, axis=0)
                 if np.isfinite(d).sum() >= min(enough, 50):
                     break
-            c = np.array([(-1) ** i * math.comb(order, i) for i in range(order + 1)])
-            lag = np.abs(np.subtract.outer(np.arange(order + 1), np.arange(order + 1)))
-            spread = 1.4826 * np.nanmedian(np.abs(d - np.nanmedian(d)))       # 1.4826 MAD: normal
-            self.sigma = float(spread / math.sqrt(c @ self.correlation**lag @ c))
+            self.sigma = _difference_noise(self.intensity, order, self.correlation)
+            if order >= 3:          # for the assumed noise, two orders below give the same
+                other = _difference_noise(self.intensity, order - 2, self.correlation)
+                low, high = sorted((self.sigma, other))
+                if low < (0.9 - 2.5 / math.sqrt(max(np.isfinite(d).sum(), 1))) * high:
+                    self.doubtful_sigma = True
+                    log.warning("%s: %s", self.name, _DOUBT)
         if not np.all((np.asarray(self.sigma) > 0) & np.isfinite(self.sigma)):
-            raise ValueError("sigma must be positive and finite (give it for noiseless data)")
+            raise ValueError("sigma must be positive and finite. If it was not given, it could not "
+                             "be estimated (noiseless, interpolated or coarsely quantised data, "
+                             "or no neighbouring pixels): give it")
 
     def defaults(self) -> dict[str, float]:
         """Parameters that need not be given."""
@@ -968,6 +997,8 @@ class _Problem(Problem):
         out = [] if self.levels is None else self.levels.warnings(self._level_x(x), match)
         for m, (sides, s) in zip(self.maps, solved):
             name, rho = m.map.name, _neighbour_correlation(s.residual, m.valid)
+            if m.map.doubtful_sigma:
+                out.append(f"{name}: {_DOUBT}")
             if rho > max(0.05, 5 / math.sqrt(m.n_data)):
                 out.append(f"{name}: neighbouring residuals are correlated ({rho:.2f}). The noise "
                            "is correlated (set 'correlation') or the model is incomplete; the "
