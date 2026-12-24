@@ -11,7 +11,11 @@ saturated). Crystal field: Novak et al. (2013), from first principles, not fitte
   exchange fields +-b along c, thermal populations. For B || b above 2 T the sublattices are
   equivalent, and a field along b is part of the line position.
 * One map: its own line position nu0 and a "scale", a factor on the field, i.e. the slope over the
-  calculated one. Sigma and pi along c together: one nu0, so their offset at B = 0 gives b.
+  calculated one.
+* Sigma and pi along c together: one nu0, which assumes that they have one position without
+  exchange. Their offset at B = 0 is then the splitting of R1. Half the splitting of Z1 is part of
+  nu0, so the maps do not measure the exchange field on Z1; they only require that the two Zeeman
+  states of one sublattice do not cross.
 
     python examples/12_nd_ndgao3_fieldmap.py          (--full: every field and spectral window)
 """
@@ -188,9 +192,11 @@ def fit_exchange(fields=(0, 0.5), windows=(None, None), exchange="moment", **opt
 def calibrate(n: int, seed: int = 0, any_field: bool = False) -> tuple[float, np.ndarray]:
     """How far chi2 falls with a freer exchange field: on the data, and on ``n`` maps simulated
     without what is being tested (the advice of starkfield.fit.infield for small exchange fields).
+    About 20 minutes for 100 maps of either kind; main() does not call it.
 
-    Without ``any_field``: is there an exchange field at all? The simulated maps have none, and then
-    both ground states must be populated (pumping) or one branch per polarisation is missing.
+    Without ``any_field``: are sigma and pi offset at B = 0? The freer model has the exchange field,
+    the other one position and none, with both ground states filled (pumping) so that both branches
+    remain. The fall shows an offset, not its cause: two free positions fit as well as the field.
     With it: is there more than +-b along c? The simulated maps have +-b only.
     """
     pairs = [field_map(name, (0, 0.5)) for name in JOINT]
@@ -217,13 +223,15 @@ def calibrate(n: int, seed: int = 0, any_field: bool = False) -> tuple[float, np
 
 
 def map_fits(name: str, full: bool) -> dict:
-    """(window, field range) -> (slope over calculated, rms residual over noise)."""
+    """(window, field range) -> (slope over calculated, its statistical error, rms residual over
+    noise)."""
     fields, windows = MAPS[name]
     out = {}
     for window in windows if full else windows[:1]:
         for part in fields:
             r = fit_map(name, part, window)
-            out[window, part] = (abs(r.values[f"{name}.scale"]), np.sqrt(r.chi2 / r.n_data))
+            scale = f"{name}.scale"
+            out[window, part] = (abs(r.values[scale]), r.errors[scale], np.sqrt(r.chi2 / r.n_data))
     return out
 
 
@@ -248,21 +256,20 @@ def main(full: bool = False):
     hamiltonian = site()
     scheme = hamiltonian.solve(parameters())
     predicted = prediction(scheme)
-    curved = nonlinear(hamiltonian, predicted["slopes"]["sigma_c"], 0.8)
     z1, printed = predicted["g"]["Z1"], META["g_values"]
     print(f"g of Z1 along a, b, c, 45 deg: {np.round(z1, 3)} {predicted['g45']:.3f}; printed: "
           f"{printed['Z1_calculated_a_b_c']} {printed['Z1_calculated_45deg_in_ab']}")
 
     over = "field ranges and windows" if full else "field ranges"
-    print("one map, its own position: measured / calculated slope\n"
-          f"map      calculated (GHz/T)  first range  over {over}  rms/noise")
+    print(f"one map, its own position: measured / calculated slope, over {over}\n"
+          "map      calculated (GHz/T)  first range  lowest - highest  largest error  rms/noise")
     ratios, rms = {}, {}
     for name in MAPS:
-        fits = map_fits(name, full)
-        ratios[name] = [ratio for ratio, _ in fits.values()]
-        rms[name] = float(next(iter(fits.values()))[1])
-        print(f"{name:8} {predicted['slopes'][name]:18.2f} {ratios[name][0]:12.3f}  "
-              f"{min(ratios[name]):.3f} - {max(ratios[name]):.3f}  {rms[name]:19.2f}")
+        fits = map_fits(name, full).values()
+        ratios[name], errors, rms[name] = (list(column) for column in zip(*fits))
+        print(f"{name:8} {predicted['slopes'][name]:18.2f} {ratios[name][0]:12.2f} "
+              f"{min(ratios[name]):9.2f} - {max(ratios[name]):.2f} {max(errors):14.3f}  "
+              f"{min(rms[name]):.1f} - {max(rms[name]):.1f}")
     g_data = data_g(ratios, predicted["slopes"])
     print("g along c from the data (branches meet at B = 0): " + ", ".join(
         f"{n} {v[0]:.2f} ({v.min():.2f} - {v.max():.2f}), calculated {predicted['g'][n][2]:.2f}"
@@ -276,40 +283,68 @@ def main(full: bool = False):
         rules[name] = wrong / right
         print(f"  {name}: {rules[name]:.2f} times chi2 with its own rule")
 
-    moment = exchange_fits("moment", C_FIELDS + [(0, 0.85)] if full else [(0, 0.5), (0, 0.85)], full)
-    spin = exchange_fits("spin", [(0, 0.3)] * full + [(0, 0.5), (0, 0.85)], full)
-    g = splitting_g(scheme, "moment")
-    literature = literature_exchange(scheme)
-    print("sigma and pi along c, one position:")
+    ranges = [(0, 0.5), (0, 0.85)]
+    moment = exchange_fits("moment", C_FIELDS + [(0, 0.85)] if full else ranges, full)
+    spin = exchange_fits("spin", [(0, 0.3)] * full + ranges, full)
+    g = {form: splitting_g(scheme, form) for form in ("moment", "spin")}
+    split = g["moment"]["R1"] * SLOPE * moment[0, (0, 0.5)]["b"]
+    print("sigma and pi along c with one position, which assumes that they have one without "
+          "exchange:")
     for (window, fields), v in moment.items():
-        print(f"  window {window}, {fields[0]}-{fields[1]} T: b = {v['b']:.3f} T, R1 split by "
-              f"{g['R1'] * SLOPE * v['b']:.1f} GHz at B = 0, slopes {v['sigma_c']:.3f} (sigma) "
-              f"{v['pi_c']:.3f} (pi), reduced chi2 {v['chi2'] / v['dof']:.2f}")
-    print(f"printed exchange constants: b = {literature['moment']['b']:.2f} T, R1 split by "
-          f"{literature['moment']['R1']:.1f} GHz (on the moment), {literature['spin']['R1']:.1f} GHz "
-          "(on the spin)")
-    print("chi2 (spin) - chi2 (moment): " + ", ".join(
-        f"window {w}, {f[0]}-{f[1]} T {v['chi2'] - moment[w, f]['chi2']:.0f}"
-        for (w, f), v in spin.items() if (w, f) in moment))
+        print(f"  window {window}, {fields[0]}-{fields[1]} T: R1 split by "
+              f"{g['moment']['R1'] * SLOPE * v['b']:.1f} GHz at B = 0 ({v['b']:.2f} T on the "
+              f"moment), slopes {v['sigma_c']:.2f} (sigma) {v['pi_c']:.2f} (pi), reduced chi2 "
+              f"{v['chi2'] / v['dof']:.1f}")
+    apart = {part: sum(fit_map(name, part, b=0.0, pumping=1.0).chi2 for name in JOINT)
+             for part in ranges}
+    for part, chi2 in apart.items():
+        print(f"  0-{part[1]} T: two positions and no exchange, chi2 {chi2:.0f}; one position and "
+              f"the field, {moment[0, part]['chi2']:.0f}")
+    print("one field for both multiplets, on the moment or on the spin:")
+    for (window, fields), v in spin.items():
+        if (window, fields) in moment:
+            m = moment[window, fields]
+            print(f"  window {window}, {fields[0]}-{fields[1]} T: chi2 (spin) - chi2 (moment) "
+                  f"{round(v['chi2'] - m['chi2'])}; Z1 split by "
+                  f"{g['moment']['Z1'] * SLOPE * m['b']:.0f} (moment), "
+                  f"{g['spin']['Z1'] * SLOPE * v['b']:.0f} GHz (spin)")
+    literature = literature_exchange(scheme)
+    b_R1 = {form: split / (g[form]["R1"] * SLOPE) for form in g}
+    print(f"printed exchange constants: Z1 split by {literature['moment']['Z1']:.1f} GHz")
+    for form, v in literature.items():
+        print(f"  on the {form}: g = {g[form]['Z1']:.2f} (Z1), {g[form]['R1']:.2f} (R1); field "
+              f"{v['b']:.2f} T, R1 split by {v['R1']:.1f} GHz. The measured {split:.1f} GHz is a "
+              f"field of {b_R1[form]:.2f} T on R1")
+    curved = {B: nonlinear(hamiltonian, predicted["slopes"]["sigma_c"], B) for B in (0.8, 2.4)}
+    gaps = [np.subtract(*scheme.multiplet(m).energies[[1, 0]]) for m in ("4I9/2", "4F3/2")]
+    print(f"next level above Z1 {gaps[0]:.0f} cm^-1, above R1 {gaps[1]:.0f} cm^-1; nonlinear Zeeman "
+          f"shift of the upper sigma line {curved[0.8]:+.2f} GHz at 0.8 T, {curved[2.4]:+.2f} at "
+          "2.4 T")
     out = {"nonlinear": curved, "prediction": predicted, "ratios": ratios, "rms": rms,
-           "g": g_data, "rules": rules, "moment": moment, "spin": spin, "literature": literature,
-           "g_splitting": g}
+           "g": g_data, "rules": rules, "moment": moment, "spin": spin, "apart": apart,
+           "literature": literature, "g_splitting": g["moment"], "b_R1": b_R1}
 
     if full:
-        maps = [field_map(name, (0, 0.85)) for name in JOINT]
-        anything = fit_maps(maps, 1.1, any_field=True)[0]
-        out["any_field"] = {
-            "drop": moment[0, (0, 0.85)]["chi2"] - anything.chi2,
-            "reduced": anything.chi2 / anything.dof, "pi_c": anything.values["pi_c.scale"]}
-        print("any constant field on each sublattice, 0-0.85 T: chi2 {drop:.0f} lower, reduced "
-              "chi2 {reduced:.2f}, pi slope {pi_c:.2f}".format(**out["any_field"]))
-    print(f"Verdict: the rules of the mirror site fit; a constant exchange field on the moment fits "
-          "the offset between\nsigma and pi. Slopes: pi with B || b agrees "
+        out["any_field"] = {}
+        for part in ranges:
+            anything = fit_maps([field_map(name, part) for name in JOINT], 1.15, any_field=True)[0]
+            numbers = {"drop": moment[0, part]["chi2"] - anything.chi2,
+                       "reduced": anything.chi2 / anything.dof,
+                       "pi_c": abs(anything.values["pi_c.scale"])}
+            out["any_field"][part] = numbers
+            print(f"any constant field on each sublattice, 0-{part[1]} T: chi2 {numbers['drop']:.0f}"
+                  f" lower, reduced chi2 {numbers['reduced']:.1f}, pi slope {numbers['pi_c']:.1f}")
+    print("Verdict: the rules of the mirror site fit. Sigma and pi along c are offset at B = 0; if "
+          "they have one\nposition without exchange, R1 is split by "
+          f"{split:.0f} GHz ({b_R1['moment']:.2f} T on the moment, {b_R1['spin']:.2f} T on the "
+          "spin). Two free\npositions fit as well, so the maps alone do not show an exchange field. "
+          "Nor do they tell moment from\nspin: they need a ground doublet that does not cross below "
+          "0.85 T (split above about 33 GHz, see\ntests/test_examples.py), which one field for both "
+          "multiplets does not give on the spin.\nSlopes: pi with B || b agrees "
           f"({min(ratios['pi_b']):.2f}-{max(ratios['pi_b']):.2f}), pi with B || c does not "
           f"({min(ratios['pi_c']):.2f}-{max(ratios['pi_c']):.2f}).\n"
-          "The upper sigma branch along c bends down by about 7 GHz at 0.8 T: not the nonlinear "
-          f"Zeeman effect\n({curved:+.2f} GHz) and not a constant exchange field, which can only "
-          "bend it up. Not explained.")
+          "The upper sigma branch along c bends down: not the nonlinear Zeeman effect and not a "
+          "constant\nexchange field, which can only bend it up. Not explained.")
     return out
 
 
