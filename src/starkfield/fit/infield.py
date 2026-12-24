@@ -18,15 +18,22 @@ report gives its duality gap (not with free gains or a nonlinear detector: then 
 point).
 
 **Selection rules.** With ``Transition(..., rule="electric")`` or ``"magnetic"`` the operator is
-D = e.T, with e the light vector in the crystal frame (R^T e on site R) and T a vector operator of
+D = e.T, with e the field vector of the light in the crystal frame (R^T e on site R; e* for
+emission, as a photon e is emitted with the amplitude <b|e*.T|a>) and T a vector operator of
 the ion that the site group leaves invariant, U(g) T_a U(g)^+ = sum_b R_ba T_b (R = g, or
 det(g) g for a magnetic dipole). The numbers <t|e.T|s> then fill a space of dimension n <= n_t n_s,
 taken from the projector on the invariant T. With Q an orthonormal basis of their conjugates,
 W = Q w Q^+ with w >= 0 of order n: u is replaced by Q^+ u and the problem stays convex. Several
 light vectors span the sum of their spaces, so W may have cross terms that the light does not have:
-a superset, which costs precision, not correctness. The rule is that of the zero-field group of the
-Hamiltonian (None or C1: no rule). A field that lowers the symmetry moves intensity into forbidden
-lines through the states |a>, |b>, not through the operator.
+a superset, which costs precision, not correctness.
+
+The rule is that of the zero-field group of the Hamiltonian; with None or C1 a rule is refused. It
+acts on the operator between the zero-field states of the two groups of a transition. A field that
+lowers the symmetry mixes zero-field states, so a line that is forbidden at zero field gains
+intensity only from the levels that are in those groups. A line forbidden for its own groups is
+refused, although a field may show it: add the levels that it borrows from. That is checked at the
+start values. Levels are counted by energy, so where two cross during a fit, "level i" changes its
+symmetry: chi2 jumps, and a line that is then forbidden has no intensity (the result warns).
 
 **Uncertainties.** The Jacobian is dr/dx at fixed W with every change that W, background and gains
 can imitate projected out, W keeping its rank. So (J^T J)^-1 is the block for x of the covariance
@@ -98,12 +105,14 @@ class Transition:
         of zero-field states, one fitted scale). For ``"md"`` a line counts with the fraction of
         its states that lies in the two groups, so include the levels that the field mixes.
     polarization : for ``"md"``, the magnetic-field vectors of the light in the crystal frame,
-        whose intensities are added; default x, y and z (unpolarised, isotropic). With a ``rule``
-        the magnetic-field (``"magnetic"``) or electric-field (``"electric"``) vectors of the light.
+        whose intensities are added; default x, y and z (unpolarised, isotropic).
     rule : for ``"operator"`` only, ``"electric"`` or ``"magnetic"`` dipole: the fitted operator
-        obeys the selection rule of the site group, that of the Hamiltonian (see the module).
-        Default None: no rule, as needed for a transition that is both. A line that the rule
-        forbids raises ValueError when the maps are first evaluated.
+        obeys the selection rule of the site group, that of the Hamiltonian (see the module), which
+        must not be None or C1. ``polarization`` then holds the magnetic- or electric-field vectors
+        of the light (default x, y and z): those of the photon absorbed or emitted, also if they are
+        complex (circular light). A line that the rule forbids on every site at the start values
+        raises ValueError in :class:`InFieldFit`. Default None: no rule, as needed for a transition
+        that is both electric and magnetic.
     """
 
     initial: tuple
@@ -583,37 +592,51 @@ class _MapModel:
                  for side, index in ((i, a), (f, b))]
         return total * share[0] * share[1]
 
-    def spaces(self, zero) -> list:
+    def spaces(self, zero, strict: bool = False) -> list:
         """For each block the basis Q (pairs, n) of the pairs of states that its selection rule
         allows, or None without a rule. It belongs to the states ``manifold.group`` at ``zero``;
-        a change of parameters that keeps the symmetry leaves it valid. A site whose block the
-        rule forbids, while another site's is allowed, has Q = 0 (one column) and is dark."""
-        group = self.ion.hamiltonian.group
+        a change of parameters that keeps the symmetry leaves it valid. A block that the rule
+        forbids has Q = 0 (one column) and is dark. ``strict``, for the start values: refuse a line
+        that is dark on every site, and sites of a shared operator that allow different operators.
+        Elsewhere, e.g. where levels have crossed during a fit, chi2 must stay defined: a shared
+        operator then has the sum of the spaces of its sites."""
         out, operators = [], {}
         for s, j in self.blocks:
             t = self.map.transitions[j]
-            if t.rule is None or group is None or group.order == 1:
+            if t.rule is None:
                 out.append(None)
                 continue
             if j not in operators:                              # the same for every site
                 bra, ket = (zero.manifolds[k].vectors @ zero.manifolds[k].group(i)[0]
                             for k, i in (t.final, t.initial))
-                operators[j] = group.vector_operators(self.ion.ion, bra, ket,
-                                                      axial=t.rule == "magnetic")
+                operators[j] = self.ion.hamiltonian.group.vector_operators(
+                    self.ion.ion, bra, ket, axial=t.rule == "magnetic")
+            light = t.polarization.conj() if self.map.kind == "emission" else t.polarization
             sites = self.map.sites if self.map.shared_operator else [self.map.sites[s]]
-            found = [_allowed(operators[j], t.polarization @ r) for r in sites]
-            first = found[0] @ found[0].conj().T
-            if any(not np.allclose(q @ q.conj().T, first, atol=1e-6) for q in found[1:]):
-                raise ValueError(f"{self.map.name}: with a rule the sites of a shared operator must "
-                                 "allow the same operators for this polarization; use "
-                                 "shared_operator=False")
-            out.append(found[0])
-        for j, t in enumerate(self.map.transitions):
-            own = [q for (_, k), q in zip(self.blocks, out) if k == j]
-            if all(q is not None and not q.shape[1] for q in own):
+            vectors = [light @ r for r in sites]                # R^T e in the frame of each site
+            found = [_allowed(operators[j], e) for e in vectors]
+            q = found[0]
+            first = q @ q.conj().T
+            if any(not np.allclose(p @ p.conj().T, first, atol=1e-6) for p in found[1:]):
+                if strict:
+                    raise ValueError(f"{self.map.name}: with a rule the sites of a shared operator "
+                                     "must allow the same operators for this polarization; use "
+                                     "shared_operator=False")
+                q = _allowed(operators[j], np.vstack(vectors))
+            out.append(q if q.shape[1] else np.zeros((len(q), 1)))
+        if strict:
+            for t in self.forbidden(out):
                 raise ValueError(f"{self.map.name}: the {t.rule} dipole line {t.initial} -> "
-                                 f"{t.final} is forbidden by {group.name} for this polarization")
-        return [q if q is None or q.shape[1] else np.zeros((len(q), 1)) for q in out]
+                                 f"{t.final} is forbidden by {self.ion.hamiltonian.group.name} for "
+                                 "this polarization at the start values (levels count from 0 by "
+                                 "energy)")
+        return out
+
+    def forbidden(self, spaces: list) -> list:
+        """Transitions that their rule forbids on every site."""
+        return [t for j, t in enumerate(self.map.transitions)
+                if all(q is not None and not q.any()
+                       for (_, k), q in zip(self.blocks, spaces) if k == j)]
 
     def sizes(self, zero, spaces) -> list[int]:
         """Order of the matrix W (w with a rule) of each block."""
@@ -1039,6 +1062,10 @@ class _Problem(Problem):
                            "'correlation' is too large.")
             if len(s.lines.nu.T) == 0:
                 out.append(f"{name}: no line lies in the window.")
+            for t in m.forbidden(s.spaces):
+                out.append(f"{name}: at these parameters the {t.rule} dipole line {t.initial} -> "
+                           f"{t.final} is forbidden and has no intensity. Levels are counted by "
+                           "energy: two have probably crossed since the start.")
             if s.gap == np.inf:
                 out.append(f"{name}: no bound was found for the intensities (chi2 gap inf), "
                            "usually because some of them leave the map unchanged. It is then not "
@@ -1183,6 +1210,7 @@ class InFieldFit:
         self.problem = _Problem(self._ion, [_MapModel(self._ion, m, cutoff) for m in maps],
                                 level_problem, g_values, gaps, names, constant, vary, base, matrix)
         self._set_bounds(dict(bounds or {}))
+        self._check_rules()
 
     # -------------------------------------------------------- set-up
     def _parameters(self, params, free, ties, species):
@@ -1264,6 +1292,19 @@ class InFieldFit:
         p.lo, p.hi = np.array(box, float).T
         if not np.all(p.lo < p.hi):
             raise ValueError("bounds need lo < hi")
+
+    def _check_rules(self) -> None:
+        """Refuse a rule that has no effect, or cannot hold at the start values."""
+        maps = [m for m in self.problem.maps if any(t.rule for t in m.map.transitions)]
+        if not maps:
+            return
+        group = self.hamiltonian.group
+        if group is None or group.order == 1:
+            raise ValueError("a rule has no effect without a site group: give the Hamiltonian one, "
+                             "e.g. Hamiltonian(ion, 'D2d'), or leave rule=None")
+        zero = self._ion.solve(self.problem.values(self._vector(None)))
+        for m in maps:
+            m.spaces(zero, strict=True)
 
     # -------------------------------------------------------- use
     def fit(self, method: str = "lm", start: Mapping[str, float] | None = None, seed: int = 0,
