@@ -3,10 +3,34 @@ r"""Fits of optical intensity maps against magnetic field or field angle, jointl
 For every field B in the crystal frame the states of the two manifolds of a transition follow from
 
     H(B) = H_0 + mu_B B.(k L + g_s S) - (e^2 <r^2> / 12 m_e) B^2 sum_i P2(cos(B, r_i)) + H_nuclear
+           + mu_B B_ex.X
 
 (isotropic diamagnetic shift dropped, k = k_par along z and k_perp along x and y). The Zeeman term
 is diagonalised inside a manifold; all other levels act in second order (van Vleck). H_nuclear, see
 :mod:`starkfield.hyperfine`, acts between the electronic states of a few neighbouring levels.
+
+**Exchange field.** In a magnetically ordered crystal an ion sees a constant molecular field B_ex
+besides the applied one. X = k L + g_s S (``exchange="moment"``: it acts on the moment like the
+applied field, as in :func:`~starkfield.magnetism.susceptibility` and in eq. 6 of Hiraishi et al.,
+arXiv:2511.07747) or X = g_s S (``"spin"``: Heisenberg exchange acts on the spin only, so the
+splittings of two J multiplets change by different factors; inside a free multiplet "spin" is
+g_s (g_J - 1) / ((g_s - 1) g_J) times "moment"). B_ex makes no diamagnetic shift and does not act
+on the nuclei. It is not self-consistent: it depends neither on the applied field nor on the
+temperature, and in a rotation it stays fixed in the crystal frame, which holds only while the
+ordered moments do not turn.
+
+What the data cannot tell apart:
+
+- One sublattice, B along B_ex, ``"moment"``: only B + B_ex enters, so B_ex along the field and
+  ``B0`` (= -B_ex / scale) are one parameter. Only the diamagnetic and nuclear Zeeman terms, which
+  are weak, see the difference. With ``"spin"`` they differ as far as the two levels of a line
+  have different ratios of spin and moment.
+- Two sublattices on identical sites with opposite B_ex: exchanging them changes nothing, so the
+  sign of B_ex is not determined. At B_ex = 0 the two share the intensity arbitrarily and chi2 has
+  a cusp on which a fit can stay: a fit that starts at exactly 0 is started at 0.1 T.
+- A free operator W turns with a symmetry operation of the site. If it leaves the applied field
+  unchanged, B_ex and its image give the same map (e.g. either sign of B_ex perpendicular to B on
+  a twofold axis).
 
 **Intensities.** The transition operator between a group of initial and a group of final zero-field
 levels is unknown, so a line a -> b has the intensity p_a sum_c |<b|D_c|a>|^2 = p_a u^+ W u, with
@@ -154,8 +178,8 @@ class FieldMap:
     kind : ``"absorption"``, or ``"emission"`` (initial states above final states). The population
         is thermal inside the initial manifold.
     absolute : positions follow from the Hamiltonian, plus ``offset``. Otherwise transition j is at
-        the parameter ``nu<j>`` at zero field and only its field dependence is calculated: levels
-        are seldom calculated to within a line width.
+        the parameter ``nu<j>`` without applied and without exchange field, and only the change
+        with these fields is calculated: levels are seldom calculated to within a line width.
     response : ``"linear"`` (absorbance, fluorescence); ``"transmission"``: data
         exp(-A - background); ``"saturating"``: data s [1 - exp(-A - background)] with the
         parameter s = ``saturation``.
@@ -171,11 +195,19 @@ class FieldMap:
     ``gauss``, ``lorentz`` : FWHM of the two parts of a Voigt profile (at least one is needed).
     ``T`` : temperature. ``nu0``, ``nu1``... or ``offset`` : positions, see ``absolute``.
     ``strain`` : relative spread of g. It adds strain * (magnetic part of the photon energy) to the
-    Gaussian width in quadrature; without level mixing this part is the shift from zero field. Its
-    effect starts with strain^2, so a fit that starts at 0 is started at 0.05. ``pumping`` : 0
-    thermal populations, 1 equal populations of the initial group. ``scale``, ``B0`` : true field =
-    scale (field - B0). ``B`` : field of a rotation (T). ``theta``, ``phi`` : direction;
+    Gaussian width in quadrature; without level mixing this part is the shift from the position
+    without applied and exchange field. The exchange field counts with the applied one (with
+    ``"spin"`` this takes the spread of the spin splitting to be that of g). Its effect starts with
+    strain^2, so a fit that starts at 0 is started at 0.05. ``pumping`` : 0 thermal populations, 1
+    equal populations of the initial group. ``scale``, ``B0`` : true field = scale (field - B0).
+    ``B`` : field of a rotation (T). ``theta``, ``phi`` : direction;
     ``weight<s>``, ``saturation``: see above.
+    ``exchange_x<s>``, ``exchange_y<s>``, ``exchange_z<s>`` : exchange field (T) on site s = 0, 1,
+    ... in the crystal frame, turned into the site frame like the applied field (axial vector).
+    Default 0; see the module docstring. Each site has its own: an image of site 0 that keeps the
+    magnetic order needs the matching values (ties). Two antiferromagnetic sublattices are
+    ``sites=[1, 1]`` with 1 = np.eye(3) and
+    ``ties={"map.exchange_z1": {"map.exchange_z0": -1}}``.
     """
 
     spectral: np.ndarray
@@ -247,6 +279,7 @@ class FieldMap:
                "phi": float(d[1])}
         if self.scan == "field":
             out |= {"scale": 1.0, "B0": 0.0}
+        out |= {f"exchange_{a}{s}": 0.0 for s in range(len(self.sites)) for a in "xyz"}
         if self.absolute:
             out["offset"] = 0.0
         if self.shared_operator:
@@ -273,6 +306,11 @@ class FieldMap:
                       + 0 * phi])
         B = np.broadcast_to(size * n.reshape(3, -1), (3, len(self.axis))).T
         return np.array([B @ r for r in self.sites])                          # (R^T B)_a = B_b R_ba
+
+    def _exchange(self, values: Mapping[str, float]) -> np.ndarray:
+        """Exchange field on each site in its own frame, tesla, shape (n_sites, 3)."""
+        return np.array([np.array([values[f"{self.name}.exchange_{a}{s}"] for a in "xyz"]) @ r
+                         for s, r in enumerate(self.sites)])
 
 
 # ------------------------------------------------------------------------------ line shape
@@ -437,7 +475,10 @@ class _MapModel:
     def sides(self, zero: _ZeroField, values) -> dict:
         """The states on both sides of every transition, by (site, manifold, levels, isotope)."""
         out = {}
-        for s, B in enumerate(self.map.fields(values)):
+        for s, (B, exchange) in enumerate(zip(self.map.fields(values),
+                                              self.map._exchange(values))):
+            if len(zero.operators) == 6:
+                B = np.hstack([B, np.broadcast_to(exchange, B.shape)])
             for transition in self.map.transitions:
                 for nucleus in self.ion.species:
                     for key, levels in (transition.initial, transition.final):
@@ -867,8 +908,9 @@ class _Problem(Problem):
         if short == "saturation":
             up, down = (m.response(solution.absorbance, m._saturation(v))[0] for v in moved)
             return None, (up - down) / (2 * h)
-        same = short in ("abundance", "shift") or (owner == m.map.name and short not in
-                                                   ("scale", "B0", "B", "theta", "phi"))
+        same = short in ("abundance", "shift") or (
+            owner == m.map.name and short not in ("scale", "B0", "B", "theta", "phi")
+            and not short.startswith("exchange_"))
         sizes = m.sizes(zeros[0])
         lines = [m.lines(z, sides if same else m.sides(z, v), v, sizes, solution.keep)[0]
                  for z, v in zip(zeros, moved)]
@@ -972,7 +1014,9 @@ class _Problem(Problem):
                            "guaranteed that they minimise chi2 for these parameters.")
             elif s.gap > 1e-3 * (1 + np.sum(s.residual**2)):
                 out.append(f"{name}: the intensities may not be optimal (chi2 gap {s.gap:.2g}).")
-            top = max(np.sum(B**2, axis=-1).max() for B in m.map.fields(self.values(x)))
+            here = self.values(x)                      # applied and exchange field both mix states
+            top = max((np.linalg.norm(B, axis=-1).max() + np.linalg.norm(e)) ** 2
+                      for B, e in zip(m.map.fields(here), m.map._exchange(here)))
             used = {k for t in m.map.transitions for k, _ in (t.initial, t.final)}
             if top > 0 and max(zero.manifolds[k].error for k in used) * top > 0.01:
                 out.append(f"{name}: the field mixes a manifold strongly with other multiplets; "
@@ -1056,6 +1100,9 @@ class InFieldFit:
         :class:`~starkfield.fit.levels.LevelFit`; by default ``offset="auto"``. Their g values go
         into ``g_values``, which know k_par and k_perp.
     g_values, gaps : lists of :class:`GValue` and :class:`Gap`.
+        They and ``levels`` are those of H_0: no exchange field acts on them.
+    exchange : what the exchange field of the maps acts on, ``"moment"`` (k L + g_s S) or
+        ``"spin"`` (g_s S), see the module docstring.
     isotopes : names or :class:`~starkfield.hyperfine.Isotope`. Default: one species without nuclear
         spin. Even isotopes with the same spectrum can be joined in one ``Isotope("even", 0, 0)``.
         Parameters ``"167Er.<name>"``: ``abundance`` (default natural), ``shift`` (cm^-1), and with
@@ -1078,7 +1125,10 @@ class InFieldFit:
                  bounds: Mapping[str, tuple[float, float]] | None = None, levels=None,
                  sigma: float = 1.0, offset: str | None = "auto",
                  g_values: Sequence[GValue] = (), gaps: Sequence[Gap] = (), isotopes=None,
-                 r2: float | None = None, neighbours: int = 1, cutoff: float = 1e-6):
+                 r2: float | None = None, neighbours: int = 1, cutoff: float = 1e-6,
+                 exchange: str = "moment"):
+        if exchange not in ("moment", "spin"):
+            raise ValueError("exchange must be 'moment' or 'spin'")
         maps = [maps] if isinstance(maps, FieldMap) else list(maps)
         species = [isotope(n) if isinstance(n, str) else n for n in (isotopes or [_NONE])]
         owners = [m.name for m in maps] + [n.name for n in species]
@@ -1098,10 +1148,10 @@ class InFieldFit:
                 raise ValueError(f"no tabulated <r^2> for {hamiltonian.ion.name}: give r2 in "
                                  "angstrom^2, or 0 to leave out the diamagnetic term") from None
         self.hamiltonian, self.maps = hamiltonian, maps
-        self._ion = _Ion(hamiltonian, list(dict.fromkeys(k for k, _ in sides)), r2, species,
-                         neighbours)
         names = list(free)
         given, vary, constant, base, matrix = self._parameters(params, names, ties or {}, species)
+        self._ion = _Ion(hamiltonian, list(dict.fromkeys(k for k, _ in sides)), r2, species,
+                         neighbours, exchange, any(".exchange_" in n for n in vary))
         self._start = {n: given[n] for n in names}
         level_problem = None
         if levels is not None:
@@ -1220,8 +1270,12 @@ class InFieldFit:
             raise ValueError("start outside the bounds: "
                              + ", ".join(problem.names[i] for i in outside))
         for i, n in enumerate(problem.names):
-            if n.endswith(".strain") and x0[i] == 0:                          # a stationary point
-                x0[i] = min(0.05, problem.hi[i] / 2)
+            short = n.partition(".")[2]
+            # leave a stationary point (strain), a cusp (exchange of two opposite sublattices)
+            step = 0.05 if short == "strain" else 0.1 if short.startswith("exchange_") else 0.0
+            if step and x0[i] == 0:                        # downwards if 0 is the upper bound
+                x0[i] = (min(step, problem.hi[i] / 2) if problem.hi[i] > 0
+                         else max(-step, problem.lo[i] / 2))
         found = search(problem, method, x0, seed, n_starts, callback, **options)
         done = object.__new__(_Problem)
         done.__dict__ = dict(problem.__dict__)
