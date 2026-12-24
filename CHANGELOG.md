@@ -11,6 +11,10 @@
 - Field-map fits: `Transition(rule="electric" | "magnetic")` restricts the fitted transition operator
   to what the site group allows for the polarisation of the light. New `PointGroup.vector_operators`.
   A zero polarisation vector is now refused.
+- Example 12 (Nd3+:NdGaO3) uses the selection rule. Sigma and pi are offset at B = 0; if they share a position
+  without exchange, R1 is split by 12.1 GHz. Moment and spin exchange are not told apart, the pi slope along c
+  still disagrees and the bending sigma line stays unexplained.
+- Field-map fits no longer crash when a free strain reaches 0 or when a free width has no line that sees it.
 
 ## 0.1.0 - unreleased
 

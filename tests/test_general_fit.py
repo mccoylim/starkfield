@@ -244,6 +244,19 @@ def test_parameter_that_acts_only_in_second_order():
             assert "first-order effect" in result.summary()
 
 
+def test_a_step_without_value_does_not_hide_an_effect():
+    """The finite step for a parameter without first-order effect may reach a point where the model
+    has no value: the step is shortened there, and the effect behind it is still found."""
+    def residual(p):
+        if p["b"] <= 0:
+            raise ValueError("no value here")
+        return np.array([p["a"] - 1.0, max(0.9 - p["b"], 0.0), p["a"] - 1.0])
+
+    result = fit(residual, ["a", "b"], {"a": 1.0, "b": 1.0})
+    assert result.identifiability.undetermined == [{"b": 1.0}]
+    assert result.identifiability.acts == [True]
+
+
 def test_summary_names_an_active_bound_also_without_spare_data():
     result = fit(lambda p: np.array([p["a"] - 1.0, p["b"] + 1.0]), ["a", "b"],
                  {"a": 0.0, "b": 1.0}, {"b": (0, 5)})

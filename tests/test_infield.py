@@ -342,6 +342,29 @@ def test_strain_started_at_zero_is_found(yb):
     assert fit.fit(start=result.params).chi2 == pytest.approx(result.chi2, rel=1e-6)
 
 
+def test_strain_may_reach_zero(yb):
+    """A derivative at strain 0 moves it away from 0: the states need their magnetic part, zeros
+    there. The width is even in the strain, so its column is zero."""
+    fit, _ = planted(yb, "strain")
+    jacobian = fit.problem.jacobian(fit._vector({**fit._start, "m.strain": 0.0}))
+    at = fit.problem.names.index("m.strain")
+    assert np.all(jacobian[:, at] == 0) and np.any(jacobian != 0)
+
+
+def test_a_width_that_no_line_has_is_reported(yb):
+    """A free width of a map without lines: the identifiability check steps towards gauss = 0,
+    where a line has no width and the model no value."""
+    p = {**YB, **SHAPE}
+    ideal = InFieldFit(yb, blank(), p, free=["m.nu0"])
+    data = ideal.simulate(noise=0.02, operators=channels(yb.ion, 1, seed=5))[0]
+    flat = replace(blank(name="flat", background=0),
+                   intensity=np.full((len(NU), len(FIELDS)), 0.8))
+    p |= {f"flat.{n}": p[f"m.{n}"] for n in ("nu0", "gauss", "T")}
+    result = InFieldFit(yb, [data, flat], p, free=["m.nu0", "flat.gauss"]).fit("lm")
+    assert result.identifiability.undetermined == [{"flat.gauss": 1.0}]
+    assert result.identifiability.acts == [False]
+
+
 def test_improper_sites_act_on_axial_vectors(yb):
     """An inversion image responds like the original; a mirror plane like the two-fold axis."""
     p = {**YB, **SHAPE}
