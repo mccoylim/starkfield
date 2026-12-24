@@ -20,6 +20,7 @@
   "measured_1e6": {"2A/3+B": [2.10, 0.12], "B": [-0.60, 0.06]},
   "published_point_charges_1e6": {"2A/3+B": {"total": 4.91, "by_rank": [5.15, -0.26, 0.01, 0.01]},
                                   "B": {"total": -0.74, "by_rank": [-0.84, 0.11, -0.01]}},
+  "published_rank2_coefficients_eq10": {"2A/3+B per G5": -1.290, "B per G3": -0.2108},
   "splitting_gamma7_gamma8_cm": 604,
   "splitting_source": "J. M. Baker, W. B. J. Blake and G. M. Copland, Proc. R. Soc. A 309, 119 (1969), as quoted on p. 4891; not opened"
  },
@@ -35,6 +36,6 @@
  "notes": [
   "No levels and no crystal-field parameters are tabulated here: the data are two stress coefficients.",
   "The host is at 55 K in the experiment (32 GHz EPR); the compliances used are at room temperature.",
-  "Finding: p. 4890 prints the shear strain e_xy = P s44/2. With Nye's convention 2 e_xy = s44 sigma_xy and sigma_xy = P/2 it is P s44/4, so the published calculated 2A/3+B is twice too large."
+  "Finding: the published rank-2 coefficients imply (2A/3+B)/B = -6.1 where the geometry gives -(8/9) s44/(s11 - s12) = -3.1. The likely place is the shear strain, printed (p. 4890) as P s44/2 for the tensor component e_xy, which is P s44/4; the published calculated 2A/3+B is then twice too large. R. Calvo, R. A. Isaacson and Z. Sroubek, Phys. Rev. 177, 484 (1969), p. 486, prints the same P s44/2."
  ]
 }

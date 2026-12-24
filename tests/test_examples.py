@@ -508,6 +508,12 @@ def test_nd_ndgao3_free_operator_does_not_fix_the_slope():
     assert abs(chi2_high / chi2_low - 1) < 0.1
 
 
+def yb_caf2():
+    """(script namespace, data file) of example 13."""
+    ns = runpy.run_path(str(EXAMPLES / "13_yb_caf2_stress.py"))
+    return ns, json.loads(ns["DATA"].read_text(encoding="utf-8"))
+
+
 def test_yb_caf2_stress():
     r = run("13_yb_caf2_stress")
     close(r["measured"], [2.10, -0.60])
@@ -515,6 +521,17 @@ def test_yb_caf2_stress():
     close(r["bare"], [3.65, -1.13])
     close(r["shielded"], [1.47, -0.43])
     close(r["rank2"], [3.78, -1.20])
+    close(r["published"], [4.91, -0.74])
+    assert r["signs"] and r["ratio_agrees"]
+
+
+def test_yb_caf2_verdicts_can_fail():
+    verdicts = yb_caf2()[0]["verdicts"]
+    measured = np.array([2.10, -0.60])
+    assert verdicts(np.array([[3.65, -1.13]]), measured, 0.4) == (True, True)
+    assert verdicts(np.array([[3.65, 1.13]]), measured, 0.4) == (False, False)
+    assert verdicts(np.array([[4.91, -0.74]]), measured, 0.4) == (True, False)    # as printed
+    assert verdicts(np.array([[3.65, -1.13], [-1.0, -1.0]]), measured, 0.4) == (False, True)
 
 
 def test_yb_caf2_rank2_by_an_independent_dense_calculation():
@@ -571,16 +588,49 @@ def test_yb_caf2_rank2_by_an_independent_dense_calculation():
 
 def test_yb_caf2_ratio_and_the_published_shear_strain():
     """Rank 2 alone: (2A/3 + B) / B = -(8/9) s44 / (s11 - s12), whatever the charge, <r^2>,
-    distance or splitting. The paper's printed rank-2 terms give twice that: its e_xy is
-    P s44 / 2 where Nye's convention gives P s44 / 4."""
-    ratio = -8 / 9 * 29.58 / (6.83 + 1.53)
+    distance or splitting. The paper's printed rank-2 coefficients (G5 = -G3 in its Eq. (9))
+    and rank-2 terms give twice that."""
+    data = yb_caf2()[1]
+    shifts, S = data["stress_shifts"], data["crystal"]["compliance_1e-12_per_Pa"]
+    ratio = -8 / 9 * S["s44"] / (S["s11"] - S["s12"])
     x, y = run("13_yb_caf2_stress")["rank2"]
     assert x / y == pytest.approx(ratio, rel=1e-5)
-    assert (5.15 / -0.84) / ratio == pytest.approx(2, abs=0.1)     # printed to 2 and 3 digits
+    eq10 = shifts["published_rank2_coefficients_eq10"]
+    published = shifts["published_point_charges_1e6"]
+    terms = published["2A/3+B"]["by_rank"][0] / published["B"]["by_rank"][0]
+    for printed in (-eq10["2A/3+B per G5"] / eq10["B per G3"], terms):
+        assert printed / ratio == pytest.approx(2, abs=0.1)        # printed to 2 to 4 digits
+    for row in published.values():
+        assert sum(row["by_rank"]) == pytest.approx(row["total"], abs=0.011)
 
 
 def test_yb_caf2_compliance_source_matters_little():
-    """The other quoted stiffnesses change the trigonal / tetragonal ratio by under 1 %."""
-    c11, c12, c44 = 165.4, 44.4, 34.2
-    assert (1 / c44) / (1 / (c11 - c12)) == pytest.approx(29.58 / (6.83 + 1.53), rel=0.01)
-    assert 1 / (c11 - c12) == pytest.approx((6.83 + 1.53) * 1e-3, rel=0.02)
+    """The other quoted stiffnesses change the calculated trigonal / tetragonal ratio by
+    under 1 %."""
+    ns, data = yb_caf2()
+    c = data["crystal"]["check_stiffness_GPa"]
+    difference = 1e3 / (c["c11"] - c["c12"])                        # s11 - s12, 1e-12 / Pa
+    total = 1e3 / (c["c11"] + 2 * c["c12"])                         # s11 + 2 s12
+    S = ns["compliance"]((2 * difference + total) / 3, (total - difference) / 3, 1e3 / c["c44"])
+    env = ns["Environment"](ns["reference_shape"]("cube") * data["crystal"]
+                            ["lattice_constant_angstrom"] / 4, -1.0, ion="Yb3+")
+    x, y = ns["coefficients"](ns["cubic_scheme"](604), env, S, shielding=False)
+    bare = run("13_yb_caf2_stress")["bare"]
+    assert x / y == pytest.approx(bare[0] / bare[1], rel=0.01)
+
+
+def test_yb_caf2_internal_strain_moves_the_ratio_only():
+    """The F sublattices shifted against each other by u_z = zeta e_xy a/4, with the sign of
+    x y z of the ligand: B stays, the ratio covers the range stated in docs/literature.md."""
+    ns, data = yb_caf2()
+    a = data["crystal"]["lattice_constant_angstrom"]
+    env = ns["Environment"](ns["reference_shape"]("cube") * a / 4, -1.0, ion="Yb3+")
+    scheme = ns["cubic_scheme"](604)
+    S = ns["compliance"](**data["crystal"]["compliance_1e-12_per_Pa"])
+    bare = run("13_yb_caf2_stress")["bare"]
+    for zeta, ratio in ((-0.5, -1.12), (-0.03, -3.11), (0.16, -3.92), (0.5, -5.36)):
+        u = np.zeros((8, 3))
+        u[:, 2] = zeta * a / 4 * np.prod(np.sign(env.vectors), axis=1)
+        x, y = ns["coefficients"](scheme, env, S, internal={"xy": u}, shielding=False)
+        assert y == pytest.approx(bare[1], rel=1e-6)
+        close(x / y, ratio)

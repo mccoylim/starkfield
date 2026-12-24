@@ -62,6 +62,14 @@ def coefficients(scheme, env, S, **options):
     return np.array([(2 * a_plus_b + b) / 3, b])
 
 
+def verdicts(calculated, measured, ratio_error):
+    """(signs agree for all rows of ``calculated``, ratio of the first row agrees within the
+    error). The rows are (2A/3 + B, B)."""
+    signs = bool(np.all(np.sign(calculated) == np.sign(measured)))
+    x, y = calculated[0]
+    return signs, bool(abs(x / y - measured[0] / measured[1]) < ratio_error)
+
+
 def main():
     data = json.loads(DATA.read_text(encoding="utf-8"))
     shifts, crystal = data["stress_shifts"], data["crystal"]
@@ -88,11 +96,12 @@ def main():
         x, y = out[name]
         print(f"{label:28}{x:8.2f}{y:8.2f}{x / y:8.2f}")
     print(f"{'paper, shear strain halved':28}{out['published'][0] / 2:8.2f}")
-    signs = all(np.all(np.sign(out[n]) == np.sign(measured)) for n in ("bare", "shielded"))
-    close = abs(out["bare"][0] / out["bare"][1] - ratio) < out["ratio_error"]
+    out["signs"], out["ratio_agrees"] = verdicts(np.array([out["bare"], out["shielded"]]),
+                                                 measured, out["ratio_error"])
     size = np.r_[out["bare"], out["shielded"]] / np.r_[measured, measured]
-    print(f"\nVerdict: signs {'agree' if signs else 'DISAGREE'}; ratio "
-          f"{'agrees' if close else 'DISAGREES'} within the error; calculated / measured sizes "
+    print(f"\nVerdict: signs {'agree' if out['signs'] else 'DISAGREE'}; ratio "
+          f"{'agrees' if out['ratio_agrees'] else 'DISAGREES'} within the error if the ligands "
+          f"follow the crystal\n(internal strain not modelled); calculated / measured sizes "
           f"{size.min():.1f} to {size.max():.1f} (no parameter fitted).")
     return out
 
