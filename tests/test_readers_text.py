@@ -372,3 +372,17 @@ def test_a_wider_line_above_a_workbook_table_adds_no_column(tmp_path):
         book.active.append(row)
     book.save(tmp_path / "a.xlsx")
     assert values(read(tmp_path / "a.xlsx")) == {"B": [1, 2], "M": [10, 20]}
+
+
+def test_hdf5_damaged_global_heap_does_not_hang(tmp_path):
+    """A heap object of length zero (the free space, index 0) makes libhdf5 loop forever."""
+    h5py = pytest.importorskip("h5py")
+    with h5py.File(tmp_path / "a.h5", "w") as file:
+        file["x"] = np.arange(3.0)
+        file.create_dataset("sample", data=["a", "bb", "c"], dtype=h5py.string_dtype())
+    content = bytearray((tmp_path / "a.h5").read_bytes())
+    at = content.index(b"GCOL")
+    content[at + 16:at + 32] = bytes(16)
+    (tmp_path / "bad.h5").write_bytes(bytes(content))
+    with pytest.raises(ValueError, match="global heap"):
+        read(tmp_path / "bad.h5")

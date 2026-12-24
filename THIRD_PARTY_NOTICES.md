@@ -53,6 +53,34 @@ International, https://creativecommons.org/licenses/by/4.0/. Changes made: three
 c, pi with B || b), cropped to 205-300 GHz and to B = 0-0.85 T (c) or 1.8-3.0 T (b), mean of 5 frequency pixels, stored as
 16-bit floats, by `tools/make_ndgao3_fieldmap.py`. The authors do not endorse starkfield or this use.
 
+## Test files of the optical and neutron readers
+
+The files in `tests/data/optical` and `tests/data/neutron` belong to other projects; the `SOURCES.md` in each folder
+lists file by file the source and the licence (CC-BY 4.0, MIT or BSD-3-Clause). No code of these projects is
+included. The layouts read by `starkfield.readers` follow the published format descriptions and, where there is none,
+were learned from spexread, brukeropus (both MIT), xylib (LGPL-2.1) and Mantid (GPL-3.0).
+
+MIT: spexread, Copyright (c) 2025, Antoine Salden; brukeropus, Copyright (c) 2024 joshduran; neutronpy,
+Copyright (c) 2014-2018 David M. Fobes.
+
+    Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+BSD-3-Clause: sif_parser by Keisuke Fujii and contributors (https://github.com/fujiisoup/sif_parser).
+
+    Redistribution and use in source and binary forms, with or without modification, are permitted provided that the following conditions are met:
+
+    1. Redistributions of source code must retain the above copyright notice, this list of conditions and the following disclaimer.
+
+    2. Redistributions in binary form must reproduce the above copyright notice, this list of conditions and the following disclaimer in the documentation and/or other materials provided with the distribution.
+
+    3. Neither the name of the copyright holder nor the names of its contributors may be used to endorse or promote products derived from this software without specific prior written permission.
+
+    THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
 ## EasySpin (MIT)
 
 https://github.com/StollLab/EasySpin. The Bruker BES3T and ESP/WinEPR readers (`src/starkfield/readers/magnetic.py`)

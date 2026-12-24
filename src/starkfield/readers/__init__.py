@@ -35,6 +35,8 @@ __all__ = ["Table", "Format", "reader", "read", "read_all", "formats", "detect"]
 
 #: Modules of this package that register readers.
 _BUILT_IN: tuple[str, ...] = (
+    "optical",
+    "neutron",
     "text",
     "magnetic",
 )
@@ -90,7 +92,8 @@ class Table:
 @dataclass(frozen=True)
 class Format:
     """A registered reader. ``function(path, **options)`` returns a list of tables; ``sniff(head)``
-    says from the first bytes of a file whether it has this format; ``needs`` names the optional
+    says from the first bytes of a file whether it has this format, and ``probe(path)``, where the
+    first bytes cannot tell (HDF5), looks into a file that fits them; ``needs`` names the optional
     package that the reader imports."""
 
     name: str
@@ -100,6 +103,7 @@ class Format:
     sniff: Callable[[bytes], bool] | None = None
     needs: str = ""
     fallback: bool = False             # yields to any other format that fits
+    probe: Callable[[Path], bool] | None = None
 
 
 _FORMATS: dict[str, Format] = {}
@@ -108,7 +112,8 @@ _loaded = False
 
 def reader(name: str, *, title: str = "", extensions: tuple[str, ...] = (),
            sniff: Callable[[bytes], bool] | None = None, needs: str = "",
-           replace: bool = False, fallback: bool = False) -> Callable:
+           replace: bool = False, fallback: bool = False,
+           probe: Callable[[Path], bool] | None = None) -> Callable:
     """Decorator that registers ``function(path, **options) -> list[Table]`` as format ``name``."""
     def register(function):
         if name in _FORMATS and not replace:
@@ -116,7 +121,8 @@ def reader(name: str, *, title: str = "", extensions: tuple[str, ...] = (),
         endings = tuple(e.lower() for e in extensions)
         if wrong := [e for e in endings if not e.startswith(".")]:
             raise ValueError(f"an extension starts with a dot: {', '.join(wrong)}")
-        _FORMATS[name] = Format(name, title or name, function, endings, sniff, needs, fallback)
+        _FORMATS[name] = Format(name, title or name, function, endings, sniff, needs, fallback,
+                                probe)
         return function
     return register
 
@@ -142,6 +148,17 @@ def formats() -> Mapping[str, Format]:
     return dict(_FORMATS)
 
 
+def _fits(format: Format, path: Path) -> bool:
+    """What the probe of a format says; if it cannot look (h5py missing, damaged file), the
+    extension decides."""
+    if format.probe is None:
+        return True
+    try:
+        return format.probe(path)
+    except Exception:
+        return path.suffix.lower() in format.extensions
+
+
 def detect(path: str | Path) -> list[str]:
     """Names of the formats that fit the file: by its content, else by its extension."""
     path = Path(path)
@@ -149,7 +166,7 @@ def detect(path: str | Path) -> list[str]:
     known = formats().values()
     with path.open("rb") as file:
         head = file.read(_HEAD)
-    found = [f for f in known if f.sniff and f.sniff(head)]
+    found = [f for f in known if f.sniff and f.sniff(head) and _fits(f, path)]
     if found:
         found = [f for f in found if suffix in f.extensions] or found
     else:                       # a format that looks at the content has already said no

@@ -50,6 +50,7 @@ from pathlib import Path
 import numpy as np
 
 from . import Table, reader
+from ._util import check_heaps, hdf5_elsewhere
 
 LIMIT = 200_000_000                  # largest unpacked archive, in bytes
 TEXT_LIMIT = 60_000_000              # largest text file; reading needs about 10 times as much
@@ -934,7 +935,7 @@ def _walk_hdf5(file, name: str):
             raise ValueError(f"{name}: more than 10000 groups")
         yield where, group
         for key in reversed(list(group)):
-            if group.get(key, getclass=True, getlink=True) is h5py.HardLink \
+            if not hdf5_elsewhere(group, key) \
                     and group.get(key, getclass=True) is h5py.Group:
                 stack.append((f"{where.rstrip('/')}/{key}", group[key]))
 
@@ -945,13 +946,14 @@ def _walk_hdf5(file, name: str):
 def read_hdf5(path: str | Path) -> list[Table]:
     """The one-dimensional datasets of every group, those of equal length together.
 
-    Scalars, texts and attributes of the group go to ``meta``; other datasets are listed in
-    ``meta["not read"]``.
+    Scalars, texts and attributes of the group go to ``meta``; what is not returned is named in the
+    ``notes`` of the first table, with their shapes (2-D data, links, data stored elsewhere).
     """
     import h5py
     path = Path(path)
     tables, total, lost, all_words = [], 0, [], []
     try:
+        check_heaps(path)
         with h5py.File(path, "r") as file:
             for where, group in _walk_hdf5(file, path.name):
                 items, words, meta, not_read = [], [], {}, []
@@ -959,13 +961,13 @@ def read_hdf5(path: str | Path) -> list[Table]:
                     if (value := plain(value)) is not None:
                         meta[key] = value
                 for key in group:
-                    if group.get(key, getclass=True, getlink=True) is not h5py.HardLink:
-                        not_read.append(f"{key} (a link)")
+                    if (why := hdf5_elsewhere(group, key)) == "a link":
+                        not_read.append(f"{key} ({why})")
                         continue
                     if group.get(key, getclass=True) is not h5py.Dataset:
                         continue
                     data = group[key]
-                    if data.external or data.is_virtual or data.shape is None:
+                    if why or data.shape is None:
                         not_read.append(f"{key} (stored elsewhere or empty)")
                     elif data.ndim == 1 and data.size > 1 and data.dtype.kind in "fiub":
                         total += data.size
