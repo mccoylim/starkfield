@@ -59,6 +59,15 @@ def prediction(scheme) -> dict:
                        "pi_b": SLOPE * (low_b - up_b) / 2}}
 
 
+def nonlinear(hamiltonian, slope: float, B: float) -> float:
+    """Shift (GHz) of the upper sigma line at B (T, along c) from its straight line: the Zeeman term
+    in the whole 4f3 basis (364 states), so with all mixing of levels and multiplets."""
+    zero, field = (hamiltonian.solve(parameters(), B=(0, 0, b)) for b in (0, B))
+    low, up = (int(zero.degeneracy[:zero.multiplet(m).indices[0]].sum()) for m in ("4I9/2", "4F3/2"))
+    change = field.states - zero.states
+    return float(change[up + 1] - change[low]) * GHZ_PER_CM - slope * B
+
+
 def field_map(name: str, fields: tuple, parity=None) -> FieldMap:
     """One map cropped from the data; the noise is measured at 210-225 GHz, where no line is."""
     pol, axis = name.split("_")
@@ -90,7 +99,9 @@ def fit_map(name: str, slope: float, fields=None, free_slope=True, parity=None):
 
 
 def main():
-    predicted = prediction(Hamiltonian(Ion("Nd3+"), "Cs").solve(parameters()))
+    hamiltonian = Hamiltonian(Ion("Nd3+"), "Cs")
+    predicted = prediction(hamiltonian.solve(parameters()))
+    curved = nonlinear(hamiltonian, predicted["slopes"]["sigma_c"], 0.8)
     z1, printed = predicted["g"]["Z1"], META["g_values"]
     print(f"g of Z1 along a, b, c, 45 deg: {np.round(z1, 3)} {predicted['g45']:.3f}; printed: "
           f"{printed['Z1_calculated_a_b_c']} {printed['Z1_calculated_45deg_in_ab']}")
@@ -112,9 +123,10 @@ def main():
     low, high = min(ratios["pi_b"]), max(ratios["pi_b"])
     print(f"Verdict: pi, B || b agrees (ratio {low:.2f}-{high:.2f}); along c the ratios depend on the "
           f"fields used, pi {min(ratios['pi_c']):.2f}-{max(ratios['pi_c']):.2f}.\n"
-          "The upper sigma branch along c bends, which one ion in a constant field cannot do (cause "
-          "unknown to us);\nan exchange-coupled crystal is outside this package's model.")
-    return {"prediction": predicted, "ratios": ratios, "rms": rms, "g": g}
+          "The upper sigma branch along c bends down by about 8 GHz at 0.8 T; the nonlinear Zeeman\n"
+          f"effect of one ion gives {curved:+.2f} GHz. The paper suspects a changing exchange field, which "
+          "this\npackage does not model.")
+    return {"nonlinear": curved, "prediction": predicted, "ratios": ratios, "rms": rms, "g": g}
 
 
 if __name__ == "__main__":
