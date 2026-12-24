@@ -104,7 +104,7 @@ arguments. Tests are in the folder `tests`.
 | Magnetisation, single crystal and powder | `CFLevels.magnetization` | no | no | `magnetism.magnetization`, `magnetism.powder_magnetization` | `test_magnetism.py::test_brillouin_function`, `test_magnetism.py::test_powder_accuracy` |
 | Zero-field susceptibility, by perturbation and by differences | `susceptibilityPert`, `CFLevels.susceptibility` | no | no | `magnetism.susceptibility` | `test_magnetism.py::test_van_vleck_equals_finite_field`, `test_magnetism.py::test_curie_value_and_units` |
 | Differential susceptibility dM/dH in a finite field | `CFLevels.susceptibility`, `LS_CFLevels.susceptibilityDeriv` | no | no | `magnetism.susceptibility` (`B=`; for a powder take the difference of `powder_magnetization` at two fields) | `test_magnetism.py::test_differential_susceptibility_of_a_free_multiplet`, `test_magnetism.py::test_differential_susceptibility_is_the_slope_of_the_magnetization`, `test_hamiltonian.py::test_multiplet_basis_against_pycrystalfield` |
-| Heat capacity and partition function | `Cp_from_CEF`, `partition_func` | no | no | `magnetism.heat_capacity`, `magnetism.entropy` (the partition function is not returned) | `test_magnetism.py::test_schottky_two_levels`, `test_magnetism.py::test_heat_capacity_is_t_ds_dt` |
+| Heat capacity and partition function | `Cp_from_CEF`, `partition_func` | no | no | `magnetism.heat_capacity`, `magnetism.entropy`, `magnetism.partition_function` | `test_magnetism.py::test_schottky_two_levels`, `test_magnetism.py::test_heat_capacity_is_t_ds_dt`, `test_magnetism.py::test_partition_function_two_levels` |
 
 ## Optical transitions
 
