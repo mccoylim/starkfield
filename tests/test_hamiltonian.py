@@ -10,6 +10,7 @@ from starkfield.constants import G_S, MEV, MU_B, MU_B_SI, N_A
 from starkfield.field import convert
 from starkfield.freeion import crystal_field
 from starkfield.magnetism import magnetization, susceptibility
+from starkfield.symmetry import HERMANN_MAUGUIN
 
 ERROR_STATE = np.geterr()
 
@@ -440,3 +441,18 @@ def test_bad_arguments():
     assert len(h.blocks(iter(names))[0].derivatives) == 2
     assert np.array_equal(h.evaluate_many([[1.0, 2.0]], iter(names)),
                           h.evaluate_many([[1.0, 2.0]], names))
+
+
+@pytest.mark.parametrize("ion", ["Pr3+", "Tb3+", "Er3+"])
+def test_every_parameter_in_every_group_and_setting(ion):
+    """Blocks against the full matrix. A block that is zero by symmetry holds only rounding: B63i
+    of Pr3+ in T, setting "111", was refused as "not real"."""
+    ion = Ion(ion, basis="multiplet")
+    other = {"C2": "y", "Cs": "y", "C2h": "y", "D2d": "mirror", "D3": "x", "C3v": "x", "D3d": "x",
+             "D3h": "y", "T": "111", "Th": "111", "O": "111", "Td": "111", "Oh": "111"}
+    for name, setting in [*((n, None) for n in HERMANN_MAUGUIN), *other.items()]:
+        h = Hamiltonian(ion, PointGroup(name, setting))
+        for p in h.group.free_parameters(6):
+            levels = h.solve({p: 100.0}).states
+            full = np.linalg.eigvalsh(h.matrix({p: 100.0}))
+            assert levels - levels[0] == pytest.approx(full - full[0], abs=1e-9), (name, setting, p)

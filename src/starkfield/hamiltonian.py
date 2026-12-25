@@ -275,8 +275,10 @@ class Hamiltonian:
             return self.operator(name)
         key = (sector.irrep, name)
         if key not in self._block_operators:
-            m = (v.conj().T @ (self.operator(name) @ v)).tocsr()
-            scale = np.abs(m.data).max(initial=0.0)
+            op = self.operator(name)
+            m = (v.conj().T @ (op @ v)).tocsr()
+            # against the operator: a block that is zero by symmetry holds only rounding
+            scale = np.abs(op.data).max(initial=0.0)
             if sector.real and np.iscomplexobj(m):
                 if np.abs(m.data.imag).max(initial=0.0) > 1e-10 * scale:
                     raise RuntimeError(f"block {sector.irrep} of {name} is not real")
