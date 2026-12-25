@@ -5,9 +5,11 @@ them the largest file that is accepted needs less than about 1 GB of memory.
 """
 from __future__ import annotations
 
+import contextlib
 import functools
 import inspect
 import mmap
+import stat
 from pathlib import Path
 
 import numpy as np
@@ -19,24 +21,49 @@ MAX_POINTS = 5_000_000           # most data points of all tables of one file
 MAX_TABLES = 10_000              # most tables of one file
 
 AIR_OR_VACUUM = "the file does not say whether wavelengths are in air or vacuum"
+UNENDED = ("the file does not end with a line break: if it was cut off, its last number may be "
+           "shorter than it was written")
 _SEPARATOR = np.isin(np.arange(256), list(b" \t\r\n,;"))
 
 
 def read_bytes(path, limit: int | None = None) -> bytes:
-    """The whole file, refused if it is larger than ``limit`` (MAX_BYTES)."""
+    """The whole file, refused if it is larger than ``limit`` (MAX_BYTES) or grows while read."""
     path = Path(path)
     limit = MAX_BYTES if limit is None else limit
-    if path.stat().st_size > limit:        # read(limit) would reserve all of it at once
-        raise ValueError(f"{path.name}: larger than {limit >> 20} MB")
-    return path.read_bytes()
+    status = path.stat()
+    if not stat.S_ISREG(status.st_mode):            # a pipe has no size to compare with
+        return path.read_bytes()
+    size = status.st_size
+    if size > limit:                                # read(limit) would reserve all of it at once
+        raise ValueError(f"{path.name}: larger than {limit >> 20} MB, more than is read here: cut "
+                         "it, or export a smaller part of the data")
+    with path.open("rb") as file:
+        data = file.read(size + 1)
+    if len(data) > size:
+        raise ValueError(f"{path.name}: the file grew while it was read; if it is still being "
+                         "written, read it again when it is complete")
+    return data
+
+
+def note_unended(text: str, tables) -> None:
+    """A note on the last table if the last line holds numbers and has no line break: the sign of
+    a file that was cut off inside that line."""
+    if tables and text and text[-1] not in "\r\n" \
+            and any(c.isdigit() for c in text[-200:].splitlines()[-1]):
+        tables[-1].notes.append(UNENDED)
 
 
 def read_text(path) -> str:
-    """The file as text: UTF-8, else Latin-1 (old instrument programs); line ends become ``\\n``."""
+    """The file as text: UTF-8, UTF-16 with a byte order mark, else Latin-1 (old instrument
+    programs); line ends become ``\\n``."""
     data = read_bytes(path, MAX_TEXT)
     separator = _SEPARATOR[np.frombuffer(data, np.uint8)]
     if np.count_nonzero(separator[:-1] & ~separator[1:]) >= MAX_TOKENS:
-        raise ValueError(f"{Path(path).name}: more than {MAX_TOKENS} fields")
+        raise ValueError(f"{Path(path).name}: more than {MAX_TOKENS} fields: cut it to the part "
+                         "you need")
+    if data[:2] in (b"\xff\xfe", b"\xfe\xff"):
+        text = data.decode("utf-16", errors="replace")
+        return text.replace("\r\n", "\n").replace("\r", "\n")
     try:
         if len(data) > 16 << 20:       # one wide character would make all of it four bytes wide
             raise UnicodeDecodeError("utf-8", b"", 0, 1, "")
@@ -116,6 +143,20 @@ def check_heaps(path) -> None:
                     raise ValueError(f"{path.name}: damaged HDF5 global heap")
                 pos += step
             at = data.find(b"GCOL\x01\0\0\0", at + 8)
+
+
+@contextlib.contextmanager
+def hdf5_errors(path: Path):
+    """What h5py and libhdf5 raise for a damaged file, while it is opened or read inside the
+    ``with`` block, is a ValueError that names the file."""
+    try:
+        yield
+    except (PermissionError, IsADirectoryError, FileNotFoundError):
+        raise                                                        # these name the file
+    except (OSError, RuntimeError, KeyError, TypeError, ValueError) as error:
+        if str(error).startswith(path.name):                         # one of our own sentences
+            raise
+        raise ValueError(f"{path.name}: not a readable HDF5 file ({error})") from None
 
 
 def hdf5_elsewhere(group, key: str) -> str:

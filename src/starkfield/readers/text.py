@@ -50,7 +50,7 @@ from pathlib import Path
 import numpy as np
 
 from . import Table, reader
-from ._util import check_heaps, hdf5_elsewhere
+from ._util import check_heaps, hdf5_elsewhere, hdf5_errors, note_unended
 
 LIMIT = 200_000_000                  # largest unpacked archive, in bytes
 TEXT_LIMIT = 60_000_000              # largest text file; reading needs about 10 times as much
@@ -63,6 +63,10 @@ _UNITS = set("""K mK T mT G kG Oe kOe emu A mA V mV s ms us µs ns min h Hz kHz 
     cm-1 cm^-1 1/cm nm um µm Å counts cps a.u. arb.u. deg rad % Pa Torr mbar bar mg g mol J/K uJ/K
     µJ/K J/mol/K mJ/mol/K emu/g emu/mol emu/Oe muB uB µB A/m""".split())
 _BRACKET = re.compile(r"^(?P<name>.*?)(?P<gap>\s*)(?P<open>[(\[])(?P<unit>[^()\[\]]*)[)\]]$")
+_GROUPED = re.compile(r"[+-]?\d{1,3}(?:[ ,.'\u00a0\u202f]\d{3})+(?:[.,]\d+)?")   # 1,000.5
+_THREE = re.compile(r"[+-]?[1-9]\d{0,2},\d{3}")             # 1,250: one and a quarter, or 1250
+_WITH_UNIT = re.compile(r"[+-]?\d+(?:[.,]\d+)?\s*([^\d\s.,]\S*)")   # 1 T, 10K
+_THOUSANDS = " (thousands separators are not read: export the numbers without them)"
 
 
 # ---------------------------------------------------------------- lines (also used by starkfield.io)
@@ -81,16 +85,22 @@ def decode(data: bytes) -> str:
     try:
         return data.decode("utf-8-sig")
     except UnicodeDecodeError:
-        return data.decode("latin-1")
+        return data.removeprefix(b"\xef\xbb\xbf").decode("latin-1")
 
 
-def read_text(path: str | Path, limit: int = TEXT_LIMIT) -> str:
-    """Text of a file; a file of more than ``limit`` bytes or a binary one is refused."""
+def read_text(path: str | Path, limit: int | None = TEXT_LIMIT) -> str:
+    """Text of a file; a binary file is refused, and one of more than ``limit`` bytes (None: any
+    size)."""
     path = Path(path)
-    with path.open("rb") as file:
-        data = file.read(limit + 1)
-    if len(data) > limit:
-        raise ValueError(f"{path.name}: more than {limit} bytes, too large for a text file")
+    if limit is None:
+        data = path.read_bytes()
+    else:
+        with path.open("rb") as file:
+            data = file.read(limit + 1)
+        if len(data) > limit:
+            size = f"{limit // 10**6} MB" if limit >= 10**6 else f"{limit} bytes"
+            raise ValueError(f"{path.name}: more than {size}, too large for a text file here: cut "
+                             "it to the part you need, or write fewer digits or columns")
     text = decode(data)
     if "\0" in text:
         raise ValueError(f"{path.name}: this is a binary file, not text")
@@ -119,6 +129,35 @@ def decimal_comma(split, delimiter: str | None) -> bool:
     return delimiter in ("\t", ";", None) and not any(
         "." in line for line, words in split
         if all(w and is_number(w.replace(",", ".")) for w in words))
+
+
+def fortran(word: str, comma: bool) -> str:
+    """A number as ``float`` takes it: D exponents, and a decimal comma if ``comma``."""
+    return _FORTRAN.sub("e", word.replace(",", ".") if comma else word)
+
+
+def three_digits(word: str) -> bool:
+    """"1,250": a decimal comma, or a separator of thousands."""
+    return bool(_THREE.fullmatch(word))
+
+
+def holds_numbers(words: list[str], comma: bool) -> bool:
+    """Whether a cell of a line holds a number, also one with a unit ("1 T") or with a separator of
+    thousands."""
+    for word in (w.replace("\u2212", "-") for w in words if w):
+        unit = _WITH_UNIT.fullmatch(word)
+        if is_number(fortran(word, comma)) or _GROUPED.fullmatch(word) \
+                or (unit and unit[1] in _UNITS):
+            return True
+    return False
+
+
+def unread_row(words: list[str], width: int) -> bool:
+    """Whether a line that was not read is a row of the table rather than a header: as many cells
+    as the rows, at least one number, and nothing but numbers, miswritten ones and missing marks."""
+    return (len(words) == width and any(is_number(w) for w in words if w)
+            and all(w.lower() in _MISSING or is_number(w.replace("\u2212", "-"))
+                    or _GROUPED.fullmatch(w) or is_number(fortran(w, True)) for w in words))
 
 
 def name_unit(text: str) -> tuple[str, str]:
@@ -222,6 +261,7 @@ class _Numbers:
 
     def __init__(self, comma: bool):
         self.comma = comma
+        self.decimals, self.grouped = 0, True     # commas read; could they all part thousands?
 
     def __call__(self, fields: list[str], where: int) -> tuple[list[float], list, bool, int]:
         """(values, [(column, word)], whether the row is data, signs): a row is data if it holds a
@@ -247,6 +287,8 @@ class _Numbers:
                     number = True
                     if "," in word:
                         signs |= 2
+                        self.decimals += 1
+                        self.grouped = self.grouped and bool(_THREE.fullmatch(word))
                 except ValueError:
                     words.append((column, word))
                     missing = missing or word.lower() in _MISSING
@@ -476,14 +518,16 @@ def _table_of(block: _Block, delimiter: str | None, name: str, cells, meta: dict
         if real and real >= np.count_nonzero(~np.isnan(data[j])):
             texts[column] = [(f[j].strip() if j < len(f) else "")
                              for f in (cells(i) for i in block.index)]
-            notes.append(f"column {column!r} holds words; it is in .text, not in .columns")
+            hint = _THOUSANDS if all(_GROUPED.fullmatch(w) for w in words.values()) else ""
+            notes.append(f"column {column!r} holds words; it is in .text, not in .columns{hint}")
             continue
         columns[column], column_units[column] = data[j], unit
         if words:
             first = min(words)
             kinds = ", ".join(repr(w) for w in list(dict.fromkeys(words.values()))[:5])
+            hint = _THOUSANDS if all(_GROUPED.fullmatch(w) for w in words.values()) else ""
             notes.append(f"column {column!r}: {len(words)} cells are not numbers ({kinds}) and are "
-                         f"nan, the first in {one} {block.index[first]}")
+                         f"nan, the first in {one} {block.index[first]}{hint}")
     if any(0 in w for w in block.words.values()) and not any(names) and len(block.index) > 1:
         notes.append(f"{one} {block.index[0]} holds words and numbers and is read as data; if it "
                      f"holds the column names, give skip={block.index[0]}")
@@ -606,10 +650,16 @@ def read_delimited(path: str | Path, delimiter: str | None = None, decimal: str 
     path = Path(path)
     text = read_text(path, limit)                     # refuses large and binary files
     if encoding:
-        text = path.read_bytes().decode(encoding)
+        with path.open("rb") as file:
+            data = file.read(limit + 1)
+        try:
+            text = data.decode(encoding)
+        except (UnicodeError, LookupError) as error:
+            raise ValueError(f"{path.name}: cannot be read as {encoding} ({error})") from None
     if text.count("\n") > _ROWS or text.count("\r") > _ROWS:
-        raise ValueError(f"{path.name}: more than {_ROWS} lines")
+        raise ValueError(f"{path.name}: more than {_ROWS} lines: cut it to the part you need")
     lines = text.splitlines()
+    end = text[-200:]                      # kept to see whether the last line was finished
     del text
     signs = tuple(comments)
     if decimal not in (None, ".", ",") or decimal == "," == delimiter:
@@ -645,8 +695,13 @@ def read_delimited(path: str | Path, delimiter: str | None = None, decimal: str 
 
     numbers = _Numbers(decimal == "," if decimal else delimiter != ",")
     meta = {"delimiter": delimiter or "blanks", "decimal": "," if decimal == "," else "."}
-    return _tables(items(), numbers, delimiter, path.name, head, meta,
-                   label=lambda block, i, n: f"block {i}" if n > 1 else "")
+    tables = _tables(items(), numbers, delimiter, path.name, head, meta,
+                     label=lambda block, i, n: f"block {i}" if n > 1 else "")
+    note_unended(end, tables)
+    if decimal is None and numbers.decimals and numbers.grouped:
+        tables[0].notes.append("commas were read as decimal signs (\"1,000\" is 1); if they "
+                               "separate thousands, export the numbers without them")
+    return tables
 
 
 # ---------------------------------------------------------------- spreadsheets
@@ -878,7 +933,12 @@ def read_npy(path: str | Path) -> list[Table]:
     path = Path(path)
     with path.open("rb") as file:
         array = _load_npy(file, path.stat().st_size, path.name)
-    return _arrays_to_tables({"": array}, path.name)
+        more = bool(file.read(1))
+    tables = _arrays_to_tables({"": array}, path.name)
+    if more:
+        tables[0].notes.append("the file holds more bytes than its array: only the first array is "
+                               "read (is the header damaged?)")
+    return tables
 
 
 @reader("npz", title="NumPy archive", extensions=(".npz",))
@@ -952,7 +1012,7 @@ def read_hdf5(path: str | Path) -> list[Table]:
     import h5py
     path = Path(path)
     tables, total, lost, all_words = [], 0, [], []
-    try:
+    with hdf5_errors(path):
         check_heaps(path)
         with h5py.File(path, "r") as file:
             for where, group in _walk_hdf5(file, path.name):
@@ -991,8 +1051,6 @@ def read_hdf5(path: str | Path) -> list[Table]:
                 all_words += [(prefix + n, w) for n, w in words if len(w) not in lengths]
                 if items:
                     tables += _grouped(items, words, meta, where)
-    except (OSError, RuntimeError, KeyError, TypeError) as error:
-        raise ValueError(f"{path.name}: not a readable HDF5 file: {error}") from None
     if not tables:
         raise ValueError(f"{path.name}: no one-dimensional numeric datasets")
     lost += [f"{n} (words, {len(w)} of them)" for n, w in all_words]

@@ -29,6 +29,7 @@ from pathlib import Path
 import numpy as np
 
 from . import Table, reader
+from ._util import note_unended
 from .text import decode, read_text, unique_columns
 
 _POINTS = 20_000_000          # most data points of one EPR file
@@ -132,7 +133,8 @@ def read_quantum_design(path: str | Path) -> list[Table]:
     sections: list[tuple[dict, list[str], list]] = []
     meta: dict = {}
     state = ""
-    for number, line in enumerate(read_text(path).splitlines(), 1):
+    text = read_text(path)
+    for number, line in enumerate(text.splitlines(), 1):
         line = line.strip()
         if not line:
             continue
@@ -164,6 +166,7 @@ def read_quantum_design(path: str | Path) -> list[Table]:
     if len(tables) > 1:
         for i, table in enumerate(tables, 1):
             table.label = f"data {i}"
+    note_unended(text, tables)
     return tables
 
 
@@ -199,7 +202,11 @@ def _binary(path: Path, dtype: np.dtype, count: int) -> np.ndarray:
     if count > 2 * _POINTS or size != count * dtype.itemsize:
         raise ValueError(f"{path.name} has {size} bytes; its parameter file states {count} numbers "
                          f"of {dtype.itemsize} bytes")
-    return np.fromfile(path, dtype).astype(float)
+    with np.errstate(invalid="ignore"):                 # a signalling nan of a damaged file
+        data = np.fromfile(path, dtype, count).astype(float)
+    if len(data) != count:
+        raise ValueError(f"{path.name} changed while it was read; read it again when it is complete")
+    return data
 
 
 def _long_table(axes: list, signals: list, meta: dict) -> Table:
@@ -301,7 +308,12 @@ def read_bes3t(path: str | Path) -> list[Table]:
         meta["frequency_GHz"] = frequency / 1e9
     if (temperature := _number((keys.get("STMP", "").split() or [""])[0])) is not None:
         meta["temperature_K"] = temperature
-    return [_long_table(axes, signals, meta)]
+    tables = [_long_table(axes, signals, meta)]
+    if "BSEQ" not in keys:
+        tables[0].notes.append(f"{dsc.name} does not state the byte order (BSEQ): big-endian is "
+                               "taken")
+    note_unended(read_text(dsc, _PARAMETERS), tables)
+    return tables
 
 
 def _read_par(path: Path) -> dict[str, str]:
@@ -352,6 +364,25 @@ def _esp_axes(keys: dict, nx: int, ny: int) -> list[tuple[str, str, np.ndarray]]
                     low + np.linspace(0.0, _real(keys, "XYWI"), ny))]
 
 
+def _esp_disagreements(keys: dict, data: np.ndarray, nx: int) -> list[str]:
+    """A .par file states some things twice: the least and the largest stored number (MIN, MAX)
+    and the field sweep (GST and GSI, or HCF and HSW)."""
+    notes = []
+    low, high = (_number(keys.get(k)) for k in ("MIN", "MAX"))
+    if low is not None and high is not None and not np.allclose(
+            [data.min(), data.max()], [low, high], rtol=0, atol=1e-5 * abs(high - low) + 1e-6):
+        notes.append(f"the parameter file gives MIN = {low:g} and MAX = {high:g}, the data run "
+                     f"from {data.min():g} to {data.max():g}: one of the two files is damaged, or "
+                     "they do not belong together")
+    start, width, centre, sweep = (_number(keys.get(k)) for k in ("GST", "GSI", "HCF", "HSW"))
+    if None not in (start, width, centre, sweep) and keys.get("JEX", "field-sweep") == "field-sweep"\
+            and max(abs(start + width / 2 - centre), abs(width - sweep)) > 2 * abs(width) / nx:
+        notes.append(f"the field sweep is given twice and the two differ: {start:g} + {width:g} "
+                     f"(GST, GSI) is taken, the centre and width are {centre:g} and {sweep:g} "
+                     "(HCF, HSW)")
+    return notes
+
+
 @reader("bruker-esp", title="Bruker ESP and WinEPR (.par and .spc)", extensions=(".par", ".spc"))
 def read_esp(path: str | Path) -> list[Table]:
     """One table: field (or time, frequency) and intensity, for 2-D data the second axis. Files of
@@ -393,4 +424,7 @@ def read_esp(path: str | Path) -> list[Table]:
     for key, name in (("MF", "frequency_GHz"), ("TE", "temperature_K")):
         if (value := _number(keys.get(key, ""))) is not None and value > 0:
             meta[name] = value
-    return [_long_table(axes, signals, meta)]
+    tables = [_long_table(axes, signals, meta)]
+    tables[0].notes += _esp_disagreements(keys, data, nx)
+    note_unended(read_text(par, _PARAMETERS), tables)
+    return tables

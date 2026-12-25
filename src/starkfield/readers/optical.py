@@ -21,6 +21,7 @@ from ._util import (
     check_points,
     check_tables,
     keep,
+    note_unended,
     number,
     only_value_error,
     read_bytes,
@@ -182,7 +183,7 @@ def _xy_table(path, records: dict, label: str, form: str, lines: list[str], used
     xfactor, yfactor = value("XFACTOR", 1.0), value("YFACTOR", 1.0)
     xunit = records.get("XUNITS", "")
     xname, xunit = _XNAMES.get(xunit.upper(), ("x", xunit))
-    columns, units = {}, {}
+    columns, units, notes = {}, {}, []
     if label == "XYDATA":
         if form != "(X++(Y..Y))":
             raise ValueError(f"{path.name}: XYDATA of the form {form} is not supported")
@@ -200,6 +201,10 @@ def _xy_table(path, records: dict, label: str, form: str, lines: list[str], used
             if step and abs(abscissa * xfactor - x[min(i, npoints - 1)]) > 1.5 * abs(step):
                 raise ValueError(f"{path.name}: X check fails at x = {abscissa * xfactor:g}")
         columns, y = {xname: x}, y * yfactor
+        for name in ("XFACTOR", "YFACTOR"):
+            if name not in records:
+                notes.append(f"##{name}= is missing, so 1 is taken: check the scale of the data")
+        notes += _first_ordinate(records, y)
     else:
         names = {"(XY..XY)": "xy", "(XYW..XYW)": "xyw"}.get(form)
         if names is None:
@@ -210,12 +215,28 @@ def _xy_table(path, records: dict, label: str, form: str, lines: list[str], used
         check_points(path, used + len(items) // len(names))
         table = np.array([np.nan if s == "?" else number(path, s) for s in items])
         table = table.reshape(-1, len(names))
+        stated = value("NPOINTS", len(table))
+        if stated != len(table):
+            raise ValueError(f"{path.name}: {len(table)} points in the table, NPOINTS = {stated:g} "
+                             "(a truncated or damaged file?)")
         columns, y = {xname: table[:, 0] * xfactor}, table[:, 1] * yfactor
         if "w" in names:
             columns["width"], units["width"] = table[:, 2] * xfactor, xunit
     columns["intensity"] = y
     units.update({xname: xunit, "intensity": records.get("YUNITS", "")})
-    return Table(columns, units, meta=dict(records), label=records.get("TITLE", ""))
+    return Table(columns, units, meta=dict(records), label=records.get("TITLE", ""), notes=notes)
+
+
+def _first_ordinate(records: dict, y: np.ndarray) -> list[str]:
+    """##FIRSTY= repeats the first ordinate: a note if the table does not start with it."""
+    try:
+        stated = float(records.get("FIRSTY", "").split()[0])
+    except (IndexError, ValueError):
+        return []
+    if not np.isfinite(y[0]) or abs(stated - y[0]) <= 1e-3 * np.nanmax(np.abs(y)):
+        return []
+    return [f"the header gives FIRSTY = {stated:g}, but the first ordinate is {y[0]:g}: check the "
+            "data"]
 
 
 @reader("jcamp", title="JCAMP-DX spectra", extensions=(".jdx", ".dx", ".jcm"), sniff=_is_jcamp)
@@ -365,6 +386,10 @@ def read_spc(path) -> list[Table]:
                                                          "intensity": _SPC_Y.get(ytype, "")},
                             meta={**meta, "z": float(z)}, notes=notes,
                             label=f"subfile {i}" if nsub > 1 else ""))
+    end = logoff if 512 <= logoff <= len(data) else len(data)
+    if not own_x and pos < end:
+        tables[0].notes.append(f"{end - pos} bytes after the last subfile are not read: check "
+                               "the number of points and of subfiles")
     return tables
 
 
@@ -498,7 +523,10 @@ def _spe3(path, data) -> list[Table]:
         raise ValueError(f"{path.name}: an XML footer of more than 8 MB")
     footer = data[offset:].rstrip(b"\0")
     _check_xml(path, footer)
-    root = ElementTree.fromstring(footer)
+    try:
+        root = ElementTree.fromstring(footer)
+    except ElementTree.ParseError as error:          # namespaces: what _check_xml does not see
+        raise ValueError(f"{path.name}: broken XML footer ({error})") from None
     for element in root.iter():
         element.tag = element.tag.rpartition("}")[2]
     block = root.find("DataFormat/DataBlock")
@@ -529,6 +557,9 @@ def _spe3(path, data) -> list[Table]:
         notes.append("the XML footer is over 1 MB and not kept")
     if extra := stride - sum(s for *_, s in sizes):
         notes.append(f"{extra} bytes of per-frame metadata (time stamps) are not read")
+    if gap := offset - _SPE_HEADER - frames * stride:
+        notes.append(f"{gap} bytes between the last frame and the XML footer are not read: check "
+                     "the number of frames")
 
     axes = []
     for region, (width, _, _) in zip(regions, sizes):
@@ -609,6 +640,17 @@ def _opus_parameters(path, block: bytes) -> dict:
     return out
 
 
+def _real(value) -> float:
+    """A numeric OPUS parameter; nan for a missing one or one of words."""
+    return float(value) if isinstance(value, int | float) else np.nan
+
+
+def _opus_usable(p: dict) -> bool:
+    """Whether status parameters give a number of points and an abscissa (damaged ones may not)."""
+    return isinstance(p.get("NPT"), int) and np.isfinite(
+        [_real(p.get("FXV")), _real(p.get("LXV")), _real(p.get("CSF", 1.0))]).all()
+
+
 @reader("opus", title="Bruker OPUS", extensions=(".0", ".1", ".2", ".3"),
         sniff=lambda head: head.startswith(_OPUS_MAGIC))
 @only_value_error
@@ -654,7 +696,7 @@ def read_opus(path) -> list[Table]:
             left_out.append("a data series or report block")
             continue
         candidates = [p for s, p in status if s[:2] == t[:2] and s[3:] == t[3:]
-                      and {"NPT", "FXV", "LXV"} <= p.keys() and 0 < p["NPT"] <= size // 4]
+                      and _opus_usable(p) and 0 < p["NPT"] <= size // 4]
         if not candidates:
             left_out.append("a data block without matching status parameters")
             continue
@@ -663,13 +705,15 @@ def read_opus(path) -> list[Table]:
             n, dtype = p["NPT"], "<i4" if p.get("DPF") == 2 else "<f4"
             skip = size // 4 - n if t[5] == 4 else 0             # compact blocks have a header
             y = p.get("CSF", 1.0) * np.frombuffer(data, dtype, n, at + 4 * skip).astype(float)
-            matches = np.isclose(y.min(), p.get("MNY", np.nan)) and np.isclose(
-                y.max(), p.get("MXY", np.nan))
+            low, high = (_real(p.get(k)) for k in ("MNY", "MXY"))
+            matches = np.isclose(y.min(), low) and np.isclose(y.max(), high)
             if matches or found is None:
                 found = p, y
             if matches:
                 break
         p, y = found
+        stated = [_real(p.get(k)) for k in ("MNY", "MXY")]
+        differs = np.isfinite(stated).all() and not np.allclose([y.min(), y.max()], stated)
         total = check_points(path, total + len(y))
         x = np.linspace(p["FXV"], p["LXV"], len(y))
         dxu = p.get("DXU", "")
@@ -684,6 +728,9 @@ def read_opus(path) -> list[Table]:
         check_tables(path, len(tables) + 1)
         tables.append(Table({name: x, "intensity": y}, {name: unit},
                             meta={**parameters, **p}, label=label))
+        if differs:
+            tables[-1].notes.append("the values of this block do not agree with the least and the "
+                                    "largest value that the file states: it may be damaged")
     for table in tables:
         table.notes += [f"not read: {s}" for s in dict.fromkeys(left_out)]
     return tables
@@ -747,16 +794,22 @@ def read_andor(path) -> list[Table]:
 
 
 def _andor(path: Path) -> list[Table]:
-    rows, meta = [], {}
-    for line in read_text(path).split("\n"):
+    rows, meta, between = [], {}, ""
+    text = read_text(path)
+    for line in text.split("\n"):
         if not line.strip():
             continue
         row = _numbers(line)
         if row is not None:
+            if between and row[0] != rows[0][0]:                # not the start of a new block
+                raise ValueError(f"{path.name}: the line {between[:40]!r} stands between the "
+                                 "data: is the file damaged?")
+            between = ""
             rows.append(row)
         elif ":" in line:
             key, _, value = line.partition(":")
             keep(meta, key.strip(), value.strip())
+            between = line if rows else ""
         else:
             raise ValueError(f"{path.name}: unreadable line {line[:40]!r}")
     table = _rectangle(path, rows)
@@ -782,6 +835,7 @@ def _andor(path: Path) -> list[Table]:
             "intensity": counts.T.ravel()}
         tables.append(Table(columns, {"intensity": unit}, meta=meta,
                             label=f"block {k}" if blocks > 1 else ""))
+    note_unended(text, tables)
     return tables
 
 
@@ -802,7 +856,8 @@ def read_ocean(path) -> list[Table]:
     """
     path = Path(path)
     meta, rows, inside, other = {}, [], False, []
-    for line in read_text(path).split("\n"):
+    text = read_text(path)
+    for line in text.split("\n"):
         if line.startswith(">>>>>"):
             inside = "Begin" in line
         elif inside:
@@ -827,7 +882,9 @@ def read_ocean(path) -> list[Table]:
     columns = {name: table[:, 0]}
     for i in range(1, table.shape[1]):
         columns["intensity" if table.shape[1] == 2 else f"intensity{i}"] = table[:, i]
-    return [Table(columns, {name: unit}, meta=meta)]
+    tables = [Table(columns, {name: unit}, meta=meta)]
+    note_unended(text, tables)
+    return tables
 
 
 def _is_labspec(head: bytes) -> bool:
@@ -846,15 +903,23 @@ def read_labspec(path) -> list[Table]:
     one of them (not stored here, no licence).
     """
     path = Path(path)
-    meta, rows = {}, []
-    for line in read_text(path).split("\n"):
+    meta, rows, between = {}, [], ""
+    text = read_text(path)
+    for line in text.split("\n"):
         if line.startswith("#"):
+            if rows and "=" not in line:
+                between = line
             key, _, value = line[1:].partition("=")
             keep(meta, key.strip(), value.strip())
         elif line.strip():
             row = _numbers(line)
             if row is None or len(row) != 2 or line.startswith("\t"):
                 raise ValueError(f"{path.name}: not a single spectrum (maps are not supported)")
+            if between:
+                raise ValueError(f"{path.name}: the line {between[:40]!r} stands between the data: "
+                                 "is the file damaged?")
             rows.append(row)
     table = _rectangle(path, rows)
-    return [Table({"x": table[:, 0], "intensity": table[:, 1]}, meta=meta)]
+    tables = [Table({"x": table[:, 0], "intensity": table[:, 1]}, meta=meta)]
+    note_unended(text, tables)
+    return tables

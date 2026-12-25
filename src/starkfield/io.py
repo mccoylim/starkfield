@@ -72,6 +72,7 @@ No function here replaces a file unless ``overwrite=True``.
 """
 from __future__ import annotations
 
+import csv
 import json
 import logging
 import os
@@ -88,7 +89,16 @@ from .field import _convention, convert, unit_factor
 from .freeion import free_ion
 from .hamiltonian import Hamiltonian
 from .ion import Ion
-from .readers.text import decimal_comma, decode, guess_delimiter
+from .readers.text import (
+    decimal_comma,
+    fortran,
+    guess_delimiter,
+    holds_numbers,
+    is_number,
+    read_text,
+    three_digits,
+    unread_row,
+)
 from .symmetry import PointGroup
 
 log = logging.getLogger(__name__)
@@ -833,36 +843,123 @@ def load_result(path: str | Path) -> dict:
 # ---------------------------------------------------------------- measured spectra
 
 _COMMENTS = "#%!'\""
+_NO_VALUE = ("", "-", "na", "n/a")            # first cell of a header that has numbers after it
 
 
-def _table(path, delimiter: str | None) -> np.ndarray:
-    """Rows of numbers of a text file; words are allowed above the first row only."""
-    lines = decode(Path(path).read_bytes()).splitlines()
-    lines = [(i, s.strip()) for i, s in enumerate(lines, 1)
-             if s.strip() and s.strip()[0] not in _COMMENTS]
+def _floats(words: list[str], comma: bool) -> list[float]:
+    """The numbers of a row; ValueError if a cell is none."""
+    if not comma:
+        try:
+            return list(map(float, words))                   # the usual case, and fast
+        except ValueError:
+            pass                                             # D exponents
+    return [float(fortran(w, comma)) for w in words]
+
+
+def _table(path, delimiter: str | None, matrix: bool = False) -> np.ndarray:
+    """Rows of numbers of a text file; words are allowed above the first row only. In a matrix, the
+    x axis may stand above the first row behind any corner (see :func:`_x_axis`)."""
+    text = read_text(path, limit=None)                    # any size; refuses binary files
+    comments = _COMMENTS.replace('"', "") if matrix else _COMMENTS    # "T\B",1,2 is an x axis
+    lines = [(i, s.strip(), s[:1].isspace()) for i, s in enumerate(text.splitlines(), 1)
+             if s.strip() and s.strip()[0] not in comments]
     if delimiter is None:
-        delimiter = guess_delimiter(lines[-1][1] if lines else "")
+        last = next((s for _, s, _ in reversed(lines) if s[0] != '"'),
+                    lines[-1][1].replace('"', "") if lines else "")
+        delimiter = guess_delimiter(last)
     split = []
-    for number, line in lines:
-        words = [w.strip() for w in line.split(delimiter)] if delimiter else line.split()
+    for number, line, indented in lines:
+        if '"' in line and (delimiter or line[0] == '"'):    # "1,000.5" in quotes is one cell
+            try:
+                words = next(csv.reader([line], delimiter=delimiter or " ",
+                                        skipinitialspace=True))
+            except csv.Error as error:
+                raise ValueError(f"{path}, line {number}: {error}") from None
+            words = [w.strip() for w in words]
+        else:
+            words = [w.strip() for w in line.split(delimiter)] if delimiter else line.split()
         while words and not words[-1]:                              # a trailing delimiter
             words.pop()
-        split.append((number, line, words))
-    comma = decimal_comma([(line, words) for _, line, words in split], delimiter)
-    rows: list = []
-    for number, line, words in split:
+        if words:                                      # a line of delimiters only says nothing
+            split.append((number, line, words, indented))
+    comma = decimal_comma([(line, words) for _, line, words, _ in split], delimiter)
+    rows, header, indented_first, blank_corner = [], [], False, False
+    for number, line, words, indented in split:
         try:
-            row = [float(w.replace(",", ".") if comma else w) for w in words]
+            row = _floats(words, comma)
         except ValueError:
-            if rows:
+            if not rows:
+                header.append((number, line, words))
+            elif line[0] != '"':
                 raise ValueError(f"{path}, line {number}: not a row of numbers: {line!r}") from None
-            continue                                                # a header line
+            continue
+        if line[0] == '"' and not (matrix and len(words) > 1):     # a quoted number: a comment
+            continue
+        if matrix and len(rows) == 1 and indented_first and len(row) == len(rows[0]) + 1:
+            rows[0], blank_corner = [np.nan, *rows[0]], True    # an x axis behind a blank corner
         if rows and len(row) != len(rows[0]):
             raise ValueError(f"{path}, line {number}: {len(row)} columns, expected {len(rows[0])}")
+        if not rows:
+            indented_first = indented
         rows.append(row)
     if not rows:
+        header_width = None                            # every line must be looked at by itself
+    else:
+        header_width = len(rows[0])
+    axis = None
+    if matrix and header_width and header_width > 1 and not blank_corner:
+        axis = _x_axis(path, header, header_width - 1, comma)
+    for number, line, words in header:                  # a first row is not lost as "header"
+        if axis and number == axis[0]:
+            continue
+        if not matrix and words[0].lower() in _NO_VALUE \
+                and any(w and is_number(fortran(w, comma)) for w in words[1:]):
+            log.warning("%s, line %d: %r is taken as a header, its first cell holds no value",
+                        path, number, line)
+        elif unread_row(words, header_width or len(words)):
+            raise ValueError(f"{path}, line {number}: not a row of numbers: {line!r}")
+    if comma and all(three_digits(w) for _, _, words, _ in split for w in words if "," in w) \
+            and any("," in line for _, line, _, _ in split):
+        log.warning("%s: commas are read as decimal signs (\"1,000\" is 1)", path)
+    if not rows:
         raise ValueError(f"{path}: no numbers found")
+    if axis:
+        x = [float(fortran(w, comma)) for w in axis[2][-header_width + 1:]]
+        steps = np.diff(x)              # a title such as "run 12 5" looks like an x axis
+        doubtful = (len(x) < 3 or not (np.all(steps > 0) or np.all(steps < 0))
+                    or x == rows[0][1:])
+        log.log(logging.WARNING if doubtful else logging.INFO, "%s, line %d: %r is taken as the x "
+                "axis (a title starts with #)", path, axis[0], axis[1])
+        rows.insert(0, [np.nan, *x])
     return np.array(rows)
+
+
+def _x_axis(path, header: list, n: int, comma: bool):
+    """(line number, line, cells) of the line above the first row of a matrix that ends with its
+    ``n`` x values, whatever stands before them; None if there is none. A damaged row must not take
+    the place of the axis, so this is refused: a line with numbers (a second such line too) between
+    the axis and the first row, and without an axis a line with numbers directly above the first row
+    (skipped, the first row would be read as the axis)."""
+    def ends_with_axis(words):
+        return len(words) >= n and all(w and is_number(fortran(w, comma)) for w in words[-n:]) \
+            and not (len(words) > n and words[-n - 1] and is_number(fortran(words[-n - 1], comma)))
+
+    hint = "write the axis as bare numbers, without units (a title starts with #)"
+    axis = next((k for k, (_, _, words) in enumerate(header) if ends_with_axis(words)), None)
+    if axis is not None:
+        for number, line, words in header[axis + 1:]:
+            if holds_numbers(words, comma):
+                raise ValueError(f"{path}, line {number}: {line!r} holds numbers and stands between "
+                                 f"the x axis (line {header[axis][0]}) and the first row: is one of "
+                                 "them damaged, or a title? (a title starts with #)")
+        return header[axis]
+    if header:
+        number, line, words = header[-1]
+        named = len(words) == n + 1 and all(any(c.isdigit() for c in w) for w in words[1:])
+        if named or holds_numbers(words, comma):
+            raise ValueError(f"{path}, line {number}: {line!r} stands above the first row and holds "
+                             f"numbers, but does not end with the {n} values of the x axis: {hint}")
+    return None
 
 
 def read_columns(path: str | Path, delimiter: str | None = None, window=None,
@@ -897,11 +994,14 @@ def read_map(path: str | Path, delimiter: str | None = None, layout: str = "long
 
     layout "long": three columns x, y, z, one row per grid point in any order; missing points are
     nan, and a grid of more than ten places per row of the file is refused. "matrix": the first row
-    holds the x axis (its first number is ignored), and every other row one y value followed by its
-    z values.
+    holds the x axis (its first cell, a number, a word or blank, is ignored), and every other row one
+    y value followed by its z values. A title above the axis starts with "#".
     """
-    data = _table(path, delimiter)
+    data = _table(path, delimiter, matrix=layout == "matrix")
     if layout == "matrix":
+        if min(data.shape) < 2:
+            raise ValueError(f"{path}: a matrix needs a row with the x axis, a column with the y "
+                             "axis and at least one value")
         return data[0, 1:], data[1:, 0], data[1:, 1:]
     if layout != "long":
         raise ValueError("layout must be 'long' or 'matrix'")

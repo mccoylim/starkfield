@@ -1,5 +1,23 @@
 # Changelog
 
+## 1.3.0 - unreleased
+
+### Added
+
+- `starkfield new` and `starkfield.prepare` start a project from a CIF file (site symmetry, axes, point-charge
+  estimate), from published parameters in any supported convention, or from observed levels (the number of levels per
+  multiplet is checked against the point group).
+
+### Changed
+
+- Readers refuse a damaged file with a sentence that names it, and add a note where the file's own counts, sizes,
+  extrema or end lines do not agree with what was read. UTF-16 and UTF-8 with a byte order mark are read.
+- `read_map(layout="matrix")` takes the x axis behind any corner (a word, blanks, "-"), logs the line if that corner is
+  a word, and refuses a line above the data that it cannot use, for example a title with numbers or column names with
+  digits; start such a line with `#`. Before, the first row could be lost.
+- `read_columns` no longer drops a first row that it cannot read; D exponents and quoted cells are read. A comma that may
+  separate thousands is reported, not guessed.
+
 ## 1.2.0 - unreleased
 
 ### Added

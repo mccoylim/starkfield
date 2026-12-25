@@ -67,7 +67,8 @@ class Table:
     notes: list[str] = field(default_factory=list)
 
     def __post_init__(self):
-        self.columns = {str(n): np.asarray(c, float) for n, c in self.columns.items()}
+        with np.errstate(invalid="ignore"):             # a signalling nan of a damaged file
+            self.columns = {str(n): np.asarray(c, float) for n, c in self.columns.items()}
         if not self.columns or any(c.ndim != 1 for c in self.columns.values()):
             raise ValueError("a table needs one-dimensional columns")
         self.text = {str(n): [str(w) for w in c] for n, c in self.text.items()}
@@ -175,6 +176,9 @@ def detect(path: str | Path) -> list[str]:
     known = formats().values()
     with path.open("rb") as file:
         head = file.read(_HEAD)
+    if head[:2] in (b"\xff\xfe", b"\xfe\xff"):                    # sniff the text of UTF-16
+        head = head.decode("utf-16", errors="replace").encode("utf-8")
+    head = head.removeprefix(b"\xef\xbb\xbf")                       # and not the byte order mark
     found = [f for f in known if f.sniff and f.sniff(head) and _fits(f, path)]
     if found:
         found = [f for f in found if suffix in f.extensions] or found

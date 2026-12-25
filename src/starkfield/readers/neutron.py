@@ -15,6 +15,7 @@ exist.
 from __future__ import annotations
 
 import re
+from contextlib import contextmanager
 from pathlib import Path
 
 import numpy as np
@@ -27,7 +28,9 @@ from ._util import (
     check_points,
     check_tables,
     hdf5_elsewhere,
+    hdf5_errors,
     keep,
+    note_unended,
     number,
     only_value_error,
     read_text,
@@ -120,7 +123,8 @@ def read_isis_spe(path, detectors=None, ei: float | None = None) -> list[Table]:
     real-format file of https://github.com/neutronpy/neutronpy (MIT).
     """
     path = Path(path)
-    lines = read_text(path).split("\n")
+    text = read_text(path)
+    lines = text.split("\n")
     header = re.match(r"\s*(\d+)\s+(\d+)\s*$", lines[0])
     if not header:
         raise ValueError(f"{path.name}: the first line must hold detectors and energy bins")
@@ -170,21 +174,24 @@ def read_isis_spe(path, detectors=None, ei: float | None = None) -> list[Table]:
         meta["Ei"] = float(ei)
     table = _map(axis, unit, values, _centres(path, energies, ne), signal, error, ei, meta=meta)
     table.notes += notes
+    note_unended(text, [table])
     return [table]
 
 
 # ----------------------------------------------------------------------------- HDF5
 
+@contextmanager
 def _hdf5(path):
+    """The open file. What h5py raises for a damaged one, while it is opened or while it is read
+    inside the ``with`` block, is a ValueError that names the file."""
     try:
         import h5py
     except ImportError:
         raise ValueError(f"{path.name}: reading it needs h5py (pip install h5py)") from None
-    try:
+    with hdf5_errors(path):
         check_heaps(path)
-        return h5py.File(path, "r")
-    except OSError as error:
-        raise ValueError(f"{path.name}: not a readable HDF5 file ({error})") from None
+        with h5py.File(path, "r") as file:
+            yield file
 
 
 def _child(path, group, name: str):
@@ -209,6 +216,8 @@ def _child(path, group, name: str):
 
 def _size(path, item) -> int:
     """Number of elements of a numeric dataset, checked against the limit."""
+    if not hasattr(item, "shape"):
+        raise ValueError(f"{path.name}: {item.name} is not a dataset")
     size = 1
     for n in item.shape if item.shape is not None else (0,):
         size *= int(n)
@@ -259,7 +268,7 @@ def _others(entry, used: tuple[str, ...]) -> tuple[dict, str]:
             item = group[key]
             if isinstance(item, h5py.Group):
                 stack.append((name + "/", item))
-            elif item.shape is not None \
+            elif isinstance(item, h5py.Dataset) and item.shape is not None \
                     and item.size == 1 and item.dtype.kind in "fiuSO" \
                     and item.dtype.itemsize <= 10_000 and item.chunks is None:
                 value = item[()]
@@ -273,8 +282,6 @@ def _others(entry, used: tuple[str, ...]) -> tuple[dict, str]:
 
 def _geometry(path, entry, fixed: np.ndarray, spectra: int, stated: str | None):
     """(ei, ef, note) of an NXspe entry: what the fixed energy is and so how to get |Q|."""
-    if stated not in (None, "direct", "indirect"):
-        raise ValueError("geometry is 'direct' or 'indirect'")
     good = bool(np.all(np.isfinite(fixed) & (fixed > 0)))
     if stated == "indirect":
         if good and fixed.size in (1, spectra):
@@ -329,6 +336,8 @@ def read_nxspe(path, geometry: str | None = None) -> list[Table]:
     shapes and the marking of the geometry as in Mantid's LoadNXSPE and SaveNXSPE. Tested on a file
     written here by the definition and, not stored here, on two files of the Mantid test data.
     """
+    if geometry not in (None, "direct", "indirect"):            # before the file is opened
+        raise ValueError("geometry is 'direct' or 'indirect'")
     path = Path(path)
     tables, total = [], 0
     with _hdf5(path) as file:
@@ -363,7 +372,7 @@ def read_nxspe(path, geometry: str | None = None) -> list[Table]:
             for key, column_unit in (("azimuthal", "deg"), ("polar_width", "deg"),
                                      ("azimuthal_width", "deg"), ("distance", "m")):
                 column = _child(path, data, key)
-                if column is not None and column.shape == polar.shape:
+                if getattr(column, "shape", None) == polar.shape:
                     column_unit = _string(column.attrs.get("units", column_unit))
                     extra[key] = (_dataset(path, data, key), column_unit)
                     used.append(f"data/{key}")
@@ -419,6 +428,8 @@ def _bin_masks(path, group, values, errors) -> str:
 def _workspace(path, entry, group, name) -> Table:
     values, errors = _dataset(path, group, "values"), _dataset(path, group, "errors")
     x, y_item = _dataset(path, group, "axis1"), _child(path, group, "axis2")
+    if y_item is not None and not hasattr(y_item, "shape"):
+        raise ValueError(f"{path.name}: {y_item.name} is not a dataset")
     if values.ndim != 2 or errors.shape != values.shape:
         raise ValueError(f"{path.name}: values and errors do not fit together")
     n, m = values.shape
@@ -472,7 +483,7 @@ def _workspace(path, entry, group, name) -> Table:
     columns["dI"], units["dI"] = errors.ravel(), unit
     used = ["values", "errors", "axis1", "axis2", "masked_spectra", "masked_bins", "mask_weights"]
     widths = _child(path, group, "xerrors")
-    if widths is not None and widths.shape == (n, m):
+    if getattr(widths, "shape", None) == (n, m):
         columns[f"d{xname}"] = _dataset(path, group, "xerrors").ravel()
         units[f"d{xname}"] = xlabel
         used.append("xerrors")
@@ -533,7 +544,8 @@ def read_dave_grp(path) -> list[Table]:
     """
     path = Path(path)
     blocks: list[tuple[str, list[list[float]]]] = []
-    for line in read_text(path).split("\n"):
+    text = read_text(path)
+    for line in text.split("\n"):
         line = line.strip()
         if line.startswith("#"):
             blocks.append((line.lstrip("# "), []))
@@ -574,8 +586,10 @@ def read_dave_grp(path) -> list[Table]:
     signal[empty], error[empty] = np.nan, np.nan
     notes = [f"{empty.sum()} points written as 0 0 are nan"] if empty.any() else []
     columns = {yname: np.repeat(y, nx), xname: np.tile(x, ny), "I": signal, "dI": error}
-    return [Table(columns, {yname: yunit, xname: xunit},
-                  meta={"comments": comments} if comments else {}, notes=notes)]
+    tables = [Table(columns, {yname: yunit, xname: xunit},
+                    meta={"comments": comments} if comments else {}, notes=notes)]
+    note_unended(text, tables)
+    return tables
 
 
 # ----------------------------------------------------------------------------- triple axis
@@ -604,6 +618,24 @@ def _scan(path, names: list[str], rows: list[list[str]], meta: dict) -> list[Tab
     return [Table(columns, meta=meta, text=text, notes=notes)]
 
 
+def _count_note(table: Table, name: str, planned: int | None = None, repeats: bool = False) -> None:
+    """The column that numbers the points of a scan tells of lines that are lost, and so does the
+    number of points that the command of the scan asks for. With ``repeats`` a point may stand on
+    several lines, one for each polarisation."""
+    if name not in table.columns:
+        points = len(table)
+    else:
+        step = np.diff(table[name], prepend=0.0)
+        points = len(np.unique(table[name]))
+        if step[0] != 1 or not np.isin(step[1:], (0, 1) if repeats else 1).all():
+            table.notes.append(f"the point numbers in column {name!r} do not count 1, 2, 3, ...: "
+                               "lines are missing or damaged")
+    if planned is not None and points != planned:
+        table.notes.append(f"the command asks for NP = {planned} points and the file holds "
+                           f"{points}: the scan was stopped or is still running, or lines are "
+                           "missing")
+
+
 @reader("ill-tas", title="ILL triple-axis ASCII",
         sniff=lambda head: b"ILL TAS data" in head)
 @only_value_error
@@ -616,7 +648,8 @@ def read_ill_tas(path) -> list[Table]:
     Tested on a real file of https://github.com/neutronpy/neutronpy (MIT).
     """
     path = Path(path)
-    lines = read_text(path).split("\n")
+    text = read_text(path)
+    lines = text.split("\n")
     start = next((i for i, s in enumerate(lines) if s.startswith("DATA_:")), None)
     if start is None or start + 2 > len(lines):
         raise ValueError(f"{path.name}: no DATA_: section")
@@ -638,6 +671,10 @@ def read_ill_tas(path) -> list[Table]:
         meta["after the data"] = "\n".join(after)
     if len(units) == 1 and "EN" in tables[0].columns:
         tables[0].units["EN"] = units.pop()
+    command = " ".join(s[6:] for s in lines[:start] if s.startswith("COMND:"))
+    planned = re.search(r"\bNP\s+(\d+)\b", command, re.I)
+    _count_note(tables[0], "PNT", int(planned[1]) if planned else None, repeats=True)
+    note_unended(text, tables)
     return tables
 
 
@@ -653,7 +690,8 @@ def read_spice(path) -> list[Table]:
     """
     path = Path(path)
     meta, names, rows, comments, expect = {}, [], [], [], False
-    for line in read_text(path).split("\n"):
+    text = read_text(path)
+    for line in text.split("\n"):
         if line.startswith("#"):
             body = line[1:].strip()
             if expect:
@@ -669,7 +707,13 @@ def read_spice(path) -> list[Table]:
             rows.append(line.split())
     if comments:
         meta["comments"] = comments
-    return _scan(path, names, rows, meta)
+    tables = _scan(path, names, rows, meta)
+    _count_note(tables[0], "Pt.")
+    if not any("scan completed" in comment for comment in comments):
+        tables[0].notes.append("no closing line \"scan completed\": the scan was stopped or is still "
+                               "running, or the file was cut")
+    note_unended(text, tables)
+    return tables
 
 
 @reader("nist-ice", title="NIST ICE scan", extensions=(".bt4", ".bt7", ".bt9", ".ng5"),
@@ -696,4 +740,10 @@ def read_nist_ice(path) -> list[Table]:
                 keep(meta, key, value.strip())
         elif line.strip():
             rows.append(line.split())
-    return _scan(path, names, rows, meta)
+    tables = _scan(path, names, rows, meta)
+    planned = meta.get("Npoints", "")
+    if planned.isdigit() and int(planned) != len(rows):
+        tables[0].notes.append(f"the header states {planned} points and the file holds {len(rows)}: "
+                               "the scan was stopped, or lines are missing")
+    note_unended(text, tables)
+    return tables
