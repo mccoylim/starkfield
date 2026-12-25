@@ -13,7 +13,7 @@ from pathlib import Path
 
 SDIST_FOLDERS = ("benchmarks", "docs", "examples", "src", "tests", "tools")
 SDIST_FILES = ("CHANGELOG.md", "CITATION.cff", "CONTRIBUTING.md", "DESIGN.md", "LICENSE",
-               "README.md", "THIRD_PARTY_NOTICES.md", "pyproject.toml")
+               "README.md", "THIRD_PARTY_NOTICES.md", "conftest.py", "pyproject.toml")
 NOTICES = ("LICENSE", "THIRD_PARTY_NOTICES.md")
 LEFT_OUT = (".pyc", ".aux", ".log", ".out", ".toc")
 # what setuptools adds to a source distribution by itself
@@ -74,8 +74,14 @@ def smoke(checkout: Path) -> None:
     data = [p.relative_to(source) for p in (source / "data").rglob("*") if p.is_file()]
     require({p.as_posix() for p in data if not (installed / p).is_file()}, "data not installed")
     modules = [m.name for m in pkgutil.walk_packages(starkfield.__path__, "starkfield.")]
+    no_qt = []
     for name in modules:
-        importlib.import_module(name)
+        try:
+            importlib.import_module(name)
+        except ModuleNotFoundError as error:        # the desktop program is an extra of its own
+            if not name.startswith("starkfield.gui.") or error.name not in ("PySide6", "pyqtgraph"):
+                raise
+            no_qt.append(name)
 
     # one look into every kind of data file
     from starkfield.formfactor import form_factor
@@ -100,6 +106,7 @@ def smoke(checkout: Path) -> None:
             subprocess.run([program, *command], check=True, cwd=folder,
                            stdout=subprocess.DEVNULL)
     print(f"starkfield {starkfield.__version__} at {installed}: {len(modules)} modules, "
+          f"{len(no_qt)} of them left out without Qt, "
           f"{len(data)} data files, command line runs")
 
 
