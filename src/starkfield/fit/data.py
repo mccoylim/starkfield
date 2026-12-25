@@ -872,6 +872,16 @@ class DataResult(FitResult):
         return self.state == "single" and not self.misfit
 
     @property
+    def aic(self) -> float:
+        """nan if a sigma is estimated: chi2 then follows from the number of points."""
+        return super().aic if all(s.known for s in self.problem.data) else math.nan
+
+    @property
+    def bic(self) -> float:
+        """nan if a sigma is estimated, see ``aic``."""
+        return super().bic if all(s.known for s in self.problem.data) else math.nan
+
+    @property
     def unscaled_errors(self) -> dict[str, float]:
         """Errors from the sigmas alone, as if the model missed nothing; nan where ``errors``
         are."""

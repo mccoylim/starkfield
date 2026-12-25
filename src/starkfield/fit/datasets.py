@@ -457,7 +457,8 @@ class OpticalSpectrum(_Spectrum):
     state. upper : the emitting multiplet or window, required for emission.
     fwhm (Gaussian), gamma (Lorentzian), shift (added to all calculated energies, e.g. for the
     error of the free-ion energy of a multiplet) : in cm^-1; None fits them.
-    background : None, "constant" or "linear".
+    background : None, "constant" or "linear". Stimulated emission is not subtracted from an
+    absorption: with ``A`` that matters only for lines at energies of a few k_B T.
     """
 
     _per_datum = (*_Spectrum._per_datum, "per_axis")
@@ -530,8 +531,10 @@ class OpticalSpectrum(_Spectrum):
         if direction is None:
             raise ValueError(f"{self.name}: give k, the magnetic-dipole amplitude depends on it")
         cross = np.cross(direction, e)
-        return [f_local * np.tensordot(e, electric, 1)
-                + length * sum(c * m for c, m in zip(cross, magnetic))]
+        op = (f_local * np.tensordot(e, electric, 1)
+              + length * sum(c * m for c, m in zip(cross, magnetic)))
+        # emission of a photon (k, E) has the conjugate amplitude of its absorption
+        return [op.conj().T if self.emission else op]
 
     def _mask(self, model):
         if self.window is None:
@@ -604,9 +607,10 @@ class NeutronSpectrum(_Spectrum):
     """Inelastic neutron intensity against energy transfer, as
     :meth:`starkfield.neutron.Neutron.spectrum` calculates it (dipole approximation).
 
-    energy : transfer in ``unit`` ("meV", "cm^-1", "K", "THz", "GHz"); widths and shift are in the
-    same unit. intensity : in mb/sr/meV/ion with ``absolute=True``, else any unit (a scale is
-    fitted). T : K. Ei : incident energy; None: the data are taken as already multiplied by k_i/k_f.
+    energy : transfer in ``unit`` ("meV", "cm^-1", "K", "THz", "GHz"); the widths and shifts
+    given here are in the same unit, fitted ones come out in meV. intensity : in mb/sr/meV/ion with
+    ``absolute=True``, else any unit (a scale is fitted). T : K. Ei : incident energy; None: the
+    data are taken as already multiplied by k_i/k_f.
     Q : |Q| in 1/angstrom, or (Qmin, Qmax): the factors of the matrix elements are then averaged
     uniformly over the range. form_factor : an ion with tabulated <j0>, <j2>, or a function f(Q);
     default: the ion of the model if Q is not 0. msd : <u^2> in angstrom^2. direction : of Q in
@@ -644,6 +648,8 @@ class NeutronSpectrum(_Spectrum):
         self.direction = None if direction is None else _unit(direction)
         if direction is None:
             self.notes.append(f"{name}: no direction, so a powder average.")
+        if np.ndim(Q) and np.shape(Q) != (2,):
+            raise ValueError(f"{name}: Q is one number or a range (Qmin, Qmax)")
         Q = np.linspace(*Q, 21) if np.ndim(Q) else np.array([float(Q)])
         self.Q, self.form_factor, self.msd = Q, form_factor, float(msd)
         self._resolution = None
@@ -1146,8 +1152,9 @@ class GValues(DataSet):
     in the order of the energies at the parameters of each step. Where that level is not a doublet
     (a singlet of a non-Kramers ion, at parameters on the way) the doublet nearest to it in energy
     is taken; the result says so if this holds at the solution.
-    A site without any doublet (an even number of electrons and a group without two-dimensional
-    representations, as C2v or no group) raises ``ValueError``.
+    A site without any doublet raises ``ValueError``: an even number of electrons and a group
+    without two-dimensional representations (as C2v or no group), or a cubic site where all levels
+    are four-fold (Cr3+ in Oh).
 
     A quasi-doublet (two singlets close in energy, as Tb3+ or Ho3+ often have) is not supported:
     give its splitting with :class:`Levels`, and its moment with magnetisation or EPR data.
@@ -1179,6 +1186,11 @@ class GValues(DataSet):
         asked = index[min(max(number + len(index) if number < 0 else number, 0), len(index) - 1)]
         doublets = np.flatnonzero(scheme.degeneracy == 2)
         energies = scheme.energies
+        if not len(doublets) and model.ion.n % 2:
+            raise ValueError(
+                f"{self.name}: no level of {model.ion.name} is a doublet: on this cubic site all "
+                "are four-fold, and a four-fold level has no single |g| per direction. Give "
+                "magnetisation or EPR data instead.")
         if not len(doublets):           # levels go by irreps: the same at all parameters
             group = model.hamiltonian.group.name if model.hamiltonian.group else "none"
             raise ValueError(
@@ -1227,8 +1239,9 @@ class ResonanceFields(DataSet):
     or one for all. frequency : GHz. T : K. Each observed field is compared with the nearest
     calculated resonance (:func:`~starkfield.epr.resonance_fields`) whose intensity is at least
     1e-3 of the strongest in that direction; a field without any counts as ``b_max`` (default 1.5
-    times the largest observed field + 0.2 T). The states within 3000 cm^-1 of the ground state
-    are diagonalised in the field, the others act on them in second order, as for the bulk kinds.
+    times the largest observed field + 0.2 T). The states from the ground
+    state up to the next gap between levels above 3000 cm^-1 are diagonalised in the field, the
+    others act on them in second order, as for the bulk kinds.
     """
 
     _per_datum = (*DataSet._per_datum, "directions")

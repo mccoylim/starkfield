@@ -540,11 +540,13 @@ be compared.
   The sigma of the susceptibility is estimated in all four. z is the difference in chi^2 over its
   scatter. With estimated sigmas and the factor, the z of the next solution is below the limit of 2,
   but a solution is listed only if it also describes every data set that the best one describes, and
-  this one misses the 1.8 K spectrum. The sigma of that spectrum was estimated from Model 2 itself,
-  so this is not evidence against Model 1. "single" means that the search found one solution, not
-  that the parameters are determined (`determined` is False in every run). Without the factor the
-  last row is fragile: with one point more in each spectrum, one seed of the three gave "several"
-  with five solutions, the best near neither published model.
+  this one misses the 1.8 K spectrum. For an estimated sigma that is judged by how far neighbouring
+  residuals go together: 1.93, just above the limit of 1.72 (Model 2: 1.40). So small a difference is
+  weak evidence against Model 1; by the same measure both models miss the 100 K spectrum (2.97 and
+  2.06, limit 1.50). "single" means that the search found one solution, not that the parameters are
+  determined (`determined` is False in every run). Without the factor the last row is fragile: with
+  one point more in each spectrum, one seed of the three gave "several" with five solutions, the
+  best near neither published model.
 - **The sigma of the susceptibility.** Its file states none: starkfield estimates one and warns that
   its weight against the cuts is then uncertain; a given 0.005 emu/mol instead changes no parameter
   by more than 0.3 %. It was measured at 1 T and is calculated in zero field, which changes no

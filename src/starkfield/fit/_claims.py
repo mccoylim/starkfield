@@ -167,9 +167,14 @@ def state_text(result, searched: str, otherwise: str) -> str:
         text = (f"no acceptable fit was found, so no error bars are given: {'; '.join(why)}. "
                 f"Check the ion, the point group and the units of the data; or {_ADVICE}.")
         return " ".join(filter(None, [text, _next_text(result)]))
+    if result.misfit:                       # nothing is "determined" by a model that misses data
+        otherwise = otherwise.replace("The others are determined to first order by the data for",
+                                      "Near this solution the data fix the others for")
     if result.state == "open":
         text = otherwise
     elif result.state == "single":
+        if result.misfit and otherwise.startswith("all determined"):
+            otherwise = "the data fix all parameters near this solution."
         text = f"{otherwise} {_SEARCHED[searched]}"
         if result.misfit:
             text += f" A better one may have been missed: {_ADVICE}."

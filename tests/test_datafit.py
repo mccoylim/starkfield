@@ -19,7 +19,7 @@ from scipy.optimize import brentq
 from starkfield import Hamiltonian, Ion, free_ion, magnetism
 from starkfield.constants import G_S, GHZ, K_B, MEV, MU_B
 from starkfield.field import convert, rotate
-from starkfield.fit import _claims, _rivals, data as fitdata
+from starkfield.fit import _claims, _model, _rivals, data as fitdata
 from starkfield.fit import datasets as ds
 from starkfield.fit._core import Search, _distinct, central_difference, refine
 from starkfield.fit.result import Optimality, _at_bound
@@ -918,6 +918,85 @@ def test_a_window_without_states(erbium, keywords, A):
     assert any("no state in the window" in note for note in data.notes)
 
 
+@pytest.mark.parametrize("kind", ["emission", "absorption"])
+def test_circular_polarisation_as_in_the_optical_module(kind):
+    """On a chiral site the two circular polarisations differ also without a field; the reference is
+    the exact line list of starkfield.optical."""
+    h, fi = Hamiltonian(Ion("Er3+", basis="term"), "C4"), free_ion("Er3+")
+    cf = {"B20": 200.0, "B40": -500.0, "B44": 300.0, "B60": 100.0, "B64": 250.0, "B64i": 200.0}
+    A = {"A210": 1e-10, "A230": 2e-10, "A430": -1e-10, "A450": 2e-10, "A454": 3e-10, "A454i": 1e-10}
+    model, nu = Model(h, fi | cf, ["B20"]), np.linspace(5000.0, 7500.0, 500)
+    low, high = (-1.0, 3000.0), (5000.0, 8000.0)
+    window = {"upper": high} if kind == "emission" else {"initial": low}
+    curves, wanted = [], []
+    for pol in "+-":
+        data = ds.OpticalSpectrum(nu, np.ones(500), 60.0, kind=kind, fwhm=15.0, A=A, pol=pol,
+                                  **window)
+        curve = data.curve(model, {}).columns[:, 0]
+        lines = Transitions(model.scheme, A=A, group=h.group).lines(
+            kind, pol=pol, initial=high if kind == "emission" else low)
+        spectrum = emission_spectrum if kind == "emission" else absorption_spectrum
+        exact = spectrum(lines, nu, 60.0, fwhm=15.0)
+        curves.append(curve / curve.max())
+        wanted.append(exact / exact.max())
+    np.testing.assert_allclose(curves, wanted, atol=1e-4)
+    assert np.abs(wanted[0] - wanted[1]).max() > 0.02
+
+
+@pytest.mark.parametrize("Q", [[2.0], [1.0, 2.0, 3.0]])
+def test_q_is_a_number_or_a_range(Q):
+    E = np.linspace(5.0, 60.0, 30)
+    with pytest.raises(ValueError, match="range"):
+        ds.NeutronSpectrum(E, np.ones(30), T=5.0, Q=Q)
+
+
+def test_g_values_of_a_site_with_quartets_only():
+    h = Hamiltonian(Ion("Cr3+", basis="multiplet"), "Oh")
+    with pytest.raises(ValueError, match="four-fold"):
+        ds.GValues([2.0], ["z"]).physics(Model(h, {"B40": 100.0}, ["B40"]), {})
+
+
+def test_the_cut_of_the_low_states_avoids_close_levels():
+    """Two levels 0.002 cm^-1 apart around 3000 cm^-1: with the cut between them their second-order
+    term put a state at 3000 cm^-1 below the ground state."""
+    h = Hamiltonian(Ion("Tm3+", basis="multiplet"), "C2v")
+    cf = {"B20": 300.0, "B22": 80.0, "B40": -200.0, "B44": 500.0, "B60": 150.0, "B62": 90.0}
+    e = h.solve(cf).states
+    gaps = np.diff(e)
+    j = int(np.argmin(np.where(gaps > 1e-6, gaps, np.inf)))       # the closest pair of levels
+    model = Model(h, cf, ["B20"])
+    cut = (e[j] + e[j + 1]) / 2 - e[0]
+    low = model.low(cut)
+    assert len(low.index) != j + 1
+    above, last = np.append(e - e[0], np.inf), len(low.index) - 1
+    assert above[last] >= cut - gaps[j] and above[last + 1] - above[last] >= 50.0
+
+
+@pytest.mark.parametrize("levels, last", [
+    ([0, 100, 140, 200, 260], 2),            # 40 is too narrow, 60 is the first of at least 50
+    ([0, 100, 130, 170, 190, 220, 590, 700], 5),    # after 220
+    ([0, *range(90, 700, 30)], 1),           # none of 50 within 500: the first of the widest
+    ([0, 90, 120, 165, *range(190, 700, 25)], 2),           # none of 50: the widest is 45
+    ([0, 100], 1),                           # nothing above the cut
+    ([0, 100, 700], 1)])
+def test_the_gap_that_the_cut_goes_to(monkeypatch, levels, last):
+    """Cut at 100 cm^-1: the last state that is diagonalised."""
+    model = SimpleNamespace(energies=np.array(levels, float) + 7.0, _low={})
+    monkeypatch.setattr(_model, "Low", lambda model, index: index)
+    assert Model.low(model, 100.0).tolist() == list(range(last + 1))
+
+
+def test_no_information_criterion_with_an_estimated_sigma(ytterbium):
+    h, truth, exact = ytterbium
+    y = exact["chi"] * (1 + 0.01 * np.random.default_rng(2).standard_normal(len(exact["chi"])))
+    for sigma, known in ((None, False), (0.01 * y, True)):
+        fit = DataFit(h, [ds.Levels([0, *exact["levels"]], 1.0),
+                          ds.Susceptibility(exact["T"], y, sigma)], truth)
+        result = fit.fit("lm", start=near(fit, truth, 1.001))
+        assert np.isfinite([result.aic, result.bic]).tolist() == [known, known]
+        assert (result.to_dict()["aic"] is not None) == known
+
+
 def test_g_values_where_the_level_is_not_a_doublet():
     """Tm3+ in D3d: at 1.6 times the field, level 1 is a singlet; the fit raised there."""
     h = Hamiltonian(Ion("Tm3+", basis="multiplet"), "D3d")
@@ -1387,6 +1466,10 @@ def test_the_words_of_a_result_name_no_code(axial_yb, ytterbium):
             if result.misfit and state != "failed":
                 assert re.search(r"itself\. [A-Z]", words)
     assert near_.misfit
+    for method in ("none", "one"):              # a parameter at a bound, and a misfit
+        words = _claims.state_text(near_, method, "B20: at a bound, no error bar. The others are "
+                                   "determined to first order by the data for these fixed values.")
+        assert "determined" not in words and "the data fix the others for these" in words
     none = replace(near_, state="open", identifiability=replace(
         near_.identifiability, undetermined=[{"B20": 1.0}]))
     words = _claims.state_text(none, "none", "not determined, no error bars.")

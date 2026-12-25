@@ -5,8 +5,8 @@ perturbation theory: dE_n = <n|dH|n> (mean over equal states) and |dn> = sum_m |
 X_mn = <m|dH|n>/(E_n - E_m), zero between equal states. Every quantity used here is a sum over
 whole sets of equal states, so it does not depend on the basis chosen inside them.
 
-In a field (:class:`Low`) the states up to a cut above the ground state are diagonalised and all
-others act in second order,
+In a field (:class:`Low`) the states up to a cut above the ground state, placed in a gap between the
+levels, are diagonalised and all others act in second order,
 
     H(B) = E + mu_B B.Z - mu_B^2 sum_ab B_a B_b T_ab,   Z = k L + g_s S,
     T_ab = sum_q Z_a|q><q|Z_b/(E_q - E)          (q above the cut),
@@ -35,6 +35,7 @@ from ..magnetism import zeeman_operators
 
 _CHUNK = 256                 # field points contracted at once
 _KEEP = 2_000_000            # largest number of eigenvector components kept for the derivative
+_APART, _FURTHER = 50.0, 500.0       # cm^-1, see Model.low
 _NUDGE = 1e-8                # cm^-1: how far parameters are moved off an exact degeneracy
 
 
@@ -118,8 +119,17 @@ class Model:
         return p, -p * (self.dE - (self.dE @ p)[:, None]) / (K_B * T)
 
     def low(self, cut: float) -> Low:
-        """The states up to ``cut`` cm^-1 above the ground state, see :class:`Low`."""
-        index = np.flatnonzero(self.energies - self.energies.min() <= cut)
+        """The states up to about ``cut`` cm^-1 above the ground state, see :class:`Low`. Second
+        order fails between two states close to each other, one on each side of the cut. So it
+        goes to the first gap of ``_APART`` at or above ``cut``; without one within ``_FURTHER``,
+        to the widest gap there."""
+        above = np.sort(self.energies - self.energies.min())
+        first = int(np.searchsorted(above, cut, side="right"))
+        last = int(np.searchsorted(above, cut + _FURTHER, side="right"))
+        gaps = np.append(above, np.inf)[first:last + 1] - above[first - 1:last]
+        wide = np.flatnonzero(gaps >= _APART)
+        count = first + int(wide[0] if len(wide) else gaps.argmax())
+        index = np.flatnonzero(self.energies - self.energies.min() <= above[count - 1])
         if len(index) not in self._low:
             self._low[len(index)] = Low(self, index)
         return self._low[len(index)]
