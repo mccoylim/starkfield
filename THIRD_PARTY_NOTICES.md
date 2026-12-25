@@ -53,6 +53,13 @@ International, https://creativecommons.org/licenses/by/4.0/. Changes made: three
 c, pi with B || b), cropped to 205-300 GHz and to B = 0-0.85 T (c) or 1.8-3.0 T (b), mean of 5 frequency pixels, stored as
 16-bit floats, by `tools/make_ndgao3_fieldmap.py`. The authors do not endorse starkfield or this use.
 
+## KErSe2 data (GPL-3.0)
+
+The data files in `examples/literature/kerse2` are those of A. Scheie, V. O. Garlea, L. D. Sanjeewa,
+J. Xing and A. S. Sefat, Phys. Rev. B 101, 144432 (2020), doi:10.1103/PhysRevB.101.144432, taken from the
+PyCrystalField repository above (GPL-3.0). `SOURCES.md` there lists file by file the source, the
+checksum and the changes. The authors do not endorse starkfield or this use.
+
 ## Test files of the optical and neutron readers
 
 The files in `tests/data/optical` and `tests/data/neutron` belong to other projects; the `SOURCES.md` in each folder

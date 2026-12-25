@@ -1,0 +1,10 @@
+{"format": "starkfield-problem", "version": 2, "ion": "Er3+", "basis": "multiplet", "group": "D3d",
+ "unit": "meV", "convention": "stevens",
+ "parameters": {"B20": -2.773e-2, "B40": -3.987e-4, "B43": -1.416e-2, "B60": 3.152e-6, "B63": -7.616e-6, "B66": 3.275e-5},
+ "free": ["B20", "B40", "B43", "B60", "B63", "B66"],
+ "data": [
+  {"name": "cold", "file": "cuts_ei9mev_1p6K.txt", "recipe": "hyspec_cut_cold.json", "set": {"T": 1.8, "calibration": 1.000391}},
+  {"name": "warm", "file": "cuts_ei9mev_15K.txt", "recipe": "hyspec_cut.json", "set": {"T": 15, "calibration": 1.003255}},
+  {"name": "hot", "file": "cuts_ei9mev_100K.txt", "recipe": "hyspec_cut.json", "set": {"T": 100, "calibration": 1.0217}},
+  {"name": "chi", "file": "MT.dat", "recipe": "chi_powder.json"}
+ ]}

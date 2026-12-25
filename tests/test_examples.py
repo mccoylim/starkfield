@@ -4,6 +4,7 @@ Each script's main() runs once; tolerances are the digits printed. The three lon
 the --full runs are marked slow.
 """
 import contextlib
+import hashlib
 import io
 import json
 import runpy
@@ -935,3 +936,94 @@ def test_yb_caf2_internal_strain_moves_the_ratio_only():
         x, y = ns["coefficients"](scheme, env, S, internal={"xy": u}, shielding=False)
         assert y == pytest.approx(bare[1], rel=1e-6)
         close(x / y, ratio)
+
+
+def test_kerse2_files_are_the_authors():
+    """The data files are unchanged: their checksums are those of SOURCES.md."""
+    folder = EXAMPLES / "literature" / "kerse2"
+    listed = {}
+    for line in (folder / "SOURCES.md").read_text(encoding="utf-8").splitlines():
+        cells = [c.strip() for c in line.split("|")]
+        if len(cells) > 5 and len(cells[4]) == 64:
+            listed[cells[1]] = cells[4]
+    assert len(listed) == 6
+    for name, checksum in listed.items():
+        assert hashlib.sha256((folder / name).read_bytes()).hexdigest() == checksum, name
+
+
+def test_kerse2_neutron():
+    """Scheie et al., PRB 101, 144432 (2020). Its errors are 1 to 25 % of the values (Table I).
+    With the energy correction the fits from the published sets land within 1 % of Table I and 2 %
+    of Table II; without it Table I comes out within 8 %. The recipes keep the authors' points."""
+    r = run("14_kerse2_neutron")
+    example = runpy.run_path(str(EXAMPLES / "14_kerse2_neutron.py"))
+    # Table IV: the low levels to 0.004 meV, the three high ones are printed to 0.1 meV
+    np.testing.assert_allclose(r["authors_levels"][:5], example["TABLE_IV"][:5], atol=0.004)
+    np.testing.assert_allclose(r["authors_levels"][5:], example["TABLE_IV"][5:], atol=0.05)
+    # the literature numbers as the paper prints them (Sec. III; Appendix B)
+    assert example["OBSERVED"] == [0.915, 3.504, 5.15, 5.56]
+    assert example["REDUCED_CHI2"] == (31.9, 29.8)
+    # the fitted points of the authors' notebook: 289, cut on the energy axis as measured
+    for calibrated in (True, False):
+        cuts = example["project"](calibrated).data_sets()[:3]
+        assert [len(cut.x) for cut in cuts] == [59, 115, 115]
+    # the printed g are 2<J>, without the Lande factor 6/5 of Er3+ (as the authors' code gives it)
+    np.testing.assert_allclose(r["authors_g"], 1.2 * np.array([6.0, 4.9]), atol=0.05)
+
+    for name, (value, _) in example["TABLE_I"].items():
+        assert abs(r["model1"]["values"][name]) == pytest.approx(abs(value), rel=0.01), name
+        assert abs(r["model1_raw"]["values"][name]) == pytest.approx(abs(value), rel=0.08), name
+    for name, value in example["TABLE_II"].items():
+        assert abs(r["model2"]["values"][name]) == pytest.approx(abs(value), rel=0.02), name
+    for label in ("model1", "model2"):
+        v = r[label]["values"]
+        assert v["B43"] * v["B63"] > 0 and (v["B20"] < 0) == (label == "model1")
+    assert np.all(np.abs(list(example["pulls"](r["model1"]).values())) < 1)
+    assert np.all(np.abs(list(example["pulls"](r["model1_raw"]).values())) < 2)
+
+    # the model misses the cuts: said, and the errors are enlarged for it
+    for label in ("model1", "model1_raw", "model2"):
+        assert {"cold", "warm", "hot"} <= set(r[label]["misfit"])
+        assert all(r[label]["errors"][n] > r[label]["unscaled"][n] for n in example["NAMES"])
+
+    # observed peaks: all within 0.05 meV with the correction; without it the fourth is not
+    observed = np.array(example["OBSERVED"])
+    assert np.all(np.abs(observed - r["model1"]["levels"][1:5]) < 0.05)
+    assert 0.05 < np.abs(observed - r["model1_raw"]["levels"][1:5]).max() < 0.07
+    close(r["model1"]["g"], [7.2, 5.9], 1)
+    np.testing.assert_allclose([r["model1"]["chi_rms"], r["model1_raw"]["chi_rms"]], 0.044,
+                               atol=0.002)
+    close([r["model1"]["cuts_reduced"], r["model1_raw"]["cuts_reduced"]], [53, 71], 0)
+    close(r["ratio"], 0.94)                 # the paper: 29.8 / 31.9
+    assert r["model2"]["g"][0] < 0.01
+    close(r["model2"]["g"][1], 11.6, 1)
+
+    # M(H) at 2 K, not fitted: measured, Model 1, Model 2 (mu_B per Er), H || ab (x) and c (z)
+    for key, printed in (("moment", {"x": [4.66, 4.31, 1.98], "z": [2.00, 2.67, 5.80]}),
+                         ("moment_top", {"x": [7.28, 6.55, 6.97], "z": [5.92, 6.12, 6.86]})):
+        for axis, values in printed.items():
+            np.testing.assert_allclose(r[key][axis], values, rtol=0, atol=0.01, err_msg=key + axis)
+    # the anisotropy at 1 T picks the easy plane; for H || ab at 5.4 T Model 2 is the closer one
+    for measured, one, two in r["moment"].values():
+        assert abs(one - measured) < abs(two - measured)
+    assert r["moment"]["x"][1] > r["moment"]["z"][1] and r["moment"]["x"][2] < r["moment"]["z"][2]
+    top = r["moment_top"]
+    assert abs(top["x"][2] - top["x"][0]) < abs(top["x"][1] - top["x"][0])
+    assert abs(top["z"][1] - top["z"][0]) < abs(top["z"][2] - top["z"][0])
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("seed", [0, 1, 2])
+def test_kerse2_without_start(seed):
+    """From no start value nothing is determined: both published models are listed, and the
+    powder data prefer Model 2."""
+    example = runpy.run_path(str(EXAMPLES / "14_kerse2_neutron.py"))
+    result = example["search"](seed)
+    assert result.state == "several" and not result.determined
+    second, first = result.solutions
+    assert second["chi2"] < first["chi2"]
+    for solution, table, tolerance in ((first, "TABLE_I", 0.01), (second, "TABLE_II", 0.02)):
+        for name, value in example[table].items():
+            value = value[0] if table == "TABLE_I" else value
+            found = abs(solution["params"][name] * example["TO_MEV"][name])
+            assert found == pytest.approx(abs(value), rel=tolerance), (table, name)

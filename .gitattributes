@@ -6,3 +6,4 @@ tests/data/** -text
 *.ttf binary
 *.woff2 binary
 src/starkfield/fonts/LICENSE-SourceSans3.md -text
+examples/literature/kerse2/** -text

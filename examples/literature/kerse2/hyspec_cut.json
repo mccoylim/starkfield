@@ -1,0 +1,12 @@
+{
+  "recipe": 1,
+  "title": "HYSPEC powder cut in energy transfer (MSlice text), KErSe2, Ei = 9 meV",
+  "kind": "neutron-spectrum",
+  "format": "text",
+  "columns": {"energy": "(Energy Transfer", "intensity": ")", "sigma": "(Error)"},
+  "steps": [{"step": "mask", "column": "@energy", "ranges": [[-11, -6.03], [-0.4, 0.61], [6.54, 9]]},
+            {"step": "scale", "column": "@energy", "factor": "ask:calibration"}],
+  "options": {"T": "ask:T", "Q": [1.5, 2.5], "resolution": [[-10, 0.6122], [10, 0.1131]],
+              "gamma": null, "shift": null, "background": "constant", "elastic": "fit",
+              "elastic_shift": 0.0}
+}

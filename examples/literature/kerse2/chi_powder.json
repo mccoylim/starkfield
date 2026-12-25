@@ -1,0 +1,9 @@
+{
+  "recipe": 1,
+  "title": "Powder M/H at 1 T from the authors' table MT.dat (columns 1 and 2), 20-300 K, modelled as the zero-field susceptibility",
+  "kind": "susceptibility",
+  "format": "text",
+  "columns": {"T": "column 1", "chi": "emu/mol Oe"},
+  "units": {"column 1": "K", "emu/mol Oe": "emu/mol"},
+  "steps": [{"step": "drop_missing"}, {"step": "crop", "column": "@T", "low": 20, "high": 300}]
+}

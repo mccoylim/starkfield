@@ -26,6 +26,7 @@ multiplet centre reproduces exactly; "dof" is informative levels minus centres a
 | 11 U3+:LaCl3 | Carnall 1989 (ANL-89/39) | calculated levels; rms, 82 levels | their calculated column: 25.15 | levels from their parameters to 1.26 rms; 25.26; 25.01 with their 17 parameters refitted | their fit comes out; ground g not reproduced (3.88, 2.15; EPR 4.153, 1.520) |
 | 12 Nd3+:NdGaO3, field maps | Hiraishi 2026 data, Novak 2013 field | slopes of optical lines, GHz/T | 13.58 (b, pi), 12.82 (c, pi), 23.20 (c, sigma), from the published field | ratios 0.93-1.00, 1.11-1.18, 0.93-1.04; R1 split 9.6-12.7 GHz at B = 0 if sigma and pi share a position without exchange | b pi agrees, c pi does not; moment and spin exchange not told apart; a bending c sigma branch is not explained |
 | 13 Yb3+:CaF2, uniaxial stress | Calvo 1974 | two stress coefficients of g, 10^-6 per kg/cm^2 | 2.10, -0.60 measured | point charges 3.65, -1.13; shielded 1.47, -0.43; nothing fitted | signs agree; ratio agrees if the ligands follow the crystal (internal strain not modelled); sizes are off by factors 0.7-1.9; the paper's trigonal calculation has a factor 2 |
+| 14 Er3+:KErSe2, neutron spectra and susceptibility | Scheie 2020, the authors' data files | six parameters, two minima | Tables I and II; reduced chi^2 31.9 and 29.8 (another count of points) | fits from them: Table I within 0.8 %, Table II within 1.6 %; neutron chi^2 ratio 0.94 | not determined: both fit; with the paper's temperature factor, added after the first fit |
 
 The parameter counts differ in case 3 (see there). In the other rows that compare rms, both sides
 have the same data and the same number of crystal-field parameters.
@@ -448,6 +449,112 @@ parameter is fitted, so both numbers are predictions (2 data, 0 free).
 The other rows of the paper's Table I (Er3+ in CeO2 and ThO2, Dy3+ in CaF2, Yb3+ in ThO2) need
 further constants and were not repeated.
 
+## 14. Er3+ in KErSe2, from the data files (`14_kerse2_neutron.py`)
+
+Scheie, Garlea, Sanjeewa, Xing and Sefat, Phys. Rev. B 101, 144432 (2020) (arXiv:2001.03175v3),
+fitted six Stevens parameters to powder neutron spectra at 1.8, 15 and 100 K. Their files are in
+`examples/literature/kerse2` (GPL-3.0): the energy cuts as their reduction software wrote them, the
+powder susceptibility and M(H) of a single crystal. Three recipes and a project file read them, so
+`starkfield fit` and `starkfield report` run on the project as it stands. All published numbers
+below are from that paper and the authors' code.
+
+**Nothing here is determined.** Two published parameter sets describe the powder data about equally
+well. The powder data prefer one of them, Model 2 (easy axis; Table II, Appendix B). The
+magnetisation of a single crystal, which is not fitted, favours the other, Model 1 (easy plane;
+Table I), the choice of the paper, by its anisotropy; for H along ab at 5.4 T Model 2 is closer.
+
+The fitted points are the authors' 289, and so are the Gaussian width and the temperature factor.
+Each spectrum has its own scale, shift, Lorentzian width, constant background and elastic line,
+which moves with the shift. The paper has one intensity factor and one energy shift for the three
+spectra and leaves the elastic line out; its text calls the background linear, its code has one
+constant per temperature, as here. The susceptibility (20-300 K) enters the same fit but carries
+almost no weight, chi^2 7 of 14238: its sigma is estimated, and its misfit is an offset (calculated
+4.3 % high on average, 4.4 % rms), not scatter.
+
+What would count as agreement was set before the first fit:
+
+| set before the first fit | outcome |
+|---|---|
+| the four observed levels within 0.05 meV | met with the temperature factor; without it E4 misses by 0.058 meV |
+| g_perp and g_z within two combined errors of 6.0(1) and 4.9(2) | not met as printed; met with g_J (below) |
+| B20, B40, B43 (magnitude), B60 and B66 within two combined errors of Table I | met (B63 is not significant there) |
+| the susceptibility above 20 K within 10 % rms, with no fitted scale | met: 4.4 % (Model 2: 4.5 %) |
+| M(H) at 2 K, H along ab, within 10 % at the highest field; H along c expected to disagree | met by Model 1, only just (9.97 % low at 5.4 T). Along c it is a third high at 1 T and within 4 % at 5.4 T |
+| the cuts followed with one intensity scale for the three temperatures | never tested: each spectrum has its own scale; they come out 8.62, 9.67 and 9.71 (in 1e-6), 13 % apart |
+
+| meV | E1 | E2 | E3 | E4 | chi^2/dof of the cuts |
+|---|---|---|---|---|---|
+| observed at 1.8 K (Sec. III) | 0.915 | 3.504 | 5.15 | 5.56 | |
+| Table IV | 0.903 | 3.491 | 5.134 | 5.538 | |
+| Table I in our code | 0.902 | 3.488 | 5.133 | 5.535 | |
+| our fit from Table I, with the temperature factor | 0.902 | 3.489 | 5.133 | 5.536 | 53 |
+| our fit from Table I, energy axes as measured | 0.890 | 3.468 | 5.101 | 5.502 | 71 |
+
+The last column counts the cuts alone, 289 points less 21 parameters. The paper's reduced chi^2 of
+31.9 cannot be compared with it: its code divides the chi^2 of the 289 fitted points by 540 - 16,
+all points of the files (on the fitted points it would be 61). Only the ratio of the two models can
+be compared.
+
+- **Model 1.** With the factor (every level energy falls as 1 - 2.17e-4 T, Appendix B; value from
+  the authors' notebook) all six parameters of the fit from Table I are within 0.8 % of it. With the
+  energy axes as measured they are within 8 %, inside the errors, but E4 misses the 0.05 meV. The
+  factor was added after the first fit, which used the axes as measured. The authors fitted it to
+  these same spectra, so landing on Table I with it repeats their fit and is not independent
+  evidence for that table. starkfield has no such parameter; the recipes scale the data.
+- **Model 2.** The fit from Table II ends within 1.6 % of it, with g_perp = 0 and g_z = 11.6. Its
+  neutron chi^2 is 0.94 times that of Model 1 (reduced chi^2 of Appendix B: 29.8 / 31.9 = 0.93). It
+  is fitted with the factor of Model 1; with its own, 2.03e-4, chi^2 is 13265 instead of 13325 and
+  no parameter changes by 0.2 %. The powder susceptibility cannot tell the two models apart.
+- **M(H)**, not fitted, in mu_B per Er at 2 K:
+
+  | | measured | Model 1 | Model 2 |
+  |---|---|---|---|
+  | H along ab, 1 T | 4.66 | 4.31 | 1.98 |
+  | H along c, 1 T | 2.00 | 2.67 | 5.80 |
+  | H along ab, 5.4 T | 7.28 | 6.55 | 6.97 |
+  | H along c, 5.4 T | 5.92 | 6.12 | 6.86 |
+
+  What favours Model 1 is the anisotropy at 1 T (more along ab than along c, as measured; Model 2
+  has it the other way round) and H along c at 5.4 T. For H along ab at 5.4 T Model 2 is the closer
+  one. Our model has no exchange between the ions; the paper adds molecular-field constants for the
+  differences that remain.
+- **g.** The printed g = 6.0(1) and 4.9(2) (Sec. IV) are 2<J> without the Lande factor g_J = 6/5 of
+  Er3+, confirmed in the authors' code of January 2020: `gtensor()` of PyCrystalField (commit
+  ef3582e of 2020-01-09, `PyCrystalField.py` line 1127) returns 2<J>, and cell 21 of their notebook
+  `KES_CEF_loopthrough-PlotResults.ipynb` prints 5.979 and 4.872 from it, then 6.0(1) and 4.9(2).
+  The g of Table I's parameters are 7.17 and 5.86, 6/5 of these. From the ground state of Eq. (2),
+  2 g_J <Jz> = 5.9.
+- **Misfit and errors.** chi^2/dof of 53 says that the statistical errors of the cuts are far
+  smaller than what the model leaves out. starkfield names the misfit and enlarges the errors, for
+  Model 1 to about half of those of Table I, which come from another rule (Appendix D). They do not
+  contain the error of the model.
+- **Without start values** (`--blind` and the slow test: 20 starts, seeds 0 to 2), as it comes out:
+
+  | sigmas of the cuts | temperature factor | result |
+  |---|---|---|
+  | given | with | "several", 3 of 3: Model 2, then Model 1 (chi^2 13325 and 14238, z = 0.8) |
+  | given | without | "several", 3 of 3: Model 2, then Model 1 (chi^2 17073 and 18992, z = 1.1) |
+  | estimated | with | "single", 3 of 3: near Model 2 (B20 9 %, B63 5 % from Table II). The next, near Model 1 (B63 10 % from Table I), is 45 behind in chi^2 (z = 1.84) and is not listed |
+  | estimated | without | "single", 3 of 3: near Model 2. The next, near Model 1, has z = 2.0 |
+
+  The sigma of the susceptibility is estimated in all four. z is the difference in chi^2 over its
+  scatter. With estimated sigmas and the factor, the z of the next solution is below the limit of 2,
+  but a solution is listed only if it also describes every data set that the best one describes, and
+  this one misses the 1.8 K spectrum. The sigma of that spectrum was estimated from Model 2 itself,
+  so this is not evidence against Model 1. "single" means that the search found one solution, not
+  that the parameters are determined (`determined` is False in every run). Without the factor the
+  last row is fragile: with one point more in each spectrum, one seed of the three gave "several"
+  with five solutions, the best near neither published model.
+- **The sigma of the susceptibility.** Its file states none: starkfield estimates one and warns that
+  its weight against the cuts is then uncertain; a given 0.005 emu/mol instead changes no parameter
+  by more than 0.3 %. It was measured at 1 T and is calculated in zero field, which changes no
+  parameter in the four digits printed and is more than 10 times faster.
+- **Other choices.** With a linear background the parameters change by 1.3 % at most. With a fitted
+  Gaussian width per spectrum instead of the authors' line the four observed levels move by less
+  than 0.01 meV, B63 by 16 % and B20 by 7 %, within the errors of Table I. With the position of
+  each elastic peak fitted too (`elastic_shift`) no parameter changes by more than 1.1 %; at 1.8 K,
+  where only one side of the peak is kept, it ends on its limit.
+
 ## What the papers say about their own fits
 
 | Paper | Objective and weights | Data counted | rms | Where |
@@ -467,6 +574,7 @@ further constants and were not repeated.
 | Novak 2013 | crystal field calculated, one adjustable hybridisation energy fixed beforehand | none fitted | none | arXiv:1306.5948, Sec. II B |
 | Hiraishi 2026 | no fit: line positions calculated from published parameters; one exchange constant adjusted | - | none | arXiv:2511.07747, Sec. III, Fig. 4 |
 | Calvo 1974 | A and B of dg/g = A sin^2(theta) + B fitted to the angular dependence; calculation by point charges, not fitted | 2 coefficients | none | Fig. 1, Eq. (2), Table I |
+| Scheie 2020 | reduced chi^2 of the neutron cuts; errors: the range of B20 over which chi^2 stays within one of its minimum, all else refitted | cuts at 1.8, 15 and 100 K | reduced chi^2 31.9, 29.8 (two models) | Appendices B and D |
 
 ## Not done
 
