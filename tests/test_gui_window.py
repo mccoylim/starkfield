@@ -12,6 +12,9 @@ from pathlib import Path
 
 import pytest
 
+from starkfield.gui import load_icu
+
+load_icu()
 pytest.importorskip("PySide6")
 pytest.importorskip("pyqtgraph")
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -2121,3 +2124,10 @@ def test_the_question_says_that_a_result_is_out_of_date(app, window, tmp_path, m
     MainWindow._ask(win)
     assert "out of date" not in seen[0] and "is out of date" in seen[1]
     assert all("in no report" in text for text in seen)
+
+
+def test_qt_starts_in_a_fresh_process():
+    """With Anaconda on Windows, Qt finds the wrong icuuc.dll unless that of the system is loaded."""
+    code = "from starkfield.gui import load_icu; load_icu(); import PySide6.QtCore, pyqtgraph"
+    done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
+    assert done.returncode == 0, done.stderr

@@ -6,10 +6,28 @@ modules need PySide6 and pyqtgraph. ``import starkfield`` loads none of this.
 """
 from __future__ import annotations
 
+import ctypes
+import os
+import sys
+
 __all__ = ["run"]
 
 INSTALL = ("the desktop program needs PySide6 and pyqtgraph; install them with: "
            "pip install \".[gui]\" in the folder of the starkfield sources")
+
+
+def load_icu() -> None:
+    """On Windows, load the ICU library of the system before Qt asks for it.
+
+    Anaconda has an older icuuc.dll of its own, which Python finds first: Qt then fails with "The
+    specified procedure could not be found".
+    """
+    if sys.platform == "win32":
+        try:
+            ctypes.WinDLL(os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32",
+                                       "icuuc.dll"))
+        except OSError:             # an old Windows without it: Qt reports what is missing
+            pass
 
 
 def run(project: str | None = None, theme: str = "system") -> int:
@@ -17,6 +35,7 @@ def run(project: str | None = None, theme: str = "system") -> int:
 
     theme : "system", "light" or "dark".
     """
+    load_icu()
     try:
         from .window import main
     except ImportError as error:
