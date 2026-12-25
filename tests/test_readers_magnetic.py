@@ -77,7 +77,7 @@ def test_sections_comments_and_blanks(tmp_path):
     (DAT.replace(",3,0.4,0.01", ",3,0."), "truncated"), (DAT.replace("0.4", "x"), "line 9"),
     (DAT.split("[Data]")[0], "no \\[Header\\]"), (DAT.split(",2,0.5")[0], "without data"),
     ('[Header]\nBYAPP,VSM\n[Data]\nComment,a\n,"' + "9" * 200_000 + '\n', "line 5"),
-])
+], ids=["cut", "word", "no header", "no data", "long number"])       # Windows limits names
 def test_bad_dat_files(tmp_path, content, message):
     path = tmp_path / "bad.dat"
     path.write_text(content)
