@@ -1090,6 +1090,15 @@ class DataFit:
         if h.ion.basis != "multiplet" and not any(
                 n in scalars and n != "E0" for n in [*constant, *names]):
             raise ValueError("give the free-ion parameters in params, e.g. free_ion('Er3+')")
+        for s in sets:          # no sigma can be estimated from a curve without any change
+            if s.known or s.axis is None or len(s) < 2:
+                continue
+            given = s.to_data(s.y)
+            if np.ptp(given) <= 1e-12 * np.abs(given).max():
+                raise ValueError(
+                    f"'{s.name}': all {len(s)} values to be fitted are equal ({given[0]:.6g}), so "
+                    "there is nothing to fit. Check which column of the file was read; if the "
+                    "signal really is flat, give its measurement error (sigma).")
         self.data = sets
         self._start_values = {n: values[n] for n in names if n in values}
         problem = self.problem = _DataProblem(h, sets, names, constant, tied, float(k))
@@ -1680,6 +1689,9 @@ def _result(problem: _DataProblem, found: Search, searched: str,
         misfit=problem.misfit(x, match), explained=problem.explained(x, match),
         unscaled_covariance=result.covariance)
     out.warnings += warnings
+    for s in problem.data:
+        if s.name in out.misfit:
+            out.warnings += s.after_fit(problem.own_values(x))
     for s in problem.data:
         if s.known or len(s) < 8 or not s.curves():
             continue
