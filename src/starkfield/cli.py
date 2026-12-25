@@ -1,7 +1,9 @@
-"""Command line: ``starkfield levels|fit|report|data|recipe|formats|symmetry|convert|spectrum|
+"""Command line: ``starkfield new|levels|fit|report|data|recipe|formats|symmetry|convert|spectrum|
 charges|template|gui``.
 
     starkfield template --out yb.txt            # an example problem file, to be edited
+    starkfield new --cif yb2ti2o7.cif --site Yb1 -o yb.json
+    starkfield new --ion Yb3+ --levels "2F7/2: 0 231 396 491" --unit cm^-1 --group D2d -o yb.json
     starkfield levels yb.txt --unit meV
     starkfield fit yb.txt --out fit.json --json --max-seconds 60 --workers 4
     starkfield data mh.dat                      # columns, units, header of a data file
@@ -28,6 +30,8 @@ import argparse
 import json
 import logging
 import math
+import os
+import re
 import sys
 from fractions import Fraction
 from pathlib import Path
@@ -343,16 +347,84 @@ def _spectrum(args) -> str:
                      + [f"{a:.6f} {b:.6e}" for a, b in zip(x, y)])
 
 
+#: options of 'new' that belong to one source only: option -> the source
+_NEW_ONLY = {"site": "cif", "charge": "cif", "rmax": "cif", "block": "cif",
+             "convention": "parameters", "basis": "parameters"}
+
+
+def _level_lines(items: list[str]):
+    """The levels of --levels: lines as in a problem file, or one file that holds them."""
+    if len(items) == 1 and re.search(r"\.[A-Za-z]\w*$", items[0]) and not os.path.isfile(items[0]):
+        raise ValueError(f"there is no file {items[0]!r}: give the path of a file with level lines, "
+                         "or the levels themselves, as in '4I15/2: 0 38 41'")
+    if len(items) == 1 and os.path.isfile(items[0]):
+        try:
+            text = Path(items[0]).read_text(encoding="utf-8-sig")
+        except UnicodeDecodeError:
+            raise ValueError(f"{items[0]} is not a text file: give a file with level lines, such "
+                             "as '4I15/2: 0 38 41', saved as plain text (UTF-8)") from None
+        items = [line for raw in text.splitlines()
+                 if (line := raw.split("#")[0].strip()) and line.lower() != "[levels]"]
+    data = {"levels": {}}
+    for line in items:
+        files._level_line(line if ":" in line else f": {line}", data)
+    levels = data["levels"]
+    if "" in levels and len(levels) > 1:
+        raise ValueError("either all level lines name their multiplet, or none does")
+    return levels.get("", levels)
+
+
+def _new(args) -> str:
+    from . import prepare
+    source = "cif" if args.cif else "parameters" if args.parameters else None
+    if args.cif and args.parameters or not (source or args.levels):
+        args.usage_error("start from --cif, from --parameters or from --levels alone "
+                         "(--levels may be added to the first two)")
+    if wrong := [f"--{n}" for n, of in _NEW_ONLY.items() if getattr(args, n) and of != source]:
+        args.usage_error(f"{', '.join(wrong)} cannot be used here")
+    if args.group and args.cif:
+        args.usage_error("--group cannot be used with --cif: the group is that of the site")
+    if not args.cif and not args.ion:
+        args.usage_error("say which ion with --ion")
+    if (args.parameters or args.levels) and not args.unit:
+        args.usage_error("say the unit of the energies with --unit")
+    if args.parameters and not args.convention:
+        args.usage_error("say the convention of the parameters with --convention")
+    if args.unit and not (args.parameters or args.levels):
+        args.usage_error("--unit is that of --parameters or --levels")
+    if not (args.out or args.json):
+        args.usage_error("name the project file to write with -o")
+
+    levels = _level_lines(args.levels) if args.levels else None
+    if args.cif:
+        start = prepare.from_cif(args.cif, args.site, args.ion, rmax=args.rmax, block=args.block,
+                                 charges=_settings(args.charge, "--charge"))
+    elif args.parameters:
+        start = prepare.from_parameters(
+            args.ion, _settings(args.parameters, "--parameters"), convention=args.convention,
+            unit=args.unit, group=args.group, basis=args.basis or "full")
+    else:
+        start = prepare.from_levels(args.ion, levels, group=args.group, unit=args.unit)
+    problem, notes = start.problem, start.notes
+    if source and args.levels:
+        _, said = prepare._add_levels(problem, levels, args.unit)
+        notes = [*notes, *said]
+    target, args.out = args.out, None                    # main() must not write there
+    if target:
+        files.save_problem(problem, target, args.overwrite)
+    if args.json:
+        return _json({"file": target, "problem": problem.to_dict(), "notes": notes})
+    return "\n".join([*(f"- {note}" for note in notes), "", f"written: {target}"])
+
+
 def _charges(args) -> str:
     from .cif import read_cif
     from .ligand_field import point_charge_field
-    from .radial import ions
+    from .prepare import candidate_sites
     crystal = read_cif(args.cif)
     site = args.site
     if site is None:
-        known = set(ions())
-        found = [s.label for s in crystal.sites
-                 if s.oxidation and f"{s.element}{round(s.oxidation)}+" in known]
+        found = candidate_sites(crystal)
         if len(found) != 1:
             choices = ", ".join(found or [s.label for s in crystal.sites])
             raise ValueError(f"choose the ion with --site ({choices})")
@@ -432,6 +504,25 @@ def _parser() -> argparse.ArgumentParser:
         sub.add_argument("--out", metavar="FILE", help="write there, not to the standard output")
         sub.add_argument("--overwrite", action="store_true", help="replace an existing FILE")
         return sub
+
+    sub = command("new", _new, "Start a project: from a CIF file (--cif), a published parameter "
+                  "set (--parameters) or observed levels (--levels). Prints what was assumed.")
+    sub.add_argument("-o", dest="out", metavar="FILE", help="the project file to write")
+    sub.add_argument("--ion", help="e.g. Er3+; with --cif default: the ion of the site")
+    sub.add_argument("--cif", metavar="FILE", help="crystal structure")
+    sub.add_argument("--site", help="label of the site of the ion in the CIF")
+    sub.add_argument("--charge", action="append", metavar="NAME=VALUE",
+                     help="charge (e) of a site or element of the CIF, e.g. O=-2")
+    sub.add_argument("--rmax", type=_finite, help="largest ligand distance (angstrom); "
+                     "default: the first shell")
+    sub.add_argument("--block", help="data block of the CIF")
+    sub.add_argument("--parameters", nargs="+", metavar="NAME=VALUE")
+    sub.add_argument("--convention", help="of --parameters: starkfield, carnall, stevens, ar")
+    sub.add_argument("--basis", choices=("full", "term", "multiplet"), help="default: full")
+    sub.add_argument("--group", help="point group of the site (with --parameters or --levels)")
+    sub.add_argument("--levels", nargs="+", metavar="LINE",
+                     help="'4I15/2: 0 38 41 -' per multiplet, or a file with such lines")
+    sub.add_argument("--unit", help="of --parameters and --levels: cm^-1, meV, K, GHz, THz")
 
     sub = command("levels", _levels, "Energy levels of a problem file.")
     sub.add_argument("problem")

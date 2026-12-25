@@ -446,6 +446,11 @@ class Crystal:
         """
         anions = elements is None and any((s.oxidation or 0) < 0 for s in self.sites)
         near = self.neighbours(site, n, rmax, elements, anions)
+        return self._environment_of(site, near, charges, ion)
+
+    def _environment_of(self, site: str | int, near: list[Neighbour],
+                        charges: dict[str, float] | None, ion: str | None) -> Environment:
+        """:meth:`environment` with exactly the atoms ``near`` (sorted by distance) as ligands."""
         ligands = _by_position(near, self.tol)
         values = []
         for group in ligands:
