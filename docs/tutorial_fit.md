@@ -157,7 +157,7 @@ One more parameter lowers the rms from 2.95 to 0.45 cm^-1. All starts lead to th
 one, the right words are *best fit found*. The proof for six parameters takes minutes instead of seconds (301 s on a desktop computer).
 
 ```python long
-proof = model("S4").certify(s4, max_seconds=600)
+proof = model("S4").certify(s4, max_seconds=1800)
 print("certified:", proof.certified)
 print(f"chi2 = {proof.certificate.chi2:.3f}, and no parameters in the box give less than "
       f"{proof.certificate.lower_bound:.3f}")
