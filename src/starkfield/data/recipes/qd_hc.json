@@ -1,0 +1,15 @@
+{
+  "recipe": 1,
+  "title": "Quantum Design PPMS heat capacity, powder",
+  "description": "Sample heat capacity of a MultiVu .dat file, per mole of the magnetic ion, with the instrument's standard error (fit error only). Give per sample: ions (magnetic ions per formula unit); if the instrument wrote the heat capacity of the whole sample (uJ/K, mJ/K) also mass (mg) and molar_mass (g/mol). The lattice is fitted as a T + b T^3, which holds at low temperature only: add the step crop on the temperature. In a field the powder average is calculated.",
+  "format": "quantum-design",
+  "kind": "heat-capacity",
+  "columns": {"T": "Sample Temp", "C": "Samp HC", "sigma": "Samp HC Err", "_H": "Field"},
+  "steps": [
+    {"step": "drop_missing"},
+    {"step": "molar", "column": "@C", "ions": "ask:ions", "mass": "ask?:mass", "mass_unit": "mg",
+     "molar_mass": "ask?:molar_mass"}
+  ],
+  "options": {"field": "column:@_H", "lattice": true},
+  "match": {"extension": ".dat", "header": {"BYAPP": "HeatCapacity"}}
+}

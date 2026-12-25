@@ -1,0 +1,13 @@
+{
+  "recipe": 1,
+  "title": "Absorption spectrum against wavelength (two columns of text)",
+  "description": "Wavelength in nm and absorbance. Give per file: T (K) and medium (air or vacuum: in which the instrument states its wavelengths). Line strengths are fitted, so only the positions say something about the crystal field; one Gaussian width and a linear background are fitted.",
+  "kind": "optical-spectrum",
+  "columns": {"energy": ["Wavelength", "wavelength", "Lambda"],
+              "signal": ["Absorbance", "absorbance", "Abs", "Signal"]},
+  "steps": [
+    {"step": "drop_missing"},
+    {"step": "air_to_vacuum", "column": "@energy", "medium": "ask:medium"}
+  ],
+  "options": {"T": "ask:T", "background": "linear"}
+}

@@ -3,3 +3,6 @@
 *.png binary
 *.pdf binary
 tests/data/** -text
+*.ttf binary
+*.woff2 binary
+src/starkfield/fonts/LICENSE-SourceSans3.md -text

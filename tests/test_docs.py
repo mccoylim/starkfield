@@ -25,7 +25,7 @@ import pytest
 ROOT = Path(__file__).parents[1]
 DOCS = ROOT / "docs"
 LISTINGS = {p.stem: p for p in sorted((DOCS / "listings").glob("*.*")) if p.suffix != ".txt"}
-PAGES = ["conventions", "tutorial_levels", "tutorial_fit"]
+PAGES = ["conventions", "tutorial_levels", "tutorial_fit", "tutorial_lab"]
 SLOW = {"fit_nd", "fit_g", "fit_planted", "uncertainty", "tutorial_fit"}
 BLOCK = re.compile(r"```python( long)?\n(.*?)```\n(?:\n```text\n(.*?)```\n)?", re.S)
 NUMBER = re.compile(r"(?<![\w.])[-+]?\d+(?:\.\d*)?(?:e[-+]\d+)?")
@@ -47,10 +47,26 @@ def names(everything):
 
 
 @contextlib.contextmanager
+def registries():
+    """A page may register a reader, a step and a kind of its own: take them out again."""
+    from starkfield import _steps, readers
+    from starkfield.fit import datasets
+    readers.formats(), _steps.steps(), datasets.kinds()           # the built-in ones are loaded
+    tables = readers._FORMATS, _steps._STEPS, datasets._KINDS
+    before = [dict(t) for t in tables]
+    try:
+        yield
+    finally:
+        for table, old in zip(tables, before):
+            table.clear()
+            table.update(old)
+
+
+@contextlib.contextmanager
 def workplace():
     """An empty current directory with the data files at their usual paths."""
     before = Path.cwd()
-    with tempfile.TemporaryDirectory() as folder:
+    with registries(), tempfile.TemporaryDirectory() as folder:
         for data in ("tests/data", "examples/literature"):
             shutil.copytree(ROOT / data, Path(folder) / data)
         os.chdir(folder)

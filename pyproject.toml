@@ -24,7 +24,8 @@ dependencies = ["numpy>=1.24", "scipy>=1.10"]
 plot = ["matplotlib>=3.7"]
 hdf5 = ["h5py>=3"]
 excel = ["openpyxl>=3.1"]
-gui = ["PySide6-Essentials>=6.6", "pyqtgraph>=0.13.4", "h5py>=3", "openpyxl>=3.1"]
+gui = ["PySide6-Essentials>=6.6", "pyqtgraph>=0.13.4", "matplotlib>=3.7", "h5py>=3",
+       "openpyxl>=3.1"]
 test = ["pytest>=7", "matplotlib>=3.7"]
 crosscheck = ["dieke", "PyCrystalField"]
 
@@ -35,7 +36,7 @@ starkfield = "starkfield.cli:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-starkfield = ["data/**/*"]
+starkfield = ["data/**/*", "fonts/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

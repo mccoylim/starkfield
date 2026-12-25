@@ -1,0 +1,1039 @@
+r"""From a file on disk to a data set of a fit: recipes.
+
+A recipe says how to read a file, which column is what, which units the file does not state, the
+steps applied to the table and the conditions of the measurement. It is plain JSON, so a
+laboratory keeps one per instrument::
+
+    {"recipe": 1,
+     "title": "our VSM, M(H) of a powder",
+     "format": "quantum-design",                      reader (default: detected), "reader": {...}
+     "kind": "magnetization",                         see starkfield.fit.datasets.kinds()
+     "columns": {"B": ["Magnetic Field", "Field"],    constructor argument: column name, or a list
+                 "M": "Moment", "T": "Temperature"},  of names of which the first present is taken
+     "units": {},                                     column: unit, where the file states none
+     "steps": [{"step": "molar", "column": "Moment", "mass": "ask:mass", "mass_unit": "mg",
+                "molar_mass": "ask:molar_mass", "ions": "ask:ions", "to": "mu_B"}],
+     "options": {},                                   further arguments: T, Ei, direction ...
+     "match": {"extension": ".dat", "header": {"BYAPP": "MPMS3"}}}  also "format": a reader
+
+Values of steps and options may be written as
+
+``"meta:KEY"``     the entry KEY of the file's header (``starkfield data FILE`` shows them),
+``"ask:NAME"``     to be given per file: :meth:`Recipe.filled`, or ``NAME=value`` in a project,
+``"ask?:NAME"``    may be given: left out otherwise (a step says when it needs it); "units" may
+                   hold "ask:NAME" too,
+``"column:NAME"``  the value of a column that is constant, ``"range:NAME"`` its [smallest, largest],
+``"file:PATH"``    a file, relative to the project file (without a project: to the data file).
+
+``columns`` takes ``sigma`` for a column of standard deviations; steps that change the data change
+it too. Its unit must be that of the data. A point with a sigma of 0 or less has no usable weight
+and is left out, with a note. Without ``sigma`` it is estimated from the residuals of the fit.
+The data set carries ``assumed``, what was taken that neither file nor recipe states.
+
+Smoothing is not offered as a step: it correlates the errors of neighbouring points, so the error
+bars of a fit to smoothed data would be too small. Rebin instead (step ``rebin``).
+
+>>> r = Recipe("susceptibility", columns={"T": "T", "chi": "chi"}, units={"chi": "emu/mol"})
+>>> Recipe.from_dict(r.to_dict()) == r
+True
+"""
+from __future__ import annotations
+
+import inspect
+import json
+import logging
+import math
+import os
+import re
+import sys
+from collections.abc import Mapping
+from dataclasses import dataclass, field, fields, replace
+from pathlib import Path
+
+import numpy as np
+
+from . import _steps
+from ._steps import TESLA, canonical, copy_table, step, steps
+from .export import replacing
+from .fit.datasets import DataSet, kinds
+from .readers import Table, detect, read, read_all
+
+log = logging.getLogger(__name__)
+
+__all__ = ["Recipe", "step", "steps", "canonical", "library", "library_folders", "user_folder",
+           "find", "propose", "arguments"]
+
+VERSION = 1
+_SHIPPED = Path(__file__).parent / "data" / "recipes"
+_REFERENCE = ("meta:", "ask:", "ask?:", "column:", "range:", "file:")
+#: a name under which a recipe can be kept: no folder separators
+NAME = re.compile(r"[\w][\w .+-]*")
+
+
+# ---------------------------------------------------------------- what the kinds take
+
+@dataclass(frozen=True)
+class _Kind:
+    columns: dict          # argument -> quantity of its column
+    y: str                 # the argument that sigma belongs to
+    unit: dict             # argument -> the constructor keyword that states its unit
+
+
+_DIRECTIONS = {"directions": "text", "angle": "angle", "nx": "any", "ny": "any", "nz": "any"}
+_KINDS = {
+    "levels": _Kind({"levels": "level", "irrep": "text", "multiplet": "text"}, "levels",
+                    {"levels": "unit"}),
+    "optical-spectrum": _Kind({"energy": "energy", "signal": "any"}, "signal", {"energy": "unit"}),
+    "neutron-spectrum": _Kind({"energy": "transfer", "intensity": "any"}, "intensity",
+                              {"energy": "unit"}),
+    "magnetization": _Kind({"B": "field", "M": "moment", "T": "temperature"}, "M",
+                           {"B": "field_unit", "M": "unit"}),
+    "susceptibility": _Kind({"T": "temperature", "chi": "chi"}, "chi", {"chi": "unit"}),
+    "heat-capacity": _Kind({"T": "temperature", "C": "heat"}, "C", {"C": "unit"}),
+    "g-values": _Kind({"values": "any", **_DIRECTIONS}, "values", {}),
+    "resonance-fields": _Kind({"fields": "field", **_DIRECTIONS}, "fields", {"fields": "unit"}),
+}
+
+
+def _same(*units: str) -> dict:
+    return {u: u for u in units}
+
+
+# quantity -> {unit of a column: what the constructor is told}
+_UNITS = {
+    "field": _same(*TESLA),
+    "temperature": {"K": None},
+    "energy": _same("cm^-1", "nm", "nm_air", "THz", "meV", "K", "GHz"),
+    "transfer": _same("meV", "cm^-1", "K", "THz", "GHz"),
+    "level": _same("cm^-1", "meV", "K", "THz", "GHz"),
+    "moment": _same("mu_B", "emu/mol", "emu/g", "A m^2/kg"),
+    "heat": _same("J/(mol K)", "mJ/(mol K)"),
+    "angle": _same("deg", "rad"),
+}
+_CHI = {"chi": _same("emu/mol", "m^3/mol"),                      # by the option "quantity"
+        "chiT": {"emuK/mol": "emu/mol", "m^3K/mol": "m^3/mol"},
+        "inverse": {"mol/emu": "emu/mol", "mol/m^3": "m^3/mol"}}
+_HINTS = {"emu": "use the step molar (mass, molar mass, ions)", "A m^2": "use the step molar",
+          "J/K": "use the step molar", "mJ/K": "use the step molar", "uJ/K": "use the step molar"}
+
+
+def arguments(kind: str) -> dict[str, str]:
+    """{constructor argument: quantity} of the columns that a kind of data set takes.
+
+    A kind of a laboratory states them in a class attribute ``recipe_columns``: {argument: the unit
+    that the constructor expects, e.g. "K" or "emu/mol"; "any" for no check, "text" for words},
+    and names the argument of the data in ``recipe_y``. Columns are not converted for it, so a
+    column in another unit is refused. Without the attribute every name under ``columns`` is
+    passed to the constructor as it is.
+    """
+    cls = _class(kind)
+    if kind in _KINDS:
+        return dict(_KINDS[kind].columns)
+    return dict(getattr(cls, "recipe_columns", {}))
+
+
+def _class(kind: str) -> type:
+    known = kinds()
+    if kind not in known:
+        raise ValueError(f"unknown kind of data {kind!r}; known are {', '.join(known)}")
+    return known[kind]
+
+
+def _parameters(cls: type) -> Mapping:
+    return inspect.signature(cls.__init__).parameters
+
+
+# ---------------------------------------------------------------- references in values
+
+def _walk(value, function):
+    """``function`` applied to every string in a nest of lists and dicts."""
+    if isinstance(value, str):
+        return function(value)
+    if isinstance(value, Mapping):
+        return {k: _walk(v, function) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_walk(v, function) for v in value]
+    return value
+
+
+def _strings(value) -> list[str]:
+    out: list[str] = []
+    _walk(value, lambda s: out.append(s) or s)
+    return out
+
+
+def _number(value):
+    """A header entry as a number where it is one."""
+    if isinstance(value, str):
+        try:
+            number = float(value)
+        except ValueError:
+            return value
+        return number if math.isfinite(number) else value
+    return value
+
+
+def _constant(table: Table, name: str) -> float:
+    values = _steps._values(table, name)
+    values = values[np.isfinite(values)]
+    unit = canonical(table.units[name])
+    floor = 1e-3 / TESLA[unit] if unit in TESLA else 1e-9          # 1 mT of jitter of a magnet
+    if not len(values) or np.ptp(values) > 0.01 * abs(values.mean()) + floor:
+        span = f"{values.min():g} to {values.max():g}" if len(values) else "missing"
+        raise ValueError(f"column:{name} needs a column with one value (within 1 %); it is {span}. "
+                         "Crop or mask the table to one value, or give the number")
+    return float(values.mean())
+
+
+def _named(value, columns: Mapping):
+    """"@arg" (also behind "column:" or "range:") becomes the column that was taken for arg."""
+    def one(text: str):
+        head, at, arg = text.rpartition("@")
+        if not at or head not in ("", "column:", "range:") or not arg.isidentifier():
+            return text
+        if arg not in columns:
+            raise ValueError(f"\"@{arg}\": the file has no column for {arg!r}")
+        return head + columns[arg]
+    return _walk(value, one)
+
+
+def _resolve(value, table: Table, folder: Path):
+    def one(text: str):
+        kind, _, name = text.partition(":")
+        if kind == "meta":
+            if name not in table.meta or table.meta[name] in ("", None):
+                known = ", ".join(k for k in table.meta if not k.startswith("_"))
+                raise ValueError(f"the file's header has no value {name!r}; it has: "
+                                 f"{known or 'nothing'}. Give the value in the recipe instead")
+            return _number(table.meta[name])
+        if kind == "column":
+            return _constant(table, name)
+        if kind == "range":
+            values = _steps._values(table, name)
+            return [float(np.nanmin(values)), float(np.nanmax(values))]
+        if kind == "file":
+            return str(folder / name)
+        return text
+    return _walk(value, one)
+
+
+# ---------------------------------------------------------------- values given per file
+
+#: what an "ask:NAME" of the usual names stands for
+_MEANING = {
+    "mass": "mass of the measured sample in mg", "molar_mass": "g/mol of one formula unit",
+    "ions": "magnetic ions per formula unit", "T": "temperature of the measurement in K",
+    "Ei": "incident neutron energy in meV", "medium": "air or vacuum: in which the instrument "
+    "states its wavelengths", "Q_min": "smallest |Q| of the cut in 1/angstrom",
+    "Q_max": "largest |Q| of the cut in 1/angstrom", "E_step": "width of the energy bins in meV",
+    "frequency": "microwave frequency in GHz", "kind": "absorption or emission",
+    "upper": "for emission, the emitting multiplet", "Q": "|Q| of the measurement in 1/angstrom",
+    "x_min": "smallest x of the range to keep", "x_max": "largest x of the range to keep",
+    "angle_min": "smallest angle to keep", "angle_max": "largest angle to keep",
+}
+
+
+def _meaning(name: str) -> str:
+    if name.endswith("_unit"):
+        return f"unit of the column {name[:-5]!r}"
+    return _MEANING.get(name, "")
+
+
+def _placeholders(value, marker: str) -> list[str]:
+    return list(dict.fromkeys(s[len(marker):] for s in _strings(value) if s.startswith(marker)))
+
+
+def _leaves(value):
+    for item in (value.values() if isinstance(value, Mapping) else
+                 value if isinstance(value, (list, tuple)) else [value]):
+        if isinstance(item, (Mapping, list, tuple)):
+            yield from _leaves(item)
+        else:
+            yield item
+
+
+def _check_numbers(function, values: Mapping, where: str) -> None:
+    """A "12,3" or a "true" where a number belongs: say so in words."""
+    takes = inspect.signature(function).parameters
+    for key, value in values.items():
+        if key in ("sigma", "T", "ranges", "points", "rows", "by") or (
+                key in takes and "float" in str(takes[key].annotation)):
+            for item in _leaves(value):
+                if item is not None and (isinstance(item, (str, bool)) or not math.isfinite(item)):
+                    hint = (" (write a decimal point, not a comma)"
+                            if isinstance(item, str) and "," in item else "")
+                    raise ValueError(f"{where}: {key} must be a number, got {item!r}{hint}")
+
+
+def _assumed(kind: str, args: Mapping, done: set) -> list[str]:
+    """What the data set takes that neither the file nor the recipe states."""
+    out = []
+    field = args.get("field")
+    if (kind in ("magnetization", "susceptibility", "neutron-spectrum")
+            or (kind == "heat-capacity" and field)) and args.get("direction") is None:
+        out.append("powder average (no direction given)")
+    if kind == "susceptibility" and not field:
+        out.append("no field given: chi is the derivative dM/dH at zero field")
+    if kind == "heat-capacity" and not args.get("lattice"):
+        out.append("no lattice term: the heat capacity is taken as that of the ion alone")
+    if kind == "heat-capacity" and not field:
+        out.append("no field given: calculated in zero field")
+    if kind in ("magnetization", "susceptibility"):
+        if missing := [what for name, what in (("demagnetise", "the demagnetising field"),
+                                               ("diamagnetic", "diamagnetism"))
+                       if name not in done]:
+            out.append(f"no correction for {' or '.join(missing)}")
+    if kind == "optical-spectrum":
+        for key, text in (("kind", "taken as an absorption spectrum (no kind given)"),
+                          ("pol", "no polarisation given: average over the directions"),
+                          ("A", "no intensity parameters given: the strength of each line is "
+                                "fitted"),
+                          ("background", "no background term")):
+            if not args.get(key):
+                out.append(text)
+        if args.get("unit") == "nm" and "air_to_vacuum" not in done:
+            out.append("wavelengths in nm are taken as vacuum wavelengths: neither file nor "
+                       "recipe states air or vacuum")
+    if kind == "neutron-spectrum":
+        for key, text in (("Q", "no |Q| given: Q = 0, so the form factor is 1"),
+                          ("Ei", "no Ei given: the factor kf/ki is left out"),
+                          ("elastic", "points around zero energy transfer are left out (the "
+                                      "elastic line)"),
+                          ("msd", "no Debye-Waller factor")):
+            if args.get(key) is None:
+                out.append(text)
+    if kind == "g-values" and "level" not in args:
+        out.append("the g values are those of the lowest level")
+    return out
+
+
+# ---------------------------------------------------------------- the recipe
+
+@dataclass
+class Recipe:
+    """How a file becomes a data set; the keys of the module docstring.
+
+    format : name of the reader, None to detect it; reader : its options. part : which table of a
+    file with several (number or label). kind : of the data set.
+    """
+
+    kind: str
+    columns: dict = field(default_factory=dict)
+    format: str | None = None
+    reader: dict = field(default_factory=dict)
+    part: int | str | None = None
+    units: dict = field(default_factory=dict)
+    steps: list = field(default_factory=list)
+    options: dict = field(default_factory=dict)
+    match: dict = field(default_factory=dict)
+    title: str = ""
+    description: str = ""
+
+    def __post_init__(self):
+        _class(self.kind)
+        for name, kind in (("columns", dict), ("reader", dict), ("units", dict), ("steps", list),
+                           ("options", dict), ("match", dict)):
+            if not isinstance(getattr(self, name), kind):
+                raise ValueError(f"recipe: {name!r} must be {'a list' if kind is list else 'an object'}")
+        for arg, names in self.columns.items():
+            names = names if isinstance(names, list) else [names]
+            if not names or not all(isinstance(n, str) for n in names):
+                raise ValueError(f"recipe: columns[{arg!r}] must be a column name or a list of names")
+        known = steps()
+        for i, entry in enumerate(self.steps, 1):
+            if not (isinstance(entry, Mapping) and isinstance(entry.get("step"), str)
+                    and entry["step"] in known):
+                raise ValueError(f"recipe: step {i} needs \"step\": one of {', '.join(known)}")
+            accepted = list(inspect.signature(known[entry["step"]]).parameters)[1:]
+            if unknown := set(entry) - {"step", *accepted}:
+                raise ValueError(f"recipe: the step {entry['step']!r} has no option "
+                                 f"{', '.join(sorted(unknown))}; it has {', '.join(accepted)}")
+
+    # ------------------------------------------------------------ files
+    def to_dict(self) -> dict:
+        """The JSON object; empty entries are left out."""
+        out = {"recipe": VERSION}
+        for f in fields(self):
+            value = getattr(self, f.name)
+            if value not in (None, "", {}, []):
+                out[f.name] = json.loads(json.dumps(value))           # a copy, and JSON-safe
+        return out
+
+    @classmethod
+    def from_dict(cls, data: Mapping) -> Recipe:
+        if not isinstance(data, Mapping):
+            raise ValueError("a recipe is a JSON object")
+        data = dict(data)
+        if (version := data.pop("recipe", VERSION)) != VERSION:
+            raise ValueError(f"recipe version {version!r} is not supported; this starkfield reads "
+                             f"version {VERSION}")
+        if unknown := set(data) - {f.name for f in fields(cls)}:
+            raise ValueError(f"unknown keys of a recipe: {', '.join(sorted(unknown))}")
+        if "kind" not in data:
+            raise ValueError("a recipe needs \"kind\", e.g. \"magnetization\"")
+        return cls(**data)
+
+    def save(self, path: str | Path, overwrite: bool = False) -> None:
+        """Write the recipe as JSON; an existing file is kept unless ``overwrite``."""
+        with replacing(path, overwrite) as part:
+            part.write_text(json.dumps(self.to_dict(), indent=2, ensure_ascii=False,
+                                       allow_nan=False) + "\n", encoding="utf-8", newline="\n")
+
+    @classmethod
+    def load(cls, name: str | Path, project: str | Path | None = None) -> Recipe:
+        """A recipe by file name (``*.json``) or by the name under which it is kept: beside the
+        project (folder ``project``, or its subfolder ``recipes``), in :func:`user_folder`, or
+        among the examples of the package."""
+        path = Path(name)
+        if not (str(name).endswith(".json") or len(path.parts) > 1):
+            known = library(project)
+            if str(name) not in known:
+                raise ValueError(f"there is no recipe {str(name)!r}; there are: "
+                                 f"{', '.join(known) or 'none'}. A recipe file is named with its "
+                                 ".json ending")
+            path = known[str(name)]
+        try:
+            return cls.from_dict(json.loads(path.read_text(encoding="utf-8-sig"),
+                                            object_pairs_hook=_unique, parse_constant=_no_constant))
+        except RecursionError:
+            raise ValueError(f"{path.name}: lists or objects are nested too deeply") from None
+        except ValueError as error:
+            raise ValueError(f"{path.name}: {error}") from None
+
+    # ------------------------------------------------------------ values given per file
+    def asks(self) -> list[str]:
+        """Names of the values that must be given per file ("ask:NAME")."""
+        return _placeholders([self.steps, self.options, self.reader, self.units], "ask:")
+
+    def optional(self) -> list[str]:
+        """Names of the values that may be given per file ("ask?:NAME")."""
+        return _placeholders([self.steps, self.options, self.reader, self.units], "ask?:")
+
+    def filled(self, **values) -> Recipe:
+        """A copy with "ask:NAME" and "ask?:NAME" replaced; a name that is not asked for becomes
+        an option of the data set (``direction="z"``, ``sigma=0.01``)."""
+        asked = {*self.asks(), *self.optional()}
+
+        def one(text):
+            head, colon, name = text.partition(":")
+            return values[name] if colon and head in ("ask", "ask?") and name in values else text
+        options = _walk(self.options, one) | {k: v for k, v in values.items() if k not in asked}
+        return replace(self, steps=_walk(self.steps, one), reader=_walk(self.reader, one),
+                       units=_walk(self.units, one), options=options)
+
+    def _complete(self) -> Recipe:
+        """Without the optional values that were not given; refused if a needed one is missing."""
+        if missing := self.asks():
+            listed = "; ".join(f"{n} ({_meaning(n)})" if _meaning(n) else n for n in missing)
+            raise ValueError(f"this recipe needs for each file: {listed}. Give "
+                             f"{' '.join(f'{n}=...' for n in missing)} (after the recipe in a "
+                             "[data] line, with --set on the command line, or recipe.filled(...) "
+                             "in Python)")
+
+        def drop(value):
+            if isinstance(value, Mapping):
+                return {k: drop(v) for k, v in value.items()
+                        if not (isinstance(v, str) and v.startswith("ask?:"))}
+            return value
+        return replace(self, steps=[drop(s) for s in self.steps], options=drop(self.options),
+                       reader=drop(self.reader), units=drop(self.units))
+
+    def _read_files(self, path: str | Path, folder: str | Path | None = None
+                    ) -> list[list[Path]]:
+        """The files that are read for data: ``path`` and the file of every step ``subtract``,
+        each followed by the other files of a Bruker pair."""
+        path = Path(path)
+        folder = Path(folder) if folder else path.parent
+        names = [str(s["file"]) for s in self.steps if s.get("step") == "subtract" and "file" in s]
+        out = []
+        for file in [path, *(folder / n.removeprefix("file:") for n in names
+                             if not n.startswith(("ask:", "ask?:")))]:
+            group = [file]
+            for suffixes in ((".dsc", ".dta", ".xgf", ".ygf"), (".par", ".spc")):
+                if file.suffix.lower() in suffixes:
+                    group += [p for p in sorted(file.parent.glob("*")) if p != file
+                              and p.stem == file.stem and p.suffix.lower() in suffixes]
+            out.append(group)
+        return out
+
+    def data_files(self, path: str | Path, folder: str | Path | None = None) -> list[Path]:
+        """Files beside ``path`` that the data set is made from: the second file of a Bruker
+        pair, background files and other "file:" values."""
+        path = Path(path)
+        folder = Path(folder) if folder else path.parent
+        out = [p for group in self._read_files(path, folder) for p in group]
+        out += [folder / s[5:] for s in _strings([self.reader, self.steps, self.options])
+                if s.startswith("file:")]
+        return [p for p in dict.fromkeys(out) if p != path]
+
+    def matches(self, path: str | Path, meta: Mapping | None = None) -> bool:
+        """Do extension, format and header of the file agree with ``match``?"""
+        if not self.match:
+            return False
+        if (wanted := self.match.get("format")) and wanted not in detect(path):
+            return False
+        extension = self.match.get("extension")
+        if extension:
+            extensions = [extension] if isinstance(extension, str) else extension
+            if Path(path).suffix.lower() not in [str(e).lower() for e in extensions]:
+                return False
+        header = self.match.get("header", {})
+        if header and meta is None:
+            meta = read_all(path, self.format, **self.reader)[0].meta
+        return all(str(v).lower() in str(meta.get(k, "")).lower() if k in meta else False
+                   for k, v in header.items())
+
+    # ------------------------------------------------------------ applying
+    def read(self, path: str | Path, folder: str | Path | None = None) -> Table:
+        """The table of the file, before any step, with the declared units."""
+        path = Path(path)
+        folder = Path(folder) if folder else path.parent
+        try:
+            table = read(path, self.format, self.part, **_walk(self.reader, lambda s: (
+                str(folder / s[5:]) if s.startswith("file:") else s)))
+        except TypeError as error:
+            raise ValueError(f"{path.name}: the reader does not take these options ({error})"
+                             ) from None
+        table = copy_table(table)
+        for name, unit in self.units.items():
+            said = canonical(table.units.get(name, ""))
+            _steps._values(table, name)
+            refines = said == "nm" and canonical(unit) == "nm_air"
+            if said and said != canonical(unit) and not refines:
+                raise ValueError(f"{path.name}: the file says column {name!r} is in {said!r}, the "
+                                 f"recipe says {unit!r}. Correct the recipe; a wrong unit in the "
+                                 "file is set right by the step scale with factor 1 and unit=")
+            table.units[name] = unit
+        return table
+
+    def _columns(self, table: Table, must: bool) -> dict[str, str]:
+        """{argument: column that is there}; with ``must``, every argument needs one."""
+        out = {}
+        for arg, names in self.columns.items():
+            names = names if isinstance(names, list) else [names]
+            present = [n for n in names if n in table.columns or n in table.text]
+            # of several names, one that holds values: MultiVu keeps empty columns
+            found = [n for n in present if n in table.text
+                     or np.isfinite(table.columns[n]).any()] or present
+            has = ", ".join([*table.columns, *table.text][:40])
+            if found:
+                out[arg] = found[0]
+            elif must and "?" in names:
+                raise ValueError(f"the recipe has no column for {arg!r} yet (\"?\"): write the "
+                                 f"name of one under columns. The file has: {has}. The recipe's "
+                                 "description says why none was proposed")
+            elif must:
+                raise ValueError(f"no column {' or '.join(map(repr, names))} for {arg!r}; the "
+                                 f"file has: {has}. 'starkfield recipe new FILE --kind "
+                                 f"{self.kind}' starts a recipe for this file")
+        return out
+
+    def _run(self, path: Path, folder: Path):
+        """(label, table) after reading and after each step."""
+        recipe = self._complete()
+        table = recipe.read(path, folder)
+        first = recipe._columns(table, False)
+        sigma, y = first.get("sigma"), first.get(_KINDS[self.kind].y if self.kind in _KINDS
+                                                  else getattr(_class(self.kind), "recipe_y", ""))
+        table.meta["_errors"] = {y: sigma} if sigma and y else {}
+        table.meta["_used"] = list(first.values())
+        if sigma and y and y in table.columns:
+            _steps._error_of(table, y)                  # its unit, before a step changes it
+        yield "read", table
+        known = steps()
+        for i, entry in enumerate(recipe.steps, 1):
+            where = f"step {i} ({entry['step']})"
+            try:
+                options = _named({k: v for k, v in entry.items() if k != "step"}, first)
+            except ValueError:
+                recipe._columns(table, True)            # names the column that is missing
+                raise
+            if entry["step"] == "subtract" and not str(options.get("file", "")).startswith("file:"):
+                options["file"] = f"file:{options.get('file', '')}"
+            options = _resolve(options, table, folder)
+            _check_numbers(known[entry["step"]], options, where)
+            try:
+                table = known[entry["step"]](table, **options)
+            except TypeError as error:
+                raise ValueError(f"{where}: a value is missing or of the wrong type ({error})"
+                                 ) from None
+            yield f"step {i}: {entry['step']}", table
+
+    def preview(self, path: str | Path, folder: str | Path | None = None
+                ) -> list[tuple[str, Table]]:
+        """[(label, table)] after reading and after every step, without making the data set."""
+        path = Path(path)
+        return [(label, copy_table(table)) for label, table in
+                self._run(path, Path(folder) if folder else path.parent)]
+
+    def apply(self, path: str | Path, folder: str | Path | None = None,
+              name: str | None = None) -> DataSet:
+        """The data set of the file.
+
+        name : of the data set (default: that of the kind). The result carries ``history``, what
+        was done to the data, in plain sentences, and ``units`` of its columns.
+        """
+        path = Path(path)
+        folder = Path(folder) if folder else path.parent
+        for label, table in self._run(path, folder):
+            if label == "read":
+                said = list(table.notes)
+        history = [f"read {path.name} (format {table.format}"
+                   + (f", part {table.label!r}" if table.label else "") + ")"]
+        history += table.notes[len(said):]
+        recipe = self._complete()
+        table, left_out = recipe._weighted(table, first=recipe._columns(table, True))
+        history += left_out
+        arguments_, units = recipe._arguments(table, folder, history)
+        if name is not None:
+            arguments_["name"] = name
+        cls = _class(self.kind)
+        takes = _parameters(cls)
+        if unknown := [a for a in arguments_ if a not in takes]:
+            raise ValueError(f"{self.kind} has no argument {', '.join(unknown)}; it takes "
+                             f"{', '.join(list(takes)[1:])}")
+        if missing := [a for a, p in takes.items() if a != "self" and p.default is p.empty
+                       and p.kind not in (p.VAR_POSITIONAL, p.VAR_KEYWORD) and a not in arguments_]:
+            raise ValueError(f"{self.kind} needs {', '.join(missing)}: map it under columns, or "
+                             "give it under options (a number, \"meta:KEY\", \"column:NAME\" or "
+                             "\"ask:NAME\")")
+        try:
+            data = cls(**arguments_)
+        except TypeError as error:
+            raise ValueError(f"{self.kind}: {error}") from None
+        data.history = history
+        data.units = units
+        data.assumed = _assumed(self.kind, arguments_, {e["step"] for e in self.steps})
+        if "sigma" in units and not units["sigma"] and units.get("y"):
+            data.assumed.append("the column of errors states no unit: taken in that of the data")
+        data.notes += [f"{data.name}: {note}" for note in left_out]
+        data.notes += [f"{data.name}: {path.name}: {note}" for note in said]
+        return data
+
+    def _weighted(self, table: Table, first: dict) -> tuple[Table, list[str]]:
+        """Without the rows whose sigma is 0 or less, which have no usable weight; and the
+        sentence that says so. The level at zero energy stays: it is the zero of the energies."""
+        name = first.get("sigma")
+        if name not in table.columns:
+            return table, []
+        gone = table.columns[name] <= 0
+        if self.kind == "levels" and first.get("levels") in table.columns:
+            gone &= table.columns[first["levels"]] != 0
+        if not gone.any():
+            return table, []
+        if gone.all():
+            raise ValueError("every point has a sigma of 0 or less, so none has a weight; leave "
+                             "sigma out of the columns and it is estimated from the residuals")
+        table = copy_table(table)
+        _steps.keep_rows(table, ~gone)
+        return table, [f"{int(gone.sum())} points with a sigma of 0 or less left out (no usable "
+                       "weight)"]
+
+    def _arguments(self, table: Table, folder: Path, history: list) -> tuple[dict, dict]:
+        """(constructor arguments, {argument: unit of its column})."""
+        spec = _KINDS.get(self.kind)
+        quantities = arguments(self.kind)
+        columns = self._columns(table, True)
+        options = {}
+        for key, value in _named(self.options, columns).items():
+            options[key] = _resolve(value, table, folder)
+            if isinstance(value, str) and value.startswith("column:"):
+                unit = canonical(table.units[value[7:]])
+                if key == "field" and "field_unit" not in self.options and unit in TESLA:
+                    options["field_unit"] = unit
+                if key == "T" and unit != "K":
+                    raise ValueError(f"T from column {value[7:]!r} needs that column in K, not "
+                                     f"{unit or 'no unit'!r}")
+            if isinstance(value, str) and value.startswith(_REFERENCE):
+                history.append(f"{key} = {options[key]} (from {value})")
+            elif key not in ("name",):
+                history.append(f"{key} = {value} (stated in the recipe)")
+        _check_numbers(_class(self.kind).__init__, options, self.kind)
+        args: dict = dict(options)
+        units: dict = {}
+        y = spec.y if spec else getattr(_class(self.kind), "recipe_y", None)
+        for arg, name in columns.items():
+            if arg.startswith("_"):                          # a column for the steps only
+                continue
+            if arg in options:
+                raise ValueError(f"{arg!r} is given under columns and under options")
+            if name in table.text:
+                if quantities.get(arg) != "text" and spec:
+                    raise ValueError(f"column {name!r} for {arg!r} holds words, not numbers")
+                args[arg] = list(table.text[name])
+                continue
+            values = table.columns[name]
+            if (bad := int((~np.isfinite(values)).sum())):
+                raise ValueError(f"column {name!r} has {bad} missing values among {len(values)}: "
+                                 "add the step {\"step\": \"drop_missing\"}")
+            args[arg] = values.copy()
+            unit = canonical(table.units[name])
+            units[arg] = unit
+            history.append(f"{arg} = column {name!r}" + (f" in {unit}" if unit else ""))
+            if arg == "sigma":
+                continue
+            quantity = quantities.get(arg)
+            if spec is None:                                 # a kind of a laboratory
+                if quantity not in (None, "", "any", "text") and unit != canonical(quantity):
+                    raise ValueError(f"column {name!r} is in {unit or 'no unit'!r}; {self.kind} "
+                                     f"takes {arg!r} in {quantity}: convert it with a step, or "
+                                     "state its unit under \"units\"")
+                continue
+            if self.kind == "neutron-spectrum" and arg == "intensity":
+                continue
+            table_ = (_CHI.get(options.get("quantity", "chi")) if quantity == "chi"
+                      else _UNITS.get(quantity))
+            if table_ is None:                              # "any", "text" or unknown
+                continue
+            if unit not in table_:
+                said = f"is in {unit!r}" if unit else "has no unit"
+                raise ValueError(
+                    f"column {name!r} for {arg!r} {said}; {self.kind} takes "
+                    f"{', '.join(table_)}. " + _HINTS.get(unit, "State the unit under \"units\" "
+                                                          "in the recipe, or convert with a step"))
+            keyword = spec.unit.get(arg)
+            if keyword:
+                told = table_[unit]
+                if options.get(keyword, told) != told:
+                    raise ValueError(f"the recipe says {keyword} = {options[keyword]!r} but column "
+                                     f"{name!r} is in {unit!r}; leave the option out")
+                args[keyword] = told
+        if "sigma" in columns and y in units and units["sigma"] not in ("", units[y]):
+            raise ValueError(f"the sigma column is in {units['sigma']!r} and the data in "
+                             f"{units[y] or 'no unit'!r}")
+        if "sigma" not in args:
+            history.append("no sigma given: it is estimated from the residuals of this data set")
+        if spec and "directions" in spec.columns:
+            _directions(args, units)
+        if self.kind == "levels":
+            _levels(args)
+        return args, {("y" if a == y else a): u for a, u in units.items() if a != "sigma"}
+
+
+def _directions(args: dict, units: dict) -> None:
+    """Directions of B from an angle in a plane, or from three columns of components."""
+    if "angle" in args:
+        plane = args.pop("plane", None)
+        if plane is None or len(plane) != 2:
+            raise ValueError("an angle needs the option plane: [direction at 0, direction at 90 "
+                             "degrees], e.g. [\"z\", \"x\"]")
+        axes = {"x": (1, 0, 0), "y": (0, 1, 0), "z": (0, 0, 1)}
+        a, b = (np.array(axes.get(p, p) if isinstance(p, str) else p, float) for p in plane)
+        a = a / np.linalg.norm(a)
+        b = b - (a @ b) * a
+        if not np.linalg.norm(b) > 1e-6:
+            raise ValueError("the two directions of the plane must not be parallel")
+        b = b / np.linalg.norm(b)
+        t = args.pop("angle")
+        t = np.radians(t) if units.pop("angle") == "deg" else t
+        args["directions"] = [list(np.cos(s) * a + np.sin(s) * b) for s in t]
+    elif {"nx", "ny", "nz"} <= set(args):
+        args["directions"] = [list(v) for v in zip(args.pop("nx"), args.pop("ny"), args.pop("nz"))]
+
+
+def _levels(args: dict) -> None:
+    """Levels(levels, sigma) takes one object per level for sigmas, irreps and multiplets."""
+    extra = {k: args.pop(k) for k in ("irrep", "multiplet") if k in args}
+    if np.ndim(args.get("sigma")):
+        extra["sigma"] = args.pop("sigma")
+    if extra:
+        args["levels"] = [{"energy": float(e), **{k: ((float(v[i]) if v[i] > 0 else None)
+                                                      if k == "sigma" else v[i] or None)
+                                                  for k, v in extra.items()}}
+                          for i, e in enumerate(args["levels"])]
+        if "sigma" in extra:
+            args["sigma"] = float(np.median(extra["sigma"][extra["sigma"] > 0]))
+
+
+def _unique(pairs: list) -> dict:
+    out: dict = {}
+    for key, value in pairs:
+        if key in out:
+            raise ValueError(f"{key!r} is given twice")
+        out[key] = value
+    return out
+
+
+def _no_constant(word: str):
+    raise ValueError(f"{word} is not allowed")
+
+
+# ---------------------------------------------------------------- the library of a laboratory
+
+def user_folder() -> Path:
+    """Where the recipes of a user are kept: the environment variable STARKFIELD_RECIPES, else
+    %APPDATA%/starkfield/recipes (Windows), ~/Library/Application Support/starkfield/recipes
+    (macOS) or $XDG_CONFIG_HOME/starkfield/recipes (else ~/.config)."""
+    if own := os.environ.get("STARKFIELD_RECIPES"):
+        return Path(own)
+    if sys.platform == "win32":
+        base = Path(os.environ.get("APPDATA") or Path.home() / "AppData" / "Roaming")
+    elif sys.platform == "darwin":
+        base = Path.home() / "Library" / "Application Support"
+    else:
+        base = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
+    return base / "starkfield" / "recipes"
+
+
+def library_folders(project: str | Path | None = None) -> list[Path]:
+    """The folders that are searched, in this order. ``project`` : folder of the project file."""
+    beside = [] if project is None else [Path(project), Path(project) / "recipes"]
+    return [*beside, user_folder(), _SHIPPED]
+
+
+def library(project: str | Path | None = None) -> dict[str, Path]:
+    """{name: file} of all recipes; the first folder that has a name wins. JSON files without the
+    key "recipe" are not recipes (a project file, for example)."""
+    out: dict[str, Path] = {}
+    for folder in library_folders(project):
+        for path in sorted(folder.glob("*.json")) if folder.is_dir() else ():
+            try:
+                if path.stat().st_size < 1_000_000 and "recipe" in json.loads(
+                        path.read_text(encoding="utf-8-sig")):
+                    out.setdefault(path.stem, path)
+            except (OSError, ValueError, TypeError, RecursionError):
+                log.warning("%s is not a readable recipe", path)
+    return out
+
+
+def find(path: str | Path, project: str | Path | None = None) -> list[str]:
+    """Names of the recipes of the library that are marked (``match``) for this file."""
+    out = []
+    for name, file in library(project).items():
+        try:
+            if Recipe.load(file).matches(path):
+                out.append(name)
+        except (ValueError, KeyError, ImportError) as error:
+            log.info("recipe %s: %s", name, error)
+    return out
+
+
+# ---------------------------------------------------------------- a first recipe for a file
+
+#: column names that files use for an argument, the likeliest first
+_PREFERRED = {
+    "B": ("magnetic field", "field"),
+    "M": ("moment", "dc moment fixed ctr", "dc moment free ctr", "long moment", "magnetization"),
+    "chi": ("susceptibility", "chi", "moment", "dc moment fixed ctr", "dc moment free ctr",
+            "long moment"),
+    "T": ("temperature", "sample temp", "t"),
+    "C": ("samp hc", "heat capacity", "c"),
+    "energy": ("wavenumber", "wavelength", "energy", "en", "e", "x"),
+    "signal": ("absorbance", "absorption", "signal", "intensity", "counts"),
+    "intensity": ("intensity", "cnts", "counts", "detector", "i"),
+    "levels": ("level", "levels", "energy"),
+    "values": ("g", "g value"),
+}
+#: moments and heat capacities of a whole sample, which the step molar converts
+_SAMPLE = {"M": ("emu", "emu/g", "A m^2", "A m^2/kg"),
+           "chi": ("emu", "emu/g", "A m^2", "A m^2/kg", "mu_B"),
+           "C": ("J/K", "mJ/K", "uJ/K")}
+
+
+def _pick(arg: str, candidates: list[str]) -> str | None:
+    """The candidate with the likeliest name, or the only one."""
+    for word in _PREFERRED.get(arg, ()):
+        for name in candidates:
+            if name.lower() == word:
+                return name
+    return candidates[0] if len(candidates) == 1 else None
+
+
+def _proposed_part(path, format, reader, kind) -> int | str | None:
+    """Of a file with several tables, the absorbance for an optical spectrum."""
+    if kind != "optical-spectrum":
+        return None
+    tables = read_all(path, format, **reader)
+    return next((t.label for t in tables[1:] if "absorb" in t.label.lower()), None)
+
+
+def _wanted(arg: str, quantity: str, spec) -> tuple[str, ...] | None:
+    """Units of a column that can serve as ``arg``; None where the unit does not matter."""
+    if not spec:
+        return None if quantity in ("any", "text") else (canonical(quantity),)
+    units = _CHI["chi"] if quantity == "chi" else _UNITS.get(quantity)
+    return None if units is None else (*units, *_SAMPLE.get(arg, ()))
+
+
+def _propose_optical(table: Table, signal: str, options: dict, notes: list) -> None:
+    """Absorption or emission: taken from the file where it says so, else asked."""
+    said = f"{signal} {table.label} {table.units.get(signal, '')}".lower()
+    if any(word in said for word in ("absorb", "absorpt", "transmi")):
+        notes.append("taken as an absorption spectrum, by what the file calls it; the model has "
+                     "peaks, so a transmittance must first be made an absorbance")
+    else:
+        options |= {"kind": "ask:kind", "upper": "ask?:upper"}
+        notes.append(f"{signal!r} is not stated to be an absorbance: give kind=absorption or "
+                     "kind=emission (for emission also upper=, the emitting multiplet)")
+
+
+def _propose_momentum(table: Table, full: list, columns: dict, steps_: list, options: dict,
+                      notes: list) -> None:
+    """|Q| from the file or asked; a map is cropped and binned first, not pooled."""
+    if columns.get("energy") == "?":                      # not a scan in energy: nothing to cut
+        options["Q"] = "ask:Q"
+        return
+    position = next((n for n in full if n != columns.get("energy")
+                     and (n.lower() in ("q", "|q|", "x", "angle")
+                          or canonical(table.units[n]) == "1/angstrom")), None)
+    is_q = position is not None and canonical(table.units[position]) == "1/angstrom"
+    is_map = False
+    if position:
+        values = table.columns[position][np.isfinite(table.columns[position])]
+        is_map = np.ptp(values) > 0.01 * abs(values.mean()) + 1e-6
+    if is_map:
+        name = "Q" if is_q else "angle" if position.lower() == "angle" else "x"
+        columns["_Q"] = position
+        steps_ += [{"step": "crop", "column": "@_Q", "low": f"ask:{name}_min",
+                    "high": f"ask:{name}_max"},
+                   {"step": "rebin", "x": "@energy", "width": "ask:E_step"}]
+        options["Q"] = ["ask:Q_min", "ask:Q_max"] if is_q else "ask:Q"
+        notes.append(f"the file is a map: column {position!r} takes {len(np.unique(values))} "
+                     f"values, which are not pooled into one spectrum: give the range {name}_min, "
+                     f"{name}_max to keep and the width E_step of the energy bins (meV)")
+    elif is_q:
+        columns["_Q"] = position
+        options["Q"] = "column:@_Q"
+        notes.append(f"proposed: |Q| from column {position!r}")
+    else:
+        options["Q"] = "ask:Q"
+    if not is_q:
+        notes.append("the file gives no |Q| in 1/angstrom: give Q=... (Q=0 only if you mean the "
+                     "forward limit)")
+        if {"h", "k", "l"} <= {n.lower().removeprefix("q") for n in full}:
+            notes.append("it has h, k, l: |Q| = |h a* + k b* + l c*| needs the lattice, which is "
+                         "not read from the file")
+
+
+def propose(path: str | Path, kind: str, format: str | None = None, part=None,
+            reader: Mapping | None = None) -> tuple[Recipe, list[str]]:
+    """A first recipe for a file, to be checked and edited: (recipe, sentences on what was proposed
+    and what is left to do). The sentences are also its ``description``. A column that cannot be
+    told is "?"; values that differ from sample to sample are "ask:NAME"."""
+    reader = dict(reader or {})
+    part = _proposed_part(path, format, reader, kind) if part is None else part
+    table = read(path, format, part, **reader)
+    quantities = arguments(kind)
+    spec = _KINDS.get(kind)
+    full = [n for n, values in table.columns.items() if np.isfinite(values).any()]
+    named = ", ".join(f"{n!r} [{table.units[n] or 'no unit'}]" for n in full[:20])
+    columns: dict[str, str] = {}
+    units: dict[str, str] = {}
+    notes: list[str] = []
+    steps_: list[dict] = []
+    options: dict = {}
+    spectrum = [n for n in full if n.lower() in ("intensity", "signal", "counts")]
+
+    def take(arg: str, name: str, why: str) -> None:
+        columns[arg] = name
+        notes.append(f"proposed: {arg} = column {name!r} ({why})")
+
+    def leave(arg: str, why: str) -> None:
+        columns[arg] = "?"
+        notes.append(f"{arg}: CHOOSE a column (replace \"?\"): {why}")
+
+    for arg, quantity in quantities.items():
+        accepted = _wanted(arg, quantity, spec)
+        if kind == "resonance-fields" and spectrum and arg == "fields":
+            leave(arg, f"this file is a spectrum ({spectrum[0]!r} against field), not a table of "
+                       "resonance positions: read the positions off it first")
+            continue
+        if accepted is None:
+            found = [n for n in full if n.lower() in _PREFERRED.get(arg, ())
+                     and n not in columns.values()]
+            if found:
+                take(arg, _pick(arg, found) or found[0], "by its name")
+            continue
+        found = [n for n in full if canonical(table.units[n]) in accepted
+                 and n not in columns.values()]
+        chosen = _pick(arg, found)
+        if chosen is None and arg == "energy":                       # a column without a unit
+            bare = [n for n in full if not table.units[n] and n.lower() in _PREFERRED[arg]]
+            if chosen := _pick(arg, bare):
+                ask = re.sub(r"\W+", "_", chosen) + "_unit"
+                units[chosen] = f"ask:{ask}"
+                notes.append(f"the file states no unit for {chosen!r}: give {ask}=... (one of "
+                             f"{', '.join(accepted)})")
+        if chosen and arg == "energy":
+            values = table.columns[chosen][np.isfinite(table.columns[chosen])]
+            if np.ptp(values) <= 1e-3 * abs(values.mean()) + 1e-9:
+                units.pop(chosen, None)
+                leave(arg, f"column {chosen!r} has one value only ({values[0]:g}): a spectrum needs "
+                           "a scan in energy, this file is not one")
+                continue
+        if chosen:
+            take(arg, chosen, "the only column in such a unit" if found == [chosen]
+                 else "by its name" if not found
+                 else "by its name among " + ", ".join(map(repr, found[:6])))
+        elif found:
+            leave(arg, ", ".join(map(repr, found)))
+        else:
+            leave(arg, f"no column has a unit {', '.join(accepted)}; there are {named}. State the "
+                       "unit of a column under \"units\" if the file does not")
+    if spec and spec.y not in columns:
+        rest = [n for n in full if n not in columns.values()]
+        if chosen := _pick(spec.y, rest):
+            take(spec.y, chosen, "by its name" if len(rest) > 1 else "the only other column")
+        else:
+            leave(spec.y, named)
+
+    y = spec.y if spec else getattr(_class(kind), "recipe_y", None)
+    measured = columns.get(y, "?")
+    if measured != "?":
+        for name in full:                       # a column of its errors, with values in it
+            usable = (table.columns[name] > 0).mean() > 0.5
+            usable &= canonical(table.units[name]) in ("", canonical(table.units[measured]))
+            if name.lower() in (f"{measured.lower()} err", f"d{measured.lower()}", "error",
+                                "sigma") and usable:
+                take("sigma", name, "errors of the data")
+                break
+    unit = canonical(table.units.get(measured, ""))
+    if unit in _SAMPLE.get(y or "", ()) and unit != "mu_B":
+        weighed = unit not in ("emu/g", "A m^2/kg")
+        step_ = {"step": "molar", "column": f"@{y}", "ions": "ask:ions",
+                 "molar_mass": "ask:molar_mass"}
+        if weighed:
+            step_ |= {"mass": "ask:mass", "mass_unit": "mg"}
+        steps_.append(step_ | ({"to": "mu_B"} if y == "M" else {}))
+        notes.append(f"proposed: step molar, because {measured!r} in {unit} belongs to the whole "
+                     "sample" + (" (mass in mg)" if weighed else ""))
+    elif y == "C" and measured != "?":
+        steps_.append({"step": "molar", "column": "@C", "ions": "ask:ions"})
+    needs_field = y == "chi" and unit in _SAMPLE["chi"]
+    if needs_field or (kind == "heat-capacity" and measured != "?"):
+        fields_ = [n for n in full if canonical(table.units[n]) in TESLA]
+        if chosen := _pick("B", fields_):
+            columns["_H"] = chosen
+            options["field"] = "column:@_H"
+            notes.append(f"proposed: field of the measurement from column {chosen!r}")
+            if needs_field:
+                steps_.append({"step": "susceptibility", "column": "@chi", "field": "@_H"})
+        elif needs_field:
+            leave("_H", "chi = M/H needs the column of the field")
+    if "energy" in columns and canonical(table.units.get(columns["energy"], "")) == "nm":
+        steps_.append({"step": "air_to_vacuum", "column": "@energy", "medium": "ask:medium"})
+        notes.append("proposed: step air_to_vacuum; give medium=air or medium=vacuum")
+    if kind == "optical-spectrum":
+        _propose_optical(table, columns.get("signal", ""), options, notes)
+    if kind == "neutron-spectrum":
+        _propose_momentum(table, full, columns, steps_, options, notes)
+    if kind == "heat-capacity":
+        notes.append("no lattice term is proposed (qd_hc fits one, a low-temperature form): for "
+                     "a solid add the option lattice = true")
+    if any(np.isnan(table.columns[n]).any() for n in columns.values() if n in table.columns):
+        steps_.insert(0, {"step": "drop_missing"})
+    takes = _parameters(_class(kind))
+    options |= {a: f"ask:{a}" for a, p in takes.items()
+                if a != "self" and p.default is p.empty and a not in columns and a not in options
+                and a not in ("levels", "directions")
+                and p.kind not in (p.VAR_POSITIONAL, p.VAR_KEYWORD)}
+    match = {"extension": Path(path).suffix.lower()}
+    if table.format in detect(path):
+        match["format"] = table.format
+    if "BYAPP" in table.meta:
+        match["header"] = {"BYAPP": str(table.meta["BYAPP"]).split(",")[0]}
+    recipe = Recipe(kind, columns, table.format, reader, part, units, steps_, options, match,
+                    f"proposed: {kind} from a {table.format} file",
+                    "PROPOSED by starkfield recipe new: check every line before use. "
+                    + "; ".join(notes))
+    return recipe, notes

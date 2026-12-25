@@ -3,7 +3,7 @@ import json
 import subprocess
 import sys
 from pathlib import Path
-from types import ModuleType
+from types import ModuleType, SimpleNamespace
 
 import numpy as np
 import pytest
@@ -58,24 +58,32 @@ def test_fit_with_a_stand_in(capsys, problem, tmp_path, monkeypatch):
     calls = {}
 
     class Result:
+        problem = SimpleNamespace(level_problems={})
+
         def summary(self):
             return "the summary"
 
         def to_dict(self):
             return {"chi2": np.float64(1.5), "errors": {"B20": float("nan")}}
 
-    class LevelFit:
-        def __init__(self, ion, levels, group, **options):
-            calls.update(options, ion=ion.name, levels=levels)
-
+    class Fit:
         def fit(self, **options):
             calls["fit"] = options
             return Result()
+
+    class DataFit(Fit):
+        def __init__(self, hamiltonian, sets, params, **options):
+            calls.update(options, params=params, sets=[s.name for s in sets])
+
+    class LevelFit(Fit):
+        def __init__(self, ion, levels, group, **options):
+            calls.update(options, ion=ion.name, levels=levels)
 
         def certify(self, result, **options):
             calls["certify"] = options
             return result
 
+    monkeypatch.setattr("starkfield.fit.data.DataFit", DataFit)
     stub = ModuleType("starkfield.fit.levels")
     stub.LevelFit = LevelFit
     monkeypatch.setitem(sys.modules, "starkfield.fit.levels", stub)
@@ -83,19 +91,30 @@ def test_fit_with_a_stand_in(capsys, problem, tmp_path, monkeypatch):
     assert calls["fit"]["method"] == "lm" and calls["fit"]["seed"] == 3
     assert calls["fit"]["start"] == {"zeta": 2900, "B20": 400, "B40": -800, "B44": -900}
     assert not {"max_seconds", "workers", "n_starts"} & set(calls["fit"])
+    assert calls["sets"] == ["levels"] and calls["bounds"] == {"B44": (-3000, 0)}
+    assert (calls["params"]["B60"], calls["params"]["B64"]) == (-23, -512)
     run(capsys, "fit", problem, "--max-seconds", 2.5, "--workers", 2, "--starts", 7)
     assert [calls["fit"][n] for n in ("max_seconds", "workers", "n_starts")] == [2.5, 2, 7]
-    assert "certify" not in calls
-    run(capsys, "fit", problem, "--certify", "--starts", 7)
-    assert calls["certify"] == {}
+    assert "certify" not in calls and "fixed" not in calls          # the level fit was not used
+    out = run(capsys, "fit", problem, "--certify", "--starts", 7)[1]
+    assert calls["certify"] == {} and out.startswith("Fitted by the level fit (LevelFit)")
     run(capsys, "fit", problem, "--certify", "--max-seconds", 600)
     assert calls["certify"] == {"max_seconds": 600}
     assert calls["fixed"] == {"B60": -23, "B64": -512} and calls["bounds"] == {"B44": (-3000, 0)}
     data = json.loads(run(capsys, "fit", problem, "--json")[1])
     assert data["result"] == {"chi2": 1.5, "errors": {"B20": None}}
-    assert data["problem"]["ion"] == "Yb3+"
+    assert data["problem"]["ion"] == "Yb3+" and "fitted_by" not in data
+    data = json.loads(run(capsys, "fit", problem, "--json", "--certify")[1])
+    assert data["fitted_by"].startswith("Fitted by the level fit")
     run(capsys, "fit", problem, "--json", "--out", tmp_path / "fit.json")
     assert load_result(tmp_path / "fit.json") == data["result"]
+    project = load_problem(problem)
+    project.search = {"method": "lm", "seed": 5}
+    (tmp_path / "s.json").write_text(json.dumps(project.to_dict()), encoding="utf-8")
+    run(capsys, "fit", tmp_path / "s.json")
+    assert (calls["fit"]["method"], calls["fit"]["seed"]) == ("lm", 5)
+    run(capsys, "fit", tmp_path / "s.json", "--method", "multistart", "--seed", 0)
+    assert (calls["fit"]["method"], calls["fit"]["seed"]) == ("multistart", 0)
 
 
 def test_fit_options_reach_the_search(problem):
@@ -105,17 +124,19 @@ def test_fit_options_reach_the_search(problem):
                               capture_output=True, text=True)
     one, two = (program("--starts", "4", "--json", "--workers", n) for n in "12")
     assert one.returncode == two.returncode == 0, two.stderr
-    a, b = (json.loads(done.stdout)["result"] for done in (one, two))
+    first, second = (json.loads(done.stdout) for done in (one, two))
+    a, b = first["result"], second["result"]
     assert a["chi2"] == pytest.approx(b["chi2"]) and a["values"] == pytest.approx(b["values"])
-    assert a["offset"] == "ground"                  # "auto" resolved: the zero has no sigma
+    assert first["levels"]["offset"] == "ground"    # "auto" resolved: the zero has no sigma
     short = program("--starts", "50", "--max-seconds", "1e-9")
     assert "time limit" in short.stdout and "1 of" in short.stdout
+    assert "Level energies: rms of calculated - observed = " in short.stdout
     refused = program("--method", "lm", "--workers", "2")
-    assert refused.returncode == 1 and "'multistart' and 'stages'" in refused.stderr
+    assert refused.returncode == 1 and "for 'multistart'" in refused.stderr
 
 
 def test_fit_missing(capsys, problem, monkeypatch):
-    monkeypatch.setitem(sys.modules, "starkfield.fit.levels", None)
+    monkeypatch.setitem(sys.modules, "starkfield.fit.data", None)
     code, _, err = run(capsys, "fit", problem)
     assert code == 1 and "not available" in err
 

@@ -115,3 +115,11 @@ International, https://creativecommons.org/licenses/by/4.0/: doi:10.5281/zenodo.
 10.5281/zenodo.16948314 (mpms_rso.dat), 10.5281/zenodo.15305524 (acms.dat), 10.5281/zenodo.19493154 (mpms3.dat),
 10.5281/zenodo.6418626 (bes3t_cw.*) and 10.5281/zenodo.3794037 (winepr_cw.*). Authors, original names and changes are in
 `tests/data/magnetic/README.md`. The authors do not endorse starkfield or this use.
+
+## Source Sans 3 (OFL-1.1)
+
+`src/starkfield/fonts/` holds the typeface of the desktop program and of the HTML report: Source Sans 3 version 3.052,
+Copyright 2010-2022 Adobe (http://www.adobe.com/), with Reserved Font Name "Source"; SIL Open Font License 1.1, the text
+in `src/starkfield/fonts/LICENSE-SourceSans3.md`. Unmodified files of the release
+https://github.com/adobe-fonts/source-sans/releases/tag/3.052R; their sha256 is in `src/starkfield/fonts/ORIGIN.md`.
+A report written by starkfield contains the two WOFF2 files, under the same licence.

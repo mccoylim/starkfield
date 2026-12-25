@@ -6,7 +6,7 @@ A problem (ion, site, parameters, observed levels) is one JSON object:
 key             value
 ==============  ==================================================================================
 format          "starkfield-problem"
-version         1
+version         1; 2 if there is ``data``
 ion             "Er3+" (required)
 basis           "full" (default), "term" or "multiplet"; ``multiplet``: its label, or null
 group           point group of the site, e.g. "D2d", or null; ``setting``: axis setting, or null
@@ -22,11 +22,13 @@ bounds          {name: [low, high]} of free parameters
 levels          {multiplet: [levels]} or [levels], observed. A level is an energy, null (not
                 observed) or {"energy": 17.1, "sigma": 0.5, "irrep": "E1/2", "g": ..., "g_sigma":
                 ...} as in ``starkfield.fit.levels.Level``
+data            [data sets] measured, see below; version 2
 sigma           standard deviation of levels without their own (default 1 cm^-1)
 offset          zero of the observed energies: "auto" (default), "ground", "common",
                 "multiplet", null; see ``starkfield.fit.levels.LevelFit``
 truncate        null, or the energy above which free-ion states are dropped
 field           [Bx, By, Bz] in tesla; ``k``: orbital reduction factor (1); ``temperature`` in K
+search          {"method": ..., "seed": ..., "n_starts": ...} of the fit, each of them optional
 citation        where the numbers come from
 ==============  ==================================================================================
 
@@ -49,6 +51,20 @@ The same in plain text, for writing by hand (``#`` starts a comment)::
     2F7/2: 0 231.3+-0.5 - 491.4@E1/2
     2F5/2: 10321.2 10439.5
 
+    [data]                       # one data set per line: name, file, recipe, NAME=value ...
+    mh   data/powder.dat   qd_mh   mass=12.3  molar_mass=380.2  ions=1
+
+Each entry of ``data`` is {"name": ..., "file": ..., "recipe": ..., "sha256": ..., "others": ...}:
+``file`` relative to the folder of the project file, ``recipe`` written out (see
+:mod:`starkfield.recipe`), so that the project repeats without a recipe library; ``sha256`` of the
+file and ``others`` {file: sha256} of the further files it needs (backgrounds, second file of a
+pair). A changed file gives a warning. Written by hand, ``recipe`` may be the name of a recipe of
+the library (or a .json file) with ``"set": {NAME: value}``; :func:`save_problem` writes it out.
+In the text form the recipe is always given by name, and NAME=value fills its "ask:NAME" or sets
+an option of the data set (``direction=z``, ``sigma=0.01``); quote a name with blanks, and no "#"
+in file names there. :meth:`Problem.data_fit` fits the levels and all data sets together; without
+free parameters and without crystal-field values in the file, all that the group allows are free.
+
 Reading converts everything to cm^-1 and the package convention; :func:`save_problem` writes these.
 Numbers are written with a decimal point. A comma directly before a digit (``12,5``) in a level
 line is refused, and so are true, false, infinite numbers and a key or name that is given twice.
@@ -58,9 +74,10 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import re
 import sys
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, fields
 from pathlib import Path
 
@@ -80,6 +97,8 @@ __all__ = ["Problem", "load_problem", "parse_problem", "save_problem", "template
            "load_result", "write_text", "read_columns", "read_map", "background"]
 
 PROBLEM, RESULT, VERSION = "starkfield-problem", "starkfield-result", 1
+DATA_VERSION = 2                    # of a problem file with data sets
+SEARCH_METHODS = ("multistart", "lm", "de", "basinhopping", "annealing")   # of DataFit.fit
 
 
 # ---------------------------------------------------------------- problems
@@ -102,6 +121,8 @@ class Problem:
     ties: dict[str, dict[str, float]] = field(default_factory=dict)
     bounds: dict[str, list[float]] = field(default_factory=dict)
     levels: dict | list = field(default_factory=dict)
+    data: list = field(default_factory=list)
+    search: dict = field(default_factory=dict)
     sigma: float = 1.0
     offset: str | None = "auto"
     truncate: float | None = None
@@ -110,7 +131,11 @@ class Problem:
     temperature: float | None = None
     citation: str = ""
 
+    folder = None       # of the project file, where relative file names of ``data`` start
+
     def __post_init__(self):
+        self.data = _entries(self.data, self.folder)
+        _check_search(self.search)
         h = self.hamiltonian
         h._check_names([*self.free, *self.ties])
         given = h.resolve({n: v for n, v in self.parameters.items() if v is not None})
@@ -123,7 +148,8 @@ class Problem:
             raise ValueError(f"both free and tied: {', '.join(sorted(twice))}")
         if missing := [n for n, v in self.parameters.items() if v is None and n not in self.free]:
             raise ValueError(f"no value for the fixed parameters {', '.join(missing)}")
-        if wrong := set(self.bounds) - set(self.free):
+        own = {n for n in self.bounds if "." in n and self.data}     # "neutron.fwhm" of a data set
+        if wrong := set(self.bounds) - set(self.free) - own:
             raise ValueError(f"bounds for parameters that are not free: {', '.join(sorted(wrong))}")
 
     @property
@@ -168,9 +194,9 @@ class Problem:
     def level_fit(self):
         """The :class:`starkfield.fit.levels.LevelFit` of this problem."""
         from .fit.levels import LevelFit
-        if self.field is not None and np.any(self.field):
-            raise ValueError("level fits are done at zero field: remove 'field' from the problem, "
-                             "or fit spectra in a field with starkfield.fit.infield")
+        self._zero_field()
+        if self.data:
+            raise ValueError("this problem has data sets: fit it with data_fit()")
         if not self.free or not self.levels:
             raise ValueError("a fit needs free parameters and observed levels")
         fixed = {n: v for n, v in self._known().items() if n not in self.free}
@@ -179,6 +205,91 @@ class Problem:
                         ties=self.ties, bounds={n: tuple(b) for n, b in self.bounds.items()},
                         sigma=self.sigma, offset=self.offset, truncate=self.truncate)
 
+    def _zero_field(self) -> None:
+        if self.field is not None and np.any(self.field):
+            raise ValueError("level fits are done at zero field: remove 'field' from the problem "
+                             "(data sets say their own fields), or fit spectra in a field with "
+                             "starkfield.fit.infield")
+
+    def data_fit(self):
+        """The :class:`starkfield.fit.data.DataFit` of the levels and all data sets.
+
+        Without ``free``, and without a crystal-field value among ``parameters``, every
+        crystal-field parameter that the group allows is free.
+        """
+        from .fit.data import DataFit
+        from .fit.datasets import Levels
+        self._zero_field()
+        if not self.data and not self.levels:
+            raise ValueError("a fit needs observed levels ([levels]) or data sets ([data])")
+        h = self.hamiltonian
+        scalars = {*h.ion.configuration.scalar_names}
+        known = self._known()
+        if self.basis != "multiplet" and not (scalars - {"E0"}) & {*known, *self.free}:
+            raise ValueError("there are no free-ion parameters: add 'free_ion LaF3' (in JSON "
+                             '"free_ion": "LaF3") to the problem, or give F2, F4, F6, zeta')
+        free = list(self.free) or "auto"
+        if free == "auto" and (held := [n for n in self.parameters if n not in scalars]):
+            raise ValueError(f"no parameter is free: mark those to fit 'free' (now fixed: "
+                             f"{', '.join(held)}). Without any crystal-field value in the file, "
+                             "all that the group allows are free")
+        sets = ([Levels(self.levels, self.sigma, offset=self.offset)] if self.levels else [])
+        return DataFit(h, sets + self.data_sets(), known, free=free, ties=self.ties,
+                       bounds={n: tuple(b) for n, b in self.bounds.items()}, k=self.k)
+
+    # ------------------------------------------------------------ data sets
+    def data_sets(self) -> list:
+        """The :class:`~starkfield.fit.datasets.DataSet` of every entry of ``data``."""
+        out = []
+        for entry in self.data:
+            try:
+                out.append(self._data_set(entry))
+            except (ValueError, KeyError, ImportError) as error:
+                raise ValueError(f"data set {entry['name']!r}: {error}") from None
+        return out
+
+    def add_data(self, name: str, file: str | Path, recipe, **values):
+        """Add a data set and return it; the file is read now, so that a wrong recipe shows.
+
+        file : relative to the project file (without one: to the current folder) or absolute.
+        recipe : a :class:`~starkfield.recipe.Recipe` or the name of one in the library.
+        values : what the recipe asks for ("ask:NAME"), or options of the data set.
+        """
+        from .recipe import Recipe
+        entry = {"name": name, "file": Path(file).as_posix(), "set": values,
+                 "recipe": recipe.to_dict() if isinstance(recipe, Recipe) else recipe}
+        entry = _entries([*self.data, entry], self.folder)[-1]
+        data = self._data_set(entry)
+        self.data = [*self.data, entry | _hashes(entry, self._base())]
+        return data
+
+    def _base(self) -> Path:
+        return Path(self.folder or ".")
+
+    def _data_set(self, entry: Mapping):
+        from .recipe import Recipe
+        base = self._base()
+        path = base / entry["file"]
+        if not path.is_file():
+            raise ValueError(f"there is no file {entry['file']!r}; a relative file name starts at "
+                             f"the folder of the project file ({base.resolve().name}/)")
+        data = Recipe.from_dict(entry["recipe"]).apply(path, folder=base, name=entry["name"])
+        now = _hashes(entry, base)
+        then = {entry["file"]: entry.get("sha256"), **entry.get("others", {})}
+        found = {entry["file"]: now["sha256"], **now.get("others", {})}
+        for file, digest in then.items():
+            if digest and found.get(file) != digest:
+                text = (f"{data.name}: the file {file} has changed since the project was written "
+                        "(sha256 differs); the result is for the file as it is now")
+                data.notes.append(text)
+                log.warning(text)
+        for file in found:
+            if not (base / file).resolve().is_relative_to(base.resolve()):
+                data.notes.append(f"{data.name}: the file {file} lies outside the folder of the "
+                                  "project")
+        data.source = {"file": entry["file"], **now, "recipe": entry["recipe"]}
+        return data
+
     def start(self) -> dict[str, float]:
         """Start values of the free parameters that have one."""
         known = self._known()
@@ -186,8 +297,104 @@ class Problem:
 
     def to_dict(self) -> dict:
         """The JSON object of the module docstring."""
-        out = {"format": PROBLEM, "version": VERSION, "unit": "cm^-1", "convention": "starkfield"}
-        return _plain(out | {f.name: getattr(self, f.name) for f in fields(self)})
+        out = {"format": PROBLEM, "version": DATA_VERSION if self.data else VERSION,
+               "unit": "cm^-1", "convention": "starkfield"}
+        out |= {f.name: getattr(self, f.name) for f in fields(self)}
+        if not self.data:
+            del out["data"]
+        if not self.search:
+            del out["search"]
+        return _plain(out)
+
+
+def _check_search(search) -> None:
+    """The key "search": arguments of ``fit`` that the project keeps."""
+    right = {"method": lambda x: x in SEARCH_METHODS,
+             "seed": lambda x: type(x) is int and x >= 0,
+             "n_starts": lambda x: type(x) is int and x > 0}
+    if not (isinstance(search, Mapping) and set(search) <= set(right)
+            and all(right[k](v) for k, v in search.items())):
+        raise ValueError(f"'search' takes method (one of {', '.join(SEARCH_METHODS)}), seed "
+                         f"(0, 1, 2 ...) and n_starts (1, 2 ...), not {json.dumps(search)}")
+
+
+def _entries(data, folder) -> list[dict]:
+    """The data sets of a project, checked and with their recipes written out."""
+    if not isinstance(data, list):
+        raise ValueError("'data' must be a list of data sets")
+    out, names = [], set()
+    for number, entry in enumerate(data, 1):
+        known = {"name", "file", "recipe", "sha256", "others", "set"}
+        if not isinstance(entry, Mapping) or set(entry) - known:
+            raise ValueError(f"data set {number}: give name, file and recipe (also sha256, "
+                             "others, set)")
+        name, file, recipe = entry.get("name"), entry.get("file"), entry.get("recipe")
+        if not (isinstance(name, str) and name and name != "all" and "." not in name):
+            raise ValueError(f"data set {number}: needs a name without a dot, other than 'all'")
+        if name in names or name == "levels":
+            raise ValueError(f"data set {name!r}: the name is taken; each data set needs its own "
+                             "('levels' is that of the [levels] of the file)")
+        names.add(name)
+        if not (isinstance(file, str) and file) or recipe is None:
+            raise ValueError(f"data set {name!r}: needs a file and a recipe")
+        from .recipe import Recipe
+        try:
+            if not isinstance(recipe, str):
+                recipe = Recipe.from_dict(recipe)
+            elif recipe.endswith(".json") or len(Path(recipe).parts) > 1:
+                recipe = Recipe.load(Path(folder or ".") / recipe)
+            else:
+                recipe = Recipe.load(recipe, project=folder)
+            recipe = recipe.filled(**entry.get("set", {}))
+        except (ValueError, TypeError) as error:
+            raise ValueError(f"data set {name!r}: {error}") from None
+        out.append({"name": name, "file": file, "recipe": recipe.to_dict()}
+                   | {k: entry[k] for k in ("sha256", "others") if entry.get(k)})
+    return out
+
+
+def _relative(path: Path, base: Path) -> str:
+    """``path`` as a file name relative to ``base``; absolute if there is none (another drive)."""
+    try:
+        return Path(os.path.relpath(path, base)).as_posix()
+    except ValueError:
+        return path.resolve().as_posix()
+
+
+def _hashes(entry: Mapping, base: Path) -> dict:
+    """{"sha256": of the file, "others": {file: sha256} of the further files of its recipe}."""
+    from ._steps import file_hash
+    from .recipe import Recipe
+    path = base / entry["file"]
+    others = Recipe.from_dict(entry["recipe"]).data_files(path, base)
+    out = {"sha256": file_hash(path)}
+    if others:
+        out["others"] = {_relative(p, base): file_hash(p) for p in others}
+    return out
+
+
+def _renamed(entry: Mapping, name: Callable) -> dict:
+    """An entry with every file name in it replaced by ``name(file)``."""
+    def walk(value):
+        if isinstance(value, str) and value.startswith("file:"):
+            return "file:" + name(value[5:])
+        if isinstance(value, Mapping):
+            return {k: walk(v) for k, v in value.items()}
+        return [walk(v) for v in value] if isinstance(value, list) else value
+
+    recipe = walk(entry["recipe"])
+    for step in recipe.get("steps", []):
+        if step["step"] == "subtract" and not str(step.get("file", "file:")).startswith("file:"):
+            step["file"] = name(step["file"])
+    out = dict(entry) | {"file": name(entry["file"]), "recipe": recipe}
+    if "others" in entry:
+        out["others"] = {name(k): v for k, v in entry["others"].items()}
+    return out
+
+
+def _moved(entry: Mapping, old: Path, new: Path) -> dict:
+    """An entry whose relative file names start at ``new`` instead of ``old``."""
+    return _renamed(entry, lambda f: f if Path(f).is_absolute() else _relative(old / f, new))
 
 
 def _translator(convention: str, ion: str, basis: str, multiplet: str | None):
@@ -209,15 +416,16 @@ def _translator(convention: str, ion: str, basis: str, multiplet: str | None):
     return translate
 
 
-def _refuse_odd(value, where: str = "") -> None:
-    """No entry of a problem is true or false, and every number is finite."""
+def _refuse_odd(value, where: str = "", flags: bool = False) -> None:
+    """No entry of a problem is true or false (``flags``: the data sets have such options), and
+    every number is finite."""
     if isinstance(value, Mapping):
         for key, item in value.items():
-            _refuse_odd(item, f"{where}.{key}" if where else str(key))
+            _refuse_odd(item, f"{where}.{key}" if where else str(key), flags or key == "data")
     elif isinstance(value, list):
         for i, item in enumerate(value):
-            _refuse_odd(item, f"{where}[{i}]")
-    elif (isinstance(value, bool)
+            _refuse_odd(item, f"{where}[{i}]", flags)
+    elif (isinstance(value, bool) and not flags
           or isinstance(value, (int, float)) and not abs(value) <= sys.float_info.max):
         shown = str(value).lower() if isinstance(value, float | bool) else "a huge integer"
         raise ValueError(f"{where}: {shown} is not allowed; give a finite number, "
@@ -266,14 +474,22 @@ def _scaled_level(level, scale: float):
             for k, v in level.items()}
 
 
-def _from_dict(data: Mapping) -> Problem:
+def _from_dict(data: Mapping, folder: Path | None = None) -> Problem:
     data = dict(data)
     if data.pop("format", PROBLEM) != PROBLEM:
         raise ValueError(f"not a problem file: 'format' must be {PROBLEM!r}")
     _refuse_odd(data)
     _check_types(data)
-    if (version := data.pop("version", VERSION)) != VERSION:
-        raise ValueError(f"version {version} of the problem format is not supported")
+    version = data.pop("version", DATA_VERSION if data.get("data") else VERSION)
+    if version not in (VERSION, DATA_VERSION):
+        raise ValueError(f"version {version} of the problem format is not supported; this "
+                         f"starkfield reads versions {VERSION} and {DATA_VERSION}: a newer "
+                         "one may have written the file")
+    if version == VERSION and data.get("data"):
+        raise ValueError(f"data sets need version {DATA_VERSION} of the problem format")
+    if version == DATA_VERSION and not data.get("data"):
+        raise ValueError(f"version {DATA_VERSION} is that of files with data sets; this one has "
+                         f"none: write \"version\": {VERSION}")
     scale = unit_factor(data.pop("unit", "cm^-1"), "cm^-1")
     convention = data.pop("convention", "starkfield")
     if unknown := set(data) - {f.name for f in fields(Problem)}:
@@ -287,11 +503,15 @@ def _from_dict(data: Mapping) -> Problem:
         new, factor = translate(name)
         return new, None if value is None else value * factor * scale
 
+    def limits(name, pair):
+        if "." in name:                     # an own parameter of a data set, in its own units
+            return name, sorted(pair)
+        return scaled(name, 0)[0], sorted(scaled(name, b)[1] for b in pair)
+
     out = data | {
         "parameters": dict(scaled(n, v) for n, v in data.get("parameters", {}).items()),
         "free": [translate(n)[0] for n in data.get("free", [])],
-        "bounds": {scaled(n, 0)[0]: sorted(scaled(n, b)[1] for b in pair)
-                   for n, pair in data.get("bounds", {}).items()}}
+        "bounds": dict(limits(n, pair) for n, pair in data.get("bounds", {}).items())}
     out["ties"] = {}
     for name, terms in data.get("ties", {}).items():
         new, factor = translate(name)
@@ -304,7 +524,11 @@ def _from_dict(data: Mapping) -> Problem:
         out["sigma"] = data["sigma"] * scale
     if data.get("truncate") is not None:
         out["truncate"] = data["truncate"] * scale
-    return Problem(**out)
+    if "data" in data:
+        out["data"] = _entries(data["data"], folder)
+    problem = Problem(**out)
+    problem.folder = folder
+    return problem
 
 
 # ---------------------------------------------------------------- plain text
@@ -388,9 +612,34 @@ def _level_line(line: str, data: dict) -> None:
         group.append(entry if len(entry) > 1 else entry["energy"])
 
 
+_WORD = re.compile(r'(?:[^\s"]|"[^"]*")+')
+
+
+def read_value(word: str):
+    """A value written on a line or a command line: 12.3, true, [1,2], else the text itself."""
+    try:
+        return json.loads(word)
+    except json.JSONDecodeError:
+        return word
+
+
+def _data_line(line: str, data: dict) -> None:
+    """``name file recipe NAME=value ...``"""
+    words = [w.replace('"', "") for w in _WORD.findall(line)]
+    if line.count('"') % 2 or len(words) < 3:
+        raise ValueError('write \'name file recipe [NAME=value ...]\'; quote a name with blanks')
+    entry: dict = {"name": words[0], "file": words[1], "recipe": words[2], "set": {}}
+    for word in words[3:]:
+        key, equals, value = word.partition("=")
+        if not equals or not key or not value or key in entry["set"]:
+            raise ValueError(f"cannot read {word!r}; write NAME=value, each name once")
+        entry["set"][key] = read_value(value)
+    data["data"].append(entry)
+
+
 def _text_to_dict(text: str) -> dict:
-    data: dict = {"parameters": {}, "free": [], "ties": {}, "bounds": {}, "levels": {}}
-    sections = {"[parameters]": _parameter_line, "[levels]": _level_line}
+    data: dict = {"parameters": {}, "free": [], "ties": {}, "bounds": {}, "levels": {}, "data": []}
+    sections = {"[parameters]": _parameter_line, "[levels]": _level_line, "[data]": _data_line}
     read = _setting_line
     for number, raw in enumerate(text.splitlines(), 1):
         line = raw.split("#")[0].replace("\t", " ").strip()
@@ -409,11 +658,16 @@ def _text_to_dict(text: str) -> dict:
         if len(data["levels"]) > 1:
             raise ValueError("either all level lines name their multiplet, or none does")
         data["levels"] = data["levels"][""]
+    if not data["data"]:
+        del data["data"]
     return data
 
 
-def parse_problem(text: str) -> Problem:
+def parse_problem(text: str, folder: str | Path | None = None) -> Problem:
     """Problem from JSON or plain text (see the module docstring).
+
+    folder : of the project file, where relative file names of data sets start (default: the
+    current folder).
 
     >>> p = parse_problem('''
     ... ion    Yb3+
@@ -429,27 +683,61 @@ def parse_problem(text: str) -> Problem:
     >>> p.free, round(p.params()["B20"], 2)
     (['B20'], 403.28)
     """
+    folder = None if folder is None else Path(folder)
     if text.lstrip("\ufeff \t\r\n").startswith("{"):
         try:
-            return _from_dict(json.loads(text.lstrip("\ufeff"), object_pairs_hook=_unique))
+            return _from_dict(json.loads(text.lstrip("\ufeff"), object_pairs_hook=_unique), folder)
         except json.JSONDecodeError as error:
             raise ValueError(f"not valid JSON: {error}") from None
         except (TypeError, AttributeError) as error:
             raise ValueError(f"an entry has the wrong type: {error}") from None
-    return _from_dict(_text_to_dict(text.lstrip("\ufeff")))
+    return _from_dict(_text_to_dict(text.lstrip("\ufeff")), folder)
+
+
+def run_fit(problem: Problem, options: Mapping | None = None, callback: Callable | None = None,
+            fit=None):
+    """(fit, result) of a problem as ``starkfield fit`` computes them: one
+    :class:`~starkfield.fit.data.DataFit` of the levels and all data sets, also where there are
+    level energies alone, from the start values of the problem. The command line and the desktop
+    program both use this, so that they give the same numbers, errors and claims. ``options``:
+    arguments of ``fit``, before those of the problem's ``search``. ``fit``: the fit object, if the
+    caller has built it already (a ``LevelFit`` for what only that one can do)."""
+    if fit is None:
+        fit = problem.data_fit()
+    extra = {} if callback is None else {"callback": callback}
+    result = fit.fit(start=problem.start() or None, **extra,
+                     **(problem.search | dict(options or {})))
+    return fit, result
 
 
 def load_problem(path: str | Path) -> Problem:
     """Read a problem file, JSON or plain text."""
     try:
-        return parse_problem(Path(path).read_text(encoding="utf-8"))
+        return parse_problem(Path(path).read_text(encoding="utf-8"), Path(path).parent)
     except ValueError as error:                 # also UnicodeDecodeError
         raise ValueError(f"{path}: {error}") from None
 
 
+def _content(problem: Problem, folder: Path) -> str:
+    """The text of the project file of ``problem`` as it stands in ``folder``."""
+    content = problem.to_dict()
+    if problem.data:
+        old = problem._base()
+        entries = [e if e.get("sha256") or not (old / e["file"]).is_file() else e | _hashes(e, old)
+                   for e in problem.data]
+        if old.resolve() != folder.resolve():
+            entries = [_moved(e, old.resolve(), folder.resolve()) for e in entries]
+        content["data"] = _plain(entries)
+    return json.dumps(content, indent=2, ensure_ascii=False) + "\n"
+
+
 def save_problem(problem: Problem, path: str | Path, overwrite: bool = False) -> None:
-    """Write a problem as JSON. An existing file raises ``FileExistsError`` unless ``overwrite``."""
-    write_text(json.dumps(problem.to_dict(), indent=2, ensure_ascii=False) + "\n", path, overwrite)
+    """Write a problem as JSON. An existing file raises ``FileExistsError`` unless ``overwrite``.
+
+    Recipes are written out; relative file names of data sets are rewritten if the folder changes,
+    and a missing sha256 of a data file that is there is filled in.
+    """
+    write_text(_content(problem, Path(path).parent), path, overwrite)
 
 
 _TEMPLATE = """\

@@ -1,17 +1,24 @@
-"""Command line: ``starkfield levels|fit|symmetry|convert|spectrum|charges|template``.
+"""Command line: ``starkfield levels|fit|report|data|recipe|formats|symmetry|convert|spectrum|
+charges|template|gui``.
 
     starkfield template --out yb.txt            # an example problem file, to be edited
     starkfield levels yb.txt --unit meV
     starkfield fit yb.txt --out fit.json --json --max-seconds 60 --workers 4
+    starkfield data mh.dat                      # columns, units, header of a data file
+    starkfield data mh.dat --recipe qd_mh --set mass=12.3 --set molar_mass=380 --set ions=1
+    starkfield recipe new mh.dat --kind magnetization --out our_vsm.json
+    starkfield report project.json              # fit, and write project_report/
     starkfield symmetry D2d --J 7/2 5/2
     starkfield convert A20=50 A44=-900 --from ar
     starkfield spectrum yb.txt --range 0 60 --fwhm 1 --temperature 10 --Ei 80
     starkfield charges yb2ti2o7.cif --n 8
+    starkfield gui project.json                 # the desktop program
 
 ``python -m starkfield`` does the same as ``starkfield``. Results go to the standard output, or to
 ``--out FILE``; an existing file is kept unless ``--overwrite`` is given. ``--json`` gives JSON
 instead of text; ``fit --json`` writes a result file for :func:`starkfield.io.load_result`, with
-the problem beside the result. Problem files are described in :mod:`starkfield.io`. Exit codes:
+the problem beside the result. Problem and project files are described in :mod:`starkfield.io`,
+recipes in :mod:`starkfield.recipe`. Exit codes:
 0 success, 1 a problem with the input or the calculation (one line on the standard error), 2 wrong
 use of the command line.
 """
@@ -23,6 +30,7 @@ import logging
 import math
 import sys
 from fractions import Fraction
+from pathlib import Path
 
 import numpy as np
 
@@ -58,20 +66,203 @@ def _levels(args) -> str:
     return table(components=args.components, **options)
 
 
+def _settings(items, option: str) -> dict:
+    """{NAME: value} of repeated NAME=value arguments."""
+    out = {}
+    for item in items or ():
+        name, equals, value = item.partition("=")
+        if not equals or not name or not value or name in out:
+            raise ValueError(f"cannot read {item!r}; write {option} NAME=value, each name once")
+        out[name] = files.read_value(value)
+    return out
+
+
+def _fit_options(args, problem, data: bool) -> dict:
+    """The arguments of ``fit``: those of the command line before those of the project."""
+    given = {"method": args.method, "seed": args.seed, "n_starts": args.starts,
+             "max_seconds": args.max_seconds, "workers": args.workers}
+    options = ({"method": "multistart", "seed": 0} | problem.search
+               | {n: v for n, v in given.items() if v is not None})
+    if data and options["method"] == "stages":
+        raise ValueError("--method stages is for fits of levels only")
+    return options
+
+
+#: said with the result of the level fit, which makes a smaller claim than the data fit
+_LEVEL_ONLY = ("Fitted by the level fit (LevelFit), the only one with --certify and --method "
+               "stages. Unlike 'starkfield fit' without them, the desktop window and the report, "
+               "it does not ask whether the model describes the levels: its errors are not "
+               "enlarged for a misfit, and it can say 'determined' for a model that does not fit.")
+
+
 def _fit(args) -> str:
     problem = files.load_problem(args.problem)
-    try:
-        fit = problem.level_fit()
+    options = _fit_options(args, problem, bool(problem.data))
+    if problem.data and args.certify:
+        raise ValueError("--certify proves global minima of level fits only; remove it, or the "
+                         "data sets")
+    level_only = args.certify or options["method"] == "stages"
+    try:                                        # only the import of the fit, not the fit itself
+        fit = problem.level_fit() if level_only else problem.data_fit()
     except ModuleNotFoundError as error:
-        raise ValueError(f"level fits are not available in this installation ({error})") from None
-    options = {"n_starts": args.starts, "max_seconds": args.max_seconds, "workers": args.workers}
-    options = {n: v for n, v in options.items() if v is not None}
-    result = fit.fit(method=args.method, start=problem.start() or None, seed=args.seed, **options)
+        raise ValueError(f"fits are not available in this installation ({error})") from None
+    fit, result = files.run_fit(problem, options, fit=fit)
     if args.certify:
         result = fit.certify(result, **{n: v for n, v in options.items() if n == "max_seconds"})
+    assumed, levels = {}, {}
+    if problem.data:
+        from .report import _sets
+        assumed = {name: s.assumed for name, s in _sets(result).items()
+                   if getattr(s, "assumed", None)}
+    if not level_only:
+        from .gui.state import level_numbers, level_summary     # no Qt
+        levels = level_numbers(result)
     if args.json:
-        return files._result_text(result.to_dict(), problem=problem.to_dict()).rstrip("\n")
-    return result.summary()
+        beside = {"problem": problem.to_dict()} | ({"assumed": assumed} if problem.data else {})
+        beside |= {"fitted_by": _LEVEL_ONLY} if level_only else {}
+        beside |= {"levels": levels} if levels else {}
+        return files._result_text(result.to_dict(), **beside).rstrip("\n")
+    lines = [f"  {name}: {what}" for name, said in assumed.items() for what in said]
+    return "\n".join([*([_LEVEL_ONLY, ""] if level_only else []), result.summary(),
+                      *(["", level_summary(result)] if levels else []),
+                      *(["", "assumed:", *lines] if lines else [])])
+
+
+def _report(args) -> str:
+    from .report import write_report
+    problem = files.load_problem(args.problem)
+    path = Path(args.problem)
+    target = Path(args.out) if args.out else path.with_name(f"{path.stem}_report")
+    args.out = None                                      # main() must not write there
+    single = target.suffix.lower() in (".html", ".htm")
+    if not args.overwrite and (target if single else target / "report.html").exists():
+        raise FileExistsError(17, "File exists", str(target))     # before the fit, not after
+    options = _fit_options(args, problem, True)
+    result = problem.data_fit().fit(**options)
+    written = write_report(result, problem, target, fit_options=options,
+                           overwrite=args.overwrite, include_outside=args.include_outside)
+    if args.json:
+        return _json({"files": [str(p) for p in written], "warnings": result.warnings})
+    return "\n".join([result.summary(), "", "written:", *(f"  {p}" for p in written)])
+
+
+def _describe(table, index: int) -> list[str]:
+    """One table of a file in lines of text."""
+    name = f"part {index}" + (f" {table.label!r}" if table.label else "")
+    lines = [f"{name}: {len(table)} rows",
+             f"  {'column':<28s} {'unit':<12s} {'smallest':>12s} {'largest':>12s} {'missing':>8s}"]
+    for column, values in table.columns.items():
+        good = values[np.isfinite(values)]
+        low, high = (f"{good.min():.6g}", f"{good.max():.6g}") if len(good) else ("-", "-")
+        lines.append(f"  {column:<28s} {table.units[column] or '-':<12s} {low:>12s} {high:>12s} "
+                     f"{len(values) - len(good):8d}")
+    for column, words in table.text.items():
+        lines.append(f"  {column:<28s} words, e.g. {next((w for w in words if w), '')!r}")
+    header = [(k, str(v)) for k, v in table.meta.items() if not k.startswith("_")]
+    if header:
+        lines.append("  header (\"meta:KEY\" in a recipe):")
+        lines += [f"    {k} = {v[:100]}" for k, v in header[:60]]
+    return lines + [f"  note: {note}" for note in table.notes]
+
+
+def _data(args) -> str:
+    from .readers import read_all
+    from .recipe import Recipe, find
+    reader = _settings(args.option, "--option")
+    path = Path(args.file)
+    if args.recipe:
+        if args.format or args.part is not None or args.option:
+            raise ValueError("--recipe says how to read the file: leave out --format, --part and "
+                             "--option")
+        recipe = Recipe.load(args.recipe, project=path.parent).filled(
+            **_settings(args.set, "--set"))
+        steps = recipe.preview(path)
+        data = recipe.apply(path)
+        content = {"file": path.name, "kind": recipe.kind, "points": len(data),
+                   "sigma_given": data.known, "history": data.history, "assumed": data.assumed,
+                   "notes": data.notes,
+                   "rows": {label: len(table) for label, table in steps}}
+        if args.json:
+            return _json(content)
+        return "\n".join(
+            [f"{path.name} with the recipe {args.recipe}: {data.kind}, {len(data)} data",
+             "rows after each step: " + ", ".join(f"{k} {v}" for k, v in content["rows"].items()),
+             *(f"  {line}" for line in data.history),
+             *(f"  assumed: {a}" for a in data.assumed), *(f"  note: {n}" for n in data.notes)])
+    if args.set:
+        raise ValueError("--set goes with --recipe")
+    tables = read_all(path, args.format, **reader)
+    if args.part is not None:
+        part = files.read_value(args.part)
+        tables = [t for i, t in enumerate(tables) if part in (i, t.label)]
+        if not tables:
+            raise ValueError(f"there is no part {args.part}")
+    marked = find(path, project=path.parent)
+    if args.json:
+        return _json({"file": path.name, "format": tables[0].format, "recipes": marked,
+                      "tables": [{"label": t.label, "rows": len(t), "units": t.units,
+                                  "columns": list(t.columns), "text": list(t.text),
+                                  "meta": {k: str(v) for k, v in t.meta.items()},
+                                  "notes": t.notes} for t in tables]})
+    lines = [f"{path.name}: format {tables[0].format}, {len(tables)} table(s)"]
+    for i, table in enumerate(tables[:20]):
+        lines += _describe(table, i)
+    lines.append("recipes marked for such a file: " + (", ".join(marked) or
+                 "none ('starkfield recipe new FILE --kind KIND' starts one)"))
+    return "\n".join(lines)
+
+
+def _formats(args) -> str:
+    from .readers import formats
+    known = formats().values()
+    if args.json:
+        return _json([{"name": f.name, "title": f.title, "extensions": f.extensions,
+                       "needs": f.needs} for f in known])
+    return "\n".join(f"{f.name:<16s} {' '.join(f.extensions):<24s} {f.title}"
+                     + (f" (needs {f.needs})" if f.needs else "") for f in known)
+
+
+def _recipe(args) -> str:
+    from .fit.datasets import kinds
+    from .recipe import NAME, Recipe, library, propose, user_folder
+    if args.action == "list":
+        known, broken = {}, []
+        for name, path in library(Path.cwd()).items():
+            try:
+                known[name] = Recipe.load(path)
+            except ValueError as error:                  # one bad file does not hide the others
+                broken.append(f"{name}: cannot be read: {error}")
+        if args.json:
+            return _json({n: {"kind": r.kind, "title": r.title, "asks": r.asks(),
+                              "optional": r.optional()}
+                          for n, r in known.items()})
+        lines = [f"{n:<20s} {r.kind:<20s} {r.title}"
+                 + (f" [give: {', '.join(r.asks())}]" if r.asks() else "")
+                 + (f" [if needed: {', '.join(r.optional())}]" if r.optional() else "")
+                 for n, r in known.items()]
+        return "\n".join([*lines, *broken, f"user folder: {user_folder()}",
+                          f"kinds of data: {', '.join(kinds())}"])
+    if not args.target:
+        args.usage_error(f"recipe {args.action} needs a " +
+                         ("name" if args.action == "show" else "data file"))
+    if args.action == "show":
+        return json.dumps(Recipe.load(args.target, project=Path.cwd()).to_dict(), indent=2,
+                          ensure_ascii=False)
+    if not args.kind:
+        args.usage_error(f"recipe new needs --kind: {', '.join(kinds())}")
+    recipe, notes = propose(args.target, args.kind, args.format,
+                            reader=_settings(args.option, "--option"))
+    for note in notes:
+        sys.stderr.write(f"starkfield: {note}\n")
+    if recipe.asks():
+        sys.stderr.write("starkfield: give for each file: "
+                         + " ".join(f"{n}=..." for n in recipe.asks()) + "\n")
+    if args.user:
+        if args.out or not NAME.fullmatch(args.user):
+            raise ValueError("--user takes a plain name, and goes without --out")
+        user_folder().mkdir(parents=True, exist_ok=True)
+        args.out = str(user_folder() / f"{args.user}.json")
+    return json.dumps(recipe.to_dict(), indent=2, ensure_ascii=False)
 
 
 def _symmetry(args) -> str:
@@ -220,6 +411,12 @@ def _j(text: str) -> Fraction:
 _j.__name__ = "J"                                           # argparse prints "invalid J value"
 
 
+def _gui(args) -> None:
+    from .gui import run
+    if code := run(args.project, args.theme):
+        raise RuntimeError(f"the desktop program ended with exit code {code}")
+
+
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="starkfield", description="Crystal-field levels, spectra and fits.",
@@ -245,19 +442,52 @@ def _parser() -> argparse.ArgumentParser:
     sub.add_argument("--eigenvectors", action="store_true", help="amplitudes of every state")
     sub.add_argument("--latex", action="store_true", help="LaTeX tabular")
 
-    sub = command("fit", _fit, "Fit the free parameters of a problem file to its levels.")
-    sub.add_argument("problem")
-    sub.add_argument("--method", choices=METHODS, default="multistart")
-    sub.add_argument("--seed", type=int, default=0)
-    sub.add_argument("--starts", type=int, help="number of starting points")
-    sub.add_argument("--max-seconds", type=float, metavar="S",
-                     help="no new start after this time (multistart and stages); also the limit of "
-                          "--certify, which has 60 s by default")
-    sub.add_argument("--workers", type=int, metavar="N",
-                     help="processes that share the starts (multistart and stages)")
-    sub.add_argument("--certify", action="store_true",
-                     help="look for a proof of the global minimum")
+    def fit_arguments(sub):
+        sub.add_argument("problem")
+        sub.add_argument("--method", choices=METHODS,
+                         help="default: that of the project, else multistart")
+        sub.add_argument("--seed", type=int, help="default: that of the project, else 0")
+        sub.add_argument("--starts", type=int, help="number of starting points")
+        sub.add_argument("--max-seconds", type=float, metavar="S",
+                         help="no new start after this time (multistart and stages); also the "
+                              "limit of --certify, which has 60 s by default")
+        sub.add_argument("--workers", type=int, metavar="N",
+                         help="processes that share the starts (multistart and stages)")
 
+    sub = command("fit", _fit, "Fit the free parameters of a problem or project file to its "
+                  "levels and data sets.")
+    fit_arguments(sub)
+    sub.add_argument("--certify", action="store_true",
+                     help="look for a proof of the global minimum (levels only)")
+
+    sub = command("report", _report, "Fit a project and write the report: a folder (default "
+                  "NAME_report, or --out) with copies of the data files, or one .html file.")
+    fit_arguments(sub)
+    sub.add_argument("--include-outside", action="store_true",
+                     help="copy into the folder also data files that lie outside the folder of "
+                          "the project file")
+
+    sub = command("data", _data, "What the reader sees in a data file, or what a recipe makes of it.")
+    sub.add_argument("file")
+    sub.add_argument("--format", help="see 'starkfield formats'; default: detected")
+    sub.add_argument("--part", help="number or label of one table")
+    sub.add_argument("--option", action="append", metavar="NAME=VALUE",
+                     help="option of the reader, e.g. skip=2")
+    sub.add_argument("--recipe", help="name or .json file of a recipe")
+    sub.add_argument("--set", action="append", metavar="NAME=VALUE",
+                     help="a value that the recipe asks for")
+
+    sub = command("recipe", _recipe, "List, show or start recipes (how a file becomes data).")
+    sub.add_argument("action", choices=("list", "show", "new"))
+    sub.add_argument("target", nargs="?", help="show: name of a recipe; new: a data file")
+    sub.add_argument("--kind", help="new: kind of data, e.g. magnetization")
+    sub.add_argument("--format", help="new: reader of the file; default: detected")
+    sub.add_argument("--option", action="append", metavar="NAME=VALUE",
+                     help="new: option of the reader")
+    sub.add_argument("--user", metavar="NAME",
+                     help="new: keep it in the user folder under this name")
+
+    command("formats", _formats, "File formats that are read.")
     sub = command("symmetry", _symmetry, "Allowed parameters and level counts of a point group.")
     sub.add_argument("group", help="Schoenflies or Hermann-Mauguin, e.g. D2d; a name that starts "
                      "with a minus goes last, after '--': symmetry --J 7/2 -- -42m")
@@ -309,6 +539,12 @@ def _parser() -> argparse.ArgumentParser:
     sub.add_argument("--bare", action="store_true", help="no shielding of <r^k>")
 
     command("template", _template, "Print an example problem file.")
+
+    text = "Open the desktop program (install with starkfield[gui])."
+    sub = commands.add_parser("gui", help=text, description=text)
+    sub.add_argument("project", nargs="?", help="project or problem file to open")
+    sub.add_argument("--theme", choices=("system", "light", "dark"), default="system")
+    sub.set_defaults(run=_gui, usage_error=sub.error)
     return parser
 
 
@@ -317,7 +553,10 @@ def main(argv=None) -> int:
     args = _parser().parse_args(argv)
     logging.basicConfig(level=logging.WARNING, format="starkfield: %(message)s")
     try:
-        text = args.run(args) + "\n"
+        text = args.run(args)
+        if text is None:                        # the desktop program prints nothing
+            return 0
+        text += "\n"
         if args.out:
             files.write_text(text, args.out, args.overwrite)
         else:
