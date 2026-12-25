@@ -59,8 +59,10 @@ def mono() -> QFont:
 
 
 def measure(face: QFont) -> int:
-    """The width in pixels of the longest line of running text."""
-    return round(theme.MEASURE * QFontMetricsF(face).averageCharWidth())
+    """The width in pixels of the longest line of running text, from a sentence: what Qt calls the
+    average width of a character differs between Windows and Linux."""
+    text = "the data do not choose between the two solutions, and others may fit as well "
+    return round(theme.MEASURE * QFontMetricsF(face).horizontalAdvance(text) / len(text))
 
 
 def running(body: str, below: int = 0, right: int = 0) -> str:

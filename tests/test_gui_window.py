@@ -411,6 +411,7 @@ def test_a_missing_file_is_a_warning_of_its_data_set(app, window, tmp_path):
     import_files(app, win, [path], lambda fs: fs.options.update(
         {k: str(v) for k, v in MH_VALUES.items()}))
     assert win.save_as(tmp_path / "p.json")
+    settle(app, win)                    # the file is read behind the window until then
     path.unlink()
     assert win.open_path(tmp_path / "p.json")
     win.show_section("set:mh")
@@ -1607,6 +1608,8 @@ def test_the_readers_are_loaded_before_any_thread_reads(tmp_path):
     """Their first load from two threads at once left one with no readers: a file was then read
     by the wrong one. It needs a new interpreter."""
     code = ("import sys\n"
+            "from starkfield.gui import load_icu\n"
+            "load_icu()\n"
             "from PySide6.QtCore import QSettings\n"
             "from PySide6.QtWidgets import QApplication\n"
             "from starkfield.gui.window import MainWindow\n"
