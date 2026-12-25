@@ -686,7 +686,7 @@ def test_first_order_zero_is_not_called_no_effect():
     fit = LevelFit(YB, data, "D2d", free=["B20", "B40", "B44"])
     result = fit.fit("lm", start={"B20": 310.0, "B40": -190.0, "B44": 0.0})
     said = result.statements()["parameters"]
-    assert "B44 has no first-order effect" in said and "profile()" in said
+    assert "B44 has no first-order effect" in said and "likelihood profile" in said
     assert "no effect on the data" not in said and "more independent" not in said
     limits = profile(result, "B44")
     assert -100 < limits.lower < 0 < limits.upper < 100

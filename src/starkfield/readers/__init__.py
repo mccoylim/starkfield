@@ -22,6 +22,7 @@ unit where the file states none; which column is the energy, and in which unit, 
 from __future__ import annotations
 
 import logging
+import threading
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from importlib import import_module, metadata
@@ -107,7 +108,8 @@ class Format:
 
 
 _FORMATS: dict[str, Format] = {}
-_loaded = False
+_loaded = _loading = False
+_lock = threading.RLock()                       # re-entrant: a module being loaded may ask too
 
 
 def reader(name: str, *, title: str = "", extensions: tuple[str, ...] = (),
@@ -128,18 +130,25 @@ def reader(name: str, *, title: str = "", extensions: tuple[str, ...] = (),
 
 
 def _load() -> None:
-    """Import the built-in readers and those of installed packages, once."""
-    global _loaded
+    """Import the built-in readers and those of installed packages, once; other threads wait."""
+    global _loaded, _loading
     if _loaded:
         return
-    _loaded = True
-    for module in _BUILT_IN:
-        import_module(f"{__name__}.{module}")
-    for entry in metadata.entry_points(group="starkfield.readers"):
+    with _lock:
+        if _loaded or _loading:
+            return
+        _loading = True
         try:
-            entry.load()
-        except Exception as error:         # a broken add-on must not take the others with it
-            log.warning("the readers of %s could not be loaded: %s", entry.value, error)
+            for module in _BUILT_IN:
+                import_module(f"{__name__}.{module}")
+            for entry in metadata.entry_points(group="starkfield.readers"):
+                try:
+                    entry.load()
+                except Exception as error:     # a broken add-on must not take the others with it
+                    log.warning("the readers of %s could not be loaded: %s", entry.value, error)
+            _loaded = True
+        finally:
+            _loading = False
 
 
 def formats() -> Mapping[str, Format]:

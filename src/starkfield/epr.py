@@ -50,7 +50,7 @@ from scipy import sparse
 
 from .constants import GHZ, K_B
 from .levels import finite_vector
-from .magnetism import sphere_quadrature
+from .magnetism import _half_sphere, _powder_axis, _thermal_weight
 from .optical import lineshape
 
 __all__ = ["Resonance", "RotationPattern", "resonance_fields", "rotation_pattern",
@@ -496,6 +496,32 @@ def _many(system, frequency, directions, b_max, b1, T, tolerance) -> list[list[R
     return out
 
 
+def _powder_grid(system, n: int, b_max: float, T: float | None):
+    """Directions and weights of a powder average: n Gauss points in cos(theta) times 2 n steps
+    in phi on half a sphere, about the principal axis of the zero-field susceptibility (at T, 4 K
+    without one) that stands apart from the other two. Both halves where H(-B) has other levels
+    than H(B)."""
+    dense = [h.toarray() if sparse.issparse(h) else np.asarray(h) for h in (system.H0, *system.H1)]
+    H0, H1 = dense[0], np.array(dense[1:])
+    e, v = np.linalg.eigh(H0)
+    d = v.conj().T @ H1 @ v
+    x = (e - e[0]) * GHZ / (K_B * (4.0 if T is None else T))
+    p = np.exp(-x) / np.exp(-x).sum()
+    weight = np.maximum.outer(p, p) * _thermal_weight(np.abs(np.subtract.outer(x, x)), 1.0)
+    mean = np.einsum("ann,n->a", d, p).real
+    chi = np.einsum("nm,anm,bnm->ab", weight, d, d.conj()).real - np.outer(mean, mean)
+    directions, weights = _half_sphere(_powder_axis(chi), n, 2 * n)
+    # two general directions at the largest field
+    for along in ((0.36, 0.48, 0.8), (0.8, -0.36, 0.48)):
+        linear = b_max * np.tensordot(along, H1, 1)
+        square = 0 if system.H2 is None else b_max**2 * np.einsum("a,b,abij->ij", along, along,
+                                                                  system.H2)
+        up, down = (np.linalg.eigvalsh(H0 + sign * linear + square) for sign in (1, -1))
+        if np.abs(up - down).max() > 1e-9 * np.abs(up).max():
+            return np.vstack([directions, -directions]), np.tile(weights / 2, 2)
+    return directions, weights
+
+
 # ---------------------------------------------------------------- public functions
 
 def resonance_fields(system, frequency: float, direction, b_max: float, *, b1="perpendicular",
@@ -569,11 +595,16 @@ def field_swept_spectrum(system, frequency: float, fields, direction=(0.0, 0.0, 
 
     system : a :class:`~starkfield.hyperfine.SpinSystem`, or a list of (system, weight), for
         example isotopes with their abundances (``hyperfine_levels(...).system``).
-    powder : average over the sphere with ``sphere_quadrature(powder)``, 2 powder^2 directions
-        (``direction`` is then not used). The lines of neighbouring directions must overlap: for
-        a resonance field that runs over a range W, take powder of 5 W / width or more (for an
-        axial spin 1/2 with W / width = 21 the largest error is 25 % with 40, 1.5 % with 80 and
-        0.02 % with 120). Compare two values. A direction takes about 10 ms for 16 states.
+    powder : average over all directions with this number of Gauss points in cos(theta) and twice
+        as many steps in phi, 2 powder^2 directions, as many as ``sphere_quadrature(powder)``
+        (``direction`` is then not used). They cover half a sphere, H(-B) having the levels of
+        H(B) (else both halves, twice as many), about the axis of the susceptibility that stands
+        apart from the other two, so that the fields of a strongly anisotropic ion that change
+        fastest lie where the points are dense. The lines of neighbouring directions must
+        overlap: for a resonance field that runs over a range W, take powder of 3 W / width or
+        more (for an axial spin 1/2 with W / width = 21 the largest error is 22 % with 20, 2 %
+        with 40 and below 0.001 % with 80). Compare two values. A direction takes about 10 ms
+        for 16 states.
     Resonances are searched up to the largest field plus 5 widths (``width_mT``) or a quarter
     more (``width_GHz``). Lines flatter than 1e-3 GHz/T (turning points) have no finite area in
     this approximation; they are left out, with a warning.
@@ -595,12 +626,13 @@ def field_swept_spectrum(system, frequency: float, fields, direction=(0.0, 0.0, 
     else:
         if not isinstance(b1, str):
             raise ValueError("in a powder b1 is 'perpendicular' or 'parallel'")
-        n, weights = sphere_quadrature(powder)
+    species = [(system, 1.0)] if hasattr(system, "H0") else list(system)
     top = fields.max()
     b_max = top + 5e-3 * width if width_GHz is None else 1.25 * top
     if not b_max > 0:
         raise ValueError("need a field above zero")
-    species = [(system, 1.0)] if hasattr(system, "H0") else list(system)
+    if powder is not None:
+        n, weights = _powder_grid(species[0][0], powder, b_max, T)
     spectrum, flat = np.zeros(len(fields)), 0
     for one, abundance in species:
         for lines, weight in zip(_many(one, frequency, n, b_max, b1, T, tolerance), weights):

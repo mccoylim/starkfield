@@ -10,6 +10,7 @@ from scipy.optimize import brentq, minimize_scalar
 from starkfield import Hamiltonian, Ion
 from starkfield.constants import GHZ, MU_B, MU_N
 from starkfield.epr import field_swept_spectrum, resonance_fields, rotation_pattern
+from starkfield.field import euler_matrix
 from starkfield.hyperfine import SpinSystem, _spin, hyperfine_levels
 
 GAMMA, GAMMA_N = MU_B / GHZ, MU_N / GHZ                        # GHz/T
@@ -685,3 +686,48 @@ def test_ruby_nbs_tables():
     assert np.allclose(ours, sorted(exact), rtol=0, atol=1e-12)
     printed = table[table[:, 0].astype(int) == 0, 1].astype(float)
     assert 1.4e-5 < np.abs(np.array(ours) - 1e-4 * printed).max() < 1.6e-5
+
+
+def ising_average(par, perp, fields, width):
+    """Powder spectrum of an axial S = 1/2 as an integral over cos(theta)."""
+    sigma = width / np.sqrt(8 * np.log(2))
+
+    def part(x, B):
+        g = np.sqrt((par * x) ** 2 + perp**2 * (1 - x**2))
+        probability = GAMMA**2 * perp**2 * (1 + (par / g) ** 2) / 8
+        where, area = NU / (GAMMA * g), probability * 0.5 / (GAMMA * g)
+        return area * np.exp(-((B - where) / sigma) ** 2 / 2) / sigma / np.sqrt(2 * np.pi)
+
+    def at(B):
+        x = np.sqrt(np.clip(((NU / (GAMMA * B)) ** 2 - perp**2) / (par**2 - perp**2), 0, 1))
+        return quad(part, 0, 1, args=(B,), points=[x], limit=400, epsabs=1e-13, epsrel=1e-10)[0]
+
+    return np.array([at(B) for B in fields])
+
+
+def test_powder_of_an_ising_like_ion():
+    """g = 16 and 2: the grid about the crystal z axis was off by 54 % here with 120 points. With
+    the pole on the easy axis the spectrum does not depend on how the ion is turned."""
+    fields, width = np.linspace(0.02, 0.38, 181), 8e-3
+    expected = ising_average(16.0, 2.0, fields, width)
+    out = []
+    for R in (np.eye(3), euler_matrix(0.7, 1.1, 0.3)):
+        system = SpinSystem.from_tensors(g=R @ np.diag([2.0, 2.0, 16.0]) @ R.T)
+        out.append(field_swept_spectrum(system, NU, fields, width_mT=1e3 * width, powder=120))
+        assert np.abs(out[-1] - expected).max() < 0.015 * expected.max()
+    assert np.allclose(out[1], out[0], rtol=0, atol=1e-6 * expected.max())
+
+
+def test_powder_of_a_system_without_time_reversal():
+    """With a fixed field inside (exchange), H(-B) differs from H(B): both half spheres."""
+    spin = SpinSystem.from_tensors(g=np.diag([2.0, 2.0, 4.0]))
+    system = SpinSystem(spin.H0 + 0.05 * spin.H1[2], spin.H1)
+    fields, width = np.linspace(0.08, 0.45, 75), 30e-3
+    out = field_swept_spectrum(system, NU, fields, width_mT=1e3 * width, powder=40)
+    x, w = np.polynomial.legendre.leggauss(400)           # the system is axial: one meridian
+    meridian = np.stack([np.sqrt(1 - x**2), np.zeros_like(x), x], axis=1)
+    lines = rotation_pattern(system, NU, meridian, fields.max() + 0.2).resonances
+    sigma = width / np.sqrt(8 * np.log(2))
+    expected = sum(weight / 2 * line.area * np.exp(-((fields - line.B) / sigma) ** 2 / 2)
+                   for weight, at in zip(w, lines) for line in at) / sigma / np.sqrt(2 * np.pi)
+    assert np.abs(out - expected).max() < 0.02 * expected.max()

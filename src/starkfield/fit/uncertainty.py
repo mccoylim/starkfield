@@ -26,8 +26,16 @@ __all__ = ["Profile", "Samples", "LeaveOneOut", "Chain", "Coverage", "profile", 
 log = logging.getLogger(__name__)
 
 
+def _around(fit: FitResult) -> bool:
+    """Are the parameters fixed near this solution, whether or not others were looked for?"""
+    return fit.determined or getattr(fit, "state", "") == "local" and not fit.misfit
+
+
 def _need_determined(fit: FitResult, what: str) -> None:
-    if not fit.determined:
+    if getattr(fit, "misfit", None) and fit.state in ("single", "local"):
+        raise ValueError(f"{what} needs a model that describes the data within their sigmas; here "
+                         f"it misses {', '.join(fit.misfit)}")
+    if not _around(fit):
         raise ValueError(f"{what} needs a fit whose parameters are determined; here they are "
                          f"{fit.statements()['parameters']}")
 
@@ -74,8 +82,17 @@ def profile(fit: FitResult, name: str, level: float = 0.68) -> Profile:
         raise ValueError("level must be between 0 and 1")
     if name not in fit.free:
         raise ValueError(f"{name} is not a free parameter")
+    if getattr(fit, "state", "") == "failed":
+        raise ValueError(f"profile needs an acceptable fit: {fit.statements()['parameters']}")
     j = fit.free.index(name)
     delta = float(chi2_law.ppf(level, 1))
+    notes = []
+    if getattr(fit, "misfit", None):            # as wide as the errors, which the misfit scales
+        factor = (fit.errors[name] / fit.unscaled_errors[name]) ** 2
+        if math.isfinite(factor):
+            delta *= factor
+            notes.append(f"The model misses its data: the rise of chi2 that gives the interval "
+                         f"is multiplied by {factor:.3g}, as the error bar is.")
     known = {float(fit.x[j]): (fit.chi2, fit.x)}
     held = np.arange(len(fit.x)) == j
 
@@ -91,7 +108,6 @@ def profile(fit: FitResult, name: str, level: float = 0.68) -> Profile:
     limits = [_limit(fit, j, side, excess) for side in (-1, 1)]
     grid = np.array(sorted(known))
     chi2 = np.array([known[v][0] for v in grid])
-    notes = []
     if chi2.min() < fit.chi2 - CHI2_TOL * (1 + fit.chi2):
         notes.append(f"A better fit was found on the way (chi2 = {chi2.min():.6g} at {name} = "
                      f"{grid[chi2.argmin()]:.6g}): repeat the fit from there, the "
@@ -212,11 +228,13 @@ class LeaveOneOut:
 def leave_one_out(fit: FitResult) -> LeaveOneOut:
     """Refit without each datum in turn and predict it.
 
-    Refused if the reduced problem has fewer data than unknowns. A datum without which the
+    Refused if the reduced problem has fewer data than unknowns; a data fit with one solution is
+    accepted also where its model misses data. A datum without which the
     parameters are undetermined gets nan and a warning, because its prediction is arbitrary.
     A level is left out together with its g values.
     """
-    _need_determined(fit, "leave_one_out")
+    if getattr(fit, "state", "") not in ("single", "local"):  # also where the model misses data
+        _need_determined(fit, "leave_one_out")
     if fit.dof < 1:
         raise ValueError("leave_one_out needs dof >= 1: without one datum the fit is "
                          "under-determined")
@@ -390,7 +408,10 @@ def mcmc(fit: FitResult, steps: int = 2000, walkers: int | None = None, burn: in
         chain.warnings.append(
             f"The chain has not converged (R-hat up to {chain.rhat.max():.3f}, {steps} steps for "
             f"an autocorrelation time of {chain.autocorrelation.max():.0f}): run more steps.")
-    if not fit.determined:
+    if getattr(fit, "misfit", None):
+        chain.warnings.append("The model misses its data: the samples are those of the plain chi2, "
+                              "so their spread is not enlarged for that as the error bars are.")
+    if fit.state in ("open", "failed") if getattr(fit, "state", "") else not fit.determined:
         chain.warnings.append("The data do not determine all parameters: the spread along the open "
                               "combinations is set by the bounds, not by the data.")
     for text in chain.warnings:

@@ -13,13 +13,19 @@ T per mu_B of the moment per ion (negative for antiferromagnetic coupling).
 """
 from __future__ import annotations
 
+import logging
+import math
+from collections.abc import Callable
 from dataclasses import dataclass
+from functools import lru_cache
 
 import numpy as np
 from scipy.optimize import linear_sum_assignment, root
 
 from .constants import G_S, K_B, K_B_SI, MU_0, MU_B, MU_B_SI, N_A
 from .levels import above_ground, equal_groups, finite_vector, populations
+
+log = logging.getLogger(__name__)
 
 __all__ = ["GTensor", "ZeemanPath", "g_tensor", "zeeman_operators", "zeeman_levels",
            "magnetization", "sphere_quadrature", "powder_magnetization", "susceptibility",
@@ -226,22 +232,142 @@ def sphere_quadrature(n: int) -> tuple[np.ndarray, np.ndarray]:
     return directions, np.repeat(w / (4 * n), 2 * n)
 
 
-def powder_magnetization(hamiltonian, params, T, B: float, n: int = 8, k: float = 1.0,
+# Powder averages that refine themselves. The integrand is even in n (time reversal), so half a
+# sphere is enough. Its pole is put on the principal axis of the susceptibility that stands apart
+# from the other two (easy axis of an Ising ion, hard axis of an easy plane): the sharp places of
+# the integrand, where the moment along the field nearly vanishes, then lie at an end of the
+# interval in cos(theta), where Gauss points are dense.
+_THETA = (8, 12, 16, 24, 32, 48, 64, 96, 128)   # Gauss points in cos(theta), from 0 to 1
+_PHI = (1, 12, 24, 36, 48, 60, 84, 120)         # equal steps in phi, see _half_sphere
+
+
+def _powder_axis(tensor: np.ndarray) -> np.ndarray:
+    """The principal axis of a symmetric 3 x 3 tensor whose value is farthest from the other two;
+    z if all three are equal."""
+    value, vector = np.linalg.eigh(tensor)
+    if value[2] - value[0] <= 1e-6 * np.abs(value).max():
+        return np.array([0.0, 0.0, 1.0])
+    axis = np.round(vector[:, 2 if value[2] - value[1] >= value[1] - value[0] else 0], 12) + 0.0
+    return axis * np.sign(axis[np.argmax(np.abs(axis))])      # one sign, so the grid is steady
+
+
+def _half_sphere(axis: np.ndarray, n_theta: int, n_phi: int) -> tuple[np.ndarray, np.ndarray]:
+    """Directions (n_theta n_phi, 3) and weights (sum 1) on the half sphere about ``axis``.
+
+    Equal steps in phi, half a step off 0. Where n_phi is a multiple of 12 the grid about z has
+    every rotation of order 2, 3, 4 or 6 and the mirrors of the crystal, so a derivative that is 0
+    by symmetry (d/dB22 at an axial or tetragonal point) comes out as 0; with other numbers it can
+    be as large as the others, although the values themselves agree."""
+    x, w = np.polynomial.legendre.leggauss(n_theta)
+    x, w = (x + 1) / 2, w / 2
+    u = np.eye(3)[1 if abs(axis[0]) > 0.9 else 0]           # x, so that the grid is steady
+    u = u - (u @ axis) * axis
+    u /= np.linalg.norm(u)
+    phi = np.pi * (2 * np.arange(n_phi) + 1) / n_phi
+    around = np.outer(np.cos(phi), u) + np.outer(np.sin(phi), np.cross(axis, u))
+    directions = np.sqrt(1 - x**2)[:, None, None] * around + (x[:, None] * axis)[:, None, :]
+    return directions.reshape(-1, 3), np.repeat(w / n_phi, n_phi)
+
+
+@lru_cache(maxsize=128)
+def _merged_grid(group, axis: tuple, n_theta: int, n_phi: int) -> tuple[np.ndarray, np.ndarray]:
+    """The grid of :func:`_half_sphere` with one direction of every set that the crystal makes
+    equal. M.n, C and their derivatives by any parameter that the site ``group`` allows are the
+    same along n, along -n (time reversal) and along R n for every R of the group, so the average
+    does not change; on the grid about z of a tetragonal site 24 directions become 3."""
+    directions, weights = _half_sphere(np.array(axis), n_theta, n_phi)
+    if group is None or group.order == 1:
+        return directions, weights
+    images = np.einsum("gab,nb->nga", np.concatenate([group.operations, -group.operations]),
+                       directions)
+    # of every set the image nearest to a direction without symmetry
+    nearest = np.argmax(images @ np.array([0.8253, 0.4712, 0.3111]), axis=1)
+    image = images[np.arange(len(images)), nearest]
+    _, first, member = np.unique(np.round(image, 9) + 0.0, axis=0, return_index=True,
+                                 return_inverse=True)
+    return directions[first], np.bincount(member.ravel(), weights)
+
+
+def _refined_grid(average: Callable, tolerance: Callable, sharpness: float = 0.0,
+                  last: tuple[int, int] | None = None):
+    """((n_theta, n_phi), its values, worst change/tolerance) of a powder average.
+
+    average(n_theta, n_phi) -> array; tolerance(values) -> allowed change of each. The numbers of
+    points are raised until a finer grid in theta and one in phi change nothing by more than the
+    tolerance. The grid that is used is one step finer in both than the one that passed, so its
+    error is usually well below the tolerance. The last number is above 1 where the largest grid
+    does not get there. sharpness : largest splitting over k_B T; the first grid in theta, and in
+    phi where the root is above 12, has at least its square root of points, against narrow peaks
+    that fall between all of them. A signal that comes from less than about 1 % of the directions
+    can still be missed, and is then not flagged. last : a grid that may do again; it is taken if
+    the next smaller one in both numbers agrees with it, without the separate tests.
+    """
+    done: dict = {}
+
+    def value(i, j):
+        if (i, j) not in done:
+            done[i, j] = average(_THETA[i], _PHI[j])
+        return done[i, j]
+
+    root = math.sqrt(sharpness)
+    i = min(int(np.searchsorted(_THETA, root)), len(_THETA) - 2)
+    j = min(int(np.searchsorted(_PHI, root)), len(_PHI) - 2) if root > _PHI[1] else 0
+    if last and _THETA.index(last[0]) > i and _PHI.index(last[1]) > j:
+        end = _THETA.index(last[0]), _PHI.index(last[1])
+        small = value(end[0] - 1, end[1] - 1)
+        change = float(np.max(np.abs(value(*end) - small) / tolerance(small)))
+        if change <= 1:
+            return last, value(*end), change
+    while True:
+        here = value(i, j)
+        allowed = tolerance(here)
+        theta, phi = (float(np.max(np.abs(finer - here) / allowed))
+                      for finer in (value(i + 1, j), value(i, j + 1)))
+        more = theta > 1 and i + 2 < len(_THETA), phi > 1 and j + 2 < len(_PHI)
+        if not any(more):
+            finer = i + 1, j + 1
+            return (_THETA[finer[0]], _PHI[finer[1]]), value(*finer), max(theta, phi)
+        i, j = i + more[0], j + more[1]
+
+
+def powder_magnetization(hamiltonian, params, T, B: float, n: int | None = None, k: float = 1.0,
                          molecular_field: float = 0.0):
     """Powder average of M along the field (mu_B per ion) for field magnitude B (T).
 
-    Uses ``sphere_quadrature(n)``, halved with M(-B) = -M(B) (time reversal): n^2 field
-    directions. M(B n).n contains harmonics of all even degrees, falling off like powers of
-    g_J J mu_B B / max(k_B T, level spacing); degrees up to 2 n - 1 are integrated exactly, so
-    compare two n to check the accuracy. Scalar T gives a float.
+    The directions cover half a sphere (M(-B) = -M(B), time reversal) about the principal axis of
+    the zero-field susceptibility that stands apart from the other two: Gauss-Legendre in the
+    cosine of the angle from it, equal steps around it. Their numbers are raised until finer grids
+    change no value by more than 3e-5 of the largest one (the grid used is finer still); a warning
+    is logged if 128 x 120 directions do not reach that. A smooth case takes about 200 field
+    directions (of those that the site makes equal one is calculated), low symmetry at high field
+    and low temperature a few thousand, which takes
+    minutes with a full basis of many states; then give n.
+
+    n : instead, a fixed grid without this check: ``sphere_quadrature(n)`` halved, n^2 directions
+    about the crystal z axis, exact for spherical harmonics of degree up to 2 n - 1. It is poor
+    for a strongly anisotropic ion at low temperature (1 % for an Ising doublet with n = 8), so
+    compare two n. Scalar T gives a float.
     """
-    directions, weights = sphere_quadrature(n)
-    # the grid is inversion symmetric: take one of each pair +-n
-    upper = (directions[:, 2] > 1e-12) | ((np.abs(directions[:, 2]) <= 1e-12)
-                                         & (directions[:, 1] > 0))
-    directions, weights = directions[upper], 2 * weights[upper]
-    m = magnetization(hamiltonian, params, np.atleast_1d(T), B * directions, k, molecular_field)
-    out = np.einsum("tda,da,d->t", m, directions, weights)
+    temperatures = np.atleast_1d(np.asarray(T, float))
+
+    def average(directions, weights):
+        m = magnetization(hamiltonian, params, temperatures, B * directions, k, molecular_field)
+        return np.einsum("tda,da,d->t", m, directions, weights)
+
+    if n is None:
+        axis = _powder_axis(susceptibility(hamiltonian, params, float(temperatures.min()), k=k))
+        _, out, worst = _refined_grid(
+            lambda *size: average(*_merged_grid(hamiltonian.group, tuple(axis), *size)),
+            lambda m: max(3e-5 * np.abs(m).max(), 1e-10))
+        if worst > 1:
+            log.warning("powder average not converged: still wrong by about %.1g of the value",
+                        3e-5 * worst)
+    else:
+        directions, weights = sphere_quadrature(n)
+        # the grid is inversion symmetric: take one of each pair +-n
+        upper = (directions[:, 2] > 1e-12) | ((np.abs(directions[:, 2]) <= 1e-12)
+                                             & (directions[:, 1] > 0))
+        out = average(directions[upper], 2 * weights[upper])
     return float(out[0]) if np.ndim(T) == 0 else out
 
 

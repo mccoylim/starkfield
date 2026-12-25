@@ -14,7 +14,7 @@ from collections.abc import Callable, Iterator, Sequence
 from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, wait
 from concurrent.futures.process import BrokenProcessPool
 from contextlib import contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from multiprocessing import get_context
 
 import numpy as np
@@ -44,6 +44,13 @@ class Problem:
     n_offsets: int = 0
     idle: int = 0
     idle_rows: Sequence[int] = ()
+    #: (tolerance, evaluations per match, rounds) of :func:`refine`: in full, and coarse.
+    tolerances: tuple = ((1e-13, 200, 30), (1e-6, 6, 60))
+    #: What a result says if :func:`refine` ended without converging (``Local.stable`` False).
+    unstable: str = ("The assignment of the levels did not settle: the solution lies where two "
+                     "assignments meet.")
+    #: False if the result of this problem says itself that other solutions fit as well.
+    rival_warnings: bool = True
     units: np.ndarray
     labels: list[str]
 
@@ -60,6 +67,12 @@ class Problem:
 
     def jacobian(self, x: np.ndarray, match=None) -> np.ndarray:
         return central_difference(lambda y: self.residual(y, match), x, self.lo, self.hi)
+
+    @contextmanager
+    def rough(self):
+        """Within this context the model is calculated faster and less exactly. Yields False if there
+        is no difference."""
+        yield False
 
     def chi2(self, x: np.ndarray, match=None) -> float:
         r = self.residual(x, match)
@@ -202,11 +215,19 @@ def refine(problem: Problem, x: np.ndarray, coarse: bool = False) -> Local:
     which multiplet it belongs to), so a repeated match ends the loop. ``coarse``: loose tolerance
     and a new match after every few steps, to find out cheaply where a start leads.
     """
+    if not coarse:
+        return _refine(problem, x, coarse)
+    with problem.rough() as rough:
+        found = _refine(problem, x, coarse)
+    return replace(found, chi2=problem.chi2(found.x, found.match)) if rough else found
+
+
+def _refine(problem: Problem, x: np.ndarray, coarse: bool) -> Local:
     if not len(problem.names):
         match = problem.match(x)
         return Local(np.array(x, float), problem.chi2(x, match), match, True)
     x = np.clip(np.asarray(x, float), problem.lo, problem.hi)
-    tol, steps, rounds = (1e-6, 6, 60) if coarse else (1e-13, 200, 30)
+    tol, steps, rounds = problem.tolerances[1 if coarse else 0]
     match, seen, best = problem.match(x), set(), None
     for _ in range(rounds):
         solution = least_squares(problem.residual, x, problem.jacobian, args=(match,),

@@ -36,12 +36,15 @@ class Identifiability:
     ``acts`` : for each of them, whether a larger step does change the data (as at B44 = 0 when the
     levels depend on B44^2).
     ``advice`` : what would determine them ("" if nothing is missing).
+    ``nonlinear`` : parameters that do have a slope, with an error within their range, but whose
+    effect over that error is far from what the slope predicts.
     """
 
     singular_values: np.ndarray
     undetermined: list[dict[str, float]]
     acts: list[bool] = field(default_factory=list)
     advice: str = ""
+    nonlinear: list[str] = field(default_factory=list)
 
     def sentences(self) -> list[str]:
         """The undetermined combinations in words."""
@@ -49,8 +52,13 @@ class Identifiability:
         for combination, acts in zip(self.undetermined, self.acts):
             if len(combination) == 1:
                 name = next(iter(combination))
+                if acts and name in self.nonlinear:
+                    out.append(f"The errors of {name} are not linear over their own size (the data "
+                               "change over one error far from what the slope predicts), so no "
+                               "error bar is given; a likelihood profile gives its limits.")
+                    continue
                 out.append(f"{name} has no first-order effect here, but a larger change does "
-                           "alter the data: profile() gives its limits." if acts else
+                           "alter the data; a likelihood profile gives its limits." if acts else
                            f"{name} has no effect on the data.")
             else:
                 ratios = " : ".join(f"{v:.3g}" for v in combination.values())
@@ -66,16 +74,19 @@ class Optimality:
     ``gradient`` : norm of the projected gradient (components that push against a bound removed).
     ``curvature`` : smallest eigenvalue of the second-derivative matrix over the parameters that are
     not at a bound; it is 2 for a single, perfectly linear parameter. ``active`` : parameters at a
-    bound.
+    bound. ``decrease`` : the fall of chi2 that one more Gauss-Newton step would give; below 0.001
+    every parameter is within 0.03 of its error of the lowest point.
     """
 
     gradient: float
     curvature: float
     active: list[str]
+    decrease: float = math.inf
 
     def is_minimum(self) -> bool:
-        """First- and second-order conditions fulfilled within rounding."""
-        return self.gradient < 1e-3 and self.curvature > -1e-5
+        """A minimum within the errors: no direction curves down, and the gradient vanishes or one
+        more step would not lower chi2 by 0.001."""
+        return self.curvature > -1e-5 and (self.gradient < 1e-3 or self.decrease < 1e-3)
 
 
 @dataclass(eq=False)
@@ -156,6 +167,11 @@ class FitResult:
         factor = math.sqrt(self.chi2 / self.dof) if self.dof > 0 else np.nan
         return {n: e * factor for n, e in self.errors.items()}
 
+    def _second_column(self) -> tuple[str, dict, str]:
+        """(title, values, key) of the second column of errors in summary()."""
+        return ("scaled", self.scaled_errors,
+                "(error: from the given sigmas; scaled: times sqrt(chi2/dof))")
+
     @property
     def correlations(self) -> np.ndarray:
         s = np.sqrt(np.diag(self.covariance))
@@ -210,7 +226,7 @@ class FitResult:
     def _best_fit(self) -> str:
         wrong = getattr(self.problem, "contradiction", lambda *_: "")(self.x, self.match)
         text = f"{wrong} " if wrong else ""
-        text += f"chi2 = {self.chi2:.6g}, {self.n_data} data, dof = {self.dof}"
+        text += f"chi2 = {chi2_text(self.chi2)}, {self.n_data} data, dof = {self.dof}"
         if np.isfinite(self.rms):
             text += f", rms = {self.rms:.4g}"
         if np.isfinite(self.sigma):
@@ -249,7 +265,7 @@ class FitResult:
                 "about others.")
 
     def _parameters(self) -> str:
-        if self.determined:
+        if self.dof >= 0 and not self.identifiability.undetermined:
             held = self.optimality.active
             text = f"{', '.join(held)}: at a bound, no error bar. " if held else ""
             if self.dof == 0:
@@ -280,15 +296,16 @@ class FitResult:
                  f"Parameters: {said['parameters']}"]
         if hasattr(self.problem, "offset"):                 # fits with levels
             lines.append(f"Zero of energy: offset={self.offset!r} ({_ZERO[self.offset]}).")
-        lines += ["", f"{'parameter':<10s} {'value':>12s} {'error':>10s} {'scaled':>10s}"
+        title, scaled, key = self._second_column()
+        lines += ["", f"{'parameter':<10s} {'value':>12s} {'error':>10s} {title:>10s}"
                       f"  {'bounds':>22s}"]
-        errors, scaled = self.errors, self.scaled_errors
+        errors = self.errors
         for name, value in self.values.items():
             lo, hi = self.bounds[name]
             at = "  at bound" if name in self.optimality.active else ""
             lines.append(f"{name:<10s} {value:12.4f} {_number(errors[name]):>10s} "
                          f"{_number(scaled[name]):>10s}  {f'[{lo:.5g}, {hi:.5g}]':>22s}{at}")
-        lines += ["(error: from the given sigmas; scaled: times sqrt(chi2/dof))", "",
+        lines += [key, "",
                   f"{'datum':<24s} {'observed':>12s} {'calculated':>12s} {'calc-obs':>10s}  irrep"]
         for row in self.table():
             lines.append(f"{row['label']:<24s} {_number(row['observed'], 3):>12s} "
@@ -338,6 +355,11 @@ class FitResult:
             "statements": self.statements(), "table": self.table(), "warnings": self.warnings})
 
 
+def chi2_text(value: float, digits: int = 6) -> str:
+    """chi2 as text; what rounding leaves of a perfect fit is 0."""
+    return f"{value if abs(value) > 1e-12 else 0.0:.{digits}g}"
+
+
 def _number(value, digits: int = 4) -> str:
     return "-" if value is None or not np.isfinite(value) else f"{value:.{digits}f}"
 
@@ -367,7 +389,8 @@ def scaled_svd(jacobian: np.ndarray):
     empty = length <= 1e-12 * length.max(initial=0.0)        # no effect beyond rounding
     length = np.where(empty, 1.0, length)
     scaled = np.where(empty, 0.0, jacobian / length)
-    _, s, vt = np.linalg.svd(scaled, full_matrices=True)
+    # the full V^T is needed; the full U (data x data) never, and it would not fit in memory
+    _, s, vt = np.linalg.svd(scaled, full_matrices=len(scaled) < p)
     s = np.concatenate([s, np.zeros(p - len(s))])
     relative = s / s[0] if s[0] > 0 else s
     return length, s, vt, vt[relative <= RANK_TOL]
@@ -513,6 +536,11 @@ def _at_bound(problem: Problem, x: np.ndarray, jacobian: np.ndarray, r: np.ndarr
     slope = np.where(seen, jacobian.T @ r / size, 0.0)
     near = np.where(seen, 1e-6 * np.maximum(1.0, np.abs(slope)) / size, 0.0)
     near = np.minimum(near, 1e-6 * (problem.hi - problem.lo))
+    # or within 0.03 of its error: a search that stopped just short of the bound
+    _, s, vt = np.linalg.svd(jacobian / size, full_matrices=False)
+    keep = s > 1e-8 * s.max(initial=0.0)
+    error = np.where(seen, np.sqrt(np.sum((vt[keep].T / s[keep]) ** 2, axis=1)) / size, 0.0)
+    near = np.maximum(near, np.minimum(0.03 * error, 1e-5 * (problem.hi - problem.lo)))
     low, high = x - problem.lo <= near, problem.hi - x <= near
     return (low & (slope >= 0)) | (high & (slope <= 0))
 
@@ -527,7 +555,7 @@ def optimality(problem: Problem, x: np.ndarray, match, r: np.ndarray, jacobian: 
     inside = np.flatnonzero(~active)
     names = [problem.names[i] for i in np.flatnonzero(active)]
     if not len(inside):
-        return Optimality(0.0, np.inf, names), active
+        return Optimality(0.0, np.inf, names, 0.0), active
 
     def slope(y):
         return 2 * (problem.jacobian(y, match).T @ problem.residual(y, match))[inside]
@@ -539,8 +567,10 @@ def optimality(problem: Problem, x: np.ndarray, match, r: np.ndarray, jacobian: 
         up[j], down[j] = min(x[j] + h, problem.hi[j]), max(x[j] - h, problem.lo[j])
         hessian[:, column] = (slope(up) - slope(down)) / (up[j] - down[j])
     hessian = (hessian + hessian.T) / 2 / np.outer(length[inside], length[inside])
+    u, s, _ = np.linalg.svd(jacobian[:, inside] / length[inside], full_matrices=False)
+    decrease = float(np.sum((u[:, s > 1e-6 * s.max(initial=0.0)].T @ r) ** 2))
     return (Optimality(float(np.linalg.norm(gradient[inside])),
-                       float(np.linalg.eigvalsh(hessian)[0]), names), active)
+                       float(np.linalg.eigvalsh(hessian)[0]), names, decrease), active)
 
 
 def analyse(problem: Problem, found: Search) -> FitResult:
@@ -548,16 +578,17 @@ def analyse(problem: Problem, found: Search) -> FitResult:
     best: Local = found.best
     x, match = best.x, best.match
     r = problem.residual(x, match)
-    jacobian = first_order(problem, x, match, r, problem.jacobian(x, match))
+    raw = problem.jacobian(x, match)
+    jacobian = first_order(problem, x, match, r, raw)
     chi2 = float(r @ r)
     dof = len(r) - len(x) - problem.n_offsets
     local, active = optimality(problem, x, match, r, jacobian)
     ident = identify(problem, x, match, jacobian, active)
+    ident.nonlinear = _nonlinear(problem, raw, jacobian)
     covariance = covariance_matrix(jacobian, dof, active)
     rms, sigma = problem.spread(r, dof)
     minima = [Minimum(problem.all_params(s.x), s.chi2, n) for s, n in found.minima]
-    warnings = _warnings(best, chi2, dof, local, ident, covariance, minima, problem.names,
-                         problem.relation)
+    warnings = _warnings(best, chi2, dof, local, ident, covariance, minima, problem)
     if found.refined >= 10 and sum(m.found for m in minima if not is_better(chi2, m.chi2)) == 1:
         warnings.append(f"Only one of {found.refined} starts reached this minimum; {MORE_STARTS}")
     warnings += found.notes + problem.warnings(x, match)
@@ -567,14 +598,28 @@ def analyse(problem: Problem, found: Search) -> FitResult:
                      problem.equivalents(x), problem.sets(r), warnings)
 
 
-def _warnings(best, chi2, dof, local, ident, covariance, minima, names, relation
-              ) -> list[str]:
+def _nonlinear(problem: Problem, raw: np.ndarray, jacobian: np.ndarray) -> list[str]:
+    """Parameters whose slope :func:`first_order` set to zero although the error that follows from
+    it lies within their bounded range (a slope that is zero by symmetry gives an error far beyond
+    it)."""
+    zeroed = np.flatnonzero(np.any(raw != jacobian, axis=0))
+    if not len(zeroed):
+        return []
+    with np.errstate(all="ignore"):
+        length, s, vt, _ = scaled_svd(raw)
+        error = np.sqrt((vt.T**2 / s**2).sum(axis=1)) / length
+    half = (problem.hi - problem.lo) / 2
+    return [problem.names[j] for j in zeroed if np.isfinite(half[j]) and error[j] <= half[j]]
+
+
+def _warnings(best, chi2, dof, local, ident, covariance, minima, problem) -> list[str]:
+    names = problem.names
     out = []
     if dof < 0:
         out.append(f"The fit is under-determined (dof = {dof}); a small chi2 means nothing here.")
     elif ident.undetermined:
         out.append("The data do not determine all parameters to first order although dof >= 0.")
-    elif dof > 0 and chi2 / dof > 2:
+    if dof > 0 and chi2 / dof > 2:
         out.append(f"chi2/dof = {chi2 / dof:.3g}: the sigmas are too small or the model is "
                    "incomplete; the errors from the sigmas are then too small.")
     if not ident.undetermined and np.min(ident.singular_values, initial=1.0) < 1e-3:
@@ -584,14 +629,13 @@ def _warnings(best, chi2, dof, local, ident, covariance, minima, names, relation
         out.append(f"At a bound: {', '.join(local.active)}. No error is given for them, and "
                    "the other errors hold for these fixed values.")
     if not best.stable:
-        out.append("The assignment of the levels did not settle: the solution lies where two "
-                   "assignments meet.")
+        out.append(problem.unstable)
     equal = [m for m in minima if not is_better(chi2, m.chi2)]
-    if len(equal) > 1:
-        out.append(f"{len(equal)} different parameter sets fit equally well, and {relation}: the "
-                   "data do not decide between them; see .minima.")
+    if len(equal) > 1 and problem.rival_warnings:
+        out.append(f"{len(equal)} different parameter sets fit equally well, and "
+                   f"{problem.relation}: the data do not decide between them; see .minima.")
     rivals = [m for m in minima[len(equal):] if m.chi2 - chi2 <= 4]
-    if rivals and dof >= 0 and not ident.undetermined:
+    if rivals and dof >= 0 and not ident.undetermined and problem.rival_warnings:
         out.append(f"{len(rivals)} other minimum/minima lie within 4 of the best chi2, so the "
                    "data do not choose between them; see .minima.")
     s = np.sqrt(np.diag(covariance))

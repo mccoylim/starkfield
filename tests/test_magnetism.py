@@ -5,8 +5,9 @@ import numpy as np
 import pytest
 from scipy.integrate import lebedev_rule
 
-from starkfield import Hamiltonian, Ion, free_ion
+from starkfield import Hamiltonian, Ion, free_ion, magnetism
 from starkfield.constants import G_S, K_B, K_B_SI, MU_B, MU_B_SI, N_A
+from starkfield.field import rotate
 from starkfield.freeion import crystal_field
 from starkfield.magnetism import (entropy, g_tensor, heat_capacity, inverse_susceptibility,
                                   magnetization, partition_function, powder_magnetization,
@@ -443,3 +444,107 @@ def test_bad_fields_and_temperatures(low_symmetry):
             susceptibility(h, params, bad)
     with pytest.raises(ValueError, match="direction"):
         inverse_susceptibility(h, params, 5.0, [0, 0, 0])
+
+
+def brute_powder(h, params, T, B, n_theta=300, n_phi=192):
+    """Powder M from H = H_CF + mu_B B.(L + g_s S) on a product grid about the crystal z axis."""
+    scheme = h.solve(params)
+    H0 = (scheme.vectors * scheme.states) @ scheme.vectors.conj().T
+    Z = np.array([op.toarray() for op in zeeman_operators(h.ion)])
+    x, w = np.polynomial.legendre.leggauss(n_theta)
+    x, w = (x + 1) / 2, w / 2
+    phi = 2 * np.pi * np.arange(n_phi) / n_phi
+    out = 0.0
+    for p in phi:
+        n = np.stack([np.sqrt(1 - x**2) * np.cos(p), np.sqrt(1 - x**2) * np.sin(p), x], axis=1)
+        along = np.tensordot(n, Z, 1)
+        e, v = np.linalg.eigh(H0 + MU_B * B * along)
+        boltzmann = np.exp(-(e - e[:, :1]) / (K_B * T))
+        moment = -np.einsum("fik,fij,fjk->fk", v.conj(), along, v).real
+        out += w @ (np.sum(boltzmann * moment, axis=1) / boltzmann.sum(axis=1)) / n_phi
+    return out
+
+
+@pytest.mark.parametrize("B, T", [(7.0, 2.0), (14.0, 2.0), (1.0, 0.4), (5.0, 0.5)])
+def test_powder_default_of_an_ising_doublet(B, T):
+    """The moment along B has a kink where B is normal to the easy axis; the old default grid of
+    8 x 8 directions about the crystal axis was off by 1 %."""
+    h = Hamiltonian(Ion("Yb3+", basis="multiplet"), "D3d")
+    params = {"B20": -1500.0}
+    exact = brute_powder(h, params, T, B, n_phi=1)                  # an axial site: one phi
+    assert powder_magnetization(h, params, T, B) == pytest.approx(exact, rel=2e-5)
+    assert powder_magnetization(h, params, T, B, n=8) != pytest.approx(exact, rel=5e-3)
+
+
+@pytest.mark.parametrize("ion, group, params", [
+    ("Yb3+", "D3d", {"B20": 1500.0}),                                       # easy plane
+    ("Yb3+", "C2v", {"B20": 300.0, "B22": -500.0, "B40": -600.0, "B44": 250.0, "B64": 80.0}),
+    ("Tm3+", "D3d", {"B20": 300.0, "B40": -500.0, "B43": -200.0, "B60": -350.0}),  # Van Vleck
+    ("Tb3+", "C2v", {"B20": -400.0, "B22": 30.0, "B40": -100.0, "B66": 20.0}),    # quasi-doublet
+    ("Yb3+", "C1", {"B20": 200.0, "B21": 80.0, "B22i": -60.0, "B40": -30.0, "B43": 12.0})])
+def test_powder_default_of_every_kind_of_anisotropy(ion, group, params):
+    h = Hamiltonian(Ion(ion, basis="multiplet"), group)
+    for B, T in ((7.0, 0.7), (2.0, 20.0)):
+        exact = brute_powder(h, params, T, B)
+        assert powder_magnetization(h, params, T, B) == pytest.approx(exact, rel=3e-5, abs=1e-8)
+
+
+def test_powder_default_follows_the_axis():
+    """The same crystal field turned away from z gives the same powder value."""
+    h = Hamiltonian(Ion("Yb3+", basis="multiplet"), "C1")
+    turned = rotate({"B20": -1500.0}, (0.7, 1.1, 0.3))
+    assert powder_magnetization(h, turned, 2.0, 7.0) == pytest.approx(
+        brute_powder(h, {"B20": -1500.0}, 2.0, 7.0, n_phi=1), rel=2e-5)
+
+
+def test_powder_grid_sees_a_twelve_fold_variation():
+    """1 + cos(12 phi) averages to 1. With points at phi = 0 the first grids, 1 and 12 steps,
+    would both give 2 and agree."""
+    z = np.array([0.0, 0.0, 1.0])
+
+    def average(n_theta, n_phi):
+        directions, weights = magnetism._half_sphere(z, n_theta, n_phi)
+        phi = np.arctan2(directions[:, 1], directions[:, 0])
+        return np.array([weights @ (1 + np.cos(12 * phi))])
+
+    _, value, worst = magnetism._refined_grid(average, lambda values: 1e-6)
+    assert worst <= 1 and value == pytest.approx(1.0, abs=1e-12)
+
+
+@pytest.mark.parametrize("group, params, equal", [
+    ("D2d", {"B20": 400.0, "B40": -800.0, "B44": -900.0, "B60": -23.0, "B64": -512.0}, 8),
+    ("D3d", {"B20": 300.0, "B40": -500.0, "B43": -200.0, "B60": 50.0, "B63": 90.0}, 6),
+    ("S4", {"B20": 300.0, "B40": -500.0, "B44": -200.0, "B64": 90.0, "B64i": 300.0}, 4),
+    ("C2v", {"B20": 300.0, "B22": -500.0, "B40": -600.0, "B44": 250.0}, 4),
+    ("Cs", {"B20": 100.0, "B22": -500.0, "B22i": 300.0, "B44": 250.0}, 2),
+    ("C1", {"B20": 200.0, "B21": 80.0, "B22i": -60.0, "B43": 120.0}, 1)])
+def test_directions_that_the_site_makes_equal_are_merged(group, params, equal):
+    """The merged grid has the same average of M.n as all directions, about z and about another
+    axis, and is smaller by the number of images on a half sphere."""
+    h = Hamiltonian(Ion("Yb3+", basis="multiplet"), group)
+
+    def average(directions, weights):
+        m = magnetization(h, params, 2.0, 5.0 * directions)
+        return weights @ np.einsum("da,da->d", m, directions)
+
+    for axis in ((0.0, 0.0, 1.0), (1.0, 0.0, 0.0)):
+        every = magnetism._half_sphere(np.array(axis), 3, 24)
+        some = magnetism._merged_grid(h.group, axis, 3, 24)
+        assert some[1].sum() == pytest.approx(1.0, abs=1e-14)
+        assert average(*some) == pytest.approx(average(*every), rel=1e-12)
+        if axis[2]:
+            assert len(every[0]) == equal * len(some[0])
+
+
+def test_a_grid_that_did_before_is_kept_only_if_it_still_does():
+    calls = []
+
+    def average(n_theta, n_phi):
+        calls.append((n_theta, n_phi))
+        return np.array([1.0 + error * (n_theta == 12)])
+
+    for error, kept in ((0.0, True), (1.0, False)):
+        calls.clear()
+        grid, value, worst = magnetism._refined_grid(average, lambda values: 1e-3, last=(16, 24))
+        assert worst <= 1 and value == pytest.approx(1.0)
+        assert (grid == (16, 24) and len(calls) == 2) is kept

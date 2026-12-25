@@ -261,12 +261,16 @@ class LevelScheme:
         """Parent of each level: largest weights first, each parent taking at most 2J+1 states."""
         weights = self._weights
         room = [round(2 * p[1]) + 1 for p in self._parents]
-        owner = np.full(len(self), -1)
-        for flat in np.argsort(-weights, axis=None, kind="stable"):
-            i, p = np.unravel_index(flat, weights.shape)
-            if owner[i] < 0 and room[p] >= self.degeneracy[i]:
+        size, left = self.degeneracy.tolist(), len(self)
+        owner = np.full(left, -1)
+        for flat in np.argsort(-weights, axis=None, kind="stable").tolist():
+            i, p = divmod(flat, len(room))
+            if owner[i] < 0 and room[p] >= size[i]:
                 owner[i] = p
-                room[p] -= self.degeneracy[i]
+                room[p] -= size[i]
+                left -= 1
+                if not left:                                # every level has its multiplet
+                    break
         return np.where(owner < 0, weights.argmax(axis=1), owner)
 
     def _multiplet(self, p: int) -> Multiplet:

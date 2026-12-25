@@ -1,5 +1,7 @@
 """The registry of readers: tables, detection by content and extension, parts, add-ons."""
 import logging
+import subprocess
+import sys
 from importlib import metadata
 
 import numpy as np
@@ -76,3 +78,35 @@ def test_a_broken_add_on_is_reported(monkeypatch, caplog, registry):
     with caplog.at_level(logging.WARNING):
         assert "text" in formats()
     assert "no_such_module_here" in caplog.text
+
+
+@pytest.mark.parametrize("module, known, register", [
+    ("starkfield.readers", "formats", "reader('slow')(lambda path: [])"),
+    ("starkfield.fit.datasets", "kinds", "kind('slow')(type('Slow', (DataSet,), {}))")])
+def test_threads_see_every_reader_and_kind(module, known, register):
+    """Eight threads ask at once in a fresh interpreter while an add-on takes 0.3 s to load and,
+    while it loads, asks for the list itself."""
+    code = f"""
+import threading, time
+from importlib import metadata
+from {module} import *
+from {module} import {known}
+
+class Slow:
+    value = "slow"
+    def load(self):
+        time.sleep(0.3)
+        {known}()
+        {register}
+
+metadata.entry_points = lambda group: [Slow()]
+start, seen = threading.Barrier(8), []
+def ask():
+    start.wait()
+    seen.append(tuple({known}()))
+threads = [threading.Thread(target=ask) for _ in range(8)]
+[t.start() for t in threads]
+[t.join(60) for t in threads]
+assert len(seen) == 8 and len(set(seen)) == 1 and "slow" in seen[0] and len(seen[0]) > 4, seen
+"""
+    subprocess.run([sys.executable, "-c", code], check=True, timeout=120)
