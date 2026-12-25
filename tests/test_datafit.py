@@ -477,6 +477,20 @@ def test_a_new_kind_of_data(ytterbium):
     (lambda: ds.NeutronSpectrum([1.0, 30.0], [1.0, 1.0], 5.0, Ei=20.0), "below Ei"),
     (lambda: ds.Susceptibility([1.0], [np.nan]), "finite"),
     (lambda: ds.DataSet("a.b", [1.0]), "without a dot"),
+    (lambda: ds.Susceptibility(np.ones(15), np.ones(16)), "'susceptibility': 15 temperatures but 16 values"),
+    (lambda: ds.Susceptibility(np.ones(3), np.ones(3), np.ones(2)), r"2 errors \(sigma\) but 3 values"),
+    (lambda: ds.HeatCapacity(np.ones(15), np.ones(16)), "15 temperatures but 16 values"),
+    (lambda: ds.Magnetization(np.ones(11), np.ones(12), 2.0), "11 fields but 12 values"),
+    (lambda: ds.Magnetization(1.0, np.ones(12), np.ones(3)), "3 temperatures but 12 values"),
+    (lambda: ds.NeutronSpectrum(np.arange(15.0), np.ones(16), 5.0), "15 energies but 16 values"),
+    (lambda: ds.OpticalSpectrum(np.arange(15.0), np.ones(16), 5.0), "15 energies but 16 values"),
+    (lambda: ds.GValues([1, 2, 3], ["x", "y"]), "2 directions but 3 values"),
+    (lambda: ds.ResonanceFields([1, 2], ["x"], 9.4, 5.0), "1 direction but 2 values"),
+    (lambda: ds.HeatCapacity(np.ones((16, 1)), np.ones(16)), "not a table"),
+    (lambda: ds.Levels([0]), "one level at 0 only defines the zero"),
+    (lambda: ds.Levels([0], 1.0), "give at least one more level"),
+    (lambda: ds.Levels([300], 1.0, offset="common"), "offset none"),
+    (lambda: ds.Levels({"a": [0], "b": [9]}, 1.0, offset="multiplet"), "each fitted zero"),
 ])
 def test_bad_input_is_refused(call, message):
     with pytest.raises(ValueError, match=message):
@@ -2143,3 +2157,179 @@ def test_what_the_uncertainty_tools_say_of_a_local_fit(ytterbium):
     with pytest.raises(ValueError, match="misses susceptibility"):
         bootstrap(bad, 4)
     assert "not looked for" in good.to_latex() and "not looked for" in bad.to_latex()
+
+
+# ------------------------------------------------------------ the window of the elastic line
+
+def cut(E, W, elastic, lines=((47.0, 1.0), (70.0, 0.4)), seed=1):
+    """A powder cut with Gaussian lines of FWHM W and an elastic peak of height ``elastic``."""
+    peaks = sum(h * np.exp(-4 * np.log(2) * ((E - at) / W)**2)
+                for at, h in [(0.0, elastic), *lines])
+    return 0.05 + peaks + 0.003 * np.random.default_rng(seed).normal(size=len(E))
+
+
+def left_out(E, y, sigma=0.003, **options):
+    """Half width of the window about zero, and the note on it."""
+    data = ds.NeutronSpectrum(E, y, 10.0, sigma, **options)
+    notes = [n for n in data.notes if "left out" in n]
+    kept = np.abs(data.x - options.get("shift", 0.0))
+    return (kept.min() if notes else 0.0), (notes[0] if notes else "")
+
+
+@pytest.mark.parametrize("start", [-10.0, -1.0, 0.0])
+@pytest.mark.parametrize("sigma", [0.003, None])
+@pytest.mark.parametrize("height", [0.1, 1.0, 100.0])
+def test_the_elastic_window_is_read_from_the_data(start, sigma, height):
+    """Twice the width of the peak at zero, on the sides that the cut has: 2 x 2 meV, where two
+    starting widths are 1.6 meV; a line at three widths stays."""
+    E = np.arange(start, 80.1, 0.2)
+    half, note = left_out(E, cut(E, 2.0, height, ((6.0, 1.0), (47.0, 1.0))), sigma)
+    assert 3.6 < half < 4.6
+    assert "times the width at half height" in note and "is lost with it" in note
+    assert 6.0 in np.round(ds.NeutronSpectrum(E, cut(E, 2.0, height), 10.0, sigma).x, 6)
+
+
+def test_the_elastic_window_stays_where_the_data_show_no_wider_peak():
+    E = np.arange(-10.0, 80.1, 0.2)
+    # no elastic line; a line at one width from zero; a peak narrower than two starting widths
+    for y in (cut(E, 2.0, 0.0), cut(E, 2.0, 0.0, ((2.0, 1.0), (47.0, 1.0))), cut(E, 0.5, 10.0)):
+        half, note = left_out(E, y)
+        assert half == pytest.approx(1.7, abs=0.15) and "the default: no wider peak" in note
+    y = cut(E, 2.0, 10.0)
+    half, note = left_out(E, y, resolution=0.6)
+    assert half == pytest.approx(1.3, abs=0.15) and "two widths of the resolution" in note
+    half, note = left_out(E, y, elastic_window=5.0)
+    assert half == pytest.approx(5.1, abs=0.15) and "as set" in note
+
+
+@pytest.mark.parametrize("options", [{}, {"resolution": 2.0}])
+@pytest.mark.parametrize("height", [1.0, 1e3, 1e5])
+def test_the_window_leaves_no_tail_of_a_strong_elastic_line(options, height):
+    """At the edge a Gaussian of this height is below a fifth of the noise (one step of the axis and
+    the error of the measured width allowed); a weak peak keeps the window of two widths."""
+    E = np.arange(-10.0, 80.1, 0.1)
+    half, note = left_out(E, cut(E, 2.0, height), **options)
+    assert height * np.exp(-4 * np.log(2) * (half / 2.0)**2) < 0.2 * 0.003
+    assert half == pytest.approx({1.0: 4.0, 1e3: 4.7, 1e5: 5.3}[height], abs=0.2), note
+
+
+@pytest.mark.parametrize("sigma, height", [("given", 3), ("estimated", 3), ("given", 1000)])
+def test_a_correct_neutron_cut_is_no_misfit(ytterbium, sigma, height):
+    """An elastic line of the width of the resolution, which is fitted: with the old window of two
+    starting widths its tail was named as a misfit of the crystal field."""
+    h, truth, _ = ytterbium
+    E = np.arange(-10.0, 140.1, 0.25)
+    y = Neutron(h.solve(truth)).spectrum(E, 5.0, 150.0, 3.0, elastic=False)
+    top = y[E > 20].max()
+    y = y + top * (height * np.exp(-4 * np.log(2) * (E / 3.0)**2)
+                   + 0.003 * np.random.default_rng(3).normal(size=len(E)))
+    results = {}
+    for window in (None, 2.0):
+        data = ds.NeutronSpectrum(E, y, 5.0, 0.003 * top if sigma == "given" else None, Ei=150.0,
+                                  elastic_window=window)
+        fit = DataFit(h, data, truth)
+        results[window] = fit.fit("lm", start=near(fit, truth, 1.001))
+    good, short = results[None], results[2.0]
+    assert good.misfit == {} and good.values["neutron.fwhm"] == pytest.approx(3.0, rel=0.03)
+    assert not any("elastic window" in w for w in good.warnings)
+    warning, = [w for w in short.warnings if "elastic window" in w]
+    assert "neutron" in short.misfit and "2 meV on each side" in warning
+    assert float(re.search(r"asks for ([\d.]+) meV", warning)[1]) == pytest.approx(6.0, rel=0.03)
+
+
+def hill(x, at, width, height=1.0):
+    return height * np.exp(-4 * np.log(2) * ((x - at) / width)**2)
+
+
+def test_the_width_of_a_peak_in_the_data():
+    x = np.arange(-20.0, 20.05, 0.1)
+    peak = lambda y, noise=0.01, x=x, reach=2.0, widest=10.0: ds._peak(  # noqa: E731
+        x, y, noise, 0.0, reach, widest)
+    assert peak(hill(x, 0, 6.0)) == pytest.approx((6.0, 1.0), rel=0.02)
+    mixed = np.random.default_rng(1).permutation(len(x))
+    assert peak(hill(x, 0, 6.0)[mixed], x=x[mixed]) == peak(hill(x, 0, 6.0))
+    coarse = np.arange(-20.0, 21.0)
+    assert peak(hill(coarse, 0, 3.0), x=coarse)[0] == pytest.approx(3.0, rel=0.05)
+    # one low point is noise, not the half height
+    y = hill(x, 0, 4.0)
+    y[np.isclose(x, 1.6)] = 0.46
+    assert peak(y, 0.05)[0] == pytest.approx(4.0, rel=0.02)
+    # a line close by: its side is not used, or counts 1.5 times the other at most
+    assert peak(hill(x, 0, 2.2) + hill(x, 3.0, 2.2, 0.9))[0] == pytest.approx(2.2, rel=0.05)
+    assert 2.0 < peak(hill(x, 0, 2.0) + hill(x, 2.2, 2.0, 0.7))[0] < 2.8
+
+
+def test_what_is_no_peak_at_zero():
+    x = np.arange(-20.0, 20.05, 0.1)
+    peak = lambda y, noise=0.01, reach=2.0, widest=10.0: ds._peak(  # noqa: E731
+        x, y, noise, 0.0, reach, widest)
+    for seed in range(20):
+        assert peak(0.01 * np.random.default_rng(seed).normal(size=len(x))) is None
+    assert peak(hill(x, 3.0, 2.0), reach=4.0) is None                   # it stands elsewhere
+    assert peak(hill(x, 4.0, 6.0), reach=1.0) is None                   # the flank of a line
+    assert peak(hill(x, 0, 8.0), widest=5.0) is None                    # too wide
+    assert peak(hill(x, 0, 2.0), np.where(np.abs(x) < 1, 0.5, 0.01)) is None    # noise at the top
+
+
+def test_the_elastic_window_with_counting_noise_with_a_shift_and_in_a_short_cut():
+    x = np.arange(-10.0, 80.1, 0.1)
+    y = 1.0 + hill(x, 0, 2.0, 1e6)
+    half, _ = left_out(x, y, np.sqrt(y))        # the tail is compared with the noise beside it
+    assert half == pytest.approx(2.0 * np.sqrt(np.log2(1e7)) / 2, abs=0.2)
+    half, note = left_out(x, hill(x, 3.0, 2.0), shift=3.0)      # about the elastic line, not zero
+    assert half == pytest.approx(4.0, abs=0.2) and "of the shift 3" in note
+    x = np.arange(-5.0, 5.05, 0.1)              # the wider window would leave nothing
+    assert len(ds.NeutronSpectrum(x, hill(x, 0, 2.0, 1e5), 10.0, 0.003))
+
+
+def test_when_the_fitted_width_asks_for_a_wider_window():
+    x = np.arange(-10.0, 80.0, 0.02)
+    data = ds.NeutronSpectrum(x, np.ones(len(x)), 10.0, 0.1, elastic_window=4.0)
+    asks = lambda s, width: s.after_fit({"neutron.fwhm": width})  # noqa: E731
+    assert not asks(data, 2.1) and "asks for 4.6 meV" in asks(data, 2.3)[0]
+    gap = np.r_[np.arange(-1, 1, 0.1), np.arange(10, 80, 0.1)]
+    data = ds.NeutronSpectrum(gap, np.ones(len(gap)), 10.0, 0.1, elastic_window=2.0)
+    assert not asks(data, 2.0) and asks(data, 6.0)      # no point, some points in between
+    data = ds.NeutronSpectrum(x[x > 5], np.ones((x > 5).sum()), 10.0, 0.1, elastic_window=2.0)
+    assert not asks(data, 6.0)                          # nothing was cut
+
+
+def test_no_window_warning_on_a_correct_fit(ytterbium):
+    """Without an elastic line a line of the crystal may stand where a wider window would cut."""
+    h, truth, _ = ytterbium
+    E = np.arange(-10.0, 140.1, 0.25)
+    y = Neutron(h.solve(truth)).spectrum(E, 5.0, 150.0, 6.0, elastic=False)
+    y = y + 0.01 * y.max() * np.random.default_rng(3).normal(size=len(E))
+    data = ds.NeutronSpectrum(E, y, 5.0, 0.01 * y.max(), Ei=150.0)
+    fit = DataFit(h, data, truth)
+    good = fit.fit("lm", start=near(fit, truth, 1.001))
+    assert good.misfit == {} and data.after_fit(good.values)
+    assert not any("elastic window" in w for w in good.warnings)
+
+
+def test_no_window_warning_when_no_width_was_fitted(ytterbium):
+    h, truth, _ = ytterbium
+    E = np.arange(-10.0, 140.1, 0.5)
+    y = Neutron(h.solve(truth)).spectrum(E, 5.0, 150.0, 3.0, elastic=False)
+    data = ds.NeutronSpectrum(E, y, 5.0, 0.01 * y.max(), Ei=150.0, resolution=3.0,
+                              elastic_window=1.0)
+    assert data.after_fit({}) == []
+
+
+# ------------------------------------------------------------ data with nothing to fit
+
+@pytest.mark.parametrize("make", [
+    lambda T: ds.Magnetization(T / 50, np.full(len(T), 1.5), 2.0),
+    lambda T: ds.Susceptibility(T, np.zeros(len(T))),
+    lambda T: ds.Susceptibility(T, np.full(len(T), 2.0), quantity="chiT"),
+    lambda T: ds.OpticalSpectrum(10000 + T, np.zeros(len(T)), 10.0),
+])
+def test_constant_data_without_sigma_are_refused(ytterbium, make):
+    h, truth, exact = ytterbium
+    with pytest.raises(ValueError, match="values to be fitted are equal.*Check which column"):
+        DataFit(h, make(exact["T"]), truth)
+
+
+def test_a_flat_curve_with_a_sigma_is_a_measurement(ytterbium):
+    h, truth, exact = ytterbium
+    DataFit(h, ds.Magnetization(exact["B"], np.full(len(exact["B"]), 1.5), 2.0, 0.1), truth)

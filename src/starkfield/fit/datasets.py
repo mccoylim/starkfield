@@ -148,7 +148,7 @@ class DataSet:
         self.known = sigma is not None
         self.shape = self.factor.copy()
         if self.known:
-            sigma = np.broadcast_to(np.asarray(sigma, float), n)
+            sigma = _each(sigma, n, name, "errors (sigma)")
             if not np.all(np.isfinite(sigma) & (sigma > 0)):
                 raise ValueError(f"{name}: sigma must be positive and finite")
             self.shape = self.factor * sigma
@@ -211,6 +211,11 @@ class DataSet:
         """Internal values in the units of the data."""
         return values / self.factor
 
+    def after_fit(self, values: dict) -> list[str]:
+        """Warnings about this set at the fitted values of its own parameters; asked for only if the
+        model does not describe it."""
+        return []
+
     def noise(self) -> float:
         """A first guess of an unknown sigma, in the units of the data."""
         if self.guess is not None:
@@ -268,6 +273,16 @@ class Levels(DataSet):
                              "others (only one sigma for all can be estimated)")
         self.levels = observed
         self.offset = _auto_offset(observed) if offset == "auto" else offset
+        # data left after the zero and the fitted offsets have taken theirs; g values count too
+        taken = {"ground": int(any(v.energy == 0 for v in observed)), "common": 1,
+                 "multiplet": len({v.multiplet for v in observed})}.get(self.offset, 0)
+        if len(observed) <= taken and all(v.g is None for v in observed):
+            raise ValueError(
+                f"'{name}': one level at 0 only defines the zero; give at least one more level."
+                if self.offset == "ground" else
+                f"'{name}': one level for each fitted zero of the energies says nothing, the zero "
+                "takes it up. Give at least one more level, or take the energies as absolute "
+                "(offset none).")
         super().__init__(name, [v.energy for v in observed], per_data=f)
         self.known, self.sigma, self.unit_factor = sigma is not None, sigma, f
         self.guess = 1.0 / f
@@ -352,6 +367,8 @@ class _Spectrum(DataSet):
     _per_datum = (*DataSet._per_datum, "x")
 
     def _spectrum(self, name, x, y, sigma, background, scale, priors, per_data=1.0):
+        if np.ndim(x) == 1 and len(x) != len(np.atleast_1d(y)):
+            raise ValueError(f"'{name}': {len(x)} energies but {len(np.atleast_1d(y))} values")
         x = _column(x, f"{name}: the energies", len(np.atleast_1d(y)))
         if background not in (None, "constant", "linear"):
             raise ValueError("background must be None, 'constant' or 'linear'")
@@ -602,6 +619,51 @@ class OpticalSpectrum(_Spectrum):
                       zip(lines.energy, lines.initial, lines.final)])
 
 
+def _peak(x, y, noise, centre: float, reach: float, widest: float) -> tuple[float, float] | None:
+    """(full width at half height, height) of the peak that stands at ``centre``; None if there
+    is no clear one.
+
+    reach : the highest point this close to the centre is the top of the peak. widest : wider
+    peaks do not count; the baseline is the 10th percentile of the points this close to the top.
+    On a side the peak ends where y falls below half height (noise: confirmed by the next point);
+    a side that ends in the data or rises again before that is not used. A side that is much the
+    wider (a line close by) counts as 1.5 times the other at most.
+    """
+    order = np.argsort(x, kind="stable")
+    x, y, noise = x[order], y[order], np.broadcast_to(noise, len(x))[order]
+    near = np.flatnonzero(np.abs(x - centre) <= reach)
+    if not len(near):
+        return None
+    top = near[np.argmax(y[near])]
+    base = np.percentile(y[np.abs(x - x[top]) <= widest], 10)
+    height = y[top] - base
+    if not height > 5 * noise[top]:
+        return None
+    half, sides = base + height / 2, []
+    for step in (-1, 1):
+        i, lowest = top + step, y[top]
+        while 0 <= i < len(x):
+            rise = max(4 * noise[i], 0.1 * height)
+            if y[i] > y[top] + rise:        # the flank of something higher: no peak here
+                return None
+            if y[i] < half and (y[i] < half - 2 * noise[i] or not 0 <= i + step < len(x)
+                                or y[i + step] < half):
+                before = i - step
+                part = (y[before] - half) / (y[before] - y[i]) if y[before] > y[i] else 0.0
+                sides.append(abs(x[before] + part * (x[i] - x[before]) - x[top]))
+                break
+            if y[i] > lowest + rise:        # another line before the half height
+                break
+            lowest, i = min(lowest, y[i]), i + step
+    if not sides:
+        return None
+    narrow = min(sides)
+    width = narrow + min(max(sides), 1.5 * narrow)         # one side: twice that side
+    spacing = float(np.median(np.diff(np.unique(x))))
+    at_centre = abs(x[top] - centre) <= max(width / 2, 1.5 * spacing)
+    return (float(width), float(height)) if at_centre and 0 < width <= widest else None
+
+
 @kind("neutron-spectrum")
 class NeutronSpectrum(_Spectrum):
     """Inelastic neutron intensity against energy transfer, as
@@ -619,9 +681,12 @@ class NeutronSpectrum(_Spectrum):
     resolution : Gaussian FWHM: a number, a table [(energy, FWHM), ...], a function of the energy
     transfer, or None to fit one width. gamma : Lorentzian FWHM, None to fit it.
     shift : of the energy zero, added to every line, the elastic one too; None to fit it.
-    elastic : "exclude" drops the points within ``elastic_window`` of zero transfer (default two
-    resolution widths plus gamma; about ``shift`` if that is given); "fit" adds an elastic peak of
-    free area and keeps them. elastic_shift : how far the elastic peak lies from ``shift``, for a
+    elastic : "exclude" drops the points within ``elastic_window`` of zero transfer (about
+    ``shift`` if that is given); "fit" adds an elastic peak of free area and keeps them. The default
+    window is two resolution widths plus gamma, more for a very strong peak, until a Gaussian tail
+    is a tenth of the noise; without ``resolution`` the widths are not known yet, so the width at
+    half height of the peak in the data is taken, if two starting widths are not more.
+    elastic_shift : how far the elastic peak lies from ``shift``, for a
     pulse that is not symmetric; None to fit it; only with elastic="fit".
     background : None, "constant" or "linear".
     """
@@ -671,7 +736,7 @@ class NeutronSpectrum(_Spectrum):
                     narrow if self._fixed.get("fwhm") == 0 else 0.0, self._range / 4)
         self._width("shift", None if shift is None else shift * f, 0.0, -self._range / 20,
                     self._range / 20)
-        self.elastic = elastic
+        self.elastic, self._cut = elastic, None
         if elastic == "fit":
             self._width("elastic_shift", None if elastic_shift is None else elastic_shift * f, 0.0,
                         -self._range / 20, self._range / 20)
@@ -679,22 +744,61 @@ class NeutronSpectrum(_Spectrum):
             now = {n: v[0] for n, v in self.parameters.items()}
             width = (float(np.max(self._widths(np.zeros(1), now)))
                      + self._own(now, "gamma"))
-            window = 2 * width if elastic_window is None else elastic_window * f
-            keep = np.abs(self.x - self._fixed.get("shift", 0.0)) > window
+            window, reach = 2 * width if elastic_window is None else elastic_window * f, 2.0
+            centre = self._fixed.get("shift", 0.0)
+            how = ("as set" if elastic_window is not None else
+                   "two widths of the resolution and line width")
+            if elastic_window is None:
+                noise = self.shape if self.known else self.noise()
+                peak = _peak(self.x, self.y, noise, centre, max(window, 2 * self._step),
+                             self._range / 4)
+                if resolution is None:
+                    how = "the default: no wider peak was found there in the data"
+                if peak:
+                    # r widths from its centre a Gaussian has fallen to 2^(-4 r^2) of its height:
+                    # far enough for a tenth of the noise, and never less than two widths
+                    reach = max(2.0, np.sqrt(np.log2(10 * peak[1] / np.median(noise))) / 2)
+                    wide = peak[0] if resolution is None else width
+                    if reach * wide > window and np.any(np.abs(self.x - centre) > reach * wide):
+                        window = reach * wide
+                        how = (f"{reach:.3g} times the "
+                               + ("width at half height of the peak there in the data"
+                                  if resolution is None else "width of the resolution and line")
+                               + f", {wide / f:.3g} {unit}")
+            keep = np.abs(self.x - centre) > window
             if not keep.all():
+                self._cut = centre, window, reach, f, unit
                 if not keep.any():
                     raise ValueError(f"{name}: all points lie in the elastic window")
                 for attribute in self._per_datum:
                     setattr(self, attribute, getattr(self, attribute)[keep])
                 around = f"the shift {shift:g}" if shift else "zero transfer"
                 self.notes.append(f"{name}: {int((~keep).sum())} points within {window / f:.3g} "
-                                  f"{unit} of {around} (elastic line) are left out.")
+                                  f"{unit} of {around} (elastic line) are left out; the window is "
+                                  f"{how}. A crystal-field line inside it is lost with it.")
         if np.any(Q) and form_factor is None:
             self.notes.append(f"{name}: form factor of the ion of the model.")
         if self.Ei is None:
             self.notes.append(f"{name}: no Ei, so no factor k_f/k_i.")
         self.notes.append(f"{name}: not in the model: exchange (dispersion of the excitations) "
                           "and hyperfine splitting, phonon scattering and vibronic structure.")
+
+    def after_fit(self, values: dict) -> list[str]:
+        """A warning if points were cut and the fitted widths reach further than the window."""
+        fitted = {f"{self.name}.fwhm", f"{self.name}.gamma"} & set(self.parameters)
+        if self._cut is None or not fitted:
+            return []
+        centre, window, reach, f, unit = self._cut
+        width = float(np.max(self._widths(np.zeros(1), values))) + self._own(values, "gamma")
+        need = reach * width
+        if (need <= max(window + self._step, 1.1 * window)
+                or not np.any(np.abs(self.x - centre) < need)):
+            return []
+        cut, asked, full = (f"{v / f:.3g} {unit}" for v in (window, need, width))
+        return [f"{self.name}: {cut} on each side of the elastic line were cut, "
+                f"but the fitted width at half height, {full}, asks for {asked}: a tail of the "
+                "elastic line may be left in the data and spoil the fit. If no crystal-field line "
+                f"lies that close to it, set the elastic window to {asked} and fit again."]
 
     def beyond_elastic(self, values: dict) -> np.ndarray:
         """The points further than two widths from the elastic line."""
@@ -944,8 +1048,8 @@ class Magnetization(_Bulk):
             factor = 1.0 if unit == "mu_B" else 1 / _EMU_PER_MOL
         else:
             raise ValueError(f"unit must be 'mu_B', 'emu/mol', 'emu/g' or 'A m^2/kg', not {unit!r}")
-        B = _column(np.broadcast_to(B, len(M)), f"{name}: B") * _lookup(_FIELD, field_unit)
-        T = _temperatures(np.broadcast_to(T, len(M)), name)
+        B = _column(_each(B, len(M), name, "fields"), f"{name}: B") * _lookup(_FIELD, field_unit)
+        T = _temperatures(_each(T, len(M), name, "temperatures"), name)
         super().__init__(name, M * factor, sigma, per_data=factor, axis=B, series=T, scale=scale,
                          priors=priors)
         self.B, self.T, self.chi0 = B, T, chi0
@@ -992,7 +1096,7 @@ class Susceptibility(_Bulk):
                  chi0: bool = False, quadrature: int | None = None, name: str = "susceptibility",
                  priors=None):
         data = _column(chi, f"{name}: chi")
-        T = _temperatures(np.broadcast_to(T, len(data)), name)
+        T = _temperatures(_each(T, len(data), name, "temperatures"), name)
         per = _lookup(_CHI, unit)
         if quantity == "chi":
             y, factor = data * per, per
@@ -1063,7 +1167,7 @@ class HeatCapacity(_Bulk):
                  field: float = 0.0, field_unit: str = "T", direction=None, scale: bool = False,
                  quadrature: int | None = None, name: str = "heat_capacity", priors=None):
         data = _column(C, f"{name}: C")
-        T = _temperatures(np.broadcast_to(T, len(data)), name)
+        T = _temperatures(_each(T, len(data), name, "temperatures"), name)
         factor = _lookup(_HEAT, unit)
         super().__init__(name, data * factor, sigma, per_data=factor, axis=T, scale=scale,
                          priors=priors)
@@ -1301,6 +1405,16 @@ def _column(values, what: str, n: int | None = None) -> np.ndarray:
     return out
 
 
+def _each(values, n: int, name: str, what: str) -> np.ndarray:
+    """``values`` for each of ``n`` data, given as one number or one per datum."""
+    out = np.asarray(values, float)
+    if out.ndim > 1:
+        raise ValueError(f"'{name}': the {what} must be one list of numbers, not a table")
+    if out.ndim and len(out) not in (1, n):
+        raise ValueError(f"'{name}': {len(out)} {what} but {n} value{'s' * (n != 1)}")
+    return np.broadcast_to(out, n)
+
+
 def _temperatures(T, name: str) -> np.ndarray:
     T = _column(T, f"{name}: T")
     if not np.all(T > 0):
@@ -1326,5 +1440,6 @@ def _directions(directions, n: int, name: str) -> np.ndarray:
             directions[0], str):
         directions = [directions] * n
     if len(directions) != n:
-        raise ValueError(f"{name}: give one direction or one per datum")
+        raise ValueError(f"'{name}': {len(directions)} direction{'s' * (len(directions) != 1)} "
+                         f"but {n} value{'s' * (n != 1)}; give one direction or one per value")
     return np.array([_unit(d) for d in directions])

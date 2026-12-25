@@ -8,6 +8,8 @@
   magnetisation, susceptibility, heat capacity, g values and EPR resonance fields. Scales, backgrounds and line
   strengths are solved inside the fit; a sigma that is not given is estimated from the residuals. A laboratory can
   add its own kind of data.
+- A neutron cut leaves out the elastic line as far as the peak in the data reaches, and the result warns if a misfit may
+  come from its tail. Curves without any change, columns of unequal length and a single level are refused in words.
 - Its result states what it claims ("failed", "open", "several", "local" or "single"), lists other solutions, gives
   the error of each parameter with all data and without each set, and names what was assumed. A data set that the
   model misses by more than its errors is named (`result.misfit`) and the error bars are enlarged. What these claims
