@@ -7,7 +7,7 @@ type: software
 authors:
   - family-names: Lim
     given-names: McCoy
-version: 0.1.0
+version: 1.2.0
 license: GPL-3.0-only
 abstract: >-
   Python package for the crystal-field theory of open-shell (4f, 5f, 3d, 4d, 5d) ions: levels,

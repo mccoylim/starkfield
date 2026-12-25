@@ -8,7 +8,7 @@ suffix of the path selects the format:
           ``basis.level``, ``basis.S``, ``basis.L``, ``basis.J``, ``basis.M`` for the states, and
           the JSON text ``info`` with all the rest. No pickled objects.
 ``.h5``   HDF5 with the same names and arrays, if h5py is installed (``pip install
-          starkfield[hdf5]``).
+          ".[hdf5]"``).
 ``.json`` one object with the keys of ``info`` and, besides them, ``basis`` and ``matrices``:
           ``{"B20": {"row": [...], "col": [...], "re": [...]}, ...}``, plus ``"im"`` if the
           matrix is complex. Any JSON reader opens it, such as Import in Mathematica,

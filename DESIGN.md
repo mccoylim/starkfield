@@ -185,8 +185,14 @@ optical and phonon spectra; `coupling_from_displacement`, `Phonons` and `read_ph
   method), with a duality gap; gap = inf means that nothing is guaranteed, and is warned about. `_solve_psd` and `_psd_gap`: an
   interior-point solver and its bound for the many ill-conditioned problems inside `infield.py`.
 
-`io.py` : `Problem` (one JSON or text file: ion, group, parameters, levels), results, measured spectra and maps.
-`cli.py` : `starkfield levels|fit|symmetry|convert|spectrum|charges|template`; `__main__.py` : the same as `python -m starkfield`.
+`magnetism.py`, `epr.py` powder averages : Gauss points in cos(theta) on a half sphere about the principal axis of the
+susceptibility that stands apart, equal steps in phi (both halves in `epr` where H(-B) has other levels). `magnetism` refines the grid
+itself (phi in multiples of 12) and warns at its largest one; `epr` takes the number from the caller.
+
+`io.py` : `Problem` (one JSON or text file: ion, group, parameters, levels, data sets, search), `run_fit` (the one way the command line
+and the window fit), results, measured spectra and maps.
+`cli.py` : `starkfield levels|fit|report|data|recipe|formats|symmetry|convert|spectrum|charges|template|gui`; `__main__.py` : the same
+as `python -m starkfield`.
 `plot.py` : `plot_levels, plot_zeeman, plot_residuals, plot_correlations, plot_matrix(hamiltonian, params), plot_spectrum,
 plot_map`, drawn
 into given axes; `wavelength_color(nm)` for display.
@@ -213,23 +219,42 @@ A `DataSet` has a `name`, `sigma`, its own nonlinear parameters (`<name>.fwhm` .
 backgrounds, a lattice heat capacity) that are eliminated inside each evaluation, each with an optional prior (value, sigma).
 `kind` registers the class under a name (entry-point group `starkfield.datasets`), so that a laboratory can add its own.
 
-`fit/data.py` : `DataFit(hamiltonian, [data sets], params, free="auto", ties=, bounds=, k=)` and `.fit(method, ...)` -> `FitResult`.
-- One evaluation solves the Hamiltonian once for all data sets (`Model`: levels, states, states in a field, each kept).
+`fit/data.py` : `DataFit(hamiltonian, [data sets], params, free="auto", ties=, bounds=, k=)` and `.fit(method, ...)` -> `DataResult`,
+a `FitResult` that says what it claims. The one fit of measured data: the command line, the window and the report use it, also for
+level energies alone (`LevelFit` stays for certificates and `method="stages"`). One ion on one site, no interaction between ions;
+field maps are fits of `fit/infield.py`.
+- One evaluation solves the Hamiltonian once for all data sets (`fit/_model.py`: levels, states, states in a field, each kept).
 - `free="auto"` frees the crystal-field parameters that the group allows; free-ion parameters stay at the values of `params`.
-- Unknown sigmas are estimated from the scatter of the residual of that data set, and the result says so.
-- The search starts from the level data where there are any, else from a spectrum broadened first and sharpened in steps.
-- `result.sets` gives chi2 and points of each data set. `result.information` says for each parameter what error the data would give
-  without each data set (from the Jacobian, no new fit). Parameters that the data do not determine are named with the combinations that
-  are determined, and get no error bar.
+- An unknown sigma is estimated from the residuals of its data set, with the correlation of neighbouring points, and the result says so.
+- The search starts from the level data where there are any; else from the peak positions of spectra read as levels and from spectra
+  broadened first and sharpened in steps; else from a screen of the bounds. Then `fit/_rivals.py` looks for other solutions with the
+  levels of the best ones.
+- `result.state` (`fit/_claims.py`), tried in this order: "failed" (no converged minimum, or the model does not describe a set; no
+  error bar), "open" (parameters or combinations that the data leave open get no error bar), "several" (another solution is close; the
+  errors hold around the one shown), "local" (one solution, others not looked for to the end: `lm` and other methods, one start, a time
+  limit, too few data), "single" (a multistart that ended in time found one). `result.determined`: "single" without a misfit.
+- Misfit: `result.misfit` = {set: factor} of the sets that the model misses by more than their errors; the errors are enlarged for it
+  and do not contain the error of the model. With a misfit, a solution that does not fit clearly worse counts as close.
+- "failed" cannot tell a wrong ion or group from an error of the model. What the rules do in simulations: `docs/data_fit_checks.md`.
+- `result.sets`: chi2 and points of each set. `result.information`: for each parameter the error with all data and without each set
+  (from the Jacobian, no new fit). `result.solution(i)`, `result.curve(name, axis)`.
 
-`recipe.py` : from a file to a `DataSet`: format, part, which column is what, units, then named steps in order (`crop`, `mask`,
-`scale`, `shift`, `subtract`, `rebin`, `air_to_vacuum`, `molar`, `demagnetise` ...; decorator `step`, entry-point group
-`starkfield.steps`). A recipe is plain JSON, so a laboratory keeps one per instrument, and a project file repeats the recipe that it used.
-`io.Problem.data` : list of data sets (file relative to the project file, recipe, kind, conditions). `Problem.data_fit()` builds the fit.
-`report.py` : a result with its data as one HTML file, CSV tables and the script that repeats the fit.
-`gui/` : desktop program, `starkfield gui [project]`, extra `[gui]` (PySide6, pyqtgraph). `gui/state.py` holds everything that is not
-drawing and imports no Qt. The program only does what the package does: whatever it can do is written to the project file and can be
-repeated from the command line. Fits run in a process of their own and can be stopped.
+`_steps.py`, `recipe.py` : from a file to a `DataSet`: format, part, which column is what, units, then named steps in order (`crop`,
+`mask`, `scale`, `shift`, `subtract`, `rebin`, `air_to_vacuum`, `molar`, `demagnetise` ...; decorator `step`, entry-point group
+`starkfield.steps`). A recipe is plain JSON, so a laboratory keeps one per instrument; `propose` suggests one for a file. No smoothing:
+it correlates the errors.
+
+Project file: a problem file whose `data` lists {name, file, recipe written out, sha256} (format version 2) and whose `search` keeps
+method, seed and number of starts; paths are relative to its folder. `Problem.data_fit()` builds the fit.
+
+`report.py` : a result with its data as one HTML file or a folder (HTML, CSV tables, copies of the data files, project file, the script
+that repeats the fit). A file outside the project folder is copied only on request. A parameter without an error bar has none in any
+table.
+
+`gui/` : desktop program, `starkfield gui [project]`, extra `[gui]` (PySide6, pyqtgraph). Five pages: ion and site, parameters, data,
+fit, result. `gui/state.py` holds everything that is not drawing and imports no Qt. The program only does what the package does: it
+saves a project file that `starkfield fit` repeats. Fits run in a process of their own and can be stopped. A result of changed input is
+marked out of date. Described in `docs/gui.md`.
 
 ## Optimality: what is claimed
 

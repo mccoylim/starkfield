@@ -12,7 +12,9 @@ It needs Python 3.10 or later. starkfield is not on PyPI; install it from a chec
 ```
 pip install .              # numpy and scipy only
 pip install ".[plot]"      # with matplotlib
-pip install ".[hdf5]"      # with h5py, for HDF5 export
+pip install ".[hdf5]"      # with h5py, for HDF5 files
+pip install ".[excel]"     # with openpyxl, for Excel files
+pip install ".[gui]"       # the desktop program
 ```
 
 Reading phonopy files also needs PyYAML.
@@ -54,6 +56,18 @@ the same levels.
 There is also a command line: `starkfield template --out yb.txt`, then `starkfield levels yb.txt`;
 `starkfield --help` lists the other commands.
 
+## Data of every kind (version 1.2)
+
+- One fit to level energies, optical and neutron spectra, magnetisation, susceptibility, heat
+  capacity, g values and EPR fields together. The result says what it determines, which data sets
+  the model misses and what each set fixes
+  ([how far to trust that](docs/data_fit_checks.md)).
+- Measurement files are read by format, and a recipe says what the columns mean. A project file lists
+  them; `starkfield report project.json` fits it and writes an HTML report and the script that
+  repeats the fit ([tutorial for your own instrument](docs/tutorial_lab.md)).
+- The same in a window: `pip install ".[gui]"`, then `starkfield gui`
+  ([the desktop program](docs/gui.md)).
+
 ## What is in it
 
 | Task | Modules |
@@ -61,14 +75,15 @@ There is also a command line: `starkfield template --out yb.txt`, then `starkfie
 | Ions, operators, l^n shells, symmetry of the site | `ion`, `shell`, `symmetry` |
 | Parameter conventions, published free-ion sets | `field`, `freeion` |
 | Levels and wave functions, g tensors, magnetisation, susceptibility, heat capacity | `hamiltonian`, `levels`, `magnetism` |
-| Fits of levels, intensities, field maps or your own data; errors; certificates | `fit` |
+| Fits of levels, data of every kind, intensities, field maps or your own data; errors; certificates | `fit` |
+| Data files, recipes, reports, the desktop program | `readers`, `recipe`, `report`, `gui` |
 | Optical lines (magnetic and electric dipole, Judd-Ofelt), neutron spectra | `optical`, `neutron` |
 | Strain, stress and electric fields | `response` |
 | EPR: resonance fields, field-swept and powder spectra | `epr` |
 | Hyperfine levels, spin Hamiltonians, clock transitions | `hyperfine` |
 | Structures: CIF files, ligands, point charges, superposition model | `cif`, `environment`, `ligand_field` |
 | Coupling to phonons, nuclear diffraction | `phonon`, `diffraction` |
-| Problem files, matrix export, command line, plots | `io`, `export`, `cli`, `plot` |
+| Problem and project files, matrix export, command line, plots | `io`, `export`, `cli`, `plot` |
 
 ## Where to read on
 
@@ -101,6 +116,13 @@ tests.
 - With `offset="ground"` the level at zero is exact. If it was measured like the others, give it
   its own `sigma`: the default `offset="auto"` then uses `"common"`. Without that
   `sigma` it uses `"ground"`, and the errors of a measured zero come out too small.
+- The joint fit (`DataFit`) takes one ion on one site, with no interaction between ions. Field maps
+  are a fit of their own (`starkfield.fit.infield`).
+- With bulk data (magnetisation, susceptibility, heat capacity) and level energies, a smooth error
+  of the model can leave the error bars too small: in simulations the truth lay outside two of them
+  in up to about a third of the cases.
+- A result "failed" cannot tell a wrong ion or point group from an error of the model, and a wrong
+  ion or group often passes without any misfit.
 - `basis="multiplet"` and `basis="term"` leave out mixing with other states.
 - Parameter names mean B^k_q of the operators C^k_q. Printed values in another convention must be
   converted first (`starkfield.field.convert`). Free-ion sets fitted with older operator tables keep

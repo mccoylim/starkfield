@@ -1,6 +1,56 @@
 # Changelog
 
-## 0.2.0 - unreleased
+## 1.2.0 - unreleased
+
+### Added
+
+- `fit.data.DataFit`: one fit of the Hamiltonian parameters to level energies, optical and neutron spectra,
+  magnetisation, susceptibility, heat capacity, g values and EPR resonance fields. Scales, backgrounds and line
+  strengths are solved inside the fit; a sigma that is not given is estimated from the residuals. A laboratory can
+  add its own kind of data.
+- Its result states what it claims ("failed", "open", "several", "local" or "single"), lists other solutions, gives
+  the error of each parameter with all data and without each set, and names what was assumed. A data set that the
+  model misses by more than its errors is named (`result.misfit`) and the error bars are enlarged. What these claims
+  did in simulations, the bad cases included, is in `docs/data_fit_checks.md`.
+- Readers for delimited text, Excel, NumPy and HDF5 files; Quantum Design `.dat`; Bruker EPR (BES3T, ESP/WinEPR);
+  JCAMP-DX, Galactic SPC, Princeton SPE 2 and 3, Bruker OPUS, Andor ASCII, Ocean Insight and LabSpec text; NXspe,
+  ISIS SPE with PHX/PAR, Mantid processed NeXus, DAVE grp, and ILL, SPICE and NIST ICE triple-axis scans.
+- Recipes (`recipe`): how a file becomes a data set, as JSON, with steps such as crop, rebin, subtract and unit
+  conversions; five are shipped. Readers, steps and kinds of your own are registered by decorators or entry points
+  (`docs/tutorial_lab.md`).
+- Problem files can list data files with their recipes (then format version 2) and keep method, seed and number of
+  starts of the fit (`search`).
+- `report`: an HTML report with the data and figures (with matplotlib), CSV tables, copies of the data files and a
+  script that repeats the fit.
+- Commands `data`, `recipe`, `formats`, `report` and `gui`.
+- A desktop program, `starkfield gui` (extra `gui`, `docs/gui.md`): import of files, parameters with units and
+  conventions, fits that can be stopped, results, report and script export. It saves a problem file that
+  `starkfield fit` reads. It and the report use the typeface Source Sans 3, which comes with the package.
+- Example 14: the crystal field of KErSe2 from the authors' neutron cuts and susceptibility (A. Scheie et al.,
+  Phys. Rev. B 101, 144432 (2020)).
+
+### Changed
+
+- `starkfield fit` fits level energies alone with `DataFit`, as the window and the report do, so numbers and claims
+  can differ from 1.1: errors are enlarged for a misfit, and a model that does not fit gets no error bars. It takes
+  longer, uses 20 starts by default instead of 50, and applies the `k` of the problem file to g values. Without free
+  parameters and without crystal-field values in the file, all that the group allows are free. `--certify` and
+  `--method stages` still use `LevelFit`, and the output says so.
+- `powder_magnetization` chooses and refines its directions itself and warns if its largest grid is not enough
+  (before: `n=8` about the crystal z axis; `n` still gives a fixed grid).
+- `field_swept_spectrum(powder=n)` takes other directions, on half a sphere about the easy axis where time reversal
+  allows it, so its numbers change.
+- Level and general fits: a point also counts as a minimum if one more step would lower chi2 by less than 0.001, and
+  a parameter that stops just short of a bound (0.03 of its error, at most 1e-5 of the range) counts as at it.
+- `io.read_columns` and `io.read_map` also read UTF-16.
+
+### Fixed
+
+- Powder averages of the magnetisation: the old default was off by 1 % for an Ising doublet.
+- Powder EPR spectra of strongly anisotropic ions: with g = 16 and 2 and `powder=120` they were off by 54 %.
+- `fit.general` with many data no longer builds a matrix that grows with the square of their number.
+
+## 1.1.0 - unreleased
 
 - `response`: coupling to strain, stress and electric fields; first- and second-order shifts of levels,
   derivatives of g tensors and of hyperfine transitions.
@@ -17,8 +67,9 @@
 - Field-map fits no longer crash when a free strain reaches 0 or when a free width has no line that sees it.
 - Example 02 (Yb3+ in a garnet) gives for each g value that was not measured the range that chi2 <= best + 1 allows,
   not the spread of eight refits, which was too narrow and depended on the computer.
+- T and Th in the setting "111": `B63i` of Pr3+, Nd3+, Pm3+ and Ho3+ is no longer refused as "not real".
 
-## 0.1.0 - unreleased
+## 1.0.0 - unreleased
 
 First version.
 
@@ -55,3 +106,4 @@ First version.
   be finite and orthogonal at each q-point; diffraction refuses inconsistent input; plot layout fixes.
 - Field maps in emission: magnetic-dipole intensities for circular light belonged to the opposite
   helicity. Linear and unpolarised light were right.
+- T and Th in the setting "111": `B63i` of Pr3+, Nd3+, Pm3+ and Ho3+ is no longer refused as "not real".

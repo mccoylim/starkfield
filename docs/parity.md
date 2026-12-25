@@ -166,7 +166,7 @@ arguments. Tests are in the folder `tests`.
 | Lines drawn in the colour of their wavelength | no | `WaveToRGB` | no | `plot.wavelength_color`, as the third entry of `sticks` in `plot.plot_spectrum` | `test_plot.py::test_colour_of_a_wavelength` |
 | Picture of the Hamiltonian matrix | no | `HamiltonianMatrixPlot` | no | `plot.plot_matrix` | `test_plot.py::test_matrix` |
 | Typesetting and notebook helpers | no | `LabeledGrid`, `AutoGraphicsGrid`, `HelperNotebook` | no | no: they belong to the Mathematica notebook | - |
-| Rounding a value to its error | no | `RoundValueWithUncertainty` | no | no: `fit.result.FitResult.to_latex` prints values and errors with one decimal, whatever the error | - |
+| Rounding a value to its error | no | `RoundValueWithUncertainty` | no | `fit.result.FitResult.to_latex` (two significant digits of the error) | `test_general_fit.py::test_latex_shows_two_digits_of_the_error` |
 
 ## Stored data and examples
 

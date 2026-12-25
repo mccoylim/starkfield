@@ -540,7 +540,7 @@ def _parser() -> argparse.ArgumentParser:
 
     command("template", _template, "Print an example problem file.")
 
-    text = "Open the desktop program (install with starkfield[gui])."
+    text = "Open the desktop program (needs pip install '.[gui]')."
     sub = commands.add_parser("gui", help=text, description=text)
     sub.add_argument("project", nargs="?", help="project or problem file to open")
     sub.add_argument("--theme", choices=("system", "light", "dark"), default="system")
