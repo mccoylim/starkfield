@@ -59,15 +59,18 @@ There is also a command line: `starkfield template --out yb.txt`, then `starkfie
 ## Data of every kind
 
 - One fit to level energies, optical and neutron spectra, magnetisation, susceptibility, heat
-  capacity, g values, positions of lines in a field, EPR fields and EPR spectra together. The result
-  says what it determines, which data sets the model misses and what each set fixes
-  ([how far to trust that](docs/data_fit_checks.md)).
+  capacity, g values, line positions in a field (assigned or not), EPR fields and EPR spectra
+  together. The result says what it determines, which data sets the model misses and what each set
+  fixes ([how far to trust that](docs/data_fit_checks.md)).
 - Measurement files are read by format, and a recipe says what the columns mean. A project file lists
   them; `starkfield report project.json` fits it and writes an HTML report and the script that
   repeats the fit ([tutorial for your own instrument](docs/tutorial_lab.md)).
 - `starkfield new` starts a project from a crystal structure file, published parameters or observed
-  levels. `starkfield predict` shows what the next measurement would see, with the uncertainty of
-  the parameters ([tutorial](docs/tutorial_predict.md)).
+  levels, and says what it assumed.
+- Before a fit, `starkfield fit` names data that look wrong for the ion. After a misfit, `--explain`
+  tries the known mistakes of units, columns and amounts; it misses some.
+- `starkfield predict` shows what the next measurement would see, with a band for the uncertainty of
+  the parameters, and a range where nothing fixes x ([tutorial](docs/tutorial_predict.md)).
 - The same in a window: `pip install ".[gui]"`, then `starkfield gui`
   ([the desktop program](docs/gui.md)).
 
@@ -113,19 +116,18 @@ tests.
   region. It does not say that the model is right, as the example shows. It is computed in double
   precision, not interval arithmetic, and is practical for up to about 5 or 6 free parameters.
 - Without a certificate, the best fit is only the best one found. In the example many of the local
-  fits end in other minima.
+  fits end in other minima. Unassigned line lists of Er3+ in a field are usually not solved.
 - Levels alone often do not fix the field. Very different wave functions can give the same energies.
   Check g values, intensities or other data, and read the warnings in `result.summary()`.
-- Error bars are linearised. `starkfield.fit.uncertainty` has profile likelihood, bootstrap and
-  MCMC. With as many data as parameters, a fit does not test the model.
+- Error bars are linearised (`starkfield.fit.uncertainty` has profile likelihood, bootstrap and
+  MCMC), and with bulk data and level energies a smooth error of the model can leave them too small.
+  A prediction band holds the uncertainty of the parameters only and can be much too narrow.
 - With `offset="ground"` the level at zero is exact. If it was measured like the others, give it
   its own `sigma`: the default `offset="auto"` then uses `"common"`. Without that
   `sigma` it uses `"ground"`, and the errors of a measured zero come out too small.
-- The joint fit (`DataFit`) takes one ion on one site, with no interaction between ions. Field maps
-  are a fit of their own (`starkfield.fit.infield`).
-- With bulk data (magnetisation, susceptibility, heat capacity) and level energies, a smooth error
-  of the model can leave the error bars too small: in simulations the truth lay outside two of them
-  in up to about a third of the cases.
+- The joint fit (`DataFit`) takes one ion on one site, with no interaction between ions; field maps
+  are a fit of their own (`starkfield.fit.infield`). Line positions and EPR spectra leave out
+  hyperfine structure; lifetimes and branching ratios are not data of the joint fit.
 - A result "failed" cannot tell a wrong ion or point group from an error of the model, and a wrong
   ion or group often passes without any misfit.
 - `basis="multiplet"` and `basis="term"` leave out mixing with other states.

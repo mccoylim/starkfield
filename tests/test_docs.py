@@ -25,8 +25,9 @@ import pytest
 ROOT = Path(__file__).parents[1]
 DOCS = ROOT / "docs"
 LISTINGS = {p.stem: p for p in sorted((DOCS / "listings").glob("*.*")) if p.suffix != ".txt"}
-PAGES = ["conventions", "tutorial_levels", "tutorial_fit", "tutorial_lab"]
-SLOW = {"fit_nd", "fit_g", "fit_planted", "uncertainty", "tutorial_fit"}
+PAGES = ["conventions", "tutorial_levels", "tutorial_fit", "tutorial_lab", "tutorial_predict"]
+SLOW = {"fit_nd", "fit_g", "fit_planted", "uncertainty", "tutorial_fit", "tutorial_predict",
+        "positions", "eprfit", "predict", "advice", "limit"}
 BLOCK = re.compile(r"```python( long)?\n(.*?)```\n(?:\n```text\n(.*?)```\n)?", re.S)
 NUMBER = re.compile(r"(?<![\w.])[-+]?\d+(?:\.\d*)?(?:e[-+]\d+)?")
 
@@ -183,6 +184,35 @@ def test_long_blocks():
     with workplace():
         for shown, now in run_page("tutorial_fit", long=True):
             assert_same(shown, now, "tutorial_fit")
+
+
+def shown_blocks(name):
+    """The blocks that a page or the manual shows as typed: command lines, a project file."""
+    if name == "manual":
+        text = (DOCS / "manual.tex").read_text(encoding="utf-8")
+        return re.findall(r"\\begin\{lstlisting\}\[style=output\]\n(.*?)\\end\{lstlisting\}",
+                          text, re.S)
+    return re.findall(r"```(?:sh|bash)\n(.*?)```", page(name), re.S)
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("name", ["tutorial_lab", "tutorial_predict", "manual"])
+def test_command_lines(name, monkeypatch):
+    """The ``starkfield`` commands run, in the order shown. tutorial_lab makes the data file that
+    the manual names; the project file of the manual is the one that the manual shows."""
+    from starkfield.cli import main
+    words = [shlex.split(line, comments=True) for block in shown_blocks(name)
+             for line in block.splitlines() if line.startswith("starkfield ")]
+    commands = [w[1:] for w in words if w[1] != "gui"]           # the window waits for a person
+    assert commands
+    with workplace():
+        monkeypatch.setenv("STARKFIELD_RECIPES", str(Path.cwd() / "recipes"))
+        run_page("tutorial_lab" if name == "manual" else name)
+        if name == "manual":
+            project, = [b for b in shown_blocks(name) if b.startswith("ion ")]
+            Path("project.txt").write_text(project, encoding="utf-8")
+        for command in commands:
+            assert main(command) == 0, " ".join(command)
 
 
 def test_manual_uses_every_listing_and_figure():

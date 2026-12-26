@@ -74,7 +74,7 @@ inside the program.
 
 \subsection{Installation}
 
-The package needs Python 3.10 or newer, numpy and scipy. In the folder that holds \code{pyproject.toml} type
+The package needs Python 3.10 or newer, numpy 2.0 and scipy 1.15, or later ones. In the folder that holds \code{pyproject.toml} type
 \begin{lstlisting}[style=output]
 python -m pip install .
 python -m pip install .[plot]      # with matplotlib, for the figures
@@ -118,6 +118,8 @@ Object or module & Purpose \\
 \code{LevelScheme} & energies, states, labels, $g$ tensors (Section~\ref{sec:levels}) \\
 \code{LevelFit} & parameters from levels (Section~\ref{sec:fits}) \\
 \code{fit.data.DataFit} & parameters from measured data of every kind (Section~\ref{sec:datafit}) \\
+\code{prepare}, \code{check} & start of a project, checks of the input (Sections~\ref{sec:start} and~\ref{sec:checks}) \\
+\code{predict} & what a measurement would show (Section~\ref{sec:predict}) \\
 \code{magnetism}, \code{neutron}, \code{optical} & what you can measure (Sections~\ref{sec:magnetism} to \ref{sec:optical}) \\
 \code{hyperfine}, \code{phonon} & nuclei and vibrations (Sections~\ref{sec:hyperfine} and \ref{sec:phonon}) \\
 \bottomrule
@@ -238,6 +240,12 @@ Some papers label levels by rotations alone, which is \code{parity=+1}. Check on
 \textbf{Free axes.} In low symmetry the axes are not fixed. In $S_4$ any rotation about $z$ is allowed, so one of the seven parameters only says where $x$ points.
 Remove it before a fit: \code{free\_parameters(fix\_axes=True)}.
 
+\textbf{Settings that the name does not state.} $D_{2d}$, $D_{3h}$, $D_3$, $C_{3v}$ and $D_{3d}$ each have two settings of $x$. They give the same levels and $g$ values, but they allow different intensity parameters $A^\lambda_{tp}$ and put other directions in the $xy$ plane. The Hermann--Mauguin symbol states the setting, because its second position is the direction of $x$: \code{-42m} or \code{-4m2}, \code{-62m} or \code{-6m2}, \code{312} or \code{321}, \code{31m} or \code{3m1}, \code{-31m} or \code{-3m1}. The first of each pair is the default.
+
+\listing{settings}
+
+A name such as \code{D2d} does not say which of the two is meant. Where intensity parameters are used with such a name, the program takes the default and logs a warning that names it. \code{starkfield new} keeps the symbol that you wrote. \code{docs/conventions.md} has a published case where the wrong setting changes a calculated intensity ratio from 0.27 to 0.83.
+
 \subsection{Conventions}
 \label{sec:conventions}
 
@@ -302,6 +310,17 @@ The structure is Yb$_2$Ti$_2$O$_7$~\cite{ross2012}, and ``fitted'' is the field 
 \code{choose\_axes("symmetry")} turns the environment to the axes that the point group needs. For distorted sites use \code{"shape"} or give \code{z} and \code{y} yourself.
 \code{find\_symmetry(tol=...)} reports the group of the ligand shell. Compare it with \code{crystal.site\_symmetry}: the first shell can be more symmetric than the site.
 To move a field to another ion on the same site, \code{field.rescale} scales with $\langle r^k\rangle$. It ignores the relaxation of the lattice.
+
+\section{Starting a project}
+\label{sec:start}
+
+A project is a problem file (Section~\ref{sec:files}). \code{starkfield new} writes one from one of three things: a crystal structure (\code{-{}-cif} with \code{-{}-site}), published parameters (\code{-{}-parameters}, \code{-{}-convention}, \code{-{}-unit}) or observed levels (\code{-{}-levels}, \code{-{}-unit}, \code{-{}-group}). It prints what it assumed. Read this list.
+
+\listing{start}
+
+From a CIF file the program takes the point group of the site and the axes of the ion, and estimates the parameters with point charges (Section~\ref{sec:cif}). Every parameter that the group allows is free, and the free-ion parameters of LaF$_3$ are held fixed. The ligands are the atoms of negative charge, cut at the widest gap of their distances below 1.4 times the nearest one; \code{-{}-rmax} sets the cut. A published set is turned into the package convention. Without \code{-{}-group} the program takes the group of highest order that allows the values. This can be higher than the true one, because even-rank fields do not tell groups with and without an inversion centre apart, and the notes say so. With \code{-{}-group}, a parameter that the group forbids is refused by name. From observed levels, more levels in a multiplet than the group allows are refused. There are then no start values. The same three starts exist in Python as \code{prepare.from\_cif}, \code{from\_parameters} and \code{from\_levels}.
+
+\code{new} cannot set the zero of energy. Levels that are counted from the lowest level of each multiplet need \code{offset multiplet}, which you write into the file yourself.
 
 \section{Levels, labels and g tensors}
 \label{sec:levels}
@@ -499,6 +518,10 @@ The magnetic moment of the ion is $\boldsymbol\mu=-\muB(k\mathbf L+g_s\mathbf S)
 \begin{equation}
  H_Z=\muB\,\mathbf B\cdot(k\mathbf L+g_s\mathbf S),\qquad \muB=0.4669\ \mathrm{cm}^{-1}/\mathrm T .
 \end{equation}
+\textbf{Where $k$ acts.} The factor acts on the magnetic moment and nowhere else: on the Zeeman term and therefore on $g$ values, magnetisation, susceptibility and heat capacity in a field, on neutron and magnetic-dipole light intensities, and on EPR. It does not act on the magnetic hyperfine operator $N$, whose radial factor $\langle r^{-3}\rangle$ is a separate number, so the hyperfine constant $A$ keeps its value. The free-ion line strengths and the Judd--Ofelt analysis (Section~\ref{sec:optical}) use $k=1$. Field maps have their own \code{k\_par} and \code{k\_perp} (Section~\ref{sec:infield}). A joint fit takes one fixed \code{k} for all its data; it is not fitted. A problem with $g$ values and $k\neq1$ is refused by the level fit (\code{-{}-certify} and \code{-{}-method stages}).
+
+\listing{orbital}
+
 The program diagonalises the full matrix in the field, so mixing between levels is included. The magnetisation is the thermal average of the moment.
 The susceptibility in zero field is the Van Vleck formula, evaluated for all states:
 \begin{equation}
@@ -668,7 +691,9 @@ In the example the methods agree to a few kHz. The tensors alone deviate by abou
 
 Three quantities are not calculated. The core polarisation \code{kappa}, the shielding \code{R\_Q} and the antishielding \code{gamma\_inf} are zero or absent by default. Without \code{gamma\_inf} there is no quadrupole term from the lattice.
 For rare earths that term usually has the opposite sign to the one of the open shell and is as large or larger. The default $Q$ of a nucleus with $I\ge1$ can therefore have the wrong sign: for $^{167}$Er in CaWO$_4$ the measured $Q_{zz}$ is $-3.36$\,MHz (arXiv:2601.16362), and the open shell and second-order terms alone give a positive value. A warning says so, unless $B^2_q$ vanishes, as in a cubic field, and the printed tensors mark $Q$ as \code{open shell only}.
-These quantities limit the accuracy of a calculated $A$ or $Q$. Compare with a measured value before you rely on one.
+These quantities limit the accuracy of a calculated $A$ or $Q$. Compare with a measured value before you rely on one. The field-map fit warns in the same way when the lattice tensor \code{Pxx}, \code{Pyy}, \code{Pzz} is neither given nor free. The listing shows the default and, for comparison, an assumed antishielding factor of $-80$, which is not a measured value. With it $Q_{zz}$ is much smaller and still positive: an assumed factor does not repair the sign.
+
+\listing{quadrupole}
 
 \section{Resonance fields and EPR spectra}
 \label{sec:epr}
@@ -717,7 +742,7 @@ This map was simulated, with noise. Four of the five fitted values lie within 1.
 
 \subsection{One fit for all data}
 
-\code{fit.data.DataFit} fits one set of Hamiltonian parameters to several data sets at once: level energies, optical and neutron spectra, magnetisation, susceptibility, heat capacity, $g$ values and EPR resonance fields, and also lists of observed line positions (\code{lines}) and field-swept EPR curves (\code{epr-spectrum}). A line list without assignments has many narrow minima, and the search for them is not complete; for unassigned lists of Er$^{3+}$ in a field it usually fails, so assign the lines that you know or give start values there. $\chi^2$ is the sum over all data sets and points of the squared differences in units of their \code{sigma}, plus priors. So the sigmas alone decide how much each set counts. Scales, backgrounds and line strengths are solved inside each step. A \code{sigma} that you do not give is estimated from the residuals of its set, and the $\chi^2$ of that set then tests nothing.
+\code{fit.data.DataFit} fits one set of Hamiltonian parameters to several data sets at once: level energies, optical and neutron spectra, magnetisation, susceptibility, heat capacity, $g$ values and EPR resonance fields, and also lists of observed line positions (\code{lines}) and field-swept EPR curves (\code{epr-spectrum}, Section~\ref{sec:lines}). $\chi^2$ is the sum over all data sets and points of the squared differences in units of their \code{sigma}, plus priors. So the sigmas alone decide how much each set counts. Scales, backgrounds and line strengths are solved inside each step. A \code{sigma} that you do not give is estimated from the residuals of its set, and the $\chi^2$ of that set then tests nothing.
 
 \code{starkfield fit}, the report and the window use this fit, also for level energies alone. Unlike \code{LevelFit} (Section~\ref{sec:fits}), it asks whether the model describes the data. It has no certificate; \code{starkfield fit -{}-certify} uses \code{LevelFit}. It takes one ion on one site, with no interaction between ions. Field maps are a fit of their own (Section~\ref{sec:infield}).
 
@@ -736,6 +761,8 @@ This map was simulated, with noise. Four of the five fitted values lie within 1.
 \end{tabular}
 
 A data set that the model misses by more than its errors is named in \code{result.misfit}. The error bars are then enlarged, but they still do not contain the error of the model. \code{result.determined} is true only for \code{single} without a misfit. \code{result.information} gives the error of each parameter with all data and without each data set.
+
+\code{result.equivalents} lists other parameter sets that match the data equally well: the sets that the group turns into each other, and at sites where one axis is left open ($S_4$, $C_4$, $C_6$, $C_3$, $C_2$ and their centred forms) also the field turned upside down and about that axis, if all calculated values then agree within 0.1\,$\sigma$. Such a set has other signs of some parameters, for example of $B^6_4$.
 
 Do not take these words for more than they are. In simulations~(\code{docs/data\_fit\_checks.md}), 209 of 429 fits with a wrong ion, point group or minimum and a misfit failed, and so did 106 of 652 with the right model and a misfit. About half of the fits with a wrong ion or group had no misfit at all. With a misfit the solution next to the true parameters was nearly always in the list, but the list was often long. For bulk data with level energies and a smooth error of the model, the truth lay outside two error bars in up to about a third of the cases. No search is certain to find the best solution.
 
@@ -759,6 +786,41 @@ starkfield report project.txt      # fit, and write project_report/
 \end{lstlisting}
 The report is an HTML page with the parameters, the claim, figures of the data (with matplotlib) and what was assumed. Its folder holds copies of the data files and a script that repeats the fit. \code{docs/tutorial\_lab.md} shows how to add a reader, a step or a kind of data of your own.
 
+Version 1.3 ships eight more recipes: \code{emission}, \code{peak\_list}, \code{zeeman\_lines}, \code{epr\_spectrum}, \code{epr\_fields}, \code{triple\_axis}, \code{nxspe\_cut} and \code{qd\_inverse\_chi}. \code{starkfield recipe show NAME} prints what each assumes and asks. A recipe names the columns of a file that it does not use, and refuses an unused column of fields, or (except in Quantum Design files) of errors of the fitted quantity, unless \code{ignore} names it. The incident energy of a neutron recipe is in meV. \code{qd\_inverse\_chi} asks whether to fit $\chi$ or $1/\chi$. Take $\chi$: the noise of a magnetometer is mostly that of the moment, and the fit takes one estimated sigma for all points of the quantity you choose.
+
+\subsection{Line positions and EPR spectra}
+\label{sec:lines}
+
+A peak list or a set of Zeeman lines is data of the kind \code{lines}: one row for each observed line, with its energy, the field \code{B} in tesla and the direction of the field. A line may be assigned to its two levels. A line without an assignment is compared with the nearest calculated line, and two lines observed at one field never share one. Without a temperature the lines start from the lowest level. Every transition counts, strong or weak, because line strengths need intensity parameters that are mostly not known. An intensity column is kept and not fitted.
+
+\listing{positions}
+
+Unassigned lines give $\chi^2$ many narrow minima. The search therefore tries more starts, restarts from its best solutions, and also tries the field with all parameters reversed, which turns the ladder of levels upside down. It calls a solution the only one only if at least five runs ended in it, and not if the calculated lines lie close together (on average 0.2 or more of them within one sigma of an observed line). This is evidence and not proof. \textbf{Unassigned lists of Er$^{3+}$ in a field are usually not solved}, and neither are other long lists from many populated levels: the search then ends far from the solution. Assign the lines that you know, or give start values.
+
+A field-swept EPR curve is data of the kind \code{epr-spectrum}, calculated by the module \code{epr} (Section~\ref{sec:epr}) with a fitted scale. The signal is the first derivative unless you say otherwise, and the width is the full width at half height of the absorption line, one width for all lines. Without a direction the curve is a powder average. Hyperfine structure is not in the model. One curve of one doublet fixes one $g$ value, and two parameter sets with the same $g$ values fit equally well.
+
+\listing{eprfit}
+
+\subsection{Checks of the input}
+\label{sec:checks}
+
+Before a fit, \code{starkfield fit} prints lines that begin with \code{check the input:} where data look wrong for the ion: more moment than it can carry, a $\chi T$ above that of the free ion, $\chi T$ or $1/\chi$ declared as $\chi$, a field or an energy beyond the usual instruments, a level below the ground level, a multiplet whose given levels average far from where the free ion has it, a signal cut off at the top, data given twice, or an optical axis given in \wn\ that has no line to another multiplet there and would have one as wavelengths in nm. These are questions. Nothing is changed. From Python they are in \code{result.advice} and \code{check.advice}.
+
+\code{-{}-explain} (\code{check.explain}) adds a search after a misfit. It puts one known mistake at a time right, such as a unit of the field, of $\chi$ or of the energy, exchanged columns of $M$ and $B$, or a wrong amount (mass, molar mass, ions per formula unit), and fits again. The misfit goes away with a change only if no set is missed then. Where the data do not decide, all are named.
+
+\listing{advice}
+
+On 182 simulated cases with one mistake each, the change that removes the misfit named the right mistake for a field in kOe or mT in 22 of 28 cases, for a wrong size of one set in 63 of 70 and of both sets in 24 of 28, for a wrong ion in 6 of 28, for exchanged $M$ and $B$ in 2 of 14 and for 5\,\% of another ion in none of 14. \code{docs/tutorial\_lab.md} has the full table and the cases in which the program named only most of the misfit. The search \textbf{cannot} see a small impurity, exchange between the ions, two sites, an offset common to all energies, a wrong point group, axis or temperature, or a powder taken for a crystal, and it often misses a wrong ion and exchanged columns. A fit without a misfit can still rest on a wrong unit or ion, and without a misfit no search is made. The search takes up to 120\,s (\code{-{}-max-seconds}) and lists what it did not try.
+
+\subsection{Time limits}
+\label{sec:time}
+
+\code{fit(max\_seconds=...)} (\code{-{}-max-seconds}) limits a multistart. The search stops after 80\,\% of the time and the best point is then refined until the limit, and for at least 1\,s. The errors are calculated after that and are not cut short, which takes a few seconds for a whole basis. If only the clock ended the fit before a minimum, \code{result.stopped} is true. Such a fit gives no error bars and says nothing about the model: run it again with a larger limit. No cause is looked for.
+
+\listing{limit}
+
+The data set of this example waits half a second in every evaluation and stands for a large problem. For the level fit (\code{LevelFit}) the limit only stops new starts.
+
 \subsection{The window}
 
 \begin{lstlisting}[style=output]
@@ -766,6 +828,21 @@ python -m pip install .[gui]
 starkfield gui                     # or: starkfield gui project.txt
 \end{lstlisting}
 The work runs through five pages: ion and site, parameters, data, fit and result. Data files can be dropped on the window. A fit runs in a process of its own and can be stopped. The window saves a problem file, and \code{starkfield fit} repeats its fit from that file. \code{docs/gui.md} describes it.
+
+\section{Predicting a measurement}
+\label{sec:predict}
+
+\code{starkfield predict} (\code{predict.predict}) says what the next measurement would see: levels with $g$ values, magnetisation, susceptibility, $\chi T$, $1/\chi$, heat capacity, neutron, absorption and emission spectra, line energies against the field, and EPR resonance fields against the direction of the field. The source is a problem file or the result of a fit. It adds no physics: it evaluates the data kinds of the fit, so a prediction is what a fit would calculate.
+
+\textbf{Before a fit,} a problem file gives the values as they are written, in their own axes. Give the errors of published parameters (\code{-{}-error B20=12}) to get a band. They are taken as independent, and published errors are usually correlated, so the band can be too wide or too narrow.
+
+\textbf{After a fit,} each solution has its own curve and band; solutions are never averaged, and the equivalent sets of Section~\ref{sec:datafit} get curves of their own. A result file of \code{fit -{}-json} keeps what the bands of all listed solutions need, so a prediction from the file is the same as one from the result in Python. A file written by version 1.2 has the errors of the first solution only. A band is the uncertainty of the parameters only: from the covariance, compared with draws from it, and with the scaled errors where the fit says that the sigmas are too small. Open and failed fits, a parameter at its bound and a fit that the clock stopped get no band, and the output says why. A band does not contain the noise of the coming measurement, the error of the model (exchange, hyperfine structure, phonons) or the errors of fixed values. If the sigmas of the data are smaller than the real errors and the fit has few degrees of freedom, the band is too narrow, and the fit need not warn. In simulations of a fit of four parameters to eight levels of Dy$^{3+}$ with noise three times the stated sigma and 3 degrees of freedom, the 95\,\% band of the level energies held the true value in only 55\,\% of the cases, counting the fits without a misfit and with one solution.
+
+\textbf{The angle that symmetry leaves open.} At a site without a two-fold axis perpendicular to $z$ or a vertical mirror ($S_4$, $C_1$ to $C_6$, $C_{4h}$ and the like), nothing in the symmetry says where $x$ lies. A fit fixes it only if it determined the angle: the data depend on it, a free parameter carries it (the imaginary partner, such as $B^4_4{}'$), its error is below 10$^\circ$, and refits with the field turned match the data clearly worse. Otherwise a quantity off $z$ is given as its smallest and largest value over that angle. The output says which, and why. To fix $x$ at $S_4$ or $C_4$ with magnetisation, measure along a second direction about 20$^\circ$ from the first. In simulations this mostly separated the two angles that one direction leaves open, and 45$^\circ$ mostly did not.
+
+\listing{predict}
+
+The levels of this fit are those of an $S_4$ site, so no data says where $x$ lies, and $M$ along $x$ is a range. The field of the listed sets has $B^6_4$ with both signs. \code{found.to\_csv(folder)} writes one table per quantity, \code{found.plot()} draws them. \code{docs/tutorial\_predict.md} goes through a published set and a fit.
 
 \section{Coupling to phonons}
 \label{sec:phonon}
@@ -814,8 +891,8 @@ Common tasks need no Python code. If the command \code{starkfield} is not found,
 
 \listing{template}
 
-\code{starkfield fit yb.txt} fits the parameters marked \code{free} with the joint fit of Section~\ref{sec:datafit}. \code{-{}-certify} uses \code{LevelFit} and tries to prove the minimum. \code{spectrum} writes a neutron or magnetic-dipole spectrum, and \code{charges file.cif -{}-n 8} a point-charge
-estimate. For long fits, \code{-{}-max-seconds} stops new starts after a time (with \code{-{}-certify} it also limits the search for the proof, 60~s by default), and \code{-{}-workers} shares the starts among processes. \code{starkfield COMMAND -h} explains the options. Use \code{-{}-json} for output that other programs read; \code{fit -{}-json} writes a result file that \code{io.load\_result} reads. An existing file is never replaced unless you say \code{-{}-overwrite}.
+\code{starkfield new} starts a project (Section~\ref{sec:start}), \code{starkfield fit yb.txt} fits the parameters marked \code{free} with the joint fit of Section~\ref{sec:datafit} (\code{-{}-explain}: Section~\ref{sec:checks}), and \code{starkfield predict} calculates what a measurement would show (Section~\ref{sec:predict}). \code{-{}-certify} uses \code{LevelFit} and tries to prove the minimum. \code{spectrum} writes a neutron or magnetic-dipole spectrum, and \code{charges file.cif -{}-n 8} a point-charge
+estimate. For long fits, \code{-{}-max-seconds} sets a time limit (Section~\ref{sec:time}; with \code{-{}-certify} it also limits the search for the proof, 60~s by default), and \code{-{}-workers} shares the starts among processes. \code{starkfield COMMAND -h} explains the options. Use \code{-{}-json} for output that other programs read; \code{fit -{}-json} writes a result file that \code{io.load\_result} reads. An existing file is never replaced unless you say \code{-{}-overwrite}.
 
 \subsection{Files and export from Python}
 
@@ -874,6 +951,18 @@ This list collects what is approximate, assumed or not checked.
  \item With \code{offset="ground"} a certificate covers only parameters for which the level at zero is the calculated ground level.
  \item All error bars start from your \code{sigma}, or from one estimated from the residuals. Errors of the model are not in them. The joint fit enlarges its errors where the model misses data, and they can still be too small (Section~\ref{sec:datafit}).
  \item The convergence test of \code{mcmc} is optimistic, because its walkers are not independent. Repeat it with another \code{seed}.
+\end{itemize}
+
+\textbf{What version 1.3 cannot do}
+\begin{itemize}
+ \item Unassigned line lists of Er$^{3+}$ in a field, and other long lists from many populated levels, are usually not solved (Section~\ref{sec:lines}). A search finds the lowest solution it can; it does not prove that there is no lower one.
+ \item EPR spectra and line positions leave out hyperfine structure, and line intensities of a list are not fitted.
+ \item Lifetimes, branching ratios and oscillator strengths are not data of the joint fit; they fix intensity parameters. Fit them with \code{fit.intensity}.
+ \item The joint fit has one ion on one site, and no exchange between ions.
+ \item A prediction band contains the uncertainty of the parameters only, and can be much too narrow (Section~\ref{sec:predict}). An open or failed fit has no band.
+ \item The checks of the input and \code{-{}-explain} do not see several kinds of mistake, and a fit without a misfit can rest on a wrong unit or ion (Section~\ref{sec:checks}).
+ \item A start from a CIF file is a point-charge estimate, and the highest point group that allows a published set may not be the group of the site (Section~\ref{sec:start}).
+ \item A reader cannot see a removed line or a cut at a line end in a format that states no count of its rows, such as plain text, Quantum Design or SPICE files, nor a changed digit where there is no checksum.
 \end{itemize}
 
 \textbf{Spectra}

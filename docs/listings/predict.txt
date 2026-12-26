@@ -1,0 +1,9 @@
+state single   other sets with the same data: 3
+B64 of them: [-591, 591]
+magnetization x, any direction in the plane (mu_B)
+  solution 0, 1 T: 2 K smallest 4.09 (4.06 to 4.12)  2 K largest 4.15 (4.11 to 4.19)
+  solution 0, 7 T: 2 K smallest 5.63 (5.61 to 5.65)  2 K largest 6.57 (6.49 to 6.65)
+magnetization z (mu_B)
+  solution 0, 1 T: 2 K 1.26 (1.16 to 1.37)
+  solution 0, 7 T: 2 K 3.86 (3.77 to 3.95)
+Directions: the angle between x and your a axis is unknown: nothing in the data depends on it. A quantity marked 'any direction' is given as its smallest and its largest value over the unknown angle, each with its band.

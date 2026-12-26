@@ -130,7 +130,8 @@ M_x at 7 T = 5.65 mu_B (5.63 to 5.67)
 M_x at 7 T = 6.94 mu_B (6.80 to 7.08)
 ```
 
-Eight levels leave two solutions, and each has two settings of the axes that the levels cannot tell apart. There is one curve for each,
+Eight levels leave two solutions, and each has two settings of the axes that the levels cannot tell apart. At S4, C4, C3, C6 and C2
+such sets can also be the field turned upside down and about z, with other signs of its parameters. There is one curve for each,
 never a mean: a magnetisation measurement along x would decide between several of them. Warnings of the fit are printed first, word
 for word; where the fit says that the stated errors are too small, the band uses the scaled errors. The paper quotes g = 8.1 across and 3.137 along
 the c axis for the ground level. Both solutions come near the first; along c one says 1.2 +- 0.3 and the other 4.7 +- 0.4, and neither
@@ -156,19 +157,20 @@ magnetization_z.csv
 `found.plot()` draws one panel per table with the bands shaded (it needs matplotlib). On the command line the same is
 
 ```bash
-starkfield fit project.json --out fit.json --json
+starkfield template --out yb.txt
+starkfield fit yb.txt --out fit.json --json
 starkfield predict fit.json --quantity magnetization --T 2 --B 0:7:0.1 --direction x --direction z -o predicted
-starkfield predict project.json --quantity neutron --T 5 --resolution 0.5 --unit meV --error B20=12
+starkfield predict yb.txt --quantity neutron --T 5 --resolution 0.5 --unit meV --error B20=12
 ```
 
 The quantities are `levels` (with g), `magnetization`, `chi`, `chiT`, `inverse_chi`, `heat_capacity`, `neutron`, `absorption`,
 `emission`, `lines` (transition energies against B) and `epr` (resonance fields against the direction of B).
 
-Two more things to know. At a site without a two-fold axis or a vertical mirror (S4, C3, C4 ...) nothing in the symmetry says where x
-lies, and a fit says it only if it determined the angle: data that depend on it, the imaginary partner (e.g. B44i) free, and an error
-of the angle below 10 degrees. Otherwise a quantity in a direction off z is given as its smallest and largest value over
-that angle (`any direction in the plane`, or `on the cone about z` for a direction like 1,0,1). And a number without a band says why
-(`no error: ...`).
+Two more things to know. At a site without a two-fold axis across z or a vertical mirror (S4, C3, C4 ...) nothing in the symmetry says where x
+lies, and a fit says it only if it determined the angle: data that depend on it, the imaginary partner (e.g. B44i) free, an error
+of the angle below 10 degrees, and a second check by refits with the field turned. Otherwise a quantity in a direction off z is given
+as its smallest and largest value over that angle (`any direction in the plane`, or `on the cone about z` for a direction like
+1,0,1). And a number without a band says why (`no error: ...`). A problem file without a fit is taken in its own axes.
 
 To fix x at S4 or C4 with M(H), measure along a second direction about 20 degrees from the first: in simulations that mostly separates
 the two angles that one direction leaves, while 45 degrees mostly does not.

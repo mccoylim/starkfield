@@ -1,0 +1,2 @@
+state failed   stopped: True
+the time limit ended the fit before a minimum was reached, so no error bars are given. Give a larger max_seconds.

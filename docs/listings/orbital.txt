@@ -1,0 +1,2 @@
+k = 1.0: first level 300.4 cm^-1, g_z 1.528, neutron sum 1017.4 mb/sr, A_z 1.089 GHz
+k = 0.9: first level 300.4 cm^-1, g_z 1.420, neutron sum 877.9 mb/sr, A_z 1.089 GHz

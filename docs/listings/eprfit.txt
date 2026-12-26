@@ -1,0 +1,5 @@
+state several
+B20 400.01 cm^-1 (planted 400), chi2 397.0
+B20 651.50 cm^-1 (planted 400), chi2 397.0
+width along z: 3.96 mT, planted 4
+width along x: 4.01 mT, planted 4

@@ -1,0 +1,15 @@
+$ starkfield new --cif tests/data/yb2ti2o7.cif --site Yb1 -o yb.json
+- Site Yb1 of yb2ti2o7.cif: point group D3d (-3m).
+- Ligands: 8 atoms (O1 -2 e, O2 -2 e) at 2.168 to 2.443 angstrom; the next one is at 4.042. Another largest distance (rmax) changes the estimate.
+- Axes of the ion at (0.5, 0.5, 0.5), as directions of the cell: x along [1 -2 1], y along [1 0 -1], z along [1 1 1]. As rows x, y, z in Cartesian axes (X along a, Y in the ab plane): [0.4082 -0.8165 0.4082; 0.7071 0.0000 -0.7071; 0.5774 0.5774 0.5774]. Fields and polarisations of data are in these axes.
+- The equivalent sites of this crystal are turned against one another: 4 different orientations. Single-crystal data with a field or a polarisation in one laboratory direction see each of them differently; this project describes one of them, the one at (0.5, 0.5, 0.5).
+- The crystal-field values are a point-charge estimate, good for signs and orders of magnitude at best: a start, not a result. Nothing is fixed by it; free are B20, B40, B43, B60, B63, B66.
+- Free-ion parameters: the LaF3 set (Carnall et al. 1989), held fixed.
+
+written: yb.json
+$ starkfield new --ion Er3+ --levels "4I15/2: 0 17.25 28.97 55.7 252 291 320 347" --unit cm^-1 --group D2d -o er.json
+- 8 level energies read in cm^-1.
+- Point group D2d: free are B20, B40, B44, B60, B64, without start values.
+- Free-ion parameters: the LaF3 set (Carnall et al. 1989), held fixed.
+
+written: er.json

@@ -20,7 +20,7 @@ it is compared with draws from the same covariance (200, or 1000 where they diff
 disagree by more than 20 %, the band there is the quantiles of the draws, widened where needed to
 contain the curve. Without a covariance there is no band, and the reason is given.
 
-**Directions.** At a site without a two-fold axis or a vertical mirror (C1 to C6, S4, C4h and the
+**Directions.** At a site without a two-fold axis across z or a vertical mirror (C1 to C6, S4, C4h and the
 like) nothing in the symmetry says where x lies. A fit fixes it only if it determined the angle:
 data that depend on it, a free parameter that carries it (the imaginary partner, e.g. B44i) and an
 error of the angle below 10 degrees. Otherwise a quantity in a direction off z is the smallest and

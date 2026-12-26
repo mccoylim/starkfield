@@ -192,7 +192,7 @@ itself (phi in multiples of 12) and warns at its largest one; `epr` takes the nu
 
 `io.py` : `Problem` (one JSON or text file: ion, group, parameters, levels, data sets, search), `run_fit` (the one way the command line
 and the window fit), results, measured spectra and maps.
-`cli.py` : `starkfield levels|fit|report|data|recipe|formats|symmetry|convert|spectrum|charges|template|gui`; `__main__.py` : the same
+`cli.py` : `starkfield new|levels|predict|fit|report|data|recipe|formats|symmetry|convert|spectrum|charges|template|gui`; `__main__.py` : the same
 as `python -m starkfield`.
 `plot.py` : `plot_levels, plot_zeeman, plot_residuals, plot_correlations, plot_matrix(hamiltonian, params), plot_spectrum,
 plot_map`, drawn
@@ -218,7 +218,8 @@ from code with an incompatible licence, and its docstring names that source and 
 - `GValues`, `ResonanceFields` : g values and EPR line fields against the direction of B;
 - `Lines` : positions of observed lines, with or without a field, assigned or not. The lines at one field are matched one-to-one to
   the calculated transitions, anew at every evaluation. The search also tries the solutions with all crystal-field parameters
-  reversed, and lines too dense to tell apart are never "single";
+  reversed. Lines without assignment are "single" only if at least 5 searches end in the solution and the lines are not too
+  dense to tell apart (`Lines.crowding` below 0.2);
 - `EPRSpectrum` : one field-swept curve by `epr.field_swept_spectrum`, without hyperfine structure.
 A `DataSet` has a `name`, `sigma`, its own nonlinear parameters (`<name>.fwhm` ...) with start and bounds, and linear terms (scale,
 backgrounds, a lattice heat capacity) that are eliminated inside each evaluation, each with an optional prior (value, sigma).
@@ -244,6 +245,36 @@ field maps are fits of `fit/infield.py`.
 - `result.sets`: chi2 and points of each set. `result.information`: for each parameter the error with all data and without each set
   (from the Jacobian, no new fit). `result.solution(i)`, `result.curve(name, axis)`.
 
+What a `DataResult` says besides its parameters:
+- `result.equivalents` (each solution has its own list too): parameter sets that give the same calculated values: the turns and
+  mirrorings of the axes that the group allows, and, where the group leaves only one axis open (S4, C4, C4h, C6, C3h, C6h, C3, C3i,
+  C2, Cs, C2h), the field turned upside down and then about that axis, at each angle where all calculated values agree to 0.1
+  sigma (`fit/data.py`, `_flipped`). Empty without a crystal field, or where a parameter of an extra operator is free.
+- `result.stopped`: the time limit alone ended the fit before a minimum (`fit/_claims.py`, `stopped`). The state is then "failed",
+  there is no misfit and no error bar, `check.explain` searches nothing, and the text asks for a larger `max_seconds`.
+  It is part of `to_dict`.
+- `result.advice`: the sentences of `check.advice` for the input. Suggestions; no number depends on them.
+
+`k`, the orbital reduction factor: one fixed number of a problem file or of `DataFit(k=)`, never fitted. It acts on the magnetic
+moment k L + g_s S alone (Zeeman term, g values, magnetisation, chi and heat capacity in a field, neutron and magnetic-dipole light
+intensities, EPR), not on the hyperfine operator N. The free-ion line strengths and Judd-Ofelt use k = 1, field maps have
+`k_par` and `k_perp`, and the level fit refuses g values with k != 1 (`--certify`, `--method stages`).
+
+Time limits (`max_seconds`):
+- `DataFit.fit` ("multistart"): the search, start values included, stops after 80 %; the best point is refined up to the limit,
+  for at least 1 s; the errors are calculated afterwards and are not cut short. A refinement that the limit cuts ends at its
+  lowest point (`Problem.deadline`, `fit/_core.py`).
+- `LevelFit` ("multistart", "stages"): no new start begins after the limit; the first one always runs.
+- Inside `DataFit`, the refits that ask whether the direction of x counts have 120 s; a check not finished does not pass.
+- `check.explain(max_seconds=120)`: its trials end at the limit and the mistakes not tried are listed (`time_limit`,
+  `check_time`, `OutOfTime`, a `BaseException` so that no search takes it for a failed start).
+
+`check.py` : `advice(problem, data=None, params=None)` -> sentences about what looks wrong in the input before a fit (what the free
+ion allows, damaged columns, sets given twice); it costs nothing and changes nothing. `explain(result, max_seconds=, n_starts=)`
+-> the known mistakes (field, energy and moment units, chi against chi T and 1/chi, exchanged columns of M and B, amount, ion)
+that would remove the misfit of a `DataResult`, each tried by a new search; mistakes that the data cannot separate are named together. Nothing is put
+right for the user. `starkfield fit` prints the first always, the second with `--explain`.
+
 `_steps.py`, `recipe.py` : from a file to a `DataSet`: format, part, which column is what, units, then named steps in order (`crop`,
 `mask`, `scale`, `shift`, `subtract`, `rebin`, `air_to_vacuum`, `molar`, `demagnetise` ...; decorator `step`, entry-point group
 `starkfield.steps`). A recipe is plain JSON, so a laboratory keeps one per instrument; `propose` suggests one for a file. No smoothing:
@@ -254,13 +285,19 @@ errors is refused unless `ignore` names it.
 Project file: a problem file whose `data` lists {name, file, recipe written out, sha256} (format version 2) and whose `search` keeps
 method, seed and number of starts; paths are relative to its folder. `Problem.data_fit()` builds the fit.
 
-`prepare.py` : the start of a project (`starkfield new`): from a CIF file (site, axes, point-charge estimate), from published
-parameters in a supported convention, or from observed levels.
+`prepare.py` : the start of a project (`starkfield new`). `from_cif(path, site, ion)` (site symmetry, axes, point-charge estimate),
+`from_parameters(ion, params, convention=, unit=)` (published values in a supported convention) and
+`from_levels(ion, levels, group=, unit=)` (observed levels, no start values) each return `Prepared(problem, notes)`:
+an `io.Problem` in cm^-1 and the package convention, ready for `save_problem`, and sentences that say what was taken for the user.
+`candidate_sites(crystal)` lists the sites whose own ion has a point-charge model.
 
-`predict.py` : what a measurement would show. It adds no physics: it evaluates the data kinds of the fit at the best parameters of
-each solution, so a prediction is what a fit would calculate. The band is the uncertainty of the parameters alone; solutions are never
-averaged. Where the point group does not fix x, x counts as known only if the fit determined the angle and refits at turned angles are
-worse; otherwise a quantity off z is a range.
+`predict.py` : what a measurement would show. `predict(source, quantities, ...)` -> `Prediction`, with `source` a `Problem`, a
+`DataResult`, or the path of a problem file or of `starkfield fit --json`. It adds no physics: it evaluates the data kinds of the
+fit at the best parameters of each solution, so a prediction is what a fit would calculate. A `Quantity` holds value, lower and
+upper per solution; solutions are never averaged. The band is the uncertainty of the parameters alone, from their covariance
+(times chi2/dof where the fit warns that the sigmas are too small), checked against draws; without a covariance there is no band
+and `why` says so. Where the point group does not fix x, x counts as known only if the fit determined the angle and refits at
+turned angles are worse; otherwise a quantity off z is the smallest and the largest value over the angle.
 
 `report.py` : a result with its data as one HTML file or a folder (HTML, CSV tables, copies of the data files, project file, the script
 that repeats the fit). A file outside the project folder is copied only on request. A parameter without an error bar has none in any
