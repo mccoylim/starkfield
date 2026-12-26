@@ -214,7 +214,11 @@ from code with an incompatible licence, and its docstring names that source and 
 - `OpticalSpectrum` : absorption or emission against energy at a temperature;
 - `NeutronSpectrum` : intensity against energy transfer at T, Ei, |Q| (or a range of Q), with a resolution function;
 - `Magnetization`, `Susceptibility` (chi, chi T or 1/chi), `HeatCapacity` : powder or along a direction;
-- `GValues`, `ResonanceFields` : g values and EPR line fields against the direction of B.
+- `GValues`, `ResonanceFields` : g values and EPR line fields against the direction of B;
+- `Lines` : positions of observed lines, with or without a field, assigned or not. The lines at one field are matched one-to-one to
+  the calculated transitions, anew at every evaluation. The search also tries the solutions with all crystal-field parameters
+  reversed, and lines too dense to tell apart are never "single";
+- `EPRSpectrum` : one field-swept curve by `epr.field_swept_spectrum`, without hyperfine structure.
 A `DataSet` has a `name`, `sigma`, its own nonlinear parameters (`<name>.fwhm` ...) with start and bounds, and linear terms (scale,
 backgrounds, a lattice heat capacity) that are eliminated inside each evaluation, each with an optional prior (value, sigma).
 `kind` registers the class under a name (entry-point group `starkfield.datasets`), so that a laboratory can add its own.
@@ -242,10 +246,15 @@ field maps are fits of `fit/infield.py`.
 `_steps.py`, `recipe.py` : from a file to a `DataSet`: format, part, which column is what, units, then named steps in order (`crop`,
 `mask`, `scale`, `shift`, `subtract`, `rebin`, `air_to_vacuum`, `molar`, `demagnetise` ...; decorator `step`, entry-point group
 `starkfield.steps`). A recipe is plain JSON, so a laboratory keeps one per instrument; `propose` suggests one for a file. No smoothing:
-it correlates the errors.
+it correlates the errors. A column list that contains "" is optional; under "units", "@arg" stands for the column taken for arg; the
+option quantity = "inverse" turns the chi of the step susceptibility into 1/chi. Unused columns are named; an unused column of fields or
+errors is refused unless `ignore` names it.
 
 Project file: a problem file whose `data` lists {name, file, recipe written out, sha256} (format version 2) and whose `search` keeps
 method, seed and number of starts; paths are relative to its folder. `Problem.data_fit()` builds the fit.
+
+`prepare.py` : the start of a project (`starkfield new`): from a CIF file (site, axes, point-charge estimate), from published
+parameters in a supported convention, or from observed levels.
 
 `report.py` : a result with its data as one HTML file or a folder (HTML, CSV tables, copies of the data files, project file, the script
 that repeats the fit). A file outside the project folder is copied only on request. A parameter without an error bar has none in any
