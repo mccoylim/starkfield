@@ -592,3 +592,9 @@ def test_rotation_between_two_fields():
     assert _find_rotation(a, {n: -v for n, v in b.items()}, errors) is None
     assert _find_rotation({"B40": 1000.0, "B44": 790.5694}, {"B40": 1285.3571, "B44": 546.7436},
                           {4: 2.0}) is None
+
+
+def test_no_rotation_where_no_point_of_the_grid_comes_near():
+    """A field a hundred times weaker: its overlap is at most 0.01 |b|^2, so there is no start for
+    the refinement. That is None, not an error (scipy before 1.15 refuses an empty set of angles)."""
+    assert _find_rotation({"B20": 1.0}, {"B20": 100.0, "B22": 40.0}, {2: 0.01}) is None

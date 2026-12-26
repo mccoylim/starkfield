@@ -53,6 +53,12 @@ class Problem:
     rival_warnings: bool = True
     units: np.ndarray
     labels: list[str]
+    #: time.time() at which a search stops; None: no limit.
+    deadline: float | None = None
+
+    def late(self) -> bool:
+        """Is the time of the search up?"""
+        return self.deadline is not None and time.time() >= self.deadline
 
     @property
     def n_data(self) -> int:
@@ -222,14 +228,25 @@ def refine(problem: Problem, x: np.ndarray, coarse: bool = False) -> Local:
     return replace(found, chi2=problem.chi2(found.x, found.match)) if rough else found
 
 
-def _defined(problem: Problem):
-    """``problem.residual`` for one run of least_squares. A trial point without a value (the
-    model raises ValueError there) is a failed step: its residual is infinite, and the step is
-    shortened. At the first point, the start of the run, the error is raised as it is."""
+class _Late(Exception):
+    """The deadline of the search passed inside a refinement."""
+
+
+def _defined(problem: Problem, reached: list):
+    """``problem.residual`` and ``problem.jacobian`` for one run of least_squares. A trial point
+    without a value (the model raises ValueError there) is a failed step: its residual is
+    infinite, and the step is shortened. At the first point, the start of the run, the error is
+    raised as it is. With a deadline, ``reached`` is filled with (chi2, x, match) of the lowest
+    point, and after the deadline every evaluation but the first raises ``_Late``."""
     size = None
+
+    def stop_if_late():
+        if size is not None and problem.late():
+            raise _Late
 
     def residual(x, match):
         nonlocal size
+        stop_if_late()
         try:
             out = problem.residual(x, match)
         except ValueError:
@@ -237,9 +254,30 @@ def _defined(problem: Problem):
                 raise
             return np.full(size, np.inf)
         size = len(out)
+        if problem.deadline is not None and (not reached or out @ out < reached[0]):
+            reached[:] = float(out @ out), np.array(x), match
         return out
 
-    return residual
+    def jacobian(x, match):
+        stop_if_late()
+        return problem.jacobian(x, match)
+
+    return residual, jacobian
+
+
+def _cut(problem: Problem, best: Local | None, start: tuple, lowest: np.ndarray) -> Local:
+    """The point of a refinement that the deadline cut short, not converged. The match of the run
+    was that of its ``start`` = (x, match); at ``lowest``, the lowest point under it, another
+    one may be valid. Every candidate is compared with the chi2 of its own match."""
+    x, match = start
+    found = [best] if best else []
+    found.append(Local(x, problem.chi2(x, match), match, False))
+    try:
+        new = problem.match(lowest)
+        found.append(Local(lowest, problem.chi2(lowest, new), new, False))
+    except ValueError as error:                 # no valid match there
+        log.info("the lowest point of a cut refinement was dropped: %s", error)
+    return min(found, key=lambda s: s.chi2)
 
 
 def _refine(problem: Problem, x: np.ndarray, coarse: bool) -> Local:
@@ -250,9 +288,14 @@ def _refine(problem: Problem, x: np.ndarray, coarse: bool) -> Local:
     tol, steps, rounds = problem.tolerances[1 if coarse else 0]
     match, seen, best = problem.match(x), set(), None
     for _ in range(rounds):
-        solution = least_squares(_defined(problem), x, problem.jacobian, args=(match,),
-                                 bounds=(problem.lo, problem.hi), x_scale="jac", method="trf",
-                                 ftol=tol, xtol=tol, gtol=tol, max_nfev=steps)
+        reached = []                                # of this match only
+        residual, jacobian = _defined(problem, reached)
+        try:
+            solution = least_squares(residual, x, jacobian, args=(match,),
+                                     bounds=(problem.lo, problem.hi), x_scale="jac", method="trf",
+                                     ftol=tol, xtol=tol, gtol=tol, max_nfev=steps)
+        except _Late:
+            return _cut(problem, best, (x, match), reached[1])
         x, chi2 = solution.x, 2 * float(solution.cost)
         new = problem.match(x)
         value = chi2 if new == match else problem.chi2(x, new)
@@ -400,7 +443,8 @@ def _collect(problem: Problem, points, method: str, callback, begin: float = 0.0
     No start begins later than ``max_seconds`` after ``begin``, except the first one.
     """
     found, failure, done, lowest = {}, None, 0, np.inf
-    in_time = lambda: max_seconds is None or time.perf_counter() - begin < max_seconds  # noqa: E731
+    in_time = lambda: not problem.late() and (max_seconds is None  # noqa: E731
+                                              or time.perf_counter() - begin < max_seconds)
     run = _in_turn if min(workers, len(points)) == 1 else _in_parallel
     for i, outcome in run(problem, points, len(points) > 2, in_time, workers):
         done += 1

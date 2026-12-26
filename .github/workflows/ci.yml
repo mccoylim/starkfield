@@ -5,7 +5,7 @@ on:
   pull_request:
   workflow_dispatch:
   schedule:
-    - cron: "17 3 * * 1"      # Mondays; runs the slow tests too
+    - cron: "17 3 * * 1"      # Mondays; runs the slow tests and the crosschecks too
 
 permissions:
   contents: read
@@ -16,24 +16,58 @@ env:
 
 jobs:
   test:
+    # The default suite takes about half an hour on one core, so each system runs it in four parts.
+    name: test ${{ matrix.system.os }} ${{ matrix.system.python }} ${{ matrix.system.pins && 'oldest ' || '' }}part ${{ matrix.part.name }}
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, windows-2022]
-        python: ["3.10", "3.13"]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
+        system:
+          - {os: ubuntu-24.04, python: "3.10"}
+          - {os: ubuntu-24.04, python: "3.13", gui: ",gui"}
+          - {os: windows-2022, python: "3.10"}
+          - {os: windows-2022, python: "3.13", gui: ",gui"}
+          - {os: ubuntu-24.04, python: "3.14"}
+          - {os: macos-15, python: "3.13"}
+          # the oldest versions that pyproject.toml allows
+          - os: ubuntu-24.04
+            python: "3.10"
+            pins: numpy==2.0.0 scipy==1.15.0 matplotlib==3.8.4 h5py==3.11.0 openpyxl==3.1.0
+        # split by file; the last part takes every file that the others do not name
+        part:
+          - name: 1
+            files: >-
+              tests/test_project.py tests/test_datafit.py tests/test_symmetry.py
+              tests/test_certify.py
+          - name: 2
+            files: >-
+              tests/test_lines.py tests/test_examples.py tests/test_infield.py tests/test_cli.py
+              tests/test_epr.py
+          - name: 3
+            files: >-
+              tests/test_prepare.py tests/test_fit_levels.py tests/test_gui_state.py
+          - name: 4
+            files: >-
+              tests
+              --ignore=tests/test_project.py --ignore=tests/test_datafit.py
+              --ignore=tests/test_symmetry.py --ignore=tests/test_certify.py
+              --ignore=tests/test_lines.py --ignore=tests/test_examples.py
+              --ignore=tests/test_infield.py --ignore=tests/test_cli.py --ignore=tests/test_epr.py
+              --ignore=tests/test_prepare.py --ignore=tests/test_fit_levels.py
+              --ignore=tests/test_gui_state.py
+    runs-on: ${{ matrix.system.os }}
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683  # v4.2.2
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5.6.0
         with:
-          python-version: ${{ matrix.python }}
-      - if: runner.os == 'Linux' && matrix.python == '3.13'      # what Qt needs besides its wheels
+          python-version: ${{ matrix.system.python }}
+      - if: runner.os == 'Linux' && matrix.system.gui      # what Qt needs besides its wheels
         run: sudo apt-get update && sudo apt-get install -y libegl1 libgl1 libxkbcommon0 libfontconfig1 libdbus-1-3
-      # the window is tested with the newer Python, the package without Qt with the older one
-      - run: python -m pip install -e ".[test,hdf5${{ matrix.python == '3.13' && ',gui' || '' }}]" pyyaml
-      - run: python -m pytest
-      - run: python -m pytest --doctest-modules src/starkfield
+      # the window is tested with Python 3.13 on Linux and Windows, the package without Qt elsewhere
+      - run: python -m pip install ${{ matrix.system.pins }} -e ".[test,hdf5${{ matrix.system.gui }}]" pyyaml
+      - run: python -m pytest ${{ matrix.part.files }}
+      - if: matrix.part.name == 4
+        run: python -m pytest --doctest-modules src/starkfield
 
   lint:
     runs-on: ubuntu-24.04
@@ -87,7 +121,7 @@ jobs:
       - run: python -m pytest -m "slow and not crosscheck" --durations=15
 
   crosscheck:
-    if: github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:

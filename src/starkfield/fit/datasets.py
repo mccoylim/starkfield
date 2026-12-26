@@ -44,9 +44,10 @@ from ..constants import G_S, K_B, K_B_SI, MEV, GHZ, MU_0, MU_B, MU_B_SI, N_A
 from ..epr import field_swept_spectrum, rotation_pattern
 from ..field import unit_factor
 from ..hyperfine import SpinSystem
+from ..magnetism import zeeman_operators
 from ..levels import equal_groups, finite_vector
 from ..magnetism import _merged_grid, _powder_axis, _refined_grid, sphere_quadrature
-from ..neutron import SIGMA_0, Neutron
+from ..neutron import SIGMA_0, Neutron, _moment_and_orbital
 from ..optical import (_MD_LENGTH_CM, _geometry, dipole_operator, from_wavenumber, local_field,
                        to_wavenumber, voigt)
 from .infield import _profile
@@ -428,11 +429,12 @@ class _Spectrum(DataSet):
 
     def _built_operators(self, model) -> list:
         """(operator, adjoint) of ``_operators``, built once: they do not depend on the
-        parameters."""
-        if getattr(self, "_built", (None,))[0] is not model.hamiltonian:
+        parameters, only on the Hamiltonian and the orbital reduction k."""
+        built = getattr(self, "_built", None)
+        if built is None or built[0] is not model.hamiltonian or built[1] != model.k:
             ops = [(op, op.conj().T) for op in self._operators(model)]
-            self._built = model.hamiltonian, ops
-        return self._built[1]
+            self._built = model.hamiltonian, model.k, ops
+        return self._built[2]
 
     def _profiles(self, energy, values, offset=0.0) -> np.ndarray:
         """Unit-area profile of each line on the data axis, shape (n, lines)."""
@@ -549,7 +551,7 @@ class OpticalSpectrum(_Spectrum):
             return []
         ion = model.ion
         electric = dipole_operator(ion, self.A, model.hamiltonian.group)
-        magnetic = [(ion.operator("L" + a) + G_S * ion.operator("S" + a)).toarray() for a in "xyz"]
+        magnetic = [op.toarray() for op in zeeman_operators(ion, model.k)]
         f_local = float(local_field(self.n, self.local))
         length = self.n * _MD_LENGTH_CM
         geometry = _geometry(*self.geometry)
@@ -834,8 +836,7 @@ class NeutronSpectrum(_Spectrum):
         w = np.array([[factors[0], 0], [0, 0]]) if len(factors) == 1 else \
             np.array([[factors[0], factors[1]], [factors[1], factors[2]]])
         value, vector = np.linalg.eigh(w)
-        orbital = [ion.operator("L" + a) for a in "xyz"]
-        moment = [o + G_S * ion.operator("S" + a) for o, a in zip(orbital, "xyz")]
+        moment, orbital = _moment_and_orbital(ion, model.k)
         if self.direction is None:
             across, share = np.eye(3), 2 / 3
         else:

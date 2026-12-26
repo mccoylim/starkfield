@@ -19,8 +19,31 @@
 - A warning says which axis setting is taken for D2d, D3h, D3, C3v and D3d when intensity parameters are used and the name
   does not state it. `docs/conventions.md` describes the settings, with Nd3+ in YVO4 as the published case.
 
+### Fixed
+
+- The orbital reduction factor k now applies to neutron and magnetic-dipole intensities as it does to g values and
+  magnetisation, also inside a joint fit; before, they took k = 1 and said nothing. `Neutron`, `Transitions`,
+  `response.perturbed` and `transition_response` take `k`. The level fit (`--certify`, `--method stages`) refuses g values
+  with k other than 1. Results with k = 1 are unchanged.
+- `DataFit.fit(max_seconds=...)`: the search stops in time, the start values included; then the errors are calculated,
+  which is not cut short and takes a few seconds for a whole basis (Er3+ with magnetisation data: 2 to 5 s after limits
+  of 1 to 20 s). Before, it could run more than twice as long. A refinement that the limit cut returns the chi2 of its
+  own level assignment; a note says how many points as good as the best one were left out unrefined; a fit that only
+  the limit stopped short of a minimum says so and judges nothing about the model.
+- With a truncated basis and a free free-ion parameter, the slopes of every data set (g values, magnetisation, spectra,
+  lines, ...) missed the change of the retained basis and were wrong, mostly zero: errors and fits of such parameters
+  were unreliable. They are now differences, as for level energies.
+- With k other than 1, the Jacobian of the level energies with g values used k = 1 in a truncated basis, and
+  `result.scheme()` of a level fit gave the g values of k = 1. `VibronicModel` takes `k`.
+- A fit no longer stops with a numpy error where no rotation of the field is found to refine from (scipy 1.10).
+- The nine 5d spin-orbit constants with no source are gone; `spin_orbit` says that no sourced value is known.
+
 ### Changed
 
+- `k` of `Hamiltonian.matrix`, `energies` and `solve`, and `vectors` of `solve`, are given by name: `solve(params, B, 0.8)`
+  set `vectors` and left k at 1, and is now a `TypeError`.
+- numpy 2.0 and scipy 1.15 are the oldest supported versions (matplotlib 3.8.4 and h5py 3.11 for the extras). New extra
+  `yaml` for phonopy files. The licence expression names the MIT tables and the OFL font beside GPL-3.0-only.
 - Readers refuse a damaged file with a sentence that names it, and add a note where the file's own counts, sizes,
   extrema or end lines do not agree with what was read. UTF-16 and UTF-8 with a byte order mark are read.
 - `read_map(layout="matrix")` takes the x axis behind any corner (a word, blanks, "-"), logs the line if that corner is

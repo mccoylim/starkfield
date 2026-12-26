@@ -63,7 +63,7 @@ def test_round_trip(tmp_path, name, group, options, suffix):
     for i, axis in enumerate("xyz"):
         rebuilt = rebuilt + info["mu_B"] * B[i] * (k * matrices["L" + axis]
                                                    + info["g_s"] * matrices["S" + axis])
-    np.testing.assert_allclose(rebuilt.toarray(), h.matrix(params, B, k), atol=1e-9)
+    np.testing.assert_allclose(rebuilt.toarray(), h.matrix(params, B, k=k), atol=1e-9)
     assert info["angular_momentum"] == [v + x for v in "LS" for x in "xyz"]
     assert set(info["names"]) == set(params) == set(matrices) - set(info["angular_momentum"])
     assert basis["level"] == h.ion.labels and len(basis["S"]) == info["dim"] == h.ion.dim

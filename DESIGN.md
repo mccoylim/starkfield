@@ -12,7 +12,7 @@ uncertainties and, where the mathematics allows it, a certificate of optimality.
 
 ## Rules for every module
 
-1. Dependencies: numpy and scipy only. Optional: matplotlib, imported inside plotting functions; h5py and openpyxl, imported when
+1. Dependencies: numpy and scipy only. Optional: matplotlib, imported inside plotting functions; h5py, openpyxl and PyYAML, imported when
    such a file is read or written; PySide6 and pyqtgraph, imported only in `gui/`.
 2. No printing (use `logging.getLogger(__name__)`; examples and the command line may print), no global side effects, no writes
 unless the
@@ -32,7 +32,8 @@ unless the
      the physics. Published level positions are facts and may be used, citing the original paper.
 7. Tests check physics, not the implementation: closed forms, sum rules, published numbers, or an
    independent package. A test that only repeats the code's own output is not a test.
-   Default suite must finish in about two minutes; mark longer tests `slow`.
+   The default suite takes about half an hour on one core and CI runs it in four parts; mark a test that takes
+   more than a few seconds `slow`.
 8. Say what is not known. Do not weaken a tolerance to make a test pass; find the cause.
 
 ## Conventions (fixed; everything converts to these)
@@ -98,7 +99,7 @@ can have between two sets of states). All computed from the generators, not type
 `standardise(params)` (rhombic standardisation), `equivalent_solutions(params, group)` (other axes, same levels), text/LaTeX
 tables, units cm^-1/meV/K.
 
-`hamiltonian.py` : `Hamiltonian(ion, group=None, truncate=None, extra=None)`; `.matrix(params, B=None, k=1)`,
+`hamiltonian.py` : `Hamiltonian(ion, group=None, truncate=None, extra=None)`; `.matrix(params, B=None, *, k=1)`,
 `.solve(params, B=None) -> LevelScheme`, `.energies(params)`, `.jacobian(params, names)` (Hellmann-Feynman),
 `.blocks(names, fixed)` (each block as a linear function of the parameters, the input of `certify`).
 Uses the symmetry-adapted blocks; one representative per degenerate partner. `extra={name: matrix}` adds operators of the

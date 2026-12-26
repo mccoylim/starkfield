@@ -42,7 +42,7 @@ from .hamiltonian import Hamiltonian
 from .levels import populations
 from .ligand_field import point_charge_field
 from .neutron import Neutron
-from .optical import Transitions, voigt
+from .optical import Transitions, _orbital_reduction, voigt
 
 __all__ = ["Mode", "VibronicModel", "zero_point_amplitude", "coupling_from_displacement", "Phonons",
            "read_phonopy"]
@@ -95,6 +95,8 @@ class VibronicModel:
         :meth:`convergence`; the number needed grows with (V/E)^2. Spectra at a temperature T also
         need n_quanta well above kT/E, which ``convergence`` does not test: with 3 quanta of
         100 cm^-1 at 300 K the Stokes line has 58 % of its area, with 12 quanta 98 %.
+    k : orbital reduction factor of the moment, by default that of the level scheme, 1 with a
+        Hamiltonian. It acts on ``neutron`` and the magnetic-dipole part of ``transitions``.
     emax : keep only the electronic levels up to this energy (cm^-1) above the lowest one. The
         coupling to the levels left out is neglected.
 
@@ -108,13 +110,15 @@ class VibronicModel:
     """
 
     def __init__(self, electronic, modes: Sequence, n_quanta: int | Sequence[int] = 3, *,
-                 params=None, emax: float | None = None):
+                 params=None, emax: float | None = None, k: float | None = None):
         if isinstance(electronic, Hamiltonian):
             if params is None:
                 raise ValueError("give the params of the Hamiltonian")
-            electronic = electronic.solve(params)
+            electronic = electronic.solve(params, k=_orbital_reduction(None, k))
         elif params is not None:
             raise ValueError("params are only used with a Hamiltonian")
+        elif k is not None:
+            electronic = replace(electronic, k=_orbital_reduction(electronic, k))
         if electronic.vectors is None:
             raise ValueError("solve with vectors=True for a vibronic model")
         self.scheme = electronic

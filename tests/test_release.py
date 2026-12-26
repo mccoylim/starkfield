@@ -97,7 +97,8 @@ def test_citation_file():
     assert set(data) <= {"cff-version", "message", "title", "type", "authors", "version",
                          "license", "abstract", "keywords"}
     assert data["cff-version"] == "1.2.0" and data["type"] in ("software", "dataset")
-    assert data["license"] == project_value("license")
+    # the citation names the licence of the program; the package adds those of the tables and fonts
+    assert project_value("license").split(" AND ")[0] == data["license"]
     for key in ("message", "title", "abstract", "version"):
         assert isinstance(data[key], str) and data[key], key
     assert data["keywords"] and len(set(data["keywords"])) == len(data["keywords"])
@@ -115,5 +116,10 @@ def test_workflow():
         pytest.skip("not in the source distribution")
     jobs = yaml.safe_load(path.read_text(encoding="utf-8"))["jobs"]
     assert set(jobs) == {"test", "lint", "wheel", "slow", "crosscheck"}
+    # the last part of the tests takes every file that the others do not name
+    parts = [p["files"].split() for p in jobs["test"]["strategy"]["matrix"]["part"]]
+    named = [f for files in parts[:-1] for f in files]
+    assert len(set(named)) == len(named) and all((ROOT / f).is_file() for f in named)
+    assert parts[-1] == ["tests", *(f"--ignore={f}" for f in named)]
     actions = [step["uses"] for job in jobs.values() for step in job["steps"] if "uses" in step]
     assert actions and all(re.fullmatch(r"[\w/-]+@[0-9a-f]{40}", a) for a in actions)

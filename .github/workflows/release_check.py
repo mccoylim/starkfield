@@ -14,7 +14,7 @@ from pathlib import Path
 SDIST_FOLDERS = ("benchmarks", "docs", "examples", "src", "tests", "tools")
 SDIST_FILES = ("CHANGELOG.md", "CITATION.cff", "CONTRIBUTING.md", "DESIGN.md", "LICENSE",
                "README.md", "THIRD_PARTY_NOTICES.md", "conftest.py", "pyproject.toml")
-NOTICES = ("LICENSE", "THIRD_PARTY_NOTICES.md")
+NOTICES = ("LICENSE", "THIRD_PARTY_NOTICES.md", "src/starkfield/fonts/LICENSE-SourceSans3.md")
 LEFT_OUT = (".pyc", ".aux", ".log", ".out", ".toc")
 # what setuptools adds to a source distribution by itself
 GENERATED = ("MANIFEST.in", "PKG-INFO", "setup.cfg")

@@ -211,9 +211,16 @@ class Problem:
             raise ValueError("a fit needs free parameters and observed levels")
         fixed = {n: v for n, v in self._known().items() if n not in self.free}
         h = self.hamiltonian
-        return LevelFit(h.ion, self.levels, h.group, free=list(self.free), fixed=fixed,
-                        ties=self.ties, bounds={n: tuple(b) for n, b in self.bounds.items()},
-                        sigma=self.sigma, offset=self.offset, truncate=self.truncate)
+        fit = LevelFit(h.ion, self.levels, h.group, free=list(self.free), fixed=fixed,
+                       ties=self.ties, bounds={n: tuple(b) for n, b in self.bounds.items()},
+                       sigma=self.sigma, offset=self.offset, truncate=self.truncate)
+        if self.k != 1.0 and fit.problem.g:
+            raise ValueError(f"this problem has g values and k = {self.k:g}, but the level fit "
+                             "takes k = 1: use the fit without --certify and --method stages, or "
+                             "remove the g values")
+        if self.k != 1.0:               # for the g values of the scheme, tables and reports
+            fit.problem.k = self.k
+        return fit
 
     def _zero_field(self) -> None:
         if self.field is not None and np.any(self.field):

@@ -397,7 +397,7 @@ def test_paths_hold_the_levels_of_every_field(truncate, direction):
     path = zeeman_levels(h, params, fields, k=0.9, vectors=True)
     for field, e, v in zip(fields, path.energies, path.vectors):
         assert np.sort(e) == pytest.approx(h.eigenstates(params, field, 0.9)[0], abs=1e-8)
-        projected = v.conj().T @ h.matrix(params, field, 0.9) @ v
+        projected = v.conj().T @ h.matrix(params, field, k=0.9) @ v
         assert np.abs(projected - np.diag(e)).max() < 1e-7
     few = zeeman_levels(h, params, fields, k=0.9, vectors=True, n_states=5)
     assert few.energies == pytest.approx(path.energies[:, :5], abs=1e-9)

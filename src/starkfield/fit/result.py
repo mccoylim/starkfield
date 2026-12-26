@@ -215,7 +215,7 @@ class FitResult:
         """The calculated :class:`~starkfield.levels.LevelScheme` (level fits only)."""
         if not hasattr(self.problem, "hamiltonian"):
             raise ValueError("only a level fit has a level scheme")
-        return self.problem.hamiltonian.solve(self.params)
+        return self.problem.hamiltonian.solve(self.params, k=getattr(self.problem, "k", 1.0))
 
     # ------------------------------------------------------------------ text
     def statements(self) -> dict[str, str]:

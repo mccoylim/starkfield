@@ -73,6 +73,8 @@ def follow(problem, points: list, best: float) -> list[Local]:
     """Refine the candidates on all data: all of them coarsely, the best ones in full."""
     coarse = []
     for x in points:
+        if coarse and problem.late():
+            break
         try:
             coarse.append(refine(problem, x, coarse=True))
         except ValueError as error:
@@ -80,7 +82,8 @@ def follow(problem, points: list, best: float) -> list[Local]:
     coarse.sort(key=lambda s: s.chi2)
     out = []
     for s, _ in _distinct(problem, [(s, 1) for s in coarse]):
-        if len(out) >= _REFINED or s.chi2 > 3 * min(best, coarse[0].chi2) + 50:
+        if (len(out) >= _REFINED or s.chi2 > 3 * min(best, coarse[0].chi2) + 50
+                or out and problem.late()):
             break
         try:
             out.append(refine(problem, s.x))

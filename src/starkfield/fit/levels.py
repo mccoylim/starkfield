@@ -178,8 +178,9 @@ class _LevelProblem(Problem):
     """
 
     def __init__(self, hamiltonian: Hamiltonian, levels: list[Level], offset: str | None,
-                 names: list[str], constant: dict, tied: dict, sigma: float):
+                 names: list[str], constant: dict, tied: dict, sigma: float, k: float = 1.0):
         self.hamiltonian, self.offset, self.names = hamiltonian, offset, names
+        self.k = k                      # orbital reduction factor: of the g values
         # parameters that vary: value = base + matrix @ x
         self.constant = {n: v for n, v in constant.items() if n not in tied}
         self.vary = [*names, *(n for n, (_, row) in tied.items() if np.any(row))]
@@ -205,9 +206,7 @@ class _LevelProblem(Problem):
         self._cached = (None, None)
         self._fingerprints: dict = {}
         self._blocks = None
-        moving = set(self.vary) & set(hamiltonian.ion.configuration.scalar_names)
-        # with truncation the retained basis follows the free-ion parameters
-        self.basis_moves = hamiltonian.truncate is not None and bool(moving)
+        self.basis_moves = bool(_moves_basis(hamiltonian, self.vary, self.matrix).any())
 
     def _index_data(self) -> None:
         """Quantities that depend on which data are present."""
@@ -289,13 +288,14 @@ class _LevelProblem(Problem):
         key = np.asarray(x, float).tobytes()
         vectors = vectors or bool(self.g)
         if self._cached[0] != key or (vectors and self._cached[1].vectors is None):
-            self._cached = key, self.hamiltonian.solve(self.params(x), vectors=vectors)
+            self._cached = key, self.hamiltonian.solve(self.params(x), vectors=vectors, k=self.k)
         return self._cached[1]
 
     def spectra(self, points: np.ndarray) -> dict[str, np.ndarray]:
         """Energies of every irrep, ascending, for many points: {irrep: (m, n)}."""
         if self.basis_moves:
-            schemes = [self.hamiltonian.solve(self.params(x), vectors=False) for x in points]
+            schemes = [self.hamiltonian.solve(self.params(x), vectors=False, k=self.k)
+                       for x in points]
             return {name: np.array([s.energies[np.array(s.irreps) == name] for s in schemes])
                     for name in dict.fromkeys(self.reference.irreps)}
         if self._blocks is None:
@@ -470,7 +470,8 @@ class _LevelProblem(Problem):
         group = equal_groups(scheme.states)
         gap[group == group[scheme.degeneracy[:i].sum()]] = np.inf       # the pair itself
         inverse = 1 / gap[:, None]
-        z = [states.conj().T @ (op @ pair) for op in zeeman_operators(self.hamiltonian.ion)]
+        z = [states.conj().T @ (op @ pair)
+             for op in zeeman_operators(self.hamiltonian.ion, scheme.k)]
         inside = np.array([pair.conj().T @ (states @ za) for za in z])
         inside = inside - np.trace(inside, axis1=1, axis2=2)[:, None, None] / 2 * np.eye(2)
         slopes = []
@@ -717,6 +718,15 @@ class _LevelProblem(Problem):
         more += "g values of further levels, polarised lines and their intensities"
         return (f"{first}More data can settle this ({more}). Fixing or tying one of {named} "
                 "instead only chooses one of the equally good fits.")
+
+
+def _moves_basis(hamiltonian: Hamiltonian, vary: list[str], matrix: np.ndarray) -> np.ndarray:
+    """True for every free parameter (column of ``matrix``, d(values of ``vary``)/dx) that moves
+    the retained basis of a truncated Hamiltonian, by changing a free-ion parameter. Hellmann-
+    Feynman misses that change, so slopes with respect to such a parameter are differences."""
+    free_ion_names = hamiltonian.ion.configuration.scalar_names
+    rows = [i for i, name in enumerate(vary) if name in free_ion_names]
+    return (hamiltonian.truncate is not None) & np.any(matrix[rows] != 0, axis=0)
 
 
 def _keys(irreps) -> list[tuple[str, int]]:

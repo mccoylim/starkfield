@@ -17,6 +17,11 @@ page come from the code blocks, which the test suite runs.
 | Irrep labels | full site operations, parity `(-1)^(n l)` included: `E1/2u` for Er3+ in `Oh` |
 | Zeeman term | electron moment `mu = -mu_B (k L + g_s S)`, `g_s = 2.00231930436`, `k` the orbital reduction factor (1) |
 
+`k` acts on the moment alone: the Zeeman term, g values, magnetisation (also susceptibility and heat capacity in
+a field), neutron and magnetic-dipole light intensities and EPR. The magnetic hyperfine operator `N = L - (dipolar
+part)` takes no `k`: the orbital hyperfine term has its own radial factor `<r^-3>`, which `r3` scales, and the
+`k` of the Zeeman term is not the same number.
+
 ## Names of crystal-field conventions
 
 The field of the example is `B^4_3 = 496 cm^-1` alone, on the 2F7/2 multiplet of Yb3+. The last column

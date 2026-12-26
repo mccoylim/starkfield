@@ -1,6 +1,6 @@
 """Neutron cross-sections against sum rules, closed forms and PyCrystalField.
 
-The PyCrystalField numbers were made with version 2.3.10b (R. Scheie, J. Appl. Cryst. 54, 356
+The PyCrystalField numbers were made with version 2.3.10b (A. Scheie, J. Appl. Cryst. 54, 356
 (2021), 10.1107/S160057672001554X):
 
     lv = PyCrystalField.CFLevels.Bdict(ion, B)        # Stevens B_n^m in meV

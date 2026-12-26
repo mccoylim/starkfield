@@ -11,7 +11,8 @@
 #     Mn2+ Fe3+ Ru3+ Rh4+.
 # (c) W6+: M. Vijayakumar and M. S. Gopinathan, J. Mol. Struct. THEOCHEM 361, 15 (1996),
 #     doi:10.1016/0166-1280(95)04297-0, as PyCrystalField states; not checked.
-# (d) no source found: Ta2+ Os2+ Os6+ Os7+ Ir2+ Ir3+ Pt2+ Pt4+ Au3+ (marked doubtful).
+# (d) left out, because no source was found (DESIGN.md, rule 5): the values PyCrystalField lists for
+#     Ta2+ Os2+ Os6+ Os7+ Ir2+ Ir3+ Pt2+ Pt4+ Au3+.
 # Changed here: W2+ (2500 in PyCrystalField, which is the value of (a) for Re3+), Re3+ (5800), Pd3+
 # (1211, the "PMT" value, smaller than Pd2+) and Rh4+ (1350, not in (a), equal to Ru4+).
 # One-electron spin-orbit constant in cm^-1. The sign is PyCrystalField's (negative for
@@ -65,7 +66,6 @@ Ag3+,-1930
 Cd3+,-2325
 Hf2+,1370
 Hf3+,1877
-Ta2+,2000,doubtful: no source found; the calculations of Koseki et al. give 1791 to 2441
 Ta3+,2254
 Ta4+,2643
 W2+,1500,doubtful: from the column Expt(F), which is 26 to 38 % below PMT for Ta3+, W3+ and W4+, so probably too low; the calculations of Koseki et al. give 3687 to 5021
@@ -76,15 +76,7 @@ W6+,5070,doubtful: 5d0 has no open 5d shell
 Re3+,2500,doubtful: from the column Expt(F), which is 26 to 38 % below PMT for Ta3+, W3+ and W4+, so probably too low; the calculations of Koseki et al. give 5019 to 6633
 Re4+,3300
 Re6+,4398
-Os2+,-2200,doubtful: no source found; the calculations of Koseki et al. give 2098 to 2572
 Os4+,4000
 Os5+,4500
-Os6+,5200,doubtful: no source found; the calculations of Koseki et al. give 4629 to 5805
-Os7+,5200,doubtful: no source found; the calculations of Koseki et al. give 4346 to 5818
-Ir2+,-3900,doubtful: no source found; the calculations of Koseki et al. give 3355 to 4149
-Ir3+,-3050,doubtful: no source found; the calculations of Koseki et al. give 3007 to 3196
 Ir5+,5500
 Ir6+,6000
-Pt2+,-4500,doubtful: no source found; the calculations of Koseki et al. give 3858 to 4810
-Pt4+,-3700,doubtful: no source found; the calculations of Koseki et al. give 3620 to 3790
-Au3+,-5200,doubtful: no source found; the calculations of Koseki et al. give 5062 to 5751

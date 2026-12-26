@@ -18,6 +18,11 @@ and the second-order terms alone and can have the wrong sign: for 167Er3+ in CaW
 Q_zz is -3.36 MHz (arXiv:2601.16362, p. 4), while the default with a published crystal field gives
 a positive value several times as large. A warning says so.
 
+The orbital reduction factor k acts on the moment alone: the Zeeman term, g values, magnetisation,
+neutron and magnetic-dipole light intensities and EPR. N takes no k: the orbital hyperfine term has
+its own radial factor <r^-3>, which ``r3`` scales, and the k of the Zeeman term is not the same
+number.
+
 The lattice term follows from H_CF: B^2_q is the energy of an electron (charge -e) in the potential
 of the surroundings, so a nucleus of positive charge sees the opposite sign. It assumes that B^2_q
 is purely electrostatic, which measured parameters are only roughly.

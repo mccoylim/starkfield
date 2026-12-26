@@ -361,7 +361,7 @@ class Hamiltonian:
         return np.sort(energies), owner[order], position[order]
 
     # ------------------------------------------------------------ public
-    def matrix(self, params, B=None, k: float = 1.0, *, csr: bool = False):
+    def matrix(self, params, B=None, *, k: float = 1.0, csr: bool = False):
         """Full Hamiltonian in the basis of the ion (cm^-1), dense or CSR. Never truncated.
 
         B: magnetic field in tesla; k: orbital reduction factor in mu_B B.(k L + g_s S).
@@ -372,13 +372,13 @@ class Hamiltonian:
             total = total + value * self.operator(name)
         return total.tocsr() if csr else total.toarray()
 
-    def energies(self, params, B=None, k: float = 1.0) -> np.ndarray:
+    def energies(self, params, B=None, *, k: float = 1.0) -> np.ndarray:
         """Level energies (cm^-1), ascending, one per symmetry level (no eigenvectors)."""
         values, sectors = self._with_field(self.resolve(params), B, k)
         solved = list(self._solve_sectors(sectors, values, vectors=False))
         return self._ordered_levels(solved, sectors)[0]
 
-    def solve(self, params, B=None, vectors: bool = True, k: float = 1.0) -> LevelScheme:
+    def solve(self, params, B=None, *, vectors: bool = True, k: float = 1.0) -> LevelScheme:
         """Levels, degeneracies, irreps and (optionally) eigenvectors.
 
         At zero field a level is one eigenvalue of one symmetry block; degeneracies that the
@@ -510,7 +510,7 @@ class Hamiltonian:
             raise ValueError("parameters must be finite")
         if self.truncate is not None and set(names) & self._free_ion:
             base = {} if fixed is None else self.resolve(fixed)
-            return np.array([self.energies(base | dict(zip(names, x)), B, k) for x in X])
+            return np.array([self.energies(base | dict(zip(names, x)), B, k=k) for x in X])
         out = []
         for block in self.blocks(names, fixed, B, k):
             size = len(block.constant)

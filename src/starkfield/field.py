@@ -438,6 +438,8 @@ def _find_rotation(a: Params, b: Params, errors: dict[int, float]) -> np.ndarray
     peaks = np.argwhere((overlap == maximum_filter(overlap, 3, mode=("nearest", "wrap", "wrap")))
                         & (overlap > 0.6 * np.linalg.norm(y) ** 2))
     peaks = peaks[np.argsort(-overlap[tuple(peaks.T)], kind="stable")]
+    if not len(peaks):                              # nowhere near: nothing to refine
+        return None
     for part in np.split(peaks, range(32, len(peaks), 32)):
         beta, alpha, gamma = part.T * np.array([[pi / (len(tilts) - 1)], [2 * pi / n], [2 * pi / n]])
         turn = Rotation.from_euler("ZYZ", np.transpose([alpha, beta, gamma]))

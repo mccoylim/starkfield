@@ -4,9 +4,10 @@ For unpolarised neutrons and an energy transfer E (meV) from incident energy Ei,
 
     d2sigma / dOmega dE = (gamma r0 / 2)^2 (k'/k) exp(-Q^2 <u^2>)
                           sum_{n m} p_n |<m|M_perp(Q)|n>|^2 P(E - (E_m - E_n)),
-    M(Q) = <j0(Q)> (L + g_s S) + <j2(Q)> L,
+    M(Q) = <j0(Q)> (k L + g_s S) + <j2(Q)> k L,
 
-in mb sr^-1 meV^-1 per ion, with M_perp the part of M normal to Q, k'/k = sqrt((Ei - E)/Ei), <u^2>
+in mb sr^-1 meV^-1 per ion, with M_perp the part of M normal to Q, k'/k = sqrt((Ei - E)/Ei) the
+ratio of the wave numbers, k in M(Q) the orbital reduction factor of the ion (1 for a free ion), <u^2>
 the mean square displacement along Q and P a unit-area line shape (G. L. Squires, Introduction to
 the Theory of Thermal Neutron Scattering, 1978, ch. 7 and 8; S. W. Lovesey, Theory of Neutron
 Scattering from Condensed Matter, vol. 2, 1984). (gamma r0 / 2)^2 =
@@ -33,6 +34,7 @@ from scipy import constants as sc
 from .constants import G_S, MEV
 from .formfactor import radial_bessel
 from .levels import finite_vector, populations
+from .magnetism import zeeman_operators
 from .optical import _unpack, voigt
 
 __all__ = ["SIGMA_0", "Neutron"]
@@ -49,11 +51,14 @@ class Neutron:
     ----------
     scheme : a level scheme (with .ion, .energies, .vectors), or the ion if ``energies`` (n,) in
         cm^-1 and ``vectors`` (ion.dim, n) are given. Zeeman-split states work as they are.
-    form : "L+S" uses M = L + g_s S (any basis, includes transitions between multiplets);
+    form : "L+S" uses M = k L + g_s S (any basis, includes transitions between multiplets);
         "multiplet" uses g_J J of ``level`` (default: the ground level). All states must then lie in
-        that L S J multiplet; ``ValueError`` otherwise.
+        that L S J multiplet; ``ValueError`` otherwise. With k, g_J is the Lande factor of
+        k L + g_s S, as in the g tensor.
+    k : orbital reduction factor of L in the moment (not a wave number), by default that of the
+        scheme, 1 with energies and vectors. The form factors are unchanged.
 
-    ``moments`` and ``orbital`` hold <m|L + g_s S|n> and <m|L|n>, shape (3, n, n).
+    ``moments`` and ``orbital`` hold <m|k L + g_s S|n> and <m|k L|n>, shape (3, n, n).
 
     >>> from starkfield import Ion
     >>> yb = Ion("Yb3+", basis="multiplet")
@@ -62,20 +67,21 @@ class Neutron:
     13.722
     """
 
-    def __init__(self, scheme, energies=None, vectors=None, *, form: str = "L+S", level=None):
-        ion, e, v = _unpack(scheme, energies, vectors)
+    def __init__(self, scheme, energies=None, vectors=None, *, form: str = "L+S", level=None,
+                 k=None):
+        ion, e, v, k = _unpack(scheme, energies, vectors, k)
         self.energies = e / MEV                                        # meV
         if form == "L+S":
-            orbital = [ion.operator("L" + a) for a in "xyz"]
-            moment = [o + G_S * ion.operator("S" + a) for o, a in zip(orbital, "xyz")]
+            moment, orbital = _moment_and_orbital(ion, k)
         elif form == "multiplet":
             if level is None and ion.basis != "multiplet":
                 level = ion.ground
             _check_multiplet(ion, level, v)
             g_j = ion.lande_g(level)
-            # L + S = J and L + g_s S = g_J J inside the multiplet
-            orbital = [(G_S - g_j) / (G_S - 1) * ion.operator("J" + a) for a in "xyz"]
-            moment = [g_j * ion.operator("J" + a) for a in "xyz"]
+            # L + S = J and L + g_s S = g_J J inside the multiplet, so L = in_l J there
+            in_l = (G_S - g_j) / (G_S - 1)
+            orbital = [k * in_l * ion.operator("J" + a) for a in "xyz"]
+            moment = [(g_j + (k - 1) * in_l) * ion.operator("J" + a) for a in "xyz"]
         else:
             raise ValueError("form must be 'L+S' or 'multiplet'")
         self.moments = np.array([v.conj().T @ (op @ v) for op in moment])
@@ -181,6 +187,11 @@ class Neutron:
         Q = np.atleast_1d(np.asarray(Q, float))
         return self.spectrum(E, T, Ei, resolution, gamma, Q=Q, form_factor=form_factor, msd=msd,
                              **options).T
+
+
+def _moment_and_orbital(ion, k: float) -> tuple[list, list]:
+    """(k L + g_s S, k L), the two operators of M(Q), for x, y, z in the basis of the ion."""
+    return zeeman_operators(ion, k), [k * ion.operator("L" + a) for a in "xyz"]
 
 
 def _transverse(a: np.ndarray, b: np.ndarray, direction) -> np.ndarray:

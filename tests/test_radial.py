@@ -80,8 +80,7 @@ def test_trends_of_the_transition_metals():
     """Without the doubtful rows, d shells contract; zeta grows along a series and with charge."""
     doubt_r, doubt_soc = (_doubts(f"transition_metal_{x}.csv") for x in ("r", "soc"))
     assert set(doubt_r) == {"W6+"}
-    assert set(doubt_soc) == {"Ta2+", "W2+", "W6+", "Re3+", "Os2+", "Os6+", "Os7+",
-                              "Ir2+", "Ir3+", "Pt2+", "Pt4+", "Au3+"}
+    assert set(doubt_soc) == {"W2+", "W6+", "Re3+"}
     r2 = {ion: radial_integrals(ion)[2] for ion in ions()
           if shell_of(ion)[0] == 2 and ion not in doubt_r}
     zeta = {ion: z for ion, z in _soc().items() if ion not in doubt_soc}
@@ -95,3 +94,9 @@ def test_doubtful_rows_are_reported(caplog):
         assert not caplog.records
         radial_integrals("W6+"), spin_orbit("Re3+")
     assert ["W6+" in caplog.messages[0], "Re3+" in caplog.messages[1]] == [True, True]
+
+
+@pytest.mark.parametrize("ion", "Ta2+ Os2+ Os6+ Os7+ Ir2+ Ir3+ Pt2+ Pt4+ Au3+".split())
+def test_no_spin_orbit_constant_without_a_source(ion):
+    with pytest.raises(KeyError, match="no sourced value"):
+        spin_orbit(ion)

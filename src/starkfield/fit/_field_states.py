@@ -17,7 +17,7 @@ from scipy import constants as sc
 from ..constants import C_SI, E_SI, G_S, GHZ, H_SI, MU_B
 from ..hamiltonian import Hamiltonian
 from ..hyperfine import Isotope, _couplings
-from ..magnetism import g_tensor
+from ..magnetism import g_tensor, zeeman_operators
 
 #: e^2 / (12 m_e) in cm^-1 T^-2 angstrom^-2.
 _DIAMAGNETIC = E_SI**2 / (12 * sc.m_e) * 1e-20 / (H_SI * C_SI * 100)
@@ -78,8 +78,8 @@ class _ZeroField:
 
     def __init__(self, model: _Ion, scheme, values: dict):
         self.model, self.scheme = model, scheme
-        self.moments = [values["k_par" if a == "z" else "k_perp"] * model.ion.operator("L" + a)
-                        + G_S * model.ion.operator("S" + a) for a in "xyz"]      # -mu_a / mu_B
+        across, along = (zeeman_operators(model.ion, values[n]) for n in ("k_perp", "k_par"))
+        self.moments = [*across[:2], along[2]]                               # -mu_a / mu_B
         self.operators = self.moments          # of F: those of B, then those of B_ex if there is one
         if model.exchange_varies or any(v for n, v in values.items() if ".exchange_" in n):
             self.operators = self.moments + (

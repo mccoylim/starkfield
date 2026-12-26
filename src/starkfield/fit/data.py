@@ -89,7 +89,7 @@ from ._core import (Problem, Search, _again, _attempt, _collect, _distinct, cent
 from ._model import Model
 from .datasets import (DataSet, EPRSpectrum, GValues, Levels, Lines, NeutronSpectrum,
                        OpticalSpectrum, _Spectrum)
-from .levels import Level, LevelFit, _default_bounds, _LevelProblem
+from .levels import Level, LevelFit, _default_bounds, _LevelProblem, _moves_basis
 from .result import (FitResult, _number, _plain, analyse, covariance_matrix, first_order,
                      scaled_svd)
 
@@ -109,6 +109,8 @@ _RESTARTS = 100                 # restarts by random steps for lines without ass
 _TRIES = 16                     # points looked at for each; the best one is refined
 _BASES = 4                      # the best solutions that restarts start from
 _HITS = 5                        # runs that must end in a solution for it to be called the only one
+_SEARCH = 0.8                    # part of max_seconds for the search; the rest refines the best
+_LAST = 1.0                      # seconds that this last refinement gets at least
 _WIDER = (3, 8)                 # times n_starts, n_screen: the further screen for such lines
 
 
@@ -186,6 +188,7 @@ class _DataProblem(Problem):
         self.matrix = np.vstack([np.eye(len(names)), *(tied[n][1] for n in self.vary[len(names):])])
         self.constant |= {n: b for n, (b, row) in tied.items() if not np.any(row)}
         self._tied = tied
+        self.moves = np.flatnonzero(_moves_basis(hamiltonian, self.vary, self.matrix))
         self.scales = {s.name: 1.0 if s.known else _first_sigma(s) for s in sets}
         self.smooth: dict = {}
         self.n_offsets = 0
@@ -233,7 +236,7 @@ class _DataProblem(Problem):
                 continue
             sigma = (s.sigma if s.known else self.scales[s.name]) * s.unit_factor
             lp = _LevelProblem(self.hamiltonian, s.levels, s.offset, self.ham_names,
-                               self.constant, self._tied, sigma)
+                               self.constant, self._tied, sigma, self.k)
             lp.lo, lp.hi = self.lo[:len(self.ham_names)], self.hi[:len(self.ham_names)]
             self.level_problems[s.name] = lp
 
@@ -436,6 +439,8 @@ class _DataProblem(Problem):
             out[:len(s), j] = numerical(j)
         if dham is not None:
             out[:len(s), :n_h] = dham @ self.matrix
+            if len(self.moves):
+                out[:len(s), self.moves] = self._moved_slopes(x, s, curve, c, solved.sigma)
         for name in s.parameters:
             j = self.names.index(name)
             out[:len(s), j] = own[name] if name in own else numerical(j)
@@ -444,6 +449,34 @@ class _DataProblem(Problem):
         out[:len(s)] /= solved.sigma[:, None]
         return out
 
+    def _moved_slopes(self, x, s: DataSet, curve, c, sigma) -> np.ndarray:
+        """d(calculated)/dx for the parameters ``moves``, which the slopes of ``curve`` miss (see
+        ``_moves_basis``): differences, at the linear terms c and the choices between calculated
+        lines that the set makes at x."""
+        own, held = self.own_values(x), s.held
+        if held is None:
+            s.curve(self.model(x), own)
+            s.held = s.last
+        term = dict(zip(curve.terms, c))
+        # central_difference wants values in units of about their errors; where the signal lies
+        # far below sigma its step would grow until it jumps over lines
+        largest = np.abs(curve.offset + curve.columns @ c).max()
+        unit = np.minimum(sigma, 1e-3 * largest) if largest else sigma
+
+        def along(t):
+            y = np.array(x, float)
+            y[self.moves] = t
+            new = s.curve(self.model(y), own)
+            # a line with a strength of its own may enter or leave at the edge of the window
+            used = np.array([term.get(name, 0.0) for name in new.terms])
+            return (new.offset + new.columns @ used) / unit
+
+        try:
+            return central_difference(along, x[self.moves], self.lo[self.moves],
+                                      self.hi[self.moves]) * np.reshape(unit, (-1, 1))
+        finally:
+            s.held = held
+
     def jacobian(self, x, match=None):
         if self.level_problems and match is None:
             match = self.match(x)
@@ -451,15 +484,7 @@ class _DataProblem(Problem):
         for s in self.data:
             if s.name in self.level_problems:
                 lp, h = self._level_problem(s.name, x)
-                if self.k != 1.0 and lp.g:          # the analytic slopes of g take k = 1
-                    def along(y, name=s.name, level=level, x=x):
-                        full = np.array(x, float)
-                        full[:len(y)] = y
-                        other, part = self._level_problem(name, full)   # its scheme has k
-                        return other.residual(part, match[level])
-                    j = central_difference(along, h, lp.lo, lp.hi)
-                else:
-                    j = lp.jacobian(h, match[level])
+                j = lp.jacobian(h, match[level])
                 rows = self._level_rows(s.name)
                 block = np.zeros((len(rows), len(self.names)))
                 block[:, :len(h)] = j[rows]
@@ -1094,7 +1119,8 @@ class DataFit:
     ties, bounds : as in :class:`~starkfield.fit.levels.LevelFit`; bounds may also be given for the
         own parameters of the sets ("neutron.fwhm"). Without level energies the default bounds of
         the crystal field are wide; with neutron spectra they follow from the range of transfers.
-    k : orbital reduction factor in magnetic data, mu_B B.(k L + g_s S).
+    k : orbital reduction factor of the moment -mu_B (k L + g_s S), in all data sets: magnetic
+        data, g values, neutron and magnetic-dipole optical intensities. Fixed, not fitted.
     """
 
     def __init__(self, hamiltonian: Hamiltonian, data, params=None, *,
@@ -1185,8 +1211,14 @@ class DataFit:
             sharpened in steps; else, and where the levels leave the parameters open, from the best
             of ``n_screen`` points in the bounds. ``n_starts`` sets how many of each are kept.
         start : start values by name, added to the starts; needed in full for "lm".
-        seed, callback, max_seconds, workers : as in ``LevelFit.fit``. ``max_seconds`` counts
-            from the call, the search for starts included.
+        seed, callback, workers : as in ``LevelFit.fit``.
+        max_seconds : for "multistart". The search, the start values included, stops after 80 %
+            of it, wherever it then is (a refinement stops at its lowest point). The best point
+            found is then refined until max_seconds, and for at least 1 s. So the search stops
+            in time; then the errors are calculated, which is not cut short and takes a few
+            seconds for a whole basis (Er3+ in the whole basis with magnetisation data returned
+            2 to 5 s after limits of 1 to 20 s). The result says what the limit cut short; a
+            point that is no minimum gets no error bars.
         """
         begin = time.perf_counter()
         if method == "multistart":
@@ -1202,6 +1234,9 @@ class DataFit:
             if hasattr(s, "floor"):
                 s._grid, s.floor, s.rough = None, (0, 0), False
         problem = self.problem._copy()
+        if max_seconds is not None and method == "multistart":
+            end = time.time() + max_seconds
+            problem.deadline = end - (1 - _SEARCH) * max_seconds
         given = self._start_values | dict(start or {})
         if unknown := set(given) - set(problem.names) - set(problem.all_params(
                 np.zeros(len(problem.names)))):
@@ -1235,30 +1270,59 @@ class DataFit:
             found = self._reweight(work, found)
             if method == "multistart":
                 searched = "few"
-                in_time = (lambda: max_seconds is None
-                           or time.perf_counter() - begin < max_seconds)
+                in_time = lambda: not work.late()  # noqa: E731
                 if len(work.ham_names) and self._spare(work, found):
                     found = _rivals.rivals(work, found, _level_starts, seed, n_screen, in_time)
-                    if not in_time():
-                        found.notes.append(f"The time limit of {max_seconds:g} s ended the search "
-                                           "for other solutions early.")
                     found = self._reweight(work, found)
                     searched = ("one" if n_starts == 1
                                 else "none" if x0 is None else "start")
-                if not in_time():
-                    searched = "time"
                 if any(isinstance(s, Lines) for s in work.data) and in_time():
                     found = self._reweight(work, _reversed(work, found))
                 if _unassigned(work.data) and self._spare(work, found) and in_time():
                     found = self._reweight(
                         work, _further(work, found, seed, n_starts, n_screen, in_time, begin=begin,
                                        max_seconds=max_seconds, workers=int(workers)))
-                    if not in_time():
-                        searched = "time"
             if work is not problem:
                 found = self._reweight(problem, _on_all_points(problem, work, found))
+        cut = problem.late()
+        if problem.deadline is not None:
+            problem.deadline = max(end, time.time() + _LAST)
         found = _polish(problem, found)
-        return _result(problem, found, searched)
+        if cut:
+            found = self._reweight_best(problem, found)
+        short = problem.late()
+        if cut or short and not found.best.stable:
+            searched = "time"
+        problem.deadline = None
+        if short:
+            found.notes.append(f"The time limit of {max_seconds:g} s ended the fit before the best "
+                               "point was refined to the end: give a larger max_seconds.")
+        elif cut and not any("time limit" in note for note in found.notes):
+            found.notes.append(f"The time limit of {max_seconds:g} s ended the search early.")
+        return _result(problem, found, searched, refits=not (cut or short))
+
+    def _reweight_best(self, problem: _DataProblem, found: Search) -> Search:
+        """:meth:`_reweight` for the best solution alone; the others, which a time limit left as
+        they are, get their chi2 under its sigmas. Those cut short are dropped, and a note says
+        how many of them fit as well as the best one."""
+        others = found.minima[1:]
+        found = self._reweight(problem, replace(found, minima=found.minima[:1]))
+        others = [(replace(s, chi2=problem.chi2(s.x, s.match)), n) for s, n in others]
+        minima = _distinct(problem, [*found.minima, *(o for o in others if o[0].stable)])
+        best = minima[0][0]
+        factors = problem.row_factors(problem.misfit(best.x, best.match))
+        lost = sum(_claims.distance(problem, s, best, factors) <= _claims.WITHIN
+                   and not any(problem.same(s.x, t.x) for t, _ in minima)
+                   for s, _ in others if not s.stable)
+        if lost:
+            found.notes.append(
+                f"The time limit also left {lost} other point{'s' * (lost > 1)} that "
+                f"fit{'s' * (lost == 1)} as well as the best one (chi2 within "
+                f"{_claims.WITHIN:g}) but {'was' if lost == 1 else 'were'} not refined to the end: "
+                f"{'it is' if lost == 1 else 'they are'} not listed and may or may not be "
+                f"{'a solution of its own' if lost == 1 else 'solutions of their own'}. Give a "
+                "larger max_seconds.")
+        return replace(found, best=best, minima=minima)
 
     def _spare(self, problem, found) -> bool:
         """More data than unknowns: only then can solutions be told apart."""
@@ -1289,6 +1353,8 @@ class DataFit:
                 for s in spectra:
                     guesses = _peak_levels(problem, s)
                     for i, peaks in enumerate(guesses):
+                        if points and problem.late():
+                            break
                         keep = max(4 * n_starts // len(guesses), n_starts // 4, 1)
                         found, _ = _level_starts(problem, [peaks], seed + i, keep, n_screen,
                                                  _box(problem, peaks))
@@ -1352,6 +1418,8 @@ class DataFit:
                     break
                 if round_ > 10:         # half steps in the logarithm, against oscillation
                     scales = {n: math.sqrt(v * problem.scales[n]) for n, v in scales.items()}
+                if problem.late():                  # no more refits before the last one
+                    return found
                 problem.set_scales(scales)
                 best = refine(problem, found.best.x)
                 found = replace(found, best=best, minima=[(best, found.minima[0][1]),
@@ -1378,6 +1446,8 @@ def _reversed(problem: _DataProblem, found: Search) -> Search:
     populated. Changing single signs does not lead there."""
     new = []
     for s, _ in found.minima[:_rivals._FROM]:
+        if problem.late():
+            break
         field = problem._fields(s.x)
         sign = [-1.0 if n in field else 1.0 for n in problem.ham_names]
         outcome = _attempt(problem, s.x * np.r_[sign, np.ones(len(problem.own))], False)
@@ -1526,6 +1596,8 @@ def _coarse(problem: _DataProblem, points) -> list[np.ndarray]:
     """Where a loose refinement leads from each point: distinct places, best first."""
     found = []
     for x in points:
+        if found and problem.late():
+            break
         try:
             found.append(refine(problem, x, coarse=True))
         except ValueError as error:
@@ -1691,6 +1763,8 @@ def _screen(problem: _DataProblem, seed: int, keep: int, n_screen: int) -> list[
     failure = None
     with problem.rough():
         for i, x in enumerate(points):
+            if problem.late() and np.isfinite(chi2[:i]).any():
+                break
             try:
                 chi2[i] = problem.chi2(x)
             except ValueError as error:
@@ -1805,10 +1879,11 @@ def _said(problem: _DataProblem, x: np.ndarray) -> tuple[list[str], list[str]]:
 
 
 def _result(problem: _DataProblem, found: Search, searched: str,
-            rivals: list | None = None, best=None) -> DataResult:
+            rivals: list | None = None, best=None, refits: bool = True) -> DataResult:
     """The result at found.best. ``searched``: a key of ``_SEARCHED`` or ``_LOCAL`` in
     :mod:`._claims`. ``rivals``: the solutions
-    to list, found.best first, and ``best`` the best one; None to choose them from the minima."""
+    to list, found.best first, and ``best`` the best one; None to choose them from the minima.
+    refits : False after a time limit: no refits to name a set that disagrees."""
     if rivals is None:                  # else: another solution of a result, its grid settled
         found = _settle(problem, found)
     x, match = found.best.x, found.best.match
@@ -1818,18 +1893,21 @@ def _result(problem: _DataProblem, found: Search, searched: str,
                and (c := s.crowding(problem.sigma_of(s))) >= _DENSE]
     with problem.holding(x):
         result = analyse(problem, found)
+    # a point that only the clock left short of a minimum: nothing is judged there
+    timed = _claims.stopped(result, found, searched)
     values = {f.name: getattr(result, f.name) for f in fields(FitResult)}
     out = DataResult(
         **values, information={}, linear={}, weak=[], notes=notes,
         sigmas={s.name: (float(problem.scales[s.name]), not s.known) for s in problem.data},
-        misfit=problem.misfit(x, match), explained=problem.explained(x, match),
+        misfit={} if timed else problem.misfit(x, match),
+        explained={} if timed else problem.explained(x, match),
         unscaled_covariance=result.covariance)
     out.warnings += warnings
     for s in problem.data:
         if s.name in out.misfit:
             out.warnings += s.after_fit(problem.own_values(x))
     for s in problem.data:
-        if s.known or len(s) < 8 or not s.curves():
+        if timed or s.known or len(s) < 8 or not s.curves():
             continue
         ratio = problem.scales[s.name] / _point_noise(s)
         if ratio > 3:
@@ -1840,7 +1918,7 @@ def _result(problem: _DataProblem, found: Search, searched: str,
     estimated = [s.name for s in problem.data if not s.known and s.curves()]
     far = [n for n, (chi2, count) in out.sets.items()
            if n not in estimated and count >= 5 and chi2 > 4 * count]
-    if estimated and far:
+    if estimated and far and not timed:
         out.warnings.append(
             f"The sigma of {', '.join(estimated)} was estimated from the residuals, while "
             f"{', '.join(far)} lie far outside the sigma given for them: how much each set "
@@ -1849,7 +1927,10 @@ def _result(problem: _DataProblem, found: Search, searched: str,
     r = problem.residual(x, match)
     jacobian = first_order(problem, x, match, r, problem.jacobian(x, match))
     out.covariance = _claims.sandwich(jacobian, out.covariance, factors)
-    _weak(out)
+    if not timed:
+        _weak(out)
+    else:                               # said below; not the assignment's fault
+        out.warnings = [w for w in out.warnings if w != problem.unstable]
     errors = np.sqrt(np.diag(out.covariance))
     if best is None:
         best = found.best
@@ -1893,7 +1974,8 @@ def _result(problem: _DataProblem, found: Search, searched: str,
             and _upside_down(problem, out.solutions):
         out.state_text += " " + _LADDER
     for s in problem.data:
-        if isinstance(s, EPRSpectrum) and (out.state == "failed" or s.name in out.misfit) \
+        if not timed and isinstance(s, EPRSpectrum) \
+                and (out.state == "failed" or s.name in out.misfit) \
                 and problem.solved(x, s).coefficients[0] <= 0:   # the scale, at its limit
             out.state_text += (f" Is the phase of '{s.name}' inverted? The first lobe of a "
                                "derivative, at the lowest field, is positive (an absorption "
@@ -1908,7 +1990,8 @@ def _result(problem: _DataProblem, found: Search, searched: str,
         out.warnings.insert(0, out.state_text[0].upper() + out.state_text[1:])
     out.information = _information(problem, out, jacobian, factors)
     out.linear = _linear(problem, out)
-    out.warnings += _disagreement(problem, out, match)
+    if not timed:
+        out.warnings += _disagreement(problem, out, match, refits)
     return out
 
 
@@ -2031,11 +2114,12 @@ def _linear(problem: _DataProblem, result: DataResult) -> dict:
     return out
 
 
-def _disagreement(problem: _DataProblem, result: DataResult, match) -> list[str]:
+def _disagreement(problem: _DataProblem, result: DataResult, match, refits: bool) -> list[str]:
     """What to say if the sets do not agree with one model. A linear test finds that; it cannot say
     which set is wrong, because the others give way to it. :func:`_culprit` does. A set with a chi2
     of more than ``_LARGE`` per spare point can hide the disagreement from the test, so the refits
-    are made then too, and only such a set that they name is reported."""
+    are made then too, and only such a set that they name is reported. ``refits``: False leaves
+    them out, and no set is named."""
     if len(problem.data) < 2 or result.state == "open":     # the linear test needs both
         return []
     apart = _sets_apart(problem, result, match)
@@ -2043,7 +2127,7 @@ def _disagreement(problem: _DataProblem, result: DataResult, match) -> list[str]
              if r @ r > _LARGE * max(spare, 1.0)]
     if not (apart or large):
         return []
-    name = _culprit(problem, result)
+    name = _culprit(problem, result) if refits else None
     if name and (apart or name in large):
         return [f"'{name}' disagrees with the other data: without it the model describes the "
                 "others best. Check its sigma, its units and whether the model covers it."]

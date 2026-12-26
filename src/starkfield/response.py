@@ -239,11 +239,12 @@ def level_response(scheme: LevelScheme, V) -> tuple[list[np.ndarray], list[np.nd
     return np.split(first, cuts), np.split(second, cuts)
 
 
-def perturbed(hamiltonian: Hamiltonian, params, V) -> LevelScheme:
+def perturbed(hamiltonian: Hamiltonian, params, V, *, k: float = 1.0) -> LevelScheme:
     """Exact levels of H(params) + V without the site symmetry (``group=None``).
 
     V: dict of B^k_q in cm^-1 (added to the parameters) or a Hermitian, time-even matrix in the
-    ion basis. Level numbers differ from those with the symmetry where V splits a level.
+    ion basis. k: orbital reduction factor, kept by the scheme for its g tensors and hyperfine
+    levels. Level numbers differ from those with the symmetry where V splits a level.
     """
     values = hamiltonian.resolve(params)
     for name, tie in hamiltonian._ties.items():          # without a group, ties are explicit
@@ -256,7 +257,7 @@ def perturbed(hamiltonian: Hamiltonian, params, V) -> LevelScheme:
         extra["response_V"] = _matrix(hamiltonian.ion, V)
         values["response_V"] = 1.0
     bare = Hamiltonian(hamiltonian.ion, None, truncate=hamiltonian.truncate, extra=extra)
-    return bare.solve(values)
+    return bare.solve(values, k=k)
 
 
 # ---------------------------------------------------------------- g values and spin transitions
@@ -294,13 +295,14 @@ def g_response(scheme: LevelScheme, V, level: int, level2: int | None = None) ->
 
 def transition_response(hamiltonian: Hamiltonian, params, V, isotope, levels: Sequence[int],
                         lower: int, upper: int, B=(0.0, 0.0, 0.0), step: float = 1e-2,
-                        **options) -> float:
+                        *, k: float = 1.0, **options) -> float:
     """d(frequency)/dlambda (GHz per unit lambda) of an electro-nuclear transition, H + lambda V.
 
     ``levels`` are crystal-field levels of ``hamiltonian.solve(params)``; ``lower`` and ``upper``
     number the states of :func:`~starkfield.hyperfine.hyperfine_levels` of that group at the
     field B (tesla), from 0, ascending. ``options`` go to it (r3, kappa, R_Q, gamma_inf,
-    lattice; the second-order method is used). V as in :func:`level_response`; the lattice
+    lattice; the second-order method is used). k: orbital reduction factor in the Zeeman term.
+    V as in :func:`level_response`; the lattice
     quadrupole term (``gamma_inf``) follows V only if V is a dict.
 
     Central difference with steps of ``step`` and step/2 (cm^-1, largest element of lambda V),
@@ -326,7 +328,7 @@ def transition_response(hamiltonian: Hamiltonian, params, V, isotope, levels: Se
         """(energies in GHz, eigenvectors on electron x nucleus states of the ion basis)."""
         v = ({n: lam * x for n, x in Hamiltonian(hamiltonian.ion).resolve(V).items()}
              if isinstance(V, (Mapping, CrystalField)) else lam * matrix)
-        scheme = perturbed(hamiltonian, params, v)
+        scheme = perturbed(hamiltonian, params, v, k=k)
         mine = [j for j in range(len(scheme))
                 if np.sum(np.abs(group.conj().T @ scheme.states_of(j)) ** 2)
                 > scheme.degeneracy[j] / 2]

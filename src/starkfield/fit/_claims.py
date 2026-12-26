@@ -4,7 +4,8 @@ A result is in one of five states, tried in this order:
 
 "failed"  no acceptable fit: the point is not a minimum of chi2, or the model does not describe a
           data set: the set misses its noise, and the crystal field removes less than ``REMOVED``
-          of what a fit of the set without it leaves above the noise. No error bars.
+          of what a fit of the set without it leaves above the noise. No error bars. A fit that only
+          the time limit stopped before a minimum says that and judges nothing about the model.
 "open"    the data leave a parameter or a combination of parameters open.
 "several" another solution is close to the best: the errors hold only around the one shown.
 "local"   one solution, and nobody looked for others to the end: one start, a method that keeps one
@@ -144,6 +145,13 @@ def not_described(result) -> list[tuple[str, float]]:
     return [(n, part) for n, part in result.explained.items() if part < REMOVED]
 
 
+def stopped(result, found, searched: str) -> bool:
+    """Did the time limit alone stop the fit before a minimum? Its point then says nothing about
+    the model."""
+    return bool(searched == "time" and not found.best.stable and not result.optimality.is_minimum()
+                and result.dof >= 0 and not result.identifiability.undetermined)
+
+
 def state_of(result) -> str:
     open_ = bool(result.weak or result.dof < 0 or result.identifiability.undetermined)
     if not_described(result) or not (open_ or result.optimality.is_minimum()):
@@ -159,6 +167,9 @@ def state_text(result, searched: str, otherwise: str) -> str:
     """The claim in words, for readers who do not see any code. ``otherwise``: the sentence of a
     fit with one solution or open ones."""
     if result.state == "failed":
+        if stopped(result, result.context[0], searched):
+            return ("the time limit ended the fit before a minimum was reached, so no error bars "
+                    "are given. Give a larger max_seconds.")
         why = [f"the crystal field removes only {max(part, 0.0):.0%} of what a fit of '{name}' "
                f"without it leaves above the noise (at least {REMOVED:.0%} is needed)"
                for name, part in not_described(result)]

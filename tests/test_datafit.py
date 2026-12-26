@@ -17,11 +17,13 @@ from scipy import constants as sc
 from scipy.optimize import brentq
 
 from starkfield import Hamiltonian, Ion, free_ion, magnetism
+from starkfield.cli import main
+from starkfield.io import load_problem
 from starkfield.constants import G_S, GHZ, K_B, MEV, MU_B
 from starkfield.field import convert, rotate
-from starkfield.fit import _claims, _model, _rivals, data as fitdata
+from starkfield.fit import _claims, _core, _model, _rivals, data as fitdata
 from starkfield.fit import datasets as ds
-from starkfield.fit._core import Search, _distinct, central_difference, refine
+from starkfield.fit._core import Problem, Search, _distinct, central_difference, refine
 from starkfield.fit.result import Optimality, _at_bound
 from starkfield.fit._model import Model
 from starkfield.fit.data import DataFit
@@ -2333,3 +2335,181 @@ def test_constant_data_without_sigma_are_refused(ytterbium, make):
 def test_a_flat_curve_with_a_sigma_is_a_measurement(ytterbium):
     h, truth, exact = ytterbium
     DataFit(h, ds.Magnetization(exact["B"], np.full(len(exact["B"]), 1.5), 2.0, 0.1), truth)
+
+
+def test_the_time_limit_holds(ytterbium, monkeypatch):
+    """With a clock that counts evaluations of the model, one a second, the search for starts and
+    the last refinement stop at the limit; the whole call then ends close to it.
+    """
+    h, truth, exact = ytterbium
+    fit = DataFit(h, yb_sets(exact, seed=1)[1:])
+    clock, residual = [0.0], fitdata._DataProblem.residual
+
+    def counted(self, *args):
+        clock[0] += 1.0
+        return residual(self, *args)
+
+    monkeypatch.setattr(fitdata._DataProblem, "residual", counted)
+    monkeypatch.setattr(fitdata.time, "time", lambda: clock[0])
+    fit.fit(seed=2, n_starts=4)
+    free, clock[0] = clock[0], 0.0
+    result = fit.fit(seed=2, n_starts=4, max_seconds=free / 2)
+    assert clock[0] <= 1.1 * free / 2, (clock[0], free)
+    assert any("time limit" in w for w in result.warnings)
+
+
+# ------------------------------------------------------------------- truncated bases, all kinds
+
+#: a crystal field for Nd3+ in D2d, large enough to mix the levels of a multiplet
+TRUNCATED_CF = {"B20": 200.0, "B40": -300.0, "B44": -500.0, "B60": -40.0, "B64": -300.0}
+
+EVERY_KIND = {
+    "g": lambda E: ds.GValues([1.0, 1.0], ["z", "x"], 0.01),
+    "magnetization": lambda E: ds.Magnetization([1.0, 4.0, 7.0], np.ones(3), 2.0, 0.01),
+    "magnetization x": lambda E: ds.Magnetization([1.0, 7.0], np.ones(2), 2.0, 0.01,
+                                                  direction="x"),
+    "susceptibility": lambda E: ds.Susceptibility([4.0, 50.0, 200.0], np.ones(3), 0.01),
+    "heat capacity": lambda E: ds.HeatCapacity([4.0, 20.0, 80.0], np.ones(3), 0.01),
+    "heat capacity in a field": lambda E: ds.HeatCapacity([4.0, 20.0], np.ones(2), 0.01,
+                                                          field=2.0, direction="z"),
+    "resonance fields": lambda E: ds.ResonanceFields([0.1, 0.1], ["z", "x"], 9.6, 5.0, 1e-3),
+    "epr spectrum": lambda E: ds.EPRSpectrum(np.linspace(0.01, 0.4, 40), np.ones(40), 9.6, 5.0,
+                                             0.01, direction="x", width=8.0),
+    "lines": lambda E: ds.Lines(E[[2, 4, 6]], 0.5),
+    "lines in a field": lambda E: ds.Lines(E[[2, 4, 6]], 0.5, B=3.0, directions="z"),
+    "neutron": lambda E: ds.NeutronSpectrum(np.linspace(1.0, E[8] / 8.0655 + 5, 60), np.ones(60),
+                                            5.0, 0.01, resolution=1.0),
+    "optical": lambda E: ds.OpticalSpectrum(np.linspace(E[10] - 15, E[10] + 40, 40), np.ones(40),
+                                            4.0, 0.01, fwhm=8.0),
+    "optical with A": lambda E: ds.OpticalSpectrum(
+        np.linspace(E[10] - 15, E[10] + 40, 40), np.ones(40), 4.0, 0.01, fwhm=8.0,
+        A={"A232i": 1e-10}),
+}
+
+
+@pytest.mark.parametrize("kind", EVERY_KIND)
+def test_slopes_of_every_set_where_the_truncated_basis_moves(kind):
+    """4I9/2 and 4I11/2 of Nd3+: zeta changes the states that are kept and their mixing, which
+    perturbation theory inside the kept states does not see."""
+    h = Hamiltonian(Ion("Nd3+"), "D2d", truncate=2100.0)
+    params = free_ion("Nd3+") | TRUNCATED_CF
+    states = h.solve(params).states
+    s = EVERY_KIND[kind](states - states[0])
+    problem = DataFit(h, s, params, free=["B20", "zeta"], k=0.8).problem
+    x = np.array([params[n] for n in problem.ham_names])
+    for _ in range(2):                          # data = the calculated values, with sigma to fit
+        curve = s.curve(problem.model(x), {})
+        s.y = curve.offset + curve.columns @ np.ones(len(curve.terms))
+        s.shape = np.full(len(s.y), 1e-3 * np.abs(s.y).max())
+    problem._clear()
+    assert np.abs(problem.residual(x)).max() < 1e-6        # so that the projected slopes are exact
+    jacobian = problem.jacobian(x)
+    with problem.holding(x):
+        numerical = np.column_stack([
+            (problem.residual(x + step) - problem.residual(x - step)) / (2 * step[j])
+            for j, step in enumerate(np.diag(2e-6 * np.abs(x)))])
+    for got, want in zip(jacobian.T, numerical.T):
+        assert np.abs(want).max() > 0
+        np.testing.assert_allclose(got, want, atol=1e-3 * np.abs(want).max())
+    assert s.held is None
+
+
+# ------------------------------------------------------------------- a limit that cuts
+
+class _TwoMatches(Problem):
+    """chi2 = (x - 3 + 10 [the match is "far"])^2; the right match is "far" above x = 1. At a
+    fixed match "near" the lowest point is x = 3, where chi2 is 100, not 0."""
+
+    names, lo, hi = ["x"], np.array([-10.0]), np.array([10.0])
+    units, labels = np.ones(1), ["y"]
+
+    def __init__(self, clock):
+        self.clock = clock
+
+    def match(self, x):
+        return "far" if x[0] > 1 else "near"
+
+    def residual(self, x, match=None):
+        self.clock[0] += 1.0
+        match = self.match(x) if match is None else match
+        return np.array([x[0] - 3.0 + (10.0 if match == "far" else 0.0)])
+
+    def jacobian(self, x, match=None):
+        return np.ones((1, 1))
+
+
+@pytest.mark.parametrize("deadline", range(1, 9))
+def test_a_cut_refinement_gives_a_point_with_the_chi2_of_its_own_match(deadline, monkeypatch):
+    clock = [0.0]
+    monkeypatch.setattr(_core.time, "time", lambda: clock[0])
+    problem = _TwoMatches(clock)
+    problem.deadline = float(deadline)
+    found = refine(problem, np.array([0.0]))
+    assert clock[0] >= deadline and not found.stable        # cut, and it says so
+    assert found.chi2 == problem.chi2(found.x, problem.match(found.x))
+    assert deadline > 3 or found.chi2 == 9.0       # cut in the first run: the start is not lost
+
+
+def _counted_clock(monkeypatch) -> list:
+    """One second for every evaluation of the residual of the data."""
+    clock, residual = [0.0], fitdata._DataProblem.residual
+
+    def counted(self, *args):
+        clock[0] += 1.0
+        return residual(self, *args)
+
+    monkeypatch.setattr(fitdata._DataProblem, "residual", counted)
+    monkeypatch.setattr(fitdata.time, "time", lambda: clock[0])
+    return clock
+
+
+def test_equally_good_points_left_unrefined_are_not_lost_without_a_word(ytterbium, monkeypatch):
+    """Three levels and one g value leave six parameters open: many points fit exactly."""
+    h, truth, exact = ytterbium
+    g = h.solve(truth).g_tensor(0).along((0, 0, 1))
+    fit = DataFit(h, [ds.Levels([0, *exact["levels"]], 3.0), ds.GValues([g], "z", 0.05)])
+    options = {"seed": 1, "n_starts": 6, "n_screen": 128}
+    clock = _counted_clock(monkeypatch)
+    full = fit.fit(**options)
+    assert not any("were not refined" in w for w in full.warnings)
+    total, clock[0] = clock[0], 0.0
+    result = fit.fit(max_seconds=0.9 * total, **options)
+    said = [w for w in result.warnings if "not refined to the end" in w]
+    assert len(said) == 1, result.warnings
+    number = int(re.search(r"left (\d+) other point", said[0])[1])
+    assert number >= 3 and len(result.solutions) + number <= len(full.minima)
+    for solution in result.solutions:
+        assert solution["chi2"] <= result.chi2 + _claims.WITHIN
+
+
+#: what would blame the model or the data for a fit that the clock stopped
+_BLAMES = ("Check the ion", "model does not describe", "misses", "removes only", "disagree",
+           "do not agree with one model", "model is incomplete", "assignment of the levels did not")
+
+
+def test_a_fit_that_only_the_time_limit_stopped_blames_nothing_else(tmp_path, monkeypatch,
+                                                                    capsys):
+    h = Hamiltonian(Ion("Yb3+"), "D2d")
+    params = free_ion("Yb3+", "LiYF4") | TRUNCATED_CF
+    E = h.solve(params).energies
+    path = tmp_path / "yb.json"
+    path.write_text(json.dumps({"ion": "Yb3+", "group": "D2d", "free_ion": "LiYF4",
+                                "free": list(TRUNCATED_CF),
+                                "levels": [float(e) for e in E - E[0]]}), encoding="utf-8")
+    clock = _counted_clock(monkeypatch)
+    said = "time limit ended the fit before a minimum was reached"
+    result = load_problem(path).data_fit().fit(max_seconds=3)
+    assert result.state == "failed" and said in result.state_text
+    assert "larger max_seconds" in result.state_text
+    assert np.isnan(list(result.errors.values())).all()
+    assert not result.misfit and not result.explained
+    text = result.summary()
+    assert said in text and not [t for t in _BLAMES if t in text]
+    clock[0] = 0.0
+    assert main(["fit", str(path), "--max-seconds", "3"]) == 0
+    text = capsys.readouterr().out
+    assert said in text and not [t for t in _BLAMES if t in text]
+    clock[0] = 0.0
+    assert main(["report", str(path), "--out", str(tmp_path / "r.html"), "--max-seconds", "3"]) == 0
+    text = (tmp_path / "r.html").read_text(encoding="utf-8")
+    assert said in text and not [t for t in _BLAMES if t in text]

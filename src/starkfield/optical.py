@@ -1,6 +1,7 @@
 """One-photon optical intensities of l^n - l^n transitions: magnetic and electric dipole.
 
-Line strengths are kept as S_md = |<f|L + g_s S|i>|^2 (units mu_B^2) and S_ed = |<f|D|i>|^2 (cm^2,
+Line strengths are kept as S_md = |<f|k L + g_s S|i>|^2 (units mu_B^2; k: orbital reduction) and
+S_ed = |<f|D|i>|^2 (cm^2,
 the dipole moment being -e D). With the vacuum wavenumber v (m^-1), refractive index n and local
 field factor L_f, the spontaneous rate and the absorption oscillator strength are, for an initial
 level of degeneracy g (B. Henderson and G. F. Imbusch, Optical Spectroscopy of Inorganic Solids,
@@ -41,6 +42,7 @@ import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from functools import cached_property
+from numbers import Real
 
 import numpy as np
 from scipy import constants as sc
@@ -51,6 +53,7 @@ from scipy.special import wofz
 from .angular import clebsch_gordan
 from .constants import G_S, MU_B, MU_B_SI
 from .levels import equal_groups, finite_vector, populations
+from .magnetism import zeeman_operators
 from .symmetry import PointGroup, _rank_columns, _rref
 
 __all__ = ["local_field", "oscillator_strength", "einstein_a", "integrated_cross_section",
@@ -234,7 +237,11 @@ class FreeIon:
 
     @cached_property
     def s_md(self) -> np.ndarray:
-        """MD line strength |<J||L + g_s S||J'>|^2 (mu_B^2), summed over M, M' and components."""
+        """MD line strength |<J||L + g_s S||J'>|^2 (mu_B^2), summed over M, M' and components.
+
+        Of the free ion, i.e. without orbital reduction (k = 1), as are :meth:`radiative` and the
+        Judd-Ofelt analysis; :class:`Transitions` takes k.
+        """
         table = self.ion.configuration
         return self._reduced(table.reduced("L") + G_S * table.reduced("S"))
 
@@ -531,8 +538,23 @@ def dipole_operator(ion, A: Mapping[str, float], group=None) -> np.ndarray:
 
 # ---------------------------------------------------------------- transitions between states
 
-def _unpack(obj, energies, vectors):
-    """(ion, energies per state, vectors) from a level scheme or from plain arrays."""
+def _orbital_reduction(obj, k) -> float:
+    """The orbital reduction factor: ``k``, by default that of the scheme ``obj``, else 1."""
+    own = getattr(obj, "k", None)                    # a LevelScheme has one, an Ion none
+    if k is None:
+        return 1.0 if own is None else own
+    if not isinstance(k, Real) or not 0 < k < np.inf:
+        raise ValueError("k is the orbital reduction factor of L (not a wave vector), a positive "
+                         f"number, not {k!r}")
+    if own is not None and k != own and np.any(obj.B):
+        raise ValueError(f"the states were solved in a field with k = {own:g}, not {k:g}: give the "
+                         "same k to solve")
+    return float(k)
+
+
+def _unpack(obj, energies, vectors, k=None):
+    """(ion, energies per state, vectors, orbital reduction) from a level scheme or from plain
+    arrays."""
     ion = obj
     if vectors is None and energies is None:
         ion, energies, vectors = obj.ion, obj.energies, obj.vectors
@@ -541,7 +563,7 @@ def _unpack(obj, energies, vectors):
     energies, vectors = np.asarray(energies, float), np.asarray(vectors)
     if len(energies) != vectors.shape[1]:          # one energy per level of a LevelScheme
         energies = np.repeat(energies, obj.degeneracy)
-    return ion, energies, vectors
+    return ion, energies, vectors, _orbital_reduction(obj, k)
 
 
 def _select(energies: np.ndarray, which) -> np.ndarray:
@@ -634,8 +656,10 @@ class Transitions:
         cm^-1 and ``vectors`` (ion.dim, n) are given.
     A : intensity parameters A^lambda_tp in cm (all components, p >= 0); None for MD only.
     group : site group to check ``A`` against.
+    k : orbital reduction factor of L in the magnetic dipole, by default that of the scheme, 1 with
+        energies and vectors. In :meth:`intensity` and :meth:`lines`, k is the wave vector of light.
 
-    ``md[:, f, i]`` = <f|mu|i>/mu_B = -<f|L + g_s S|i> and ``ed[:, f, i]`` = -<f|D|i> (cm), both
+    ``md[:, f, i]`` = <f|mu|i>/mu_B = -<f|k L + g_s S|i> and ``ed[:, f, i]`` = -<f|D|i> (cm), both
     Cartesian. The sign of the ED-MD interference follows the sign convention of ``A``.
 
     >>> from starkfield import Ion
@@ -645,12 +669,11 @@ class Transitions:
     3.44
     """
 
-    def __init__(self, scheme, energies=None, vectors=None, *, A=None, group=None):
-        ion, self.energies, v = _unpack(scheme, energies, vectors)
+    def __init__(self, scheme, energies=None, vectors=None, *, A=None, group=None, k=None):
+        ion, self.energies, v, k = _unpack(scheme, energies, vectors, k)
         self.ion = ion
         vh = v.conj().T
-        self.md = np.array([-(vh @ ((ion.operator("L" + a) + G_S * ion.operator("S" + a)) @ v))
-                            for a in "xyz"])
+        self.md = np.array([-(vh @ (op @ v)) for op in zeeman_operators(ion, k)])
         if A:
             self.ed = np.array([-(vh @ d @ v) for d in dipole_operator(ion, A, group)])
         else:
@@ -659,7 +682,8 @@ class Transitions:
     def zeeman(self, B) -> Transitions:
         """The same states in a magnetic field B (tesla, crystal frame).
 
-        H = diag(E) + mu_B B.(L + g_s S) is diagonalised inside the states held here: exact if they
+        H = diag(E) + mu_B B.(k L + g_s S) is diagonalised inside the states held here: exact if
+        they
         span the ion basis, otherwise mixing with the missing states is neglected.
         """
         field = finite_vector(B, "B (tesla)")

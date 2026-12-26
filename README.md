@@ -7,17 +7,17 @@ parameters it can also bound chi-square from below, which shows whether a fit is
 
 ## Install
 
-It needs Python 3.10 or later. starkfield is not on PyPI; install it from a checkout:
+It needs Python 3.10, numpy 2.0 and scipy 1.15, or later ones. starkfield is not on PyPI; install it
+from a checkout:
 
 ```
 pip install .              # numpy and scipy only
 pip install ".[plot]"      # with matplotlib
 pip install ".[hdf5]"      # with h5py, for HDF5 files
 pip install ".[excel]"     # with openpyxl, for Excel files
+pip install ".[yaml]"      # with PyYAML, for phonopy files
 pip install ".[gui]"       # the desktop program
 ```
-
-Reading phonopy files also needs PyYAML.
 
 ## Example
 

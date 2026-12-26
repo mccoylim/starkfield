@@ -456,3 +456,11 @@ def test_every_parameter_in_every_group_and_setting(ion):
             levels = h.solve({p: 100.0}).states
             full = np.linalg.eigvalsh(h.matrix({p: 100.0}))
             assert levels - levels[0] == pytest.approx(full - full[0], abs=1e-9), (name, setting, p)
+
+
+def test_k_and_vectors_are_given_by_name():
+    """``solve(params, B, 0.8)`` once meant vectors=0.8 and left k at 1 without a word."""
+    h = Hamiltonian(Ion("Yb3+", basis="multiplet"), "D2d")
+    for method in (h.matrix, h.energies, h.solve):
+        with pytest.raises(TypeError, match="positional argument"):
+            method({"B20": 100.0}, (0, 0, 1.0), 0.8)

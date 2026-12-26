@@ -150,7 +150,8 @@ def spin_orbit(ion: str) -> float:
     """
     key = ion_name(ion)
     if key not in _soc():
-        raise KeyError(f"no spin-orbit constant for {ion!r}")
+        raise KeyError(f"no sourced value of the spin-orbit constant of {ion!r} is known: give "
+                       "zeta yourself, from a measurement or a calculation")
     doubt = _doubts("transition_metal_soc.csv").get(key)
     if doubt:
         log.warning("the tabulated spin-orbit constant of %s is doubtful: %s", ion, doubt)
