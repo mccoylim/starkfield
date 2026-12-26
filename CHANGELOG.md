@@ -7,6 +7,10 @@
 - `starkfield new` and `starkfield.prepare` start a project from a CIF file (site symmetry, axes, point-charge
   estimate), from published parameters in any supported convention, or from observed levels (the number of levels per
   multiplet is checked against the point group).
+- Line positions as data (`Lines`, kind "lines"): peak lists and Zeeman lines, assigned or not. The search tries more starts,
+  looks for the reversed crystal field, and says when lines lie too close together to tell which is which. Unassigned lines
+  of an ion with many levels in a field, such as Er3+, are often not solved; the result says so.
+- EPR spectra as data (`EPRSpectrum`, kind "epr-spectrum"): one field-swept curve, without hyperfine structure.
 
 ### Changed
 

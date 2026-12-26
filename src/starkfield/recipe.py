@@ -92,6 +92,9 @@ _KINDS = {
     "heat-capacity": _Kind({"T": "temperature", "C": "heat"}, "C", {"C": "unit"}),
     "g-values": _Kind({"values": "any", **_DIRECTIONS}, "values", {}),
     "resonance-fields": _Kind({"fields": "field", **_DIRECTIONS}, "fields", {"fields": "unit"}),
+    "lines": _Kind({"energy": "energy", "B": "field", **_DIRECTIONS, "intensity": "any",
+                    "assignment": "text"}, "energy", {"energy": "unit", "B": "field_unit"}),
+    "epr-spectrum": _Kind({"fields": "field", "signal": "any"}, "signal", {"fields": "unit"}),
 }
 
 
@@ -227,6 +230,7 @@ _MEANING = {
     "states its wavelengths", "Q_min": "smallest |Q| of the cut in 1/angstrom",
     "Q_max": "largest |Q| of the cut in 1/angstrom", "E_step": "width of the energy bins in meV",
     "frequency": "microwave frequency in GHz", "kind": "absorption or emission",
+    "direction": "direction of the field: x, y or z",
     "upper": "for emission, the emitting multiplet", "Q": "|Q| of the measurement in 1/angstrom",
     "x_min": "smallest x of the range to keep", "x_max": "largest x of the range to keep",
     "angle_min": "smallest angle to keep", "angle_max": "largest angle to keep",
@@ -269,7 +273,7 @@ def _assumed(kind: str, args: Mapping, done: set) -> list[str]:
     """What the data set takes that neither the file nor the recipe states."""
     out = []
     field = args.get("field")
-    if (kind in ("magnetization", "susceptibility", "neutron-spectrum")
+    if (kind in ("magnetization", "susceptibility", "neutron-spectrum", "epr-spectrum")
             or (kind == "heat-capacity" and field)) and args.get("direction") is None:
         out.append("powder average (no direction given)")
     if kind == "susceptibility" and not field:
@@ -283,6 +287,24 @@ def _assumed(kind: str, args: Mapping, done: set) -> list[str]:
                                                ("diamagnetic", "diamagnetism"))
                        if name not in done]:
             out.append(f"no correction for {' or '.join(missing)}")
+    if kind == "epr-spectrum":
+        for key, text in (("derivative", "taken as the first derivative of the absorption"),
+                          ("width", "no line width given: one width for all lines is fitted"),
+                          ("background", "no background term")):
+            if args.get(key) is None:
+                out.append(text)
+    if kind == "lines":
+        for key, text in (("kind", "taken as absorption lines (no kind given)"),
+                          ("B", "no field given: the lines are those in zero field"),
+                          ("T", "no temperature given: lines start from the lowest level only, "
+                                "both states of a doublet"),
+                          ("assignment", "no assignment given: each line is compared with the "
+                                         "nearest calculated one")):
+            if args.get(key) is None:
+                out.append(text)
+        if args.get("unit") == "nm" and "air_to_vacuum" not in done:
+            out.append("wavelengths in nm are taken as vacuum wavelengths: neither file nor "
+                       "recipe states air or vacuum")
     if kind == "optical-spectrum":
         for key, text in (("kind", "taken as an absorption spectrum (no kind given)"),
                           ("pol", "no polarisation given: average over the directions"),
@@ -308,6 +330,88 @@ def _assumed(kind: str, args: Mapping, done: set) -> list[str]:
 
 
 # ---------------------------------------------------------------- the recipe
+
+#: columns of a "lines" file whose empty cells are not missing data: the field (and what gives
+#: its direction) is empty for a zero-field line, an assignment or intensity need not be known
+_MAY_BE_EMPTY = ("B", "angle", "nx", "ny", "nz", "directions", "assignment", "intensity")
+
+
+def _empty_cells(table: Table, columns: Mapping,
+                 options: Mapping) -> tuple[Table, list[str], list[str]]:
+    """For "lines": (table with 0 in the empty cells of the field, and of its direction where
+    the field is 0; columns that are not taken; sentences that say what was read so).
+
+    Only a cell that holds nothing is empty; a cell that holds something else than a number is
+    refused. Empty cells of the field mean zero field where the whole column is empty, or where
+    they do not stand between rows that give a field and no row writes 0."""
+    skipped, said = [], []
+    table = copy_table(table)
+    energy = table.columns.get(columns.get("energy"))
+
+    def where(rows) -> str:
+        more = ", ..." if len(rows) > 8 else ""
+        text = f"data row {', '.join(str(i + 1) for i in rows[:8])}{more}"
+        if energy is not None:
+            text += f"; line{'s' * (len(rows) > 1)} at " + \
+                ", ".join(f"{v:g}" for v in energy[rows][:8]) + more
+        return text
+
+    def no_number(name, what) -> None:          # what the reader found in place of numbers
+        for note in table.notes:
+            if note.startswith(f"column {name!r}: ") and "cells are not numbers" in note:
+                raise ValueError(f"{note}. {what}")
+
+    field = columns.get("B")
+    write = ("Write the field as a number alone (its unit is stated in the recipe), 0 if there "
+             "was no field")
+    if field in table.text:
+        for i, word in enumerate(table.text[field]):
+            try:
+                float(word.strip() or 0)
+            except ValueError:
+                raise ValueError(f"column {field!r} holds {word!r} in data row {i + 1}. "
+                                 f"{write}") from None
+    fielded = np.full(len(table), "B" in columns or bool(options.get("B")))
+    if field in table.columns:
+        values = table.columns[field]
+        empty = ~np.isfinite(values)
+        if empty.any():
+            no_number(field, write)
+            if np.isinf(values).any():
+                raise ValueError(f"column {field!r} holds an infinite value "
+                                 f"({where(np.flatnonzero(np.isinf(values)))}). {write}")
+            rows = np.flatnonzero(empty)
+            written = np.flatnonzero(~empty)
+            if len(written):
+                between = rows[(rows > written[0]) & (rows < written[-1])]
+                reason = ("while other rows write 0" if np.any(values[written] == 0) else
+                          "between rows that give a field" if len(between) else None)
+                if reason:
+                    at = rows if np.any(values[written] == 0) else between
+                    raise ValueError(
+                        f"column {field!r} is empty in {len(at)} row{'s' * (len(at) > 1)} "
+                        f"{reason} ({where(at)}): a field that was left out would be taken as "
+                        "no field. Write 0 if there was no field, else the field")
+            said.append(f"{len(rows)} line{'s' if len(rows) > 1 else ''} with an empty cell for "
+                        f"the field, taken as in zero field ({where(rows)})")
+            table.columns[field] = np.where(empty, 0.0, values)
+        fielded = table.columns[field] != 0
+    for arg in ("angle", "nx", "ny", "nz"):
+        if (name := columns.get(arg)) in table.columns:
+            missing = ~np.isfinite(table.columns[name])
+            if (missing & fielded).any():
+                give = "Write the direction of the field in that row, or take the line out"
+                no_number(name, give)
+                raise ValueError(f"column {name!r} has no number in a row with a field "
+                                 f"({where(np.flatnonzero(missing & fielded))}). {give}")
+            table.columns[name] = np.where(missing, 0.0, table.columns[name])
+    if (name := columns.get("intensity")) in table.columns \
+            and not np.isfinite(table.columns[name]).all():
+        skipped.append("intensity")
+        said.append("the column of intensities has empty cells and is not kept (intensities are "
+                    "not fitted)")
+    return table, skipped, said
+
 
 @dataclass
 class Recipe:
@@ -536,7 +640,8 @@ class Recipe:
         sigma, y = first.get("sigma"), first.get(_KINDS[self.kind].y if self.kind in _KINDS
                                                   else getattr(_class(self.kind), "recipe_y", ""))
         table.meta["_errors"] = {y: sigma} if sigma and y else {}
-        table.meta["_used"] = list(first.values())
+        table.meta["_used"] = [n for a, n in first.items()
+                               if not (self.kind == "lines" and a in _MAY_BE_EMPTY)]
         if sigma and y and y in table.columns:
             _steps._error_of(table, y)                  # its unit, before a step changes it
         yield "read", table
@@ -584,6 +689,13 @@ class Recipe:
         recipe = self._complete()
         table, left_out = recipe._weighted(table, first=recipe._columns(table, True))
         history += left_out
+        read_so: list[str] = []
+        if self.kind == "lines":
+            mapped = recipe._columns(table, True)
+            table, skipped, read_so = _empty_cells(table, mapped, self.options)
+            recipe = replace(recipe, columns={a: n for a, n in recipe.columns.items()
+                                              if a not in skipped})
+            history += read_so
         arguments_, units = recipe._arguments(table, folder, history)
         if name is not None:
             arguments_["name"] = name
@@ -606,7 +718,8 @@ class Recipe:
         data.assumed = _assumed(self.kind, arguments_, {e["step"] for e in self.steps})
         if "sigma" in units and not units["sigma"] and units.get("y"):
             data.assumed.append("the column of errors states no unit: taken in that of the data")
-        data.notes += [f"{data.name}: {note}" for note in left_out]
+        data.assumed += read_so
+        data.notes += [f"{data.name}: {note}" for note in [*read_so, *left_out]]
         data.notes += [f"{data.name}: {path.name}: {note}" for note in said]
         return data
 
@@ -661,6 +774,10 @@ class Recipe:
                 if quantities.get(arg) != "text" and spec:
                     raise ValueError(f"column {name!r} for {arg!r} holds words, not numbers")
                 args[arg] = list(table.text[name])
+                continue
+            if quantities.get(arg) == "text" and self.kind == "lines" \
+                    and not np.isfinite(table.columns[name]).any():
+                args[arg] = [""] * len(table)          # a column left empty
                 continue
             values = table.columns[name]
             if (bad := int((~np.isfinite(values)).sum())):
@@ -954,7 +1071,7 @@ def propose(path: str | Path, kind: str, format: str | None = None, part=None,
                 units[chosen] = f"ask:{ask}"
                 notes.append(f"the file states no unit for {chosen!r}: give {ask}=... (one of "
                              f"{', '.join(accepted)})")
-        if chosen and arg == "energy":
+        if chosen and arg == "energy" and kind != "lines":          # a list may hold one line
             values = table.columns[chosen][np.isfinite(table.columns[chosen])]
             if np.ptp(values) <= 1e-3 * abs(values.mean()) + 1e-9:
                 units.pop(chosen, None)
@@ -965,6 +1082,8 @@ def propose(path: str | Path, kind: str, format: str | None = None, part=None,
             take(arg, chosen, "the only column in such a unit" if found == [chosen]
                  else "by its name" if not found
                  else "by its name among " + ", ".join(map(repr, found[:6])))
+        elif kind == "lines" and arg != "energy":      # zero field needs no other column
+            continue
         elif found:
             leave(arg, ", ".join(map(repr, found)))
         else:
@@ -1013,6 +1132,10 @@ def propose(path: str | Path, kind: str, format: str | None = None, part=None,
     if "energy" in columns and canonical(table.units.get(columns["energy"], "")) == "nm":
         steps_.append({"step": "air_to_vacuum", "column": "@energy", "medium": "ask:medium"})
         notes.append("proposed: step air_to_vacuum; give medium=air or medium=vacuum")
+    if kind == "lines" and "B" in columns and "angle" not in columns:
+        options["directions"] = "ask:direction"
+        notes.append("give direction=x, y or z, the direction of the field (for a direction of "
+                     "its own on every line, map a column to directions)")
     if kind == "optical-spectrum":
         _propose_optical(table, columns.get("signal", ""), options, notes)
     if kind == "neutron-spectrum":
@@ -1020,7 +1143,8 @@ def propose(path: str | Path, kind: str, format: str | None = None, part=None,
     if kind == "heat-capacity":
         notes.append("no lattice term is proposed (qd_hc fits one, a low-temperature form): for "
                      "a solid add the option lattice = true")
-    if any(np.isnan(table.columns[n]).any() for n in columns.values() if n in table.columns):
+    if any(np.isnan(table.columns[n]).any() for a, n in columns.items()
+           if n in table.columns and not (kind == "lines" and a in _MAY_BE_EMPTY)):
         steps_.insert(0, {"step": "drop_missing"})
     takes = _parameters(_class(kind))
     options |= {a: f"ask:{a}" for a, p in takes.items()

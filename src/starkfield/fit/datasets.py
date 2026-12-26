@@ -29,30 +29,35 @@ from __future__ import annotations
 
 import copy
 import logging
+import math
+import re
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Sized
 from dataclasses import dataclass, field, replace
 from importlib import metadata
 
 import numpy as np
 from scipy import sparse
+from scipy.optimize import linear_sum_assignment
 
 from ..constants import G_S, K_B, K_B_SI, MEV, GHZ, MU_0, MU_B, MU_B_SI, N_A
-from ..epr import rotation_pattern
+from ..epr import field_swept_spectrum, rotation_pattern
 from ..field import unit_factor
 from ..hyperfine import SpinSystem
-from ..levels import finite_vector
+from ..levels import equal_groups, finite_vector
 from ..magnetism import _merged_grid, _powder_axis, _refined_grid, sphere_quadrature
 from ..neutron import SIGMA_0, Neutron
-from ..optical import (_MD_LENGTH_CM, _geometry, dipole_operator, local_field, to_wavenumber,
-                       voigt)
+from ..optical import (_MD_LENGTH_CM, _geometry, dipole_operator, from_wavenumber, local_field,
+                       to_wavenumber, voigt)
 from .infield import _profile
+from ._model import Model
 from .levels import OFFSETS, _auto_offset, _read_levels
 
 log = logging.getLogger(__name__)
 
 __all__ = ["DataSet", "Curve", "kind", "kinds", "Levels", "OpticalSpectrum", "NeutronSpectrum",
-           "Magnetization", "Susceptibility", "HeatCapacity", "GValues", "ResonanceFields"]
+           "Magnetization", "Susceptibility", "HeatCapacity", "GValues", "ResonanceFields",
+           "Lines", "EPRSpectrum"]
 
 _FIELD = {"T": 1.0, "mT": 1e-3, "G": 1e-4, "Oe": 1e-4}
 #: emu/mol per mu_B per tesla and ion.
@@ -62,6 +67,9 @@ _CHI = {"emu/mol": 1.0, "cm^3/mol": 1.0, "m^3/mol": 1e6 / (4 * np.pi)}
 _HEAT = {"J/(mol K)": 1.0, "J/(K mol)": 1.0, "mJ/(mol K)": 1e-3, "mJ/(K mol)": 1e-3}
 _AXES = {"x": (1.0, 0.0, 0.0), "y": (0.0, 1.0, 0.0), "z": (0.0, 0.0, 1.0)}
 _ELASTIC = 1e-4                             # meV: transfers below this are elastic
+_ONE_LINE = 1e-6                            # cm^-1: calculated lines closer than this are one
+_AROUND = 5                                 # calculated lines that give the density around a line
+_POPULATED = np.log(100.0)                  # times kT above the lowest: a population of 1 %
 _CHUNK = 256                                # field directions diagonalised at once
 # coarse refinements: factor on the tolerance of the powder grid, change that asks for a new check
 _ROUGH, _ROUGH_MOVE = 20.0, 0.2
@@ -137,6 +145,10 @@ class DataSet:
     guess = None                      # first estimate of an unknown sigma, for data without curves
     _left_out: str | None = None      # what the model of this kind does not have
     _per_datum: tuple = ("y", "shape", "axis", "series", "factor")
+    #: for a kind that chooses which calculated quantity each datum is compared with: the choices
+    #: of the last evaluation, and the ones to keep instead of choosing anew (None: choose). A
+    #: result holds them for the derivatives of its test for a minimum.
+    last = held = None
 
     def __init__(self, name: str, y, sigma=None, *, per_data=1.0, axis=None, series=None,
                  scale: bool = False, priors=None):
@@ -1366,16 +1378,20 @@ class ResonanceFields(DataSet):
 
     def physics(self, model, values):
         low = model.low(3000.0)       # the states above act in second order, see ._model
-        symmetric = (low.T + low.T.swapaxes(0, 1)) / 2
-        system = SpinSystem(np.diag(low.E) / GHZ, [MU_B * z / GHZ for z in low.Z],
-                            None if low.complete else -MU_B**2 * symmetric / GHZ)
+        system = _spin_system(low)
         unique, which = np.unique(self.directions.round(12), axis=0, return_inverse=True)
         pattern = rotation_pattern(system, self.frequency, unique, self.b_max, T=self.T).resonances
         chosen = []
         for observed, k in zip(self.y, np.ravel(which)):
             strongest = max((line.intensity for line in pattern[k]), default=0.0)
             near = [line for line in pattern[k] if line.intensity > 1e-3 * strongest]
-            chosen.append(min(near, key=lambda line: abs(line.B - observed), default=None))
+            target = observed
+            if self.held is not None and self.held[len(chosen)] is not None:
+                lower, upper, target = self.held[len(chosen)]           # the same two states
+                near = [line for line in pattern[k]
+                        if (line.lower, line.upper) == (lower, upper)] or near
+            chosen.append(min(near, key=lambda line: abs(line.B - target), default=None))
+        self.last = [None if line is None else (line.lower, line.upper, line.B) for line in chosen]
         out = np.array([self.b_max if line is None else line.B for line in chosen])
 
         def derivative():
@@ -1393,7 +1409,577 @@ class ResonanceFields(DataSet):
         return out, derivative
 
 
+# ------------------------------------------------------------------------------ line positions
+
+@kind("lines")
+class Lines(DataSet):
+    r"""Positions of observed lines, one per row, in zero field or in a field: a peak list, or
+    Zeeman lines.
+
+    energy : the line positions, positive, in ``unit``: "cm^-1", "meV", "K", "THz", "GHz", "nm"
+    (vacuum) or "nm_air"; sigma in the same unit, None to estimate one for all. B : strength of the
+    field of each line in ``field_unit`` ("T", "mT", "G", "Oe"), one number or one per line; None:
+    zero field. directions : of B in the crystal frame, "x", "y", "z" or a vector, one for all or
+    one per line. kind : "absorption" or "emission". initial : absorption only from this multiplet
+    or window (lo, hi) in cm^-1 above the ground state. upper : the multiplet or window of the
+    upper level; emission needs it (the emitting one). shift : in cm^-1, added to every calculated
+    line, None fits it as ``<name>.shift``. intensity : kept with the lines, not fitted.
+
+    **Which calculated lines count.** Every transition between two levels, strong or weak (a
+    strength needs intensity parameters, which are mostly not known). It starts from the lowest
+    level (of ``initial``; in emission of ``upper``; both states of a doublet) if ``T`` is None,
+    else from every state with at least 1 % of the population of the lowest one at ``T`` kelvin.
+
+    **Matching.** The lines observed at one field (and at zero field) are given different
+    calculated lines, so that the sum of ((calculated - observed)/sigma)^2 is the smallest. It is
+    found anew at every set of parameters, so chi2 stays continuous and a fit can change which
+    line is which. More observed lines than calculated ones raise ``ValueError``; none is left out
+    or used twice. Calculated lines at one place (within 1e-6 cm^-1) count as one.
+
+    **What a fit cannot see.** Unassigned lines give chi2 many narrow minima side by side, and
+    no search is sure to find the lowest one. A multistart fit therefore restarts by random
+    steps from its best solutions, and calls a solution the only one only if enough of these
+    runs end in it; that is evidence, not proof. **Not solved yet: unassigned lists of Er3+ in a
+    field**, and with them other lists of many lines from many populated levels: the search then
+    usually ends far from the solution, with chi2 many times the number of lines. Assign the
+    lines that you know, or give start values. A result also warns where the calculated lines
+    are dense, and does not call a solution the only one: from 0.2 calculated lines within
+    one sigma either side of an observed one, on average (:meth:`crowding`). A reversed crystal
+    field (all its parameters) has the same differences of levels, with the ladder turned upside
+    down; a multistart fit looks for it and lists both if the lines allow both. A second, lower
+    temperature, an assigned line or g values tell them apart.
+
+    **Assignment.** ``assignment`` has one entry per line: None, or (from, to), also "0-3", the
+    numbers of the initial and final level in the order of their energies (0 = ground level; a
+    Kramers doublet is one level). In a field a level stands for the states that have its places
+    in the order of the energies; its Zeeman components are matched as above. An assigned line
+    counts at any temperature. The result warns where another line lies much closer than the
+    assigned one.
+
+    In a field the states up to 3000 cm^-1 above those that the lines need are diagonalised, the
+    others act in second order (:mod:`._model`).
+
+    >>> Lines(1.0, 0.1, B=5.0, directions="z", T=2.0, unit="GHz").y.round(6).tolist()
+    [0.033356]
+    """
+
+    _left_out = ("hyperfine and exchange splittings, phonon sidebands and strain; the strength of "
+                 "a line, so a weak or forbidden line counts like a strong one.")
+    _per_datum = (*DataSet._per_datum, "B", "directions", "assigned", "intensity")
+
+    def __init__(self, energy, sigma=None, *, B=None, directions=None, T: float | None = None,
+                 kind: str = "absorption", initial=None, upper=None, assignment=None,
+                 intensity=None, intensity_sigma=None, shift: float | None = 0.0,
+                 unit: str = "cm^-1", field_unit: str = "T", name: str = "lines", priors=None):
+        x = _column(np.atleast_1d(energy), f"{name}: the line positions")
+        n = len(x)
+        if not np.all(x > 0):
+            raise ValueError(f"{name}: a line position is a positive number, got {x.min():g}. "
+                             "Give the size of the energy difference; absorption or emission is "
+                             "stated apart")
+        if intensity_sigma is not None:
+            raise ValueError(f"{name}: intensities are not fitted here: they fix intensity "
+                             "parameters, not the crystal field, unless both are fitted together "
+                             "(fit.intensity). Give the positions, and leave out the errors of the "
+                             "intensities")
+        if kind not in ("absorption", "emission"):
+            raise ValueError(f"{name}: the lines are 'absorption' or 'emission', not {kind!r}")
+        self.emission = kind == "emission"
+        if self.emission and (upper is None or initial is not None):
+            raise ValueError(f"{name}: for emission give the emitting multiplet or window as upper "
+                             "and no initial one")
+        for window in (initial, upper):
+            if window is not None and not isinstance(window, str) and not (
+                    np.shape(window) == (2,) and all(map(_finite, window))
+                    and window[0] <= window[1]):
+                raise ValueError(f"{name}: a window is (low, high) in cm^-1 above the ground "
+                                 f"state, or the name of a multiplet, not {window!r}")
+        if T is not None and not (_finite(T) and T > 0):
+            raise ValueError(f"{name}: the temperature is one positive number in K, got {T!r}")
+        if unit in ("nm", "nm_air"):
+            y, step = to_wavenumber(x, unit), 1e-5 * x
+            factor = np.abs(to_wavenumber(x + step, unit)
+                            - to_wavenumber(x - step, unit)) / (2 * step)
+        else:
+            factor = np.full(n, unit_factor(unit, "cm^-1"))
+            y = x * factor
+        if np.ndim(sigma):
+            sigma = _column(sigma, f"{name}: sigma", n)
+        super().__init__(name, y, sigma, per_data=factor, priors=priors)
+        self.unit, self.T = unit, None if T is None else float(T)
+        self.initial, self.upper = initial, upper
+        if B is None and directions is not None:
+            raise ValueError(f"{name}: a direction of the field is given but no field: give the "
+                             "strength B of each line, or leave the direction out")
+        B = np.zeros(n) if B is None else _column(
+            np.full(n, B) if np.ndim(B) == 0 else B, f"{name}: the field of each line", n)
+        self.B = B * _lookup(_FIELD, field_unit)
+        if np.any(self.B < 0):
+            raise ValueError(f"{name}: B is the strength of the field and must not be negative, got "
+                             f"{B.min():g}; for a field the other way give the opposite direction")
+        if directions is not None and not isinstance(directions, str) and len(directions) == n \
+                and (isinstance(directions[0], str) or np.ndim(directions[0])):
+            # one per line: a zero-field row may leave it empty
+            directions = [d if b else "z" for d, b in zip(directions, self.B)]
+        if directions is not None:
+            self.directions = _directions(directions, n, name)
+        elif np.any(self.B):
+            raise ValueError(f"{name}: there is a field but no direction: give the direction of B "
+                             "('x', 'y', 'z' or a vector), one for all lines or one per line")
+        self.assigned = np.full((n, 2), -1)
+        if assignment is not None:
+            if isinstance(assignment, str) or not isinstance(assignment, Sized) \
+                    or len(assignment) != n:
+                raise ValueError(f"{name}: the assignment has one entry per line ({n}); an entry "
+                                 "is empty or two level numbers")
+            self.assigned = np.array([_transition(a, name) for a in assignment])
+        self.intensity = None
+        if intensity is not None:
+            self.intensity = _column(np.atleast_1d(intensity), f"{name}: the intensities", n)
+            self.notes.append(f"{name}: the intensities are not fitted, only the positions.")
+        self.shift = None
+        if shift is None:
+            self.parameters[f"{name}.shift"] = (0.0, -200.0, 200.0)
+        elif _finite(shift):
+            self.shift = float(shift)
+        else:
+            raise ValueError(f"{name}: the shift must be a finite number in cm^-1")
+        self.guess = 1.0 / float(np.median(factor))
+        if np.any(self.assigned[:, 0] < 0):
+            which = ("from the lowest level only, both states of a doublet (give the temperature "
+                     "for lines from excited levels)" if T is None else
+                     f"from the states within {_POPULATED * K_B * T:.3g} cm^-1 of the lowest one "
+                     f"(1 % of its population at {T:g} K)")
+            self.notes.append(f"{name}: a line without an assignment is compared with the nearest "
+                              f"calculated line, strong or weak, {which}; lines observed at one "
+                              "field are compared with different ones.")
+
+    def to_data(self, values):
+        if self.unit in ("nm", "nm_air"):
+            with np.errstate(divide="ignore", invalid="ignore"):
+                return from_wavenumber(values, self.unit)
+        return values / self.factor
+
+    # ------------------------------------------------------------ calculated lines
+    def _window(self, model, window) -> np.ndarray:
+        """Mask of the states of a multiplet or window."""
+        if window is None:
+            return np.ones(len(model.energies), bool)
+        if isinstance(window, str):
+            index = model.scheme.multiplet(window).indices
+            return np.isin(np.repeat(np.arange(len(model.scheme)), model.scheme.degeneracy), index)
+        above = model.energies - model.energies.min()
+        return (above >= window[0]) & (above <= window[1])
+
+    def _start(self, energies, source, level) -> np.ndarray:
+        """Mask of the states that a line without assignment may start from; ``source``: those of
+        the window, by their places in the order of the energies."""
+        if not source.any():
+            return source
+        if self.T is None:
+            return level == level[np.argmax(source)]
+        return source & (energies - energies[source].min() <= _POPULATED * K_B * self.T)
+
+    def _where(self, row: int) -> str:
+        if not self.B[row]:
+            return "in zero field"
+        return (f"at {self.B[row]:g} T along "
+                f"({', '.join(f'{v:.3g}' for v in self.directions[row])})")
+
+    def _values(self, rows) -> str:
+        data = self.to_data(self.y)[rows]
+        more = f", ... ({len(rows)} in all)" if len(rows) > 6 else ""
+        return ", ".join(f"{v:.6g}" for v in data[:6]) + f" {self.unit}{more}"
+
+    def _assign(self, rows, energies, level, start, end, shift):
+        """For the observed lines ``rows`` of one field: their (initial, final) entries of
+        ``energies``. level : number of the level of each entry. start, end : entries where a
+        line without assignment may start and end."""
+        wanted = self.assigned[rows]
+        sign = -1 if self.emission else 1
+        source = np.flatnonzero(start | np.isin(level, wanted[wanted[:, 0] >= 0, 0]))
+        gap = sign * (energies[None, :] - energies[source][:, None])
+        i, f = np.nonzero(gap > _ONE_LINE)
+        position, i = gap[i, f] + shift, source[i]
+        free = start[i] & end[f]
+        allowed = np.array([free if a < 0 else (level[i] == a) & (level[f] == b)
+                            for a, b in wanted])
+        for row, mine, (a, b) in zip(rows, allowed, wanted):
+            if a >= 0 and not mine.any():
+                raise ValueError(
+                    f"{self.name}: the line at {self._values([row])} is assigned to {a}-{b}, which "
+                    f"is no line in {'emission' if self.emission else 'absorption'} "
+                    f"{self._where(row)}: the final level must be "
+                    f"{'below' if self.emission else 'above'} the initial one. Is it {b}-{a}?")
+        for a, b in {tuple(w) for w in wanted if w[0] >= 0}:
+            mine = np.flatnonzero((wanted == (a, b)).all(axis=1))
+            count = 1 + int(np.sum(np.diff(np.sort(position[allowed[mine[0]]])) > _ONE_LINE))
+            if len(mine) > count:
+                raise ValueError(
+                    f"{self.name}: {len(mine)} lines {self._where(rows[0])} "
+                    f"({self._values(rows[mine])}) are assigned to {a}-{b}, but the model has "
+                    f"{count} line{'s' if count > 1 else ''} between these two levels there: "
+                    "give each observed line a calculated one of its own, or leave an "
+                    "assignment out")
+        order = np.argsort(position, kind="stable")
+        order = order[allowed[:, order].any(axis=0)]
+        first = np.flatnonzero(np.diff(position[order], prepend=-np.inf) > _ONE_LINE)
+        chosen = None
+        if len(first) >= len(rows):
+            merged = np.logical_or.reduceat(allowed[:, order], first, axis=1)
+            cost = ((position[order][first][None, :] - self.y[rows][:, None])
+                    / self.shape[rows][:, None]) ** 2
+            try:
+                _, chosen = linear_sum_assignment(np.where(merged, cost, np.inf))
+            except ValueError:                      # two lines assigned to one transition
+                chosen = None
+        if chosen is None:
+            hint = ("give the temperature, so that lines from excited levels count, "
+                    if self.T is None else "check the temperature, ")
+            raise ValueError(
+                f"{self.name}: {len(rows)} lines are observed {self._where(rows[0])} "
+                f"({self._values(rows)}), but the model has too few calculated lines for them: "
+                f"each observed line needs one of its own, and there are {len(first)} in all "
+                "(lines that the model puts at one place count once). "
+                f"Remove the line that is too many, {hint}or check the assignments, the ion, the "
+                "point group and the window of the levels")
+        away = np.abs(position[order][first][None, :] - self.y[rows][:, None])
+        away[np.arange(len(rows)), chosen] = np.inf
+        others = [d[mine] for d, mine in zip(away, merged)]        # distances in cm^-1
+        ends = np.append(first, len(order))
+        out = []
+        for r, k in enumerate(chosen):
+            members = order[ends[k]:ends[k + 1]]
+            out.append(members[allowed[r, members]][0])
+        closest = [np.abs(position[free] - y).min(initial=np.inf) for y in self.y[rows]]
+        nearer = []
+        for r, row in enumerate(rows):
+            off = abs(position[out[r]] - self.y[row])
+            tolerance = 3 * self.shape[row] if self.known else 0.01
+            if wanted[r, 0] >= 0 and off > max(tolerance, 3 * closest[r]):
+                other = np.flatnonzero(free)[np.argmin(np.abs(position[free] - self.y[row]))]
+                nearer.append((row, wanted[r], position[out[r]], level[i[other]], level[f[other]],
+                               position[other]))
+        return i[out], f[out], position[out], nearer, others
+
+    def _matched(self, model, shift: float):
+        """(calculated positions, [(position, initial level, final level)], derivative)."""
+        scheme = model.scheme
+        level = np.repeat(np.arange(len(scheme)), scheme.degeneracy)
+        first = np.cumsum(np.r_[0, scheme.degeneracy[:-1]]).astype(int)
+        if self.assigned.max(initial=-1) >= len(scheme):
+            raise ValueError(f"{self.name}: there is no level {self.assigned.max()}; the model has "
+                             f"the levels 0 to {len(scheme) - 1}")
+        lower, upper = self._window(model, self.initial), self._window(model, self.upper)
+        source, sink = (upper, lower) if self.emission else (lower, upper)
+        for window, mask in ((self.initial, lower), (self.upper, upper)):
+            self._say(f"no state in the window {window}", None if mask.any() else
+                      " (cm^-1 above the ground state) at these parameters.")
+        start = self._start(model.energies, source, level)
+
+        def keys():
+            where = self.B > 0
+            table = np.zeros((len(self), 4))
+            if where.any():
+                table[where] = np.column_stack([self.B[where], self.directions[where]])
+            unique, which = np.unique(table.round(12), axis=0, return_inverse=True)
+            return [(key, np.flatnonzero(np.ravel(which) == k)) for k, key in enumerate(unique)]
+
+        low = None
+        if np.any(self.B):
+            above = model.energies - model.energies.min()
+            named = np.isin(level, self.assigned[self.assigned >= 0])
+            top = max(above[start].max(initial=0.0), above[named].max(initial=0.0))
+            low = model.low(top + (0.0 if self.emission else self.y.max()) + 3000.0)
+
+        out = np.zeros(len(self))
+        pairs, others = np.zeros((len(self), 2), int), [np.zeros(0)] * len(self)
+        lines, solved, warnings = [None] * len(self), [], []
+        for key, rows in keys():
+            if not key[0]:                      # zero field: one entry per level
+                states = first
+                energies = model.energies[first]
+                number = np.arange(len(first))
+                may = np.add.reduceat(start.astype(int), first) > 0
+                end = sink[first]
+                field_states = None
+            else:
+                B = key[0] * key[1:]
+                energies, vectors = np.linalg.eigh(low.hamiltonian(B[None])[0])
+                states = np.arange(len(energies))
+                number = level[low.index]
+                may = self._start(energies, source[low.index], number)
+                end = sink[low.index]
+                field_states = B, energies, vectors
+            if self.held is None:
+                i, f, position, nearer, beside = self._assign(rows, energies, number, may, end,
+                                                              shift)
+                for row, distances in zip(rows, beside):
+                    others[row] = distances
+            else:
+                (i, f), nearer = self.held[rows].T, []
+                position = (energies[f] - energies[i]) * (-1 if self.emission else 1) + shift
+            pairs[rows] = np.column_stack([i, f])
+            out[rows] = position
+            warnings += nearer
+            solved.append((rows, states[i], states[f], field_states))
+            for row, p, a, b in zip(rows, position, number[i], number[f]):
+                lines[row] = float(p), int(a), int(b)
+        text = None
+        if warnings:
+            row, (a, b), at, c, d, other = warnings[0]
+            if self.unit in ("nm", "nm_air"):
+                shown = from_wavenumber(np.array([at, other]), self.unit)
+            else:
+                shown = np.array([at, other]) / self.factor[row]
+            text = (f": the line at {self._values([row])} is assigned to {a}-{b}, calculated at "
+                    f"{shown[0]:.6g}; the line {c}-{d} lies at {shown[1]:.6g}. Check the "
+                    "assignment" + (f" ({len(warnings)} such lines)." if len(warnings) > 1
+                                    else "."))
+        self.last = pairs
+        if self.held is None:
+            self.others = others
+            self._say("level assignment", text)
+
+        def derivative():
+            sign = -1 if self.emission else 1
+            change = np.zeros((len(self), len(model.names)))
+            for rows, i, f, field_states in solved:
+                if field_states is None:
+                    dE = model.dE
+                else:
+                    B, energies, vectors = field_states
+                    each = np.einsum("ik,pij,jk->pk", vectors.conj(), low.dhamiltonian(B), vectors,
+                                     optimize=True).real
+                    group = equal_groups(energies)            # equal states: their mean
+                    count = np.bincount(group)
+                    dE = np.array([np.bincount(group, row) / count for row in each]
+                                  ).reshape(len(each), len(count))[:, group]
+                change[rows] = sign * (dE[:, f] - dE[:, i]).T
+            return change
+
+        return out, lines, derivative
+
+    def crowding(self, sigma: np.ndarray) -> float:
+        """How many calculated lines an interval of one sigma to either side holds, at the
+        density of the lines around the observed ones, at the parameters last evaluated. For
+        every observed line without an assignment the density is taken from the calculated lines
+        nearest to it, other than the one that it is compared with (those that a line without
+        assignment could be at its field; lines that the model puts at one place count once):
+        the ``_AROUND`` nearest, or all of them if there are fewer, over twice the distance of the
+        furthest of these. The sum over these lines, divided by the number of all lines: lines
+        with an assignment add nothing. The window follows the data, so that the number stays the
+        same if the level scheme, the field, the temperature and sigma are scaled together.
+        sigma : of each line, cm^-1."""
+        total = 0.0
+        for r in np.flatnonzero(self.assigned[:, 0] < 0):
+            away = self.others[r]
+            if len(away):
+                near = np.sort(away)[:_AROUND]
+                total += min(len(near) * sigma[r] / max(near[-1], 1e-300), len(away))
+        return float(total / len(self))
+
+    def curve(self, model, values: dict) -> Curve:
+        self._off_degeneracy(model)
+        shift = values.get(f"{self.name}.shift", self.shift)
+        out, lines, slope = self._matched(model, shift)
+
+        def derivative(c):
+            return slope(), {name: np.ones(len(self)) for name in self.parameters}
+
+        return Curve(out, np.zeros((len(self), 0)), [], np.zeros(0), derivative, lines)
+
+
+def _transition(value, name: str) -> tuple[int, int]:
+    """(initial, final) level number of one entry of an assignment; (-1, -1) if it is empty."""
+    if value is None or isinstance(value, str) and not value.strip():
+        return -1, -1
+    pair = value
+    if isinstance(value, str):
+        found = re.fullmatch(r"\s*(\d+)\s*(?:->|-|:|\s)\s*(\d+)\s*", value)
+        pair = found and (int(found[1]), int(found[2]))
+    if not (np.shape(pair) == (2,) and all(_finite(v) and v >= 0 and v == int(v) for v in pair)
+            and pair[0] != pair[1]):
+        raise ValueError(f"{name}: an assignment is the numbers of two different levels, e.g. "
+                         f"\"0-3\" (from the ground level to the third one above it), got {value!r}")
+    return int(pair[0]), int(pair[1])
+
+
+# ------------------------------------------------------------------------------ EPR spectra
+
+@kind("epr-spectrum")
+class EPRSpectrum(DataSet):
+    """One field-swept EPR curve at one microwave frequency, calculated by
+    :func:`~starkfield.epr.field_swept_spectrum` with a fitted scale.
+
+    fields : in ``unit`` ("T", "mT", "G", "Oe"), not negative. signal : any unit. frequency : GHz.
+    T : K. direction : of B in the crystal frame, "x", "y", "z" or a vector; None: a powder, with
+    ``points`` Gauss points in cos(theta) and twice as many in phi (the result warns if the lines
+    move too far with direction for that). width : full width of every line at half height of the
+    absorption line, in ``width_unit``, "mT" (in field) or "GHz" (in frequency, divided by the
+    slope of each line); None fits it as ``<name>.width``. The peak-to-peak width of the first
+    derivative is narrower: multiply it by 1.18 for a gaussian and by 1.73 for a lorentzian line
+    to get ``width``. shape : "gaussian", "lorentzian" or "pseudo-voigt" (``eta``). derivative :
+    True for the first derivative, as continuous-wave spectrometers record it. b1 : microwave
+    field, "perpendicular", "parallel" or a vector. background : None, "constant" or "linear" in B.
+
+    The positions depend on g; the relative areas also on the matrix elements and populations. One
+    curve of one doublet fixes one g value. The states are those of :class:`ResonanceFields`.
+
+    Not in the model: hyperfine structure (the satellite lines of isotopes with a nuclear spin,
+    as Er-167 or Yb-171 and Yb-173), interactions between the ions, saturation, a width that
+    differs from line to line.
+
+    A powder takes much longer than a single crystal (2 points^2 directions; about 10 ms each for
+    16 states).
+    """
+
+    _left_out = ("hyperfine structure (the satellite lines of isotopes with a nuclear spin), "
+                 "exchange and dipolar fields between the ions, saturation, and a width that "
+                 "differs from line to line.")
+
+    def __init__(self, fields, signal, frequency: float, T: float, sigma=None, *, direction=None,
+                 unit: str = "T", width: float | None = None, width_unit: str = "mT",
+                 shape: str = "gaussian", eta: float = 0.5, derivative: bool = True,
+                 b1="perpendicular", points: int = 40, background: str | None = None,
+                 name: str = "epr_spectrum", priors=None):
+        f = _lookup(_FIELD, unit)
+        signal = _column(signal, f"{name}: the signal")
+        B = _column(fields, f"{name}: the fields", len(signal)) * f
+        if np.any(B < 0) or len(np.unique(B)) < 3:
+            raise ValueError(f"{name}: a field sweep needs at least three fields, none negative")
+        if not (_finite(frequency) and frequency > 0 and _finite(T) and T > 0):
+            raise ValueError(f"{name}: frequency (GHz) and T (K) are positive numbers, got "
+                             f"{frequency!r} and {T!r}")
+        if width_unit not in ("mT", "GHz"):
+            raise ValueError(f"{name}: the width is in 'mT' or 'GHz', not {width_unit!r}")
+        if width is not None and not (_finite(width) and width > 0):
+            raise ValueError(f"{name}: the width is a positive number, got {width!r}")
+        if shape not in ("gaussian", "lorentzian", "pseudo-voigt"):
+            raise ValueError(f"{name}: the line shape is 'gaussian', 'lorentzian' or "
+                             f"'pseudo-voigt', not {shape!r}")
+        if background not in (None, "constant", "linear"):
+            raise ValueError(f"{name}: background must be None, 'constant' or 'linear'")
+        if not (_finite(points) and points == int(points) and points >= 4):
+            raise ValueError(f"{name}: points must be a whole number of at least 4")
+        if direction is None and not isinstance(b1, str):
+            raise ValueError(f"{name}: in a powder b1 is 'perpendicular' or 'parallel'")
+        if sigma is not None and np.ndim(sigma):
+            sigma = _column(sigma, f"{name}: sigma", len(signal))
+        super().__init__(name, signal, sigma, axis=B, scale=True, priors=priors)
+        self.frequency, self.T = float(frequency), float(T)
+        self.direction = None if direction is None else _unit(direction)
+        self.shape_name, self.eta, self.derivative = shape, float(eta), bool(derivative)
+        self.b1, self.points, self._background = b1, int(points), background
+        self.width_unit = width_unit
+        self.width = None if width is None else float(width)
+        step, span = float(np.median(np.diff(np.unique(B)))), float(np.ptp(B))
+        if width is None:
+            # in mT, or in GHz with the slope of a free electron as the scale
+            per = 1e3 if width_unit == "mT" else G_S * MU_B / GHZ
+            start = float(np.clip(4 * step, span / 200, span / 20))
+            self.parameters[f"{name}.width"] = (start * per, max(step / 2, span / 4000) * per,
+                                                span / 4 * per)
+        self.notes.append(f"{name}: taken as " + ("the first derivative of the absorption "
+                          "(continuous-wave spectrometer)." if derivative else
+                          "an absorption spectrum."))
+        if width is not None:
+            self.notes.append(f"{name}: the width {self.width:g} {width_unit} is taken as the full "
+                              "width at half height of the absorption line (the peak-to-peak "
+                              "width of its derivative is 1.18 times narrower for a gaussian and "
+                              "1.73 times for a lorentzian line).")
+        if direction is None:
+            self.notes.append(f"{name}: no direction, so a powder average.")
+
+    def background(self):
+        if self._background is None:
+            return []
+        out = [("constant", np.ones(len(self.y)), -np.inf)]
+        if self._background == "linear":
+            out.append(("slope", self.axis - (self.axis.max() + self.axis.min()) / 2, -np.inf))
+        return out
+
+    def _check_powder(self, system, width: float) -> None:
+        """Say if the strongest line moves further with direction than the grid can follow."""
+        b_max = float(self.axis.max())
+        lines = rotation_pattern(system, self.frequency, np.eye(3), b_max, T=self.T,
+                                 b1=self.b1).resonances
+        strongest = [max(row, key=lambda s: s.intensity, default=None) for row in lines]
+        found = [s for s in strongest if s is not None and abs(s.slope) > 0]
+        text = None
+        if found:
+            fields = [b_max if s is None else s.B for s in strongest]
+            own = width * 1e-3 if self.width_unit == "mT" else width / np.median(
+                [abs(s.slope) for s in found])
+            need = math.ceil(3 * np.ptp(fields) / own)
+            if need > self.points:
+                text = (f": the strongest line moves by about {1e3 * np.ptp(fields):.3g} mT with "
+                        f"the direction and is {1e3 * own:.3g} mT wide, which takes {need} "
+                        f"points, not {self.points}; do not trust the errors of the parameters.")
+        self._say("powder average not converged", text)
+
+    def _spectrum(self, model, width: float) -> np.ndarray:
+        system = _spin_system(model.low(3000.0))
+        keywords = {"width_mT" if self.width_unit == "mT" else "width_GHz": width}
+        direction = (0.0, 0.0, 1.0) if self.direction is None else self.direction
+        return field_swept_spectrum(system, self.frequency, self.axis, direction, T=self.T,
+                                    shape=self.shape_name, eta=self.eta,
+                                    derivative=self.derivative, b1=self.b1,
+                                    powder=self.points if self.direction is None else None,
+                                    **keywords)
+
+    def physics(self, model, values):
+        name = f"{self.name}.width"
+        width = values.get(name, self.width)
+        if self.direction is None:
+            self._check_powder(_spin_system(model.low(3000.0)), width)
+        value = self._spectrum(model, width)
+        self._say("level: no resonance", None if np.any(value) else
+                  " of these parameters lies within the fields of the spectrum.")
+        return value, None
+
+    def curve(self, model, values: dict) -> Curve:
+        self._off_degeneracy(model)
+        y, _ = self.physics(model, values)
+        extra = self.background()
+        columns = np.array([y, *(c for _, c, _ in extra)]).T
+        name = f"{self.name}.width"
+
+        def derivative(c):
+            # central differences with fixed steps: the signal is in any unit
+            out = np.zeros((len(y), len(model.names)))
+            width = values.get(name, self.width)
+            for j, p in enumerate(model.names):
+                h = 1e-5 * max(abs(model.params.get(p, 0.0)), 1.0)
+                up, down = (self._spectrum(Model(model.hamiltonian,
+                                                 model.params | {p: model.params.get(p, 0.0) + s},
+                                                 model.names, model.k), width) for s in (h, -h))
+                out[:, j] = c[0] * (up - down) / (2 * h)
+            own = {}
+            if name in self.parameters:
+                h = 1e-5 * width
+                own[name] = c[0] * (self._spectrum(model, width + h)
+                                    - self._spectrum(model, width - h)) / (2 * h)
+            return out, own
+
+        return Curve(np.zeros(len(y)), columns, ["scale", *(t for t, _, _ in extra)],
+                     np.array([0.0, *(lo for _, _, lo in extra)]), derivative)
+
+
+def _spin_system(low) -> SpinSystem:
+    """The states of :class:`._model.Low` as a spin system, in GHz."""
+    symmetric = (low.T + low.T.swapaxes(0, 1)) / 2
+    return SpinSystem(np.diag(low.E) / GHZ, [MU_B * z / GHZ for z in low.Z],
+                      None if low.complete else -MU_B**2 * symmetric / GHZ)
+
+
 # ------------------------------------------------------------------------------ input
+
+def _finite(value) -> bool:
+    """Whether ``value`` is one finite number (not text, not a list, not None)."""
+    return (np.ndim(value) == 0 and np.asarray(value).dtype.kind in "iuf"
+            and bool(np.isfinite(value)))
+
 
 def _column(values, what: str, n: int | None = None) -> np.ndarray:
     out = np.array(values, float)

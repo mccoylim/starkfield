@@ -222,6 +222,26 @@ def refine(problem: Problem, x: np.ndarray, coarse: bool = False) -> Local:
     return replace(found, chi2=problem.chi2(found.x, found.match)) if rough else found
 
 
+def _defined(problem: Problem):
+    """``problem.residual`` for one run of least_squares. A trial point without a value (the
+    model raises ValueError there) is a failed step: its residual is infinite, and the step is
+    shortened. At the first point, the start of the run, the error is raised as it is."""
+    size = None
+
+    def residual(x, match):
+        nonlocal size
+        try:
+            out = problem.residual(x, match)
+        except ValueError:
+            if size is None:
+                raise
+            return np.full(size, np.inf)
+        size = len(out)
+        return out
+
+    return residual
+
+
 def _refine(problem: Problem, x: np.ndarray, coarse: bool) -> Local:
     if not len(problem.names):
         match = problem.match(x)
@@ -230,7 +250,7 @@ def _refine(problem: Problem, x: np.ndarray, coarse: bool) -> Local:
     tol, steps, rounds = problem.tolerances[1 if coarse else 0]
     match, seen, best = problem.match(x), set(), None
     for _ in range(rounds):
-        solution = least_squares(problem.residual, x, problem.jacobian, args=(match,),
+        solution = least_squares(_defined(problem), x, problem.jacobian, args=(match,),
                                  bounds=(problem.lo, problem.hi), x_scale="jac", method="trf",
                                  ftol=tol, xtol=tol, gtol=tol, max_nfev=steps)
         x, chi2 = solution.x, 2 * float(solution.cost)
@@ -467,11 +487,20 @@ def _one_thread_each():
             os.environ.pop(n) if value is None else os.environ.update({n: value})
 
 
+def _again(problem: Problem, solution: Local) -> Local:
+    """:func:`refine` from a solution; the solution itself where that fails."""
+    outcome = _attempt(problem, solution.x, False)
+    if isinstance(outcome, ValueError):
+        log.info("a solution was not refined further: %s", outcome)
+        return solution
+    return outcome
+
+
 def _sorted(problem: Problem, solutions: list[Local], method: str) -> Search:
     """Distinct minima, the ones close to the best chi2 refined to full accuracy."""
     lowest = min(s.chi2 for s in solutions)
     minima = _distinct(problem, [(s, 1) for s in solutions])
-    minima = _distinct(problem, [(refine(problem, s.x) if s.chi2 <= 1.1 * lowest + 10 else s, n)
+    minima = _distinct(problem, [(_again(problem, s) if s.chi2 <= 1.1 * lowest + 10 else s, n)
                                  for s, n in minima])
     return Search(minima[0][0], minima, len(solutions), method)
 

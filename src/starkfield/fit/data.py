@@ -84,10 +84,11 @@ from ..field import _find_rotation, equivalent_solutions, strength
 from ..hamiltonian import Hamiltonian
 from ..symmetry import PointGroup
 from . import _claims, _rivals
-from ._core import (Problem, Search, _collect, _distinct, central_difference, refine,
-                    search)
+from ._core import (Problem, Search, _again, _attempt, _collect, _distinct, central_difference,
+                    refine, search)
 from ._model import Model
-from .datasets import DataSet, GValues, Levels, NeutronSpectrum, OpticalSpectrum, _Spectrum
+from .datasets import (DataSet, EPRSpectrum, GValues, Levels, Lines, NeutronSpectrum,
+                       OpticalSpectrum, _Spectrum)
 from .levels import Level, LevelFit, _default_bounds, _LevelProblem
 from .result import (FitResult, _number, _plain, analyse, covariance_matrix, first_order,
                      scaled_svd)
@@ -102,6 +103,13 @@ _MOST = 4000                  # points of a spectrum above which the search uses
 _PATTERNS = 6                 # level patterns of free-line solutions that are followed with A
 _LARGE = 3.0                  # chi2 per spare point above which a set may be the wrong one
 _MISFIT = 0.05                # first guess of an unknown sigma of a curve: this part of its spread
+_DENSE = 0.2                    # Lines.crowding from which on a result warns
+_NEXT = 2e-4                  # how far the second derivatives step, relative to max(|x|, 1)
+_RESTARTS = 100                 # restarts by random steps for lines without assignment
+_TRIES = 16                     # points looked at for each; the best one is refined
+_BASES = 4                      # the best solutions that restarts start from
+_HITS = 5                        # runs that must end in a solution for it to be called the only one
+_WIDER = (3, 8)                 # times n_starts, n_screen: the further screen for such lines
 
 
 @dataclass
@@ -322,6 +330,27 @@ class _DataProblem(Problem):
         lp._cached = h.tobytes(), self.model(x).scheme
         return lp, h
 
+    _held = None                        # (x, choice of every set there), see holding
+
+    @contextmanager
+    def holding(self, x):
+        """At the points next to x, those of the numerical second derivatives of the test for a
+        minimum, every set keeps the choice between calculated lines that it makes at x: the
+        derivatives must be those of one smooth function, and with a free choice a step can
+        cross to another one. Further away the choice is made anew, since there the same places
+        in the order of the energies need not be the same states."""
+        self._clear()
+        self.residual(x)
+        self._held = np.array(x, float), {s.name: copy.copy(s.last) for s in self.data}
+        self._clear()
+        try:
+            yield
+        finally:
+            self._held = None
+            for s in self.data:
+                s.held = None
+            self._clear()
+
     # ------------------------------------------------------------ residual
     def match(self, x):
         if not self.level_problems:
@@ -340,6 +369,10 @@ class _DataProblem(Problem):
         return self._cache[s.name][1]
 
     def _solve(self, x, s: DataSet, without: int | None = None) -> _Solved:
+        if self._held is not None:
+            at, choices = self._held
+            near = np.all(np.abs(np.asarray(x, float) - at) <= _NEXT * np.maximum(np.abs(at), 1.0))
+            s.held = choices[s.name] if near else None
         curve = s.curve(self.model(x), self.own_values(x))
         if unknown := set(s.priors) - set(curve.terms):
             raise ValueError(f"{s.name}: priors for unknown terms {', '.join(sorted(unknown))}; "
@@ -1214,6 +1247,14 @@ class DataFit:
                                 else "none" if x0 is None else "start")
                 if not in_time():
                     searched = "time"
+                if any(isinstance(s, Lines) for s in work.data) and in_time():
+                    found = self._reweight(work, _reversed(work, found))
+                if _unassigned(work.data) and self._spare(work, found) and in_time():
+                    found = self._reweight(
+                        work, _further(work, found, seed, n_starts, n_screen, in_time, begin=begin,
+                                       max_seconds=max_seconds, workers=int(workers)))
+                    if not in_time():
+                        searched = "time"
             if work is not problem:
                 found = self._reweight(problem, _on_all_points(problem, work, found))
         found = _polish(problem, found)
@@ -1327,6 +1368,98 @@ class DataFit:
             if problem.same(previous.x, found.best.x):
                 break
         return found
+
+
+def _reversed(problem: _DataProblem, found: Search) -> Search:
+    """``found`` with what its best solutions lead to with the crystal field reversed (the
+    signs of all its parameters; the other parameters are kept). Line positions are
+    differences of levels: with one multiplet the reversed field has the same differences, the
+    ladder of levels turned upside down, and fits equally wherever the lines that it needs are
+    populated. Changing single signs does not lead there."""
+    new = []
+    for s, _ in found.minima[:_rivals._FROM]:
+        field = problem._fields(s.x)
+        sign = [-1.0 if n in field else 1.0 for n in problem.ham_names]
+        outcome = _attempt(problem, s.x * np.r_[sign, np.ones(len(problem.own))], False)
+        if not isinstance(outcome, ValueError):
+            new.append((outcome, 0))
+    minima = _distinct(problem, [*found.minima, *new])
+    return replace(found, best=minima[0][0], minima=minima)
+
+
+def _unassigned(sets) -> bool:
+    return any(isinstance(s, Lines) and np.any(s.assigned[:, 0] < 0) for s in sets)
+
+
+def _step_sizes(problem: _DataProblem, x: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """(smallest, largest) random step of every parameter from the solution x: its linear error;
+    and 20 % of the parameter or of the typical size of those of its rank."""
+    jacobian = problem.jacobian(x, problem.match(x))
+    error = np.sqrt(np.clip(np.diag(np.linalg.pinv(jacobian.T @ jacobian)), 0.0, None))
+    ranks: dict = {}
+    for name, value in zip(problem.names, x):
+        ranks.setdefault(name[:2], []).append(value ** 2)
+    large = 0.2 * np.array([max(abs(v), math.sqrt(np.mean(ranks[n[:2]])))
+                            for n, v in zip(problem.names, x)])
+    large = np.maximum(large, 2e-3 * (problem.hi - problem.lo))
+    return np.where((error > 0) & (error < large), error, large / 100), large
+
+
+def _refined_from(problem: _DataProblem, minima: list, x: np.ndarray) -> list:
+    """``minima`` with what a refinement from x leads to, counted if it is one of them; points
+    that stay far above the best one are not followed."""
+    outcome = _attempt(problem, x, True)
+    if isinstance(outcome, ValueError) or outcome.chi2 > 1.3 * minima[0][0].chi2 + 30:
+        return minima
+    return _distinct(problem, [*minima, (_again(problem, outcome), 1)])
+
+
+def _restarts(problem: _DataProblem, found: Search, seed: int, in_time: Callable) -> Search:
+    """``found`` after restarts by random steps from its best solutions (iterated local search):
+    of ``_TRIES`` points around one of them the best is refined. The count of the best solution
+    grows with every restart that ends there."""
+    rng = np.random.default_rng(seed)
+    minima, sizes = list(found.minima), {}
+    for i in range(_RESTARTS):
+        if not in_time():
+            break
+        base = minima[0 if i % 2 == 0 else rng.integers(min(_BASES, len(minima)))][0]
+        key = base.x.tobytes()
+        if key not in sizes:
+            sizes[key] = _step_sizes(problem, base.x)
+        small, large = sizes[key]
+        t = rng.random((_TRIES, 1))
+        points = np.clip(base.x + small ** (1 - t) * large ** t
+                         * rng.standard_normal((_TRIES, len(base.x))), problem.lo, problem.hi)
+        chi2 = np.full(_TRIES, np.inf)
+        with problem.rough():
+            for j, x in enumerate(points):
+                try:
+                    chi2[j] = problem.chi2(x)
+                except ValueError:                  # the model has no value there
+                    pass
+        minima = _refined_from(problem, minima, points[np.argmin(chi2)])
+    return replace(found, best=minima[0][0], minima=minima)
+
+
+def _further(problem: _DataProblem, found: Search, seed: int, n_starts: int, n_screen: int,
+             in_time: Callable, **limits) -> Search:
+    """What lines without assignment need on top of the usual search, since they give chi2 many
+    narrow minima side by side: the same search once more from the best points of a wider
+    screen (the usual starts are among them, but lead on to other solutions in other company),
+    then restarts by random steps, and the reversed field of where these lead. Nothing of
+    ``found`` is given up. limits : the time limit and workers of the starts."""
+    minima = found.minima
+    if in_time():
+        wide = _screen(problem, seed, _WIDER[0] * n_starts, _WIDER[1] * n_screen)
+        other = _collect(problem, np.array(wide), "multistart", None, **limits)
+        other = _rivals.rivals(problem, other, _level_starts, seed, n_screen, in_time)
+        if in_time():
+            other = _reversed(problem, other)
+        # the usual starts are counted once, as part of the wider ones
+        minima = _distinct(problem, [*((s, 0) for s, _ in minima), *other.minima])
+    found = _restarts(problem, replace(found, best=minima[0][0], minima=minima), seed, in_time)
+    return _reversed(problem, found) if in_time() else found
 
 
 def _lines_free(s: DataSet) -> DataSet:
@@ -1573,7 +1706,7 @@ def _polish(problem: _DataProblem, found: Search) -> Search:
     after a few hundred evaluations, which in a narrow valley is not the lowest point."""
     tight = problem._copy()
     tight.tolerances = ((1e-12, 200, 3), problem.tolerances[1])
-    best = refine(tight, found.best.x)
+    best = _again(tight, found.best)
     if not best.chi2 <= found.best.chi2 * (1 + 1e-12) + 1e-12:
         return found
     minima = [(best, found.minima[0][1]), *found.minima[1:]]
@@ -1681,7 +1814,10 @@ def _result(problem: _DataProblem, found: Search, searched: str,
     x, match = found.best.x, found.best.match
     notes, warnings = _said(problem, x)
     problem.n_offsets = problem.linear_count(x)
-    result = analyse(problem, found)
+    crowded = [_crowded_text(s.name, c) for s in problem.data if isinstance(s, Lines)
+               and (c := s.crowding(problem.sigma_of(s))) >= _DENSE]
+    with problem.holding(x):
+        result = analyse(problem, found)
     values = {f.name: getattr(result, f.name) for f in fields(FitResult)}
     out = DataResult(
         **values, information={}, linear={}, weak=[], notes=notes,
@@ -1742,18 +1878,76 @@ def _result(problem: _DataProblem, found: Search, searched: str,
     out.context = (found, searched, rivals, best)
     out.state = _claims.state_of(out)
     out.state_text = _claims.state_text(out, searched, out._open_text())
+    doubts = list(crowded)
+    if _unassigned(problem.data) and found.minima[0][1] < _HITS:
+        doubts.append(_rarely_text(found.minima[0][1]))
+    demoted = bool(doubts) and out.state == "single"
+    if demoted:                         # the search cannot vouch for what it found
+        out.state = "local"
+        out.state_text = " ".join(filter(None, [
+            _claims.misfit_text(out) if out.misfit else "",
+            "Fixed by the data near this solution only.", *doubts]))
+    else:
+        out.warnings += crowded
+    if out.state == "several" and any(isinstance(s, Lines) for s in problem.data) \
+            and _upside_down(problem, out.solutions):
+        out.state_text += " " + _LADDER
+    for s in problem.data:
+        if isinstance(s, EPRSpectrum) and (out.state == "failed" or s.name in out.misfit) \
+                and problem.solved(x, s).coefficients[0] <= 0:   # the scale, at its limit
+            out.state_text += (f" Is the phase of '{s.name}' inverted? The first lobe of a "
+                               "derivative, at the lowest field, is positive (an absorption "
+                               "spectrum points up); multiply the signal by -1 if not.")
     if best is not found.best:
         out.state_text = f"{_claims.not_best_text(out, best.chi2)} {out.state_text}"
     if out.state == "failed":
         out.covariance = np.full_like(out.covariance, np.nan)
     if out.misfit or out.state == "failed":         # said by the state
         out.warnings = [w for w in out.warnings if not w.startswith("chi2/dof = ")]
-    if out.misfit or out.state in ("failed", "several"):
+    if demoted or out.misfit or out.state in ("failed", "several"):
         out.warnings.insert(0, out.state_text[0].upper() + out.state_text[1:])
     out.information = _information(problem, out, jacobian, factors)
     out.linear = _linear(problem, out)
     out.warnings += _disagreement(problem, out, match)
     return out
+
+
+def _rarely_text(hits: int) -> str:
+    return (f"The search reached this solution {hits} time{'s' if hits != 1 else ''} only, "
+            "too rarely to rule out that it has missed a better one (lines without assignment "
+            "give many narrow minima). Assign the lines that you know, give start values, or "
+            "fit again with another seed and compare.")
+
+
+def _crowded_text(name: str, crowding: float) -> str:
+    return (f"{name}: the calculated lines lie close together: on average {crowding:.2f} of them "
+            "lie within one sigma either side of an observed line, counted by their density "
+            f"around it; an assigned line counts none (a warning from {_DENSE:g} on). The search "
+            "cannot tell which line is which, and another field may fit as well or better. Assign "
+            "the lines that you know, measure at a lower temperature (fewer levels are "
+            "populated), or give a smaller sigma if the positions are known better.")
+
+
+_LADDER = ("Among them are crystal fields of opposite sign, with the ladder of levels turned "
+           "upside down: line positions give differences of levels, not which end is the "
+           "bottom. A line list at a second, lower temperature, one assigned line or g values "
+           "of the ground level decide it.")
+
+
+def _upside_down(problem: _DataProblem, solutions: list) -> bool:
+    """Whether a listed solution has the crystal field of the first one reversed: parameters
+    mostly of the opposite sign, and its levels turned upside down (within 5 % of the span:
+    exact for one multiplet, approximate with more)."""
+    first, levels = problem._fields(solutions[0]["x"]), np.array(solutions[0]["levels"])
+    turned = np.sort(levels.max() - levels)
+    for other in solutions[1:]:
+        field = problem._fields(other["x"])
+        theirs = np.array(other["levels"])
+        if (len(theirs) == len(turned)           # else another pattern of degeneracies
+                and sum(first[n] * field[n] for n in first) < 0
+                and np.abs(theirs - turned).max() <= 0.05 * levels.max()):
+            return True
+    return False
 
 
 def _weak(result: DataResult) -> None:
