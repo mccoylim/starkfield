@@ -1629,6 +1629,21 @@ def test_levels_that_one_parameter_cannot_give_are_not_described():
     assert result.explained["levels"] < _claims.REMOVED and result.state == "failed"
 
 
+@pytest.mark.parametrize("rounding", [-1e-15, 1e-15])
+def test_one_spare_point_is_judged_whatever_its_rounding_error(monkeypatch, rounding):
+    """Three levels, two parameters: the sum of the leverages comes out a few 1e-16 above or below
+    two, and the misfit of such a set was not judged on one of the two sides."""
+    leverage = fitdata._DataProblem.leverage
+    monkeypatch.setattr(fitdata._DataProblem, "leverage",
+                        lambda self, x, match: leverage(self, x, match) + rounding)
+    known = {"B44": -900.0, "B60": -23.0, "B64": -512.0}
+    fit = DataFit(Hamiltonian(Ion("Yb3+", basis="multiplet"), "D2d"),
+                  [ds.Levels([0.0, 10.0, 20.0, 5000.0], 1.0)], known, free=["B20", "B40"])
+    result = fit.fit("lm", start={"B20": 400.0, "B40": -800.0})
+    assert result.dof == 1 and result.chi2 > 1000
+    assert list(result.misfit) == ["levels"] == list(result.explained)
+
+
 def test_noise_is_not_taken_for_a_model_that_fails(ytterbium):
     """Peaks twice the noise: the crystal field removes little of the sum of squares, and all of
     what the noise does not explain. The intensities then lie outside those that any field gives,

@@ -46,6 +46,8 @@
 
 ### Fixed
 
+- `DataFit`: a set with one spare point (e.g. three levels and two parameters) could be left unjudged because of a rounding
+  error, so that a fit with a very large chi2 got error bars instead of "no acceptable fit".
 - The orbital reduction factor k now applies to neutron and magnetic-dipole intensities as it does to g values and
   magnetisation, also inside a joint fit; before, they took k = 1 and said nothing. `Neutron`, `Transitions`,
   `response.perturbed` and `transition_response` take `k`. The level fit (`--certify`, `--method stages`) refuses g values

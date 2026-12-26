@@ -523,10 +523,10 @@ class _DataProblem(Problem):
 
     def _spare_rows(self, x, match):
         """(set, its residuals, spare points) of every set: points minus what the parameters have
-        taken of it."""
+        taken of it, without the rounding error of that sum: it is compared with whole numbers."""
         r, h = self.residual(x, match), self.leverage(x, match)
         for (s, n, _), part in zip(self.rows_of(), self.slices().values()):
-            yield s, r[part][:n], n - h[part][:n].sum()
+            yield s, r[part][:n], round(float(n - h[part][:n].sum()), 9)
 
     def _tau(self, s, residual) -> float:
         """Correlation of neighbouring residuals of a set; 1 for data without an axis."""
