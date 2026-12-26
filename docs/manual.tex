@@ -827,7 +827,7 @@ The data set of this example waits half a second in every evaluation and stands 
 python -m pip install .[gui]
 starkfield gui                     # or: starkfield gui project.txt
 \end{lstlisting}
-The work runs through five pages: ion and site, parameters, data, fit and result. Data files can be dropped on the window. A fit runs in a process of its own and can be stopped. The window saves a problem file, and \code{starkfield fit} repeats its fit from that file. \code{docs/gui.md} describes it.
+The work runs through six pages: ion and site, parameters, data, fit, result and prediction. Data files can be dropped on the window; questions about units and amounts (Section~\ref{sec:checks}) stand beside the data. A fit, a prediction (Section~\ref{sec:predict}) and the search for the cause of a misfit each run in a process of their own and can be stopped. The window saves a problem file, and \code{starkfield fit} repeats its fit from that file; only a time limit is not kept. The orbital reduction $k$ is held at the value typed. \code{docs/gui.md} describes the window.
 
 \section{Predicting a measurement}
 \label{sec:predict}
