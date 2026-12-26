@@ -37,9 +37,9 @@ _ALIASES = {
     "mol/m^3": "mol/m^3 mol/m3", "emuK/mol": "emuK/mol cm^3K/mol cm3K/mol",
     "m^3K/mol": "m^3K/mol m3K/mol",
     "mu_B": "mu_B muB uB µB μB µ_B mu_B/ion muB/ion µB/ion μB/ion uB/ion",
-    "J/(mol K)": "J/(molK) J/(Kmol) J/mol/K J/mole-K J/mol-K J/(mol*K) J/molK Jmol^-1K^-1 "
+    "J/(mol K)": "J/(molK) J/(Kmol) J/mol/K J/mole-K J/mol-K J/(mol*K) J/(mol·K) J/molK Jmol^-1K^-1 "
                  "J/(moleK)",
-    "mJ/(mol K)": "mJ/(molK) mJ/(Kmol) mJ/mol/K mJ/mole-K mJ/mol-K mJ/(mol*K) mJ/molK",
+    "mJ/(mol K)": "mJ/(molK) mJ/(Kmol) mJ/mol/K mJ/mole-K mJ/mol-K mJ/(mol*K) mJ/(mol·K) mJ/molK",
     "J/K": "J/K", "mJ/K": "mJ/K", "uJ/K": "uJ/K µJ/K μJ/K",
     "1/angstrom": "1/angstrom 1/A A^-1 Å^-1 1/Å angstrom^-1 Angstrom^-1",
     "deg": "deg degree degrees °", "rad": "rad",

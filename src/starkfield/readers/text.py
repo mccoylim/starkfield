@@ -62,7 +62,8 @@ _MISSING = ("", "na", "n/a", "--", "-")          # words that say: no value here
 _UNITS = set("""K mK T mT G kG Oe kOe emu A mA V mV s ms us µs ns min h Hz kHz MHz GHz THz meV eV
     cm-1 cm^-1 1/cm nm um µm Å counts cps a.u. arb.u. deg rad % Pa Torr mbar bar mg g mol J/K uJ/K
     µJ/K J/mol/K mJ/mol/K emu/g emu/mol emu/Oe muB uB µB A/m""".split())
-_BRACKET = re.compile(r"^(?P<name>.*?)(?P<gap>\s*)(?P<open>[(\[])(?P<unit>[^()\[\]]*)[)\]]$")
+_BRACKET = re.compile(r"^(?P<name>.*?)(?P<gap>\s*)(?P<open>[(\[])"
+                      r"(?P<unit>(?:[^()\[\]]|\([^()\[\]]*\))*)[)\]]$")          # also "Cp (J/(mol K))"
 _GROUPED = re.compile(r"[+-]?\d{1,3}(?:[ ,.'\u00a0\u202f]\d{3})+(?:[.,]\d+)?")   # 1,000.5
 _THREE = re.compile(r"[+-]?[1-9]\d{0,2},\d{3}")             # 1,250: one and a quarter, or 1250
 _WITH_UNIT = re.compile(r"[+-]?\d+(?:[.,]\d+)?\s*([^\d\s.,]\S*)")   # 1 T, 10K

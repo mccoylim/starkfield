@@ -6,8 +6,10 @@ import zipfile
 import numpy as np
 import pytest
 
+from starkfield._steps import canonical
 from starkfield.io import read_columns
 from starkfield.readers import detect, formats, read, read_all
+from starkfield.readers.text import name_unit
 
 
 def write(tmp_path, content, name="data.txt"):
@@ -33,6 +35,18 @@ def test_names_and_units(tmp_path, content, units):
     table = read(write(tmp_path, content))
     assert table.format == "text" and values(table) == {"Energy": [1.5, 2.5], "T": [10, 20]}
     assert tuple(table.units.values()) == units
+
+
+@pytest.mark.parametrize("title, name, unit", [
+    ("Cp (J/(mol K))", "Cp", "J/(mol K)"), ("Cp [J/(mol·K)]", "Cp", "J/(mol·K)"),
+    ("chi (a) (emu/mol)", "chi (a)", "emu/mol"), ("M(H) (emu)", "M(H)", "emu"),
+    ("J/(mol K)", "J/(mol K)", ""), ("M(H)", "M(H)", ""), ("C (J/(mol K)", "C (J/(mol K)", ""),
+])
+def test_unit_with_brackets(tmp_path, title, name, unit):
+    assert name_unit(title) == (name, unit)
+    table = read(write(tmp_path, f"T (K)\t{title}\n2\t0.5\n3\t0.7\n"))
+    assert table.units == {"T": "K", name: unit}
+    assert "mol" not in unit or canonical(unit) in ("J/(mol K)", "emu/mol")
 
 
 def test_columns_without_names(tmp_path):

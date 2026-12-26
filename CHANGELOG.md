@@ -26,6 +26,7 @@
 - `read_map(layout="matrix")` takes the x axis behind any corner (a word, blanks, "-"), logs the line if that corner is
   a word, and refuses a line above the data that it cannot use, for example a title with numbers or column names with
   digits; start such a line with `#`. Before, the first row could be lost.
+- A unit with brackets of its own is read from a column title, such as `Cp (J/(mol K))`.
 - `read_columns` no longer drops a first row that it cannot read; D exponents and quoted cells are read. A comma that may
   separate thousands is reported, not guessed.
 - Recipes name every column of the file that they do not use, and refuse an unused column of fields or of errors of the
