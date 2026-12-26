@@ -8,18 +8,20 @@ import numpy as np
 import pyqtgraph as pg
 from pyqtgraph.exporters import ImageExporter
 from PySide6.QtCore import QSize, Qt, Signal
-from PySide6.QtGui import QAction, QPainter
+from PySide6.QtGui import QAction, QColor, QPainter
 from PySide6.QtSvg import QSvgGenerator
 from PySide6.QtWidgets import QFileDialog, QGraphicsItem, QMenu, QWidget
 
 from ..field import unit_factor
-from . import style, theme
+from . import names, style, theme
 from . import widgets as w
 
 pg.setConfigOptions(antialias=True)
 QWIDGETSIZE_MAX = 2**24 - 1                             # Qt's "no limit"
 
 _SYMBOLS = ("o", "s", "t", "d", "+", "x")
+_DASHES = (Qt.PenStyle.SolidLine, Qt.PenStyle.DashLine, Qt.PenStyle.DashDotLine,
+           Qt.PenStyle.DotLine)
 
 
 def _rings(plot, x, y, c: dict, name: str | None) -> None:
@@ -34,6 +36,13 @@ class _Axis(pg.AxisItem):
 
     def boundingRect(self):
         return super().boundingRect().adjusted(-theme.XL, -theme.S, theme.XL, theme.S)
+
+    def updateAutoSIPrefix(self):
+        """Never: the label names the unit of the numbers. (pyqtgraph 0.14 scales them by 1000
+        again when the prefix is switched off a second time, as on a change of theme.)"""
+        self.autoSIPrefixScale = 1.0
+        self.labelUnitPrefix = ""
+        self.picture = None
 
     def tickStrings(self, values, scale, spacing) -> list[str]:
         return [text.replace("-", w.MINUS) for text in super().tickStrings(values, scale, spacing)]
@@ -103,6 +112,15 @@ class DataPlot(QWidget):
             top.addWidget(widget)
         layout.addLayout(top)
         layout.addWidget(self.why)
+        # lines of several multiplets on one axis: one of them, so that a splitting is seen
+        self.part = w.combo("part of the axis shown", [], None, self._show_part,
+                            "Zoom to the lines of one part of the axis")
+        self.part.setMinimumContentsLength(20)
+        self.parts = QWidget()
+        self.parts.setLayout(w.row(w.muted("Lines shown"), self.part))
+        self.parts.hide()
+        layout.addWidget(self.parts)
+        self.ranges: list = []
 
         self.low = w.line("range from", placeholder="from", tip="Lower end of the range")
         self.high = w.line("range to", placeholder="to", tip="Upper end of the range")
@@ -174,6 +192,32 @@ class DataPlot(QWidget):
         if new:
             self.select.setChecked(False)
             self.reset_view()
+        self._offer((fit or {}).get("ranges") or (series or {}).get("ranges") or [], new)
+
+    def _offer(self, ranges: list, new: bool) -> None:
+        """The choice of the part of the axis; "all" after other data are shown."""
+        if ranges == self.ranges and not new:
+            return
+        place = 0 if new else max(self.part.currentIndex(), 0)
+        self.ranges = ranges
+        self.part.blockSignals(True)
+        self.part.clear()
+        for i, words in enumerate(["all", *(words for words, _, _ in ranges)]):
+            self.part.addItem(w.symbols(words), i)
+        self.part.setCurrentIndex(place if place <= len(ranges) else 0)
+        self.part.blockSignals(False)
+        self.parts.setVisible(bool(ranges))
+        if self.part.currentIndex():
+            self._show_part(self.part.currentIndex())
+
+    def _show_part(self, index: int) -> None:
+        if not index:
+            self.reset_view()
+            return
+        _, low, high = self.ranges[index - 1]
+        full = max(h for _, _, h in self.ranges) - min(a for _, a, _ in self.ranges)
+        pad = max(0.15 * (high - low), 0.002 * full)
+        self.top.setYRange(low - pad, high + pad, padding=0)
 
     def _draw(self) -> None:
         c, series, fit = self.colours, self.series, self.fit
@@ -397,6 +441,130 @@ def write_csv(path: Path, series: dict, fit: dict | None) -> None:
         writer.writerow(header)
         for values in zip(*columns):
             writer.writerow([v if isinstance(v, str) else repr(float(v)) for v in values])
+
+
+class PredictionPlot(QWidget):
+    """One table of a prediction: a curve per solution and column, its band shaded; points where
+    the axis is a number in a list and not a quantity. Nothing is calculated here."""
+
+    def __init__(self, colours: dict, parent=None):
+        super().__init__(parent)
+        self.colours = colours
+        self.table = None                       # a Quantity of starkfield.predict
+        layout = w.column(self, 0, theme.XS)
+        self.canvas = pg.GraphicsLayoutWidget()
+        self.canvas.setAccessibleName("plot of the prediction")
+        self.canvas.setMinimumHeight(theme.PLOT_MIN)
+        self.plot = self.canvas.addPlot(row=1, col=0, axisItems=_axes())
+        self.plot.getAxis("left").setWidth(theme.AXIS_WIDTH)
+        self.plot.setMenuEnabled(False)
+        size = f"{style.font('caption').pointSizeF():.4g}pt"
+        self.legend = pg.LegendItem(colCount=3, labelTextSize=size)      # never on the data
+        self.canvas.addItem(self.legend, row=0, col=0)
+        self.plot.legend = self.legend
+        self.legend.setFlag(QGraphicsItem.GraphicsItemFlag.ItemIgnoresTransformations, False)
+        self.canvas.ci.layout.setRowStretchFactor(0, 0)
+        self.canvas.ci.layout.setAlignment(self.legend, Qt.AlignmentFlag.AlignLeft)
+        layout.addWidget(self.canvas, 1)
+        self.unnamed = w.muted("")                  # why there is no legend, if so
+        self.unnamed.hide()
+        layout.addWidget(self.unnamed)
+        self.restyle(colours)
+
+    def restyle(self, c: dict) -> None:
+        self.colours = c
+        self.canvas.setBackground(c["surface"])
+        _style(self.plot, c)
+        self.legend.setLabelTextColor(c["text"])
+        self._draw()
+
+    def show_table(self, table) -> None:
+        self.table = table
+        self._draw()
+        if table is not None:
+            self.plot.enableAutoRange()
+            self.plot.autoRange(padding=0.04)
+
+    def _draw(self) -> None:
+        c, q = self.colours, self.table
+        self.plot.clear()
+        self.legend.clear()
+        if q is None:
+            return
+        points = q.axis_name == "direction" or len(q.axis) < 3
+        entries = len(q.columns) * len(q.curves)
+        named = 1 < entries <= theme.LEGEND_MOST
+        styles = names.curve_styles(len(q.columns), len(q.curves), len(c["series"]),
+                                    len(_DASHES))
+        for s, (solution, curve) in enumerate(q.curves.items()):
+            for j, column in enumerate(q.columns):
+                colour, dash = c["series"][styles[s, j][0]], styles[s, j][1]
+                name = column if len(q.curves) == 1 else f"{column}, {solution}"
+                if len(q.columns) == 1 and len(q.curves) > 1:
+                    name = solution
+                name = w.symbols(names.from_one(name)) if named else None
+                y = curve["values"][:, j]
+                pen = pg.mkPen(colour, width=theme.LINE_MODEL, style=_DASHES[dash])
+                if curve["lower"] is not None:
+                    self._band(q.axis, curve["lower"][:, j], curve["upper"][:, j], colour, points)
+                if points:
+                    self.plot.plot(q.axis, y, pen=None, symbol=_SYMBOLS[dash],
+                                   symbolSize=theme.MARKER, symbolBrush=colour,
+                                   symbolPen=pg.mkPen(colour), name=name)
+                else:
+                    self.plot.plot(q.axis, y, pen=pen, name=name, connect="finite")
+        self.legend.setVisible(named)
+        self.unnamed.setText(names.unnamed_note(styles))
+        self.unnamed.setVisible(entries > theme.LEGEND_MOST)
+        self.legend.setColumnCount(min(3, max(1, len(self.legend.items))))
+        self.legend.layout.invalidate()
+        self.legend.setMaximumWidth(self.legend.layout.effectiveSizeHint(
+            Qt.SizeHint.PreferredSize).width() + theme.S)
+        for limit in (self.legend.setMinimumHeight, self.legend.setMaximumHeight):
+            limit(-1 if named else 0)
+        self.canvas.ci.layout.setRowMaximumHeight(0, QWIDGETSIZE_MAX if named else 0)
+        unit = f" ({q.axis_unit})" if q.axis_unit else ""
+        _label(self.plot, "bottom", w.symbols(q.axis_name + unit), c)
+        words = names.AXIS_WORDS.get(q.quantity, q.quantity)
+        _label(self.plot, "left", w.symbols(f"{words} ({q.unit})" if q.unit else words), c)
+
+    def _band(self, x, low, high, colour: str, points: bool) -> None:
+        """The band between ``low`` and ``high``, over the stretches where both are numbers."""
+        if points:
+            good = np.isfinite(low) & np.isfinite(high)
+            self.plot.addItem(pg.ErrorBarItem(x=x[good], y=low[good], height=None,
+                                              top=(high - low)[good], bottom=0 * low[good],
+                                              pen=pg.mkPen(colour, width=theme.LINE)))
+            return
+        good = np.isfinite(low) & np.isfinite(high)
+        edges = np.flatnonzero(np.diff(np.concatenate(([0], good.astype(int), [0]))))
+        for start, stop in zip(edges[::2], edges[1::2]):
+            if stop - start < 2:
+                continue
+            curves = [pg.PlotCurveItem(x[start:stop], part[start:stop], pen=None)
+                      for part in (low, high)]
+            fill = QColor(colour)
+            fill.setAlpha(theme.BAND_ALPHA)
+            self.plot.addItem(pg.FillBetweenItem(*curves, brush=pg.mkBrush(fill)))
+
+    def export(self, path: str | Path) -> None:
+        """SVG or PNG, by the ending of ``path``, in the light colours."""
+        path = Path(path)
+        if self.table is None:
+            raise ValueError("there is no picture to save")
+        before = self.colours
+        self.restyle(theme.colours("light"))
+        try:
+            if path.suffix.lower() == ".svg":
+                write_svg(self.canvas, path)
+            else:
+                exporter = ImageExporter(self.canvas.scene())
+                exporter.parameters()["width"] = max(int(exporter.parameters()["width"]),
+                                                     theme.EXPORT_WIDTH)
+                if not exporter.export(str(path), toBytes=True).save(str(path)):
+                    raise ValueError(f"{path.name} could not be written")
+        finally:
+            self.restyle(before)
 
 
 def _spread(values: list[float], gap: float) -> list[float]:

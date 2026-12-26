@@ -403,8 +403,8 @@ def test_emission_is_per_nm(tmp_path):
     lines = Recipe.load("peak_list").filled(T=1.0)
     listed = write(tmp_path, "d.csv", "wavelength (nm)", [(1000,)])
     assert lines.filled(energy_unit="nm_air").apply(listed).y[0] == pytest.approx(9997.26, abs=0.05)
-    refused(lines.filled(energy_unit="meV"), listed, "leave energy_unit out")
-    refused(lines.filled(energy_unit="meV"), nm_air, "leave energy_unit out")
+    refused(lines.filled(energy_unit="meV"), listed, "do not state another one (energy_unit=")
+    refused(lines.filled(energy_unit="meV"), nm_air, "do not state another one (energy_unit=")
     in_air = Recipe.load("emission").filled(T=10.0, upper="2F5/2", medium="air", energy_unit="nm_air")
     assert in_air.apply(air).x[0] < 1e4
 
@@ -526,7 +526,7 @@ def test_ignore_a_column_in_use(tmp_path):
     refused(recipe.filled(ignore="error"), path, "'Hext'")          # other columns still checked
     data = recipe.filled(ignore="error,Hext").apply(path)
     assert not data.known and any("sigma is estimated" in line for line in data.history)
-    refused(recipe.filled(ignore="energy"), path, "needs that column")
+    refused(recipe.filled(ignore="energy"), path, "cannot be left out")
     triple = Recipe.load("triple_axis").filled(T=10.0, Q=1.5, ignore="M1")
     data = triple.apply(scan(tmp_path, names="EN CNTS M1", rows=[(5, 10, 1), (6, 40, 4)]))
     assert data.y.tolist() == [10, 40] and any("not divided" in s for s in data.history)

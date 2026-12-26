@@ -5,7 +5,8 @@ pip install ".[gui]"      # in the folder of the starkfield sources; it is not o
 starkfield gui                    # or: starkfield gui project.json
 ```
 
-The list on the left is the order of the work: ion and site, parameters, data, fit, result. A mark
+The list on the left is the order of the work: ion and site, parameters, data, fit, result,
+prediction. A mark
 and a few words under each line say whether it is complete, needs input or carries a warning
 (point at the line for the whole sentence). The
 page in the middle shows the chosen line, the panel on the right holds its settings. The program
@@ -52,12 +53,24 @@ does nothing that the package cannot do: what it saves is a problem file, and
    file nor the recipe says it.
 
    ![A neutron spectrum with the fit and its residuals](figures/gui_data.png)
+   While data are added or changed the package is asked, in the background, whether something
+   about them looks wrong (a unit, a sample mass, the ion). What it asks stands on the page of the
+   data set and on "Data", with a button that leads to the entry where one answers it. Nothing is
+   changed for you and a question never stops a fit. A set of lines of several multiplets has a
+   choice "Lines shown", so that the splitting of one in a field can be seen.
+
+   **Ion and site** also holds the orbital reduction factor k (1 for a free ion; held at the
+   value typed, it is not fitted) and, for a point group whose axes can be set in two ways, the
+   choice of the setting. A project that writes the group as `-42m`, `312` and so on keeps that
+   name until you choose another.
 4. **Parameters**: only those that the point group allows. Each is free, fixed or tied; values and
    bounds can be shown in cm^-1, meV, K, GHz or THz and in the starkfield, Carnall, Stevens or
    A<sub>n</sub><sup>m</sup> convention.
 5. **Fit** (F5): runs in a process of its own with its progress shown; Esc stops it. The page
    shows the command line of the same fit. Level energies alone are fitted like any other data.
    Method, seed and number of starts belong to the project and are saved with it (key `search`).
+   With multiple starts a time limit in seconds can be given; it is not saved with the project.
+   A fit that the limit stopped before it was finished says "not finished".
 6. **Result**: first, with an icon, what the fit claims about its parameters (determined, not
    determined, several solutions, or no acceptable fit), then the warnings. What was assumed is on the
    tab "Assumptions".
@@ -87,6 +100,28 @@ does nothing that the package cannot do: what it saves is a problem file, and
 
    ![What each data set determines](figures/gui_result.png)
 
+   If other parameter sets give the same calculated values as the one in the table (fields of
+   other signs, for example), a line beside the table says how many and which parameters differ.
+
+   **When the model misses the data**, "Look for the cause of the misfit" tries known mistakes
+   (units, amounts, the ion) on the data and fits again, for up to two minutes; Stop or Esc ends
+   it. Causes that the data cannot tell apart are listed as equal choices. The tab "Misfit
+   cause" always says what such a search cannot recognise, and nothing in the project changes.
+
+7. **Prediction** (Ctrl+6): what the parameters give for a measurement, for every quantity that
+   `starkfield predict` knows. Choose the quantity and its conditions on the right; only those that
+   the quantity uses are shown. Before a fit the start parameters are used and there is no band.
+   After a fit the band comes from the errors, with one curve per listed solution, and the page
+   says, as `predict` does, what is not fixed by the data. Solutions are counted from 1, as on the
+   Result page (the CSV files count them from 0, as `predict` does). More than 12 curves have no
+   legend, and a line under the plot says so. The calculation runs in a process of its
+   own; Stop or Esc ends it. The curves can be saved as CSV files (those of
+   `starkfield predict -o FOLDER`) or as a picture, and be put into the report of the fit (if the
+   ticked prediction cannot go in, for example because its numbers are old, the window says that the
+   report was written without it). The
+   conditions are kept in a file beside the project (`project.prediction.json`), not in the
+   project file.
+
 ## Good to know
 
 - What you type is never thrown away. Saving, fitting, exporting, undoing, changing the page, the
@@ -103,7 +138,7 @@ does nothing that the package cannot do: what it saves is a problem file, and
   result is in no report (the project file holds no results). Saving asks before it replaces a
   project file that was changed outside the window.
 - Every change can be undone (Ctrl+Z, Ctrl+Y), also after saving, except the method, seed and
-  number of starts of the search. Ctrl+1 to Ctrl+5 go to the five
+  number of starts of the search. Ctrl+1 to Ctrl+6 go to the six
   parts.
 - A plot is exported as SVG, PNG or CSV (the numbers: x, observed, sigma, calculated).
 - The window and the HTML report use the font Source Sans 3, which comes with the package (the

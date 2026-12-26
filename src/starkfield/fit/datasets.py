@@ -60,7 +60,7 @@ __all__ = ["DataSet", "Curve", "kind", "kinds", "Levels", "OpticalSpectrum", "Ne
            "Magnetization", "Susceptibility", "HeatCapacity", "GValues", "ResonanceFields",
            "Lines", "EPRSpectrum"]
 
-_FIELD = {"T": 1.0, "mT": 1e-3, "G": 1e-4, "Oe": 1e-4}
+_FIELD = {"T": 1.0, "mT": 1e-3, "G": 1e-4, "Oe": 1e-4, "kOe": 0.1, "kG": 0.1}
 EPR_GHZ = (0.1, 1000.0)     # microwave frequencies outside are asked about (check.advice)
 EPR_MOST = 20000.0          # and above this one (GHz) refused
 #: emu/mol per mu_B per tesla and ion.
@@ -1051,7 +1051,7 @@ class Magnetization(_Bulk):
 
     B, T : one value or one per point. M : in ``unit``: "mu_B" (per ion), "emu/mol" (per mole of
     the ion), "emu/g" or "A m^2/kg" (with ``molar_mass``, g per mole of the ion). field_unit:
-    "T", "mT", "Oe", "G". direction : of the field in the crystal frame, "x", "y", "z" or a vector,
+    "T", "mT", "Oe", "G", "kOe", "kG". direction : of the field in the crystal frame, "x", "y", "z" or a vector,
     with M along it; None for a powder. quadrature : None, the powder grid refines itself until it
     is good to well below sigma (else the result warns); a number fixes it. scale : fit a factor
     (unknown amount of ions). chi0 : fit a linear term chi0 B (chi0 in mu_B per ion and tesla),
@@ -1367,7 +1367,7 @@ class GValues(DataSet):
 class ResonanceFields(DataSet):
     """EPR line fields against the direction of the field, at one microwave frequency.
 
-    fields : resonance fields in ``unit`` ("T", "mT", "G", "Oe"). directions : of B, one per field
+    fields : resonance fields in ``unit`` ("T", "mT", "G", "Oe", "kOe", "kG"). directions : of B, one per field
     or one for all. frequency : GHz. T : K. Each observed field is compared with the nearest
     calculated resonance (:func:`~starkfield.epr.resonance_fields`) whose intensity is at least
     1e-3 of the strongest in that direction; a field without any counts as ``b_max`` (default 1.5
@@ -1436,7 +1436,7 @@ class Lines(DataSet):
 
     energy : the line positions, positive, in ``unit``: "cm^-1", "meV", "K", "THz", "GHz", "nm"
     (vacuum) or "nm_air"; sigma in the same unit, None to estimate one for all. B : strength of the
-    field of each line in ``field_unit`` ("T", "mT", "G", "Oe"), one number or one per line; None:
+    field of each line in ``field_unit`` ("T", "mT", "G", "Oe", "kOe", "kG"), one number or one per line; None:
     zero field. directions : of B in the crystal frame, "x", "y", "z" or a vector, one for all or
     one per line. kind : "absorption" or "emission". initial : absorption only from this multiplet
     or window (lo, hi) in cm^-1 above the ground state. upper : the multiplet or window of the
@@ -1831,7 +1831,7 @@ class EPRSpectrum(DataSet):
     """One field-swept EPR curve at one microwave frequency, calculated by
     :func:`~starkfield.epr.field_swept_spectrum` with a fitted scale.
 
-    fields : in ``unit`` ("T", "mT", "G", "Oe"), not negative. signal : any unit. frequency : GHz.
+    fields : in ``unit`` ("T", "mT", "G", "Oe", "kOe", "kG"), not negative. signal : any unit. frequency : GHz.
     T : K. direction : of B in the crystal frame, "x", "y", "z" or a vector; None: a powder, with
     ``points`` Gauss points in cos(theta) and twice as many in phi (the result warns if the lines
     move too far with direction for that). width : full width of every line at half height of the

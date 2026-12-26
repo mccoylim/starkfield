@@ -16,16 +16,17 @@ import pytest
 from gui_data import (MH_VALUES, TRUTH, ascending_file, full_start, levels, lines_file, multivu,
                       neutron, sweep_file)
 
-from starkfield import io, report
+from starkfield import check, io, report
 from starkfield.recipe import Recipe, library
 from starkfield.cli import main
 from starkfield.field import convert
 from starkfield.fit import datasets
 from starkfield.fit import _claims
 from starkfield.fit.data import DataFit
-from starkfield.gui import job, names, state, theme
+from starkfield.gui import forecast, job, names, state, theme
 from starkfield.gui.state import Session
 from starkfield.magnetism import susceptibility
+from starkfield.predict import QUANTITIES, predict
 
 
 def finish(session, seconds=120):
@@ -1248,3 +1249,505 @@ def test_the_report_draws_each_curve_in_the_colour_of_its_points(two_multiplets,
     # the legend stands above the axes: it covers no curve
     drawn[0].canvas.draw()
     assert top.get_legend().get_window_extent().y0 >= top.get_window_extent().y1 - 1
+
+
+# ---------------------------------------------------------------- prediction
+
+def calculate(session, seconds=120):
+    """Predict and wait; the last event."""
+    session.start_prediction()
+    end = time.time() + seconds
+    while time.time() < end:
+        if (event := session.poll_prediction()) in ("done", "error"):
+            return event
+        time.sleep(0.05)
+    session.stop_prediction()
+    raise AssertionError("the prediction did not end")
+
+
+def test_every_quantity_has_its_words_and_takes_its_conditions():
+    """The table of the window is that of predict: each start value is taken, none is missing,
+    and every other condition is one that predict refuses for that quantity."""
+    assert list(names.QUANTITIES) == list(QUANTITIES) == list(forecast.USES)
+    problem = io.parse_problem("ion Yb3+\nbasis multiplet\ngroup D2d\n[parameters]\nB20 400\n"
+                               "B40 -800\nB44 -900\nB60 -23\nB64 -512")
+    levels_ = [("2F7/2", 0.0, 500.0), ("2F5/2", 10300.0, 10800.0)]
+    one = {"T": [5.0], "B": [1.0], "field": [0.1], "direction": ["z"], "window": [1.0, 2.0],
+           "resolution": [1.0], "gamma": [0.1], "Ei": [80.0], "Q": [1.0], "upper": "2F5/2",
+           "intensity": {"A2_2": 1e-9}, "pol": "pi", "frequency": [9.5], "plane": ("z", "x"),
+           "angles": [0.0]}
+    for quantity, uses in forecast.USES.items():
+        typed = forecast.start_values(quantity, {}, None, levels_)
+        assert set(typed) <= set(uses), quantity
+        if quantity not in ("absorption", "emission", "neutron"):
+            predict(problem, [quantity], **forecast.arguments(quantity, typed, None))
+        for key in set(one) - set(uses):
+            given = forecast.arguments(quantity, typed, None) | {key: one[key]}
+            with pytest.raises(ValueError, match="only used for"):
+                predict(problem, [quantity], **given)
+
+
+def test_typed_conditions_are_read_as_predict_takes_them():
+    read = forecast.arguments("lines", {"B": "0:1:0.5", "direction": "x, z; 1,1,0",
+                                        "window": "1, 9", "unit": ""}, None)
+    assert read == {"B": [0.0, 0.5, 1.0], "direction": ["x", "z", "1,1,0"], "window": [1.0, 9.0]}
+    read = forecast.arguments("epr", {"plane": "z, x", "frequency": "9.5"}, None)
+    assert read["plane"] == ("z", "x")
+    read = forecast.arguments("absorption", {"intensity": "A2_2 = 1e-9; A4_2=2e-10",
+                                             "pol": "isotropic"}, state._named_values)
+    assert read == {"intensity": {"A2_2": 1e-9, "A4_2": 2e-10}}
+    with pytest.raises(ValueError, match="goes nowhere"):
+        forecast.arguments("chi", {"T": "10:2:1"}, None)
+
+
+def test_a_prediction_before_a_fit_has_no_band_and_says_so(tmp_path):
+    session = neutron_session(tmp_path)
+    session.set_prediction(quantity="chiT")
+    assert session.prediction_source()[0] == "project"
+    assert "no band" in session.prediction_source()[1]
+    assert calculate(session) == "done"
+    found = session.prediction
+    assert any(note.startswith("No band") for note in found.notes)
+    curve = found["chiT"].curves["solution 0"]
+    assert curve["lower"] is None
+    assert not session.prediction_stale
+    session.set_prediction(key="T", text="2, 10")
+    assert "changed" in session.prediction_stale
+    with pytest.raises(ValueError, match="No file is written"):
+        session.save_prediction_csv(tmp_path / "out")
+    assert calculate(session) == "done"
+    assert list(session.prediction["chiT"].axis) == [2.0, 10.0]
+
+
+def test_a_refusal_of_predict_is_kept_word_for_word(tmp_path):
+    session = Session()
+    session.new("neutron")                              # no parameter has a value
+    session.set_prediction(quantity="magnetization")
+    assert calculate(session) == "error"
+    problem = session.problem()
+    with pytest.raises(ValueError) as said:
+        predict(problem, ["magnetization"], T=[2.0], B=[0.0])
+    assert session.prediction_error == str(said.value)
+    assert session.status()["predict"][1] == "refused"
+
+
+def test_file_to_fit_to_prediction_to_csv_as_from_python(tmp_path):
+    session = neutron_session(tmp_path)
+    session.start_fit(method="lm")
+    assert finish(session) == "done"
+    session.set_prediction(quantity="chiT")
+    session.set_prediction(key="T", text="2:300:50")
+    session.set_prediction(in_report=True)
+    assert session.prediction_source()[0] == "result"
+    assert calculate(session) == "done"
+    written = session.save_prediction_csv(tmp_path / "window")
+    direct = predict(session.result, ["chiT"], T=np.arange(2.0, 300.1, 50.0))
+    expected = direct.to_csv(tmp_path / "python")
+    assert [p.name for p in written] == [p.name for p in expected]
+    for a, b in zip(written, expected):
+        assert a.read_bytes() == b.read_bytes(), a.name
+    assert direct["chiT"].curves["solution 0"]["lower"] is not None
+    with pytest.raises(FileExistsError):
+        session.save_prediction_csv(tmp_path / "window")
+    page = (session.write_report(tmp_path / "r.html")[0]).read_text(encoding="utf-8")
+    assert "Prediction from this fit" in page
+    # changed entries: the report does not hold old numbers, and says why
+    session.set_prediction(key="T", text="3")
+    assert session.report_prediction()[0] is None and "changed" in session.report_prediction()[1]
+    page = session.write_report(tmp_path / "r.html", overwrite=True)[0].read_text("utf-8")
+    assert "Prediction from this fit" not in page
+
+
+def test_the_conditions_are_kept_beside_the_project(tmp_path):
+    session = neutron_session(tmp_path)
+    path = session.save(tmp_path / "p.json")
+    assert not (tmp_path / "p.prediction.json").exists()          # nothing to keep
+    session.set_prediction(quantity="chi")
+    session.set_prediction(key="field", text="0.1")
+    session.set_prediction(in_report=True)
+    assert session.dirty
+    session.save()
+    assert not session.dirty and (tmp_path / "p.prediction.json").exists()
+    other = Session()
+    other.open(path)
+    assert other.prediction_quantity == "chi" and not other.dirty
+    assert other.prediction_values()["field"] == "0.1"
+    assert other.prediction_settings["in_report"]
+
+
+def test_a_file_of_another_program_beside_the_project_is_not_replaced(tmp_path):
+    (tmp_path / "p.prediction.json").write_text('{"mine": 1}', encoding="utf-8")
+    session = neutron_session(tmp_path)
+    session.set_prediction(quantity="chi")
+    session.save(tmp_path / "p.json")
+    assert "not saved" in session.prediction_note
+    assert (tmp_path / "p.prediction.json").read_text(encoding="utf-8") == '{"mine": 1}'
+
+
+def test_the_warning_on_the_axis_setting_is_said_once(tmp_path):
+    session = Session()
+    session.new("optical")                              # "D2d": the setting is not stated
+    for name, value in TRUTH.items():
+        session.set_value(name, value)
+    session.set_site(ion="Yb3+")                        # both multiplets: a window
+    session.set_prediction(quantity="absorption")
+    session.set_prediction(key="intensity", text="A222i = 1e-9")
+    assert calculate(session) == "done"
+    said = [state.package_warning(t) for t in session.prediction_warnings()
+            if "axis setting" in t]
+    assert len(said) == 1 and said[0].endswith("under Ion and site.")
+
+
+# ---------------------------------------------------------------- advice and explain
+
+def test_questions_of_advice_and_where_their_answers_are(tmp_path):
+    session = Session()
+    session.new("magnetometry")
+    for name, value in TRUTH.items():
+        session.set_value(name, value)
+    entry, data = state.make_entry(session.doc, session.folder, multivu(tmp_path / "mh.dat"),
+                                   "mh", "qd_mh", MH_VALUES | {"mass": 0.012})   # mg for g
+    session.add_entry(entry)
+    messages = state.advise(session.doc, session.folder, [data])
+    asked = state.questions_for(messages, "mh")
+    assert asked and "mass" in " ".join(asked)
+    assert not state.general_questions(messages, session.names) or all(
+        "'mh'" not in q for q in state.general_questions(messages, session.names))
+    table = session.load("mh").table
+    targets = [t for q in asked for t in state.advice_targets(session.entry("mh"), table, q)]
+    assert ("Go to the sample mass", "set", "mass of step molar", "molar") in targets
+    before = copy.deepcopy(session.doc)
+    assert session.doc == before and session.blockers() == []      # a question blocks no fit
+
+
+def test_choices_of_explain_are_shown_as_equals():
+    causes = [check._Cause(100.0, ["mh"], "the field is in kOe, not tesla", {}, {}),
+              check._Cause(110.0, ["mh"], "the field is in mT, not tesla", {}, {})]
+    data = [datasets.Magnetization(np.ones(3), np.ones(3), 2.0, name="mh")]
+    (said,) = check._cause_texts(causes, data, stopped=False)
+    head, choices, tail = state.explain_choices(said)
+    assert head.endswith("either:") and len(choices) == 2
+    assert choices[0].startswith("(1) ") and choices[1].startswith("(2) ")
+    assert "kOe" in choices[0] and "mT" in choices[1]
+    assert tail.startswith("The data were not changed")
+    for part in choices:                               # no word of explain is changed
+        assert part[4:] in said
+    assert state.explain_choices("Nothing was tried.") == ("Nothing was tried.", [], "")
+
+
+def misfit_session(folder) -> Session:
+    """A fit that misses the magnetisation, a wrong molar mass."""
+    session = neutron_session(folder)
+    session.remove_data("mh")
+    entry, _ = state.make_entry(session.doc, session.folder, folder / "mh.dat", "mh", "qd_mh",
+                                MH_VALUES | {"molar_mass": 390.0})
+    session.add_entry(entry)
+    session.start_fit(method="lm")
+    assert finish(session) == "done" and session.result.misfit
+    return session
+
+
+def test_explain_in_a_process_and_stopped(tmp_path):
+    session = misfit_session(tmp_path)
+    session.start_explain()
+    with pytest.raises(ValueError, match="stop it first"):
+        session.start_explain()
+    session.stop_explain()
+    assert not session.explaining_now and session.explanation is None
+    assert "stopped" in session.explain_error
+    session.start_explain()                              # the window can go on
+    end = time.time() + 300
+    while session.poll_explain() not in ("done", "error") and time.time() < end:
+        time.sleep(0.05)
+    assert session.explanation and check._CANNOT in session.explanation
+    session.set_value("B44", -901.0)
+    with pytest.raises(ValueError, match="changed since this fit"):
+        session.start_explain()
+
+
+# ---------------------------------------------------------------- k, groups, equivalents, limit
+
+def test_k_is_held_at_the_value_typed():
+    session = Session()
+    session.new("neutron")
+    for name, value in TRUTH.items():
+        session.set_value(name, value)
+    before = state.calculated_levels(session.problem(), session.problem().params())
+    session.set_site(k=0.9)
+    assert session.problem().k == 0.9
+    after = state.calculated_levels(session.problem(), session.problem().params())
+    assert [v["energy"] for v in before] == [v["energy"] for v in after]    # no field: the same
+    with pytest.raises(ValueError, match="1.5"):
+        session.set_site(k=2.0)
+
+
+@pytest.mark.parametrize("written, group, shown, present", [
+    ("-42m", "D2d", "D2d", "-42m|"), ("D2d", "D2d", "D2d", "D2d|"),
+    ("-4m2", "D2d", "D2d", "D2d|mirror"), ("312", "D3", "D3", "312|"),
+    ("31m", "C3v", "C3v", "31m|")])
+def test_a_written_group_shows_the_group_it_means(written, group, shown, present):
+    assert state.group_shown(written) == shown
+    choices, chosen = state.setting_choices(written, None)
+    assert chosen == present and chosen in [key for _, key in choices]
+    session = Session()
+    session.new("neutron")
+    session.set_site(group=written)
+    assert session.problem().group == written                   # the written name stays
+    for _, key in choices:
+        session.set_site(**state.setting_of(key))               # each choice can be taken
+
+
+def test_other_parameter_sets_are_named_with_what_differs(tmp_path):
+    session = neutron_session(tmp_path)
+    for name in ("B44", "B64"):
+        session.set_status(name, "free")
+    session.start_fit(method="lm")
+    assert finish(session) == "done"
+    result = session.result
+    assert result.equivalents
+    said = state.equivalent_note(result)
+    assert "other parameter set" in said.lower() and "B44" in said and "B64" in said
+    page = session.write_report(tmp_path / "r.html")[0].read_text(encoding="utf-8")
+    assert "same calculated values" in page
+
+
+def test_the_time_limit_is_on_the_command_line():
+    options = {"method": "multistart", "seed": 0, "max_seconds": 30.0}
+    assert state.command_text("p.json", options) == \
+        "starkfield fit p.json --method multistart --seed 0 --max-seconds 30.0"
+    assert "max_seconds=30.0" in state.script_text("p.json", options)
+    assert names.plain("give a larger max_seconds") == "give a longer time limit"
+
+
+def test_a_stopped_fit_reads_not_finished():
+    """With a stub: the window reads the mark of the package, which the clock sets."""
+    assert state.no_fit(SimpleNamespace(stopped=True)).startswith("not finished")
+    assert state.no_fit(SimpleNamespace(stopped=False)) == state.STATES["failed"][0]
+
+
+# ---------------------------------------------------------------- refusals in plain words
+
+def test_field_in_kilo_oersted_is_read_as_a_field(tmp_path):
+    rows = "".join(f"{e:.4f},{B},z\n" for e, B in ((100.0, 10), (200.0, 20), (300.0, 30)))
+    file = tmp_path / "l.csv"
+    file.write_text("energy (cm^-1),field (kOe),direction\n" + rows, encoding="utf-8")
+    info = state.inspect_file(file)
+    assert state.suggest_kind(info.tables[0])[0] == "lines"
+    session = Session()
+    session.new("neutron")
+    _, data = state.make_entry(session.doc, None, file, "l", "zeeman_lines", {"T": 5.0})
+    assert list(data.B) == [1.0, 2.0, 3.0]
+
+
+def test_recipe_descriptions_name_no_options():
+    for name in library():
+        text = Recipe.load(name).description
+        assert not re.search(r"\b[A-Za-z_]+=", text), name
+        assert "molar_mass" not in text and "Q_min" not in text, name
+
+
+def test_an_unknown_multiplet_names_only_the_nearest(tmp_path):
+    file = tmp_path / "e.csv"
+    file.write_text("wavelength (nm),intensity (counts)\n" + "".join(
+        f"{900 + i},{i}\n" for i in range(60)), encoding="utf-8")
+    session = Session()
+    session.new("optical")
+    with pytest.raises(ValueError) as error:
+        state.make_entry(session.doc, None, file, "e", "emission",
+                         {"T": 10.0, "upper": "4I14/2", "medium": "vacuum"})
+    said = str(error.value)
+    assert "nearest names" in said and "others" in said and said.count("/2") <= 6
+    assert said.endswith("(upper=...)")
+    assert "see the entry" in state.in_window(said)
+
+
+def test_line_parts_let_one_multiplet_be_seen():
+    data = datasets.Lines([10300.0, 10305.0, 20000.0, 20011.0], B=[1.0, 2.0, 1.0, 2.0],
+                          directions="z", T=5.0, sigma=0.5)
+    parts = state.line_ranges(data)
+    assert [(low, high) for _, low, high in parts] == [(10300.0, 10305.0), (20000.0, 20011.0)]
+
+
+# ---------------------------------------------------------------- questions and their buttons
+
+def test_a_question_on_two_sets_stands_on_both_and_once_on_the_data():
+    names_ = ["a", "b", "it's and 'x'"]
+    both = "'a' and 'b' hold the same data. They count twice."
+    one = "'it's and 'x'': all 5 values are 1."
+    alone = "the given crystal-field parameters split the ground multiplet."
+    messages = [both, one, alone]
+    assert state.questions_for(messages, "a", names_) == [both]
+    assert state.questions_for(messages, "b", names_) == [both]
+    assert state.questions_for(messages, "it's and 'x'", names_) == ["All 5 values are 1."]
+    assert state.general_questions(messages, names_) == [
+        "The given crystal-field parameters split the ground multiplet."]
+    assert state.data_questions(messages, names_) == [
+        both, "it's and 'x': All 5 values are 1.",
+        "The given crystal-field parameters split the ground multiplet."]
+
+
+_X = np.arange(1.0, 13.0)
+_T = np.linspace(2.0, 300.0, 12)
+_SIGNAL = np.sin(1.7 * _X)
+_FIELD_LABEL = "Unit of the field"
+_AMOUNT = ["mass of step molar", "molar_mass of step molar"]
+_IONS = "ions of step molar"
+
+#: (kind, data, {argument: column}, {column: unit}, options, words of the sentence,
+#:  the entries that its buttons lead to)
+_ADVICE = [
+    # M(H): the moment, its unit stated by the file or not
+    ("magnetization", datasets.Magnetization([1.0, 3.0, 5.0], [500.0, 900.0, 1100.0], 2.0),
+     {"M": "m", "B": "H"}, {"m": "", "H": "T"}, {}, "the moment reaches",
+     ["unit of m", *_AMOUNT, _IONS]),
+    ("magnetization", datasets.Magnetization([1.0, 3.0, 5.0], [500.0, 900.0, 1100.0], 2.0),
+     {"M": "m", "B": "H"}, {"m": "emu", "H": "T"}, {}, "the moment reaches", [*_AMOUNT, _IONS]),
+    # the field: a column without a unit, one with a unit, none
+    ("magnetization", datasets.Magnetization([200.0, 400.0, 600.0], [0.5, 0.9, 1.1], 2.0),
+     {"M": "m", "B": "H"}, {"m": "", "H": ""}, {}, "oersted, gauss or mT", ["unit of H"]),
+    ("magnetization", datasets.Magnetization([200.0, 400.0, 600.0], [0.5, 0.9, 1.1], 2.0),
+     {"M": "m", "B": "H"}, {"m": "", "H": "Oe"}, {}, "oersted, gauss or mT", []),
+    ("magnetization", datasets.Magnetization([200.0, 400.0, 600.0], [0.5, 0.9, 1.1], 2.0),
+     {"M": "m"}, {"m": ""}, {"B": 200.0}, "oersted, gauss or mT", [_FIELD_LABEL]),
+    # errors in percent: only the errors' own number, never the unit of the moment
+    ("magnetization", datasets.Magnetization(_X[:5], [.5, 1.0, 1.5, 2.0, 2.5], 2.0, sigma=10.0),
+     {"M": "m", "B": "H", "sigma": "dm"}, {"m": "", "H": "T", "dm": ""}, {}, "in percent", []),
+    ("magnetization", datasets.Magnetization(_X[:5], [.5, 1.0, 1.5, 2.0, 2.5], 2.0, sigma=10.0),
+     {"M": "m", "B": "H"}, {"m": "", "H": "T"}, {"sigma": 10.0}, "in percent",
+     ["Sigma of the data"]),
+    # EPR: fields in mT, frequency in MHz
+    ("epr-spectrum", datasets.EPRSpectrum(40.0 * _X, _SIGNAL, 9500.0, 5.0),
+     {"fields": "B", "signal": "s"}, {"B": "", "s": ""}, {"frequency": 9500, "T": 5},
+     "oersted, gauss or mT", ["unit of B"]),
+    ("epr-spectrum", datasets.EPRSpectrum(40.0 * _X, _SIGNAL, 9500.0, 5.0),
+     {"fields": "B", "signal": "s"}, {"B": "", "s": ""}, {"frequency": 9500, "T": 5},
+     "number in MHz", ["Frequency (GHz)"]),
+    # line positions
+    ("lines", datasets.Lines([1.0, 2.0, 3.0], B=[50.0, 150.0, 200.0], directions="z", T=5.0),
+     {"energy": "E", "B": "H"}, {"E": "cm^-1", "H": ""}, {"T": 5}, "oersted, gauss or mT",
+     ["unit of H"]),
+    # chi: too large, another quantity, a field in oersted
+    ("susceptibility", datasets.Susceptibility(_T, 100.0 / _T), {"T": "T", "chi": "X"},
+     {"T": "K", "X": ""}, {}, "unit of chi", ["unit of X", *_AMOUNT, _IONS]),
+    ("susceptibility", datasets.Susceptibility(np.linspace(2, 300, 12),
+                                               np.linspace(0.001, 0.005, 12)),
+     {"T": "T", "chi": "X"}, {"T": "K", "X": ""}, {}, "declared as chi",
+     ["What the column holds"]),
+    ("susceptibility", datasets.Susceptibility(_T, 1.0 / _T, field=500.0),
+     {"T": "T", "chi": "X"}, {"T": "K", "X": ""}, {"field": 500}, "oersted, gauss or mT",
+     ["Applied field"]),
+    # heat capacity in mJ
+    ("heat-capacity", datasets.HeatCapacity(_X, 500.0 * _X), {"T": "T", "C": "Cp"},
+     {"T": "K", "Cp": ""}, {}, "in mJ/(mol K)", ["unit of Cp"]),
+    # neutron
+    ("neutron-spectrum", datasets.NeutronSpectrum(_X, _SIGNAL + 2.0, 5.0, Ei=9000.0),
+     {"energy": "E", "intensity": "I"}, {"E": "meV", "I": ""}, {"T": 5, "Ei": 9000},
+     "is it in ueV", ["Incident energy Ei (meV)"]),
+]
+
+
+@pytest.mark.parametrize("kind, data, columns, units, options, words_, entries", _ADVICE,
+                         ids=[f"{case[0]}-{case[5]}-{i}" for i, case in enumerate(_ADVICE)])
+def test_each_question_leads_to_its_entry_or_to_none(kind, data, columns, units, options, words_,
+                                                     entries):
+    hamiltonian = io.parse_problem("ion Yb3+\nbasis multiplet\ngroup D2d\n").hamiltonian
+    said = [t for t in check.advice(hamiltonian, [data]) if words_.lower() in t.lower()]
+    assert len(said) == 1, check.advice(hamiltonian, [data])
+    steps_ = [{"step": "molar"}] if kind in ("magnetization", "susceptibility") else []
+    entry = {"name": data.name, "file": "f.csv",
+             "recipe": {"kind": kind, "columns": columns, "options": options, "steps": steps_}}
+    table = SimpleNamespace(columns=dict.fromkeys(columns.values()), units=units)
+    found = state.advice_targets(entry, table, said[0])
+    assert [target[2] for target in found] == entries
+
+
+# ---------------------------------------------------------------- repairs of the window
+
+def test_what_a_search_or_a_prediction_said_goes_with_its_result(tmp_path):
+    session = misfit_session(tmp_path)
+    session.start_explain()
+    session.stop_explain()
+    session.set_prediction(quantity="chiT")
+    session.start_prediction()
+    session.stop_prediction()
+    assert "stopped" in session.explain_error and "stopped" in session.prediction_error
+    session.start_fit(method="lm")
+    assert finish(session) == "done"
+    assert session.explain_error == "" and session.explain_log == []
+    assert session.prediction_error == "" and session.status()["predict"][1] != "refused"
+
+
+def test_the_direction_of_neutrons_is_that_of_q():
+    assert ("direction", "Direction of Q") in [(k, label) for k, label, _ in
+                                               forecast.entries("neutron", {})]
+    for quantity in ("magnetization", "chi", "heat_capacity", "lines", "epr"):
+        label = dict((k, v) for k, v, _ in forecast.entries(quantity, {}))["direction"]
+        assert label == "Direction of the field", quantity
+    for kind, label in (("neutron-spectrum", "Direction of Q"), ("magnetization", None)):
+        specs = {s.key: s.label for s in state.option_specs(kind, {})}
+        assert specs["direction"] == label if label else "Q" not in specs["direction"]
+
+
+@pytest.mark.parametrize("group, words_", [
+    ("312", "two-fold axis along y"), ("321", "two-fold axis along x"),
+    ("-42m", "x along a two-fold axis"), ("-4m2", "x in a mirror plane"),
+    ("-62m", "two-fold axis along x"), ("-6m2", "two-fold axis along y"),
+    ("31m", "mirror normal along y"), ("3m1", "mirror normal along x"),
+    ("-31m", "mirror normal along y"), ("-3m1", "mirror normal along x")])
+def test_the_words_of_each_setting_are_those_of_its_symbol(group, words_):
+    choices, chosen = state.setting_choices(group, None)
+    said = {value: text for text, value in choices}[chosen]
+    assert said == f"{words_} ({group})"
+    assert state.group_symbol(group, None) == group
+
+
+def test_the_width_of_a_neutron_line_is_labelled_in_its_unit():
+    for typed, unit in (({}, "meV"), ({"unit": "cm^-1"}, "cm^-1"), ({"unit": "THz"}, "THz")):
+        label = dict((k, v) for k, v, _ in forecast.entries("neutron", typed))["resolution"]
+        assert label == f"Resolution, FWHM ({unit})"
+
+
+def test_typed_energies_keep_their_meaning_in_another_unit():
+    session = Session()
+    session.new("neutron")
+    session.set_prediction(quantity="neutron")
+    for key, text in (("window", "10, 20"), ("resolution", "2"), ("gamma", "a lot")):
+        session.set_prediction(key=key, text=text)
+    session.set_prediction(key="unit", text="cm^-1")
+    typed = session.prediction_settings["entries"]["neutron"]
+    low, high = (float(x) for x in typed["window"].split(","))
+    assert abs(low - 80.655) < 0.01 and abs(high - 161.31) < 0.01
+    assert abs(float(typed["resolution"]) - 16.131) < 0.001 and typed["gamma"] == "a lot"
+    session.set_prediction(key="unit", text="")
+    assert session.prediction_settings["entries"]["neutron"]["window"] == "10, 20"
+
+
+def test_curves_differ_in_colour_or_line_style_and_more_than_twelve_say_so():
+    for columns, solutions in ((13, 1), (1, 13), (12, 2), (7, 3)):
+        styles = names.curve_styles(columns, solutions, 6, 4)
+        assert len(set(styles.values())) == columns * solutions, (columns, solutions)
+        assert names.unnamed_note(styles).endswith("CSV export.")
+    assert names.unnamed_note(names.curve_styles(30, 1, 6, 4)).endswith("line style.")
+    assert names.from_one("solution 0: no error. Solution 1; resolution 0.5") == (
+        "solution 1: no error. Solution 2; resolution 0.5")
+
+
+def test_a_report_figure_with_many_curves_says_why_it_has_no_legend():
+    problem = io.parse_problem("ion Yb3+\nbasis multiplet\ngroup D2d\n[parameters]\nB20 400\n"
+                               "B40 -800\nB44 -900\nB60 -23\nB64 -512")
+    for count, said in ((12, False), (13, True)):
+        found = predict(problem, ["magnetization"], T=list(range(2, 2 + count)), B=[1.0, 2.0, 3.0],
+                        direction=["z"])
+        (quantity,) = found.quantities.values()
+        assert len(quantity.columns) == count
+        drawn = report._predicted_figure(quantity, "k")
+        assert ("Too many curves for a legend" in drawn) is said
+        assert "share colour" not in drawn
+
+
+def test_sentences_of_a_prediction_wrap_in_the_report_and_tables_keep_their_columns():
+    problem = io.parse_problem("ion Yb3+\nbasis multiplet\ngroup D2d\n[parameters]\nB20 400\n"
+                               "B40 -800\nB44 -900\nB60 -23\nB64 -512")
+    found = predict(problem, ["magnetization"], T=[2.0], B=[1.0, 2.0, 3.0, 4.0], direction=["z"])
+    assert "<pre>" not in report._prediction(found, str)
+    assert "<pre>" in report._prediction(predict(problem, ["levels"]), str)

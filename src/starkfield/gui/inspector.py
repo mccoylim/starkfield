@@ -12,7 +12,7 @@ from PySide6.QtWidgets import (QApplication, QFrame, QLineEdit, QListWidget, QLi
 
 from ..ion import SUPPORTED_IONS, Ion
 from ..symmetry import HERMANN_MAUGUIN
-from . import names, state, theme
+from . import forecast, names, state, theme
 from . import widgets as w
 
 METHODS = names.METHODS
@@ -120,17 +120,35 @@ class Inspector(QScrollArea):
         self.add(form)
         self.add(w.section("Site"))
         form = w.form()
-        groups = [("none (C1)", None)] + [(f"{n}  ({hm})", n) for n, hm in HERMANN_MAUGUIN.items()]
+        # "-42m" or "312" in the project: the group it means; the written name stays unless
+        # another entry of the list is chosen
+        shown = state.group_shown(problem.group)
+        # the entry of the group in use carries the symbol of its present setting
+        groups = [("none (C1)", None)] + [(
+            f"{n}  ({state.group_symbol(problem.group, problem.setting) if n == shown else hm})", n)
+            for n, hm in HERMANN_MAUGUIN.items()]
+
+        def chosen(name) -> None:        # the group already meant: nothing changes
+            if name != state.group_shown(self.session.problem().group):
+                change(group=name)
+
         form.addRow("Point group", w.combo(
-            "point group", groups, problem.group, lambda v: change(group=v),
+            "point group", groups, shown, chosen,
             "Site symmetry of the ion; it decides which parameters exist"))
-        if problem.group in _SETTINGS:
-            form.addRow("Axis setting", w.combo(
-                "axis setting", [("standard", None), (_SETTINGS[problem.group],
-                                                      _SETTINGS[problem.group])],
-                problem.setting, lambda v: change(setting=v),
-                "Where x lies; see the manual, chapter on symmetry"))
+        choices, present = state.setting_choices(problem.group, problem.setting)
+        if choices:
+            form.addRow(w.label("Axis setting"))     # its words take the whole width
+            form.addRow(w.combo(
+                "axis setting", choices, present, lambda v: change(**state.setting_of(v)),
+                "Where the x and y axes lie; see the manual, chapter on symmetry"))
+        form.addRow("Orbital reduction k", self.field(
+            ("k",), "orbital reduction k", text_of(float(problem.k)),
+            lambda t: take(k=_float(t) if t.strip() else 1.0),
+            "A factor on the orbital moment and on the orbital angular momentum: 1 for a free "
+            "ion, below 1 with covalency. It acts on levels in a field, g values and every "
+            "magnetic or optical quantity"))
         self.add(form)
+        self.add(w.muted("k is held at this value: it is not fitted."))
         if problem.basis != "multiplet":
             self.add(w.section("Free ion"))
             form = w.form()
@@ -314,9 +332,7 @@ class Inspector(QScrollArea):
 
     def _units(self, name, recipe, table) -> None:
         declared = recipe.get("units", {})
-        used = [c for chosen in recipe["columns"].values()
-                for c in (chosen if isinstance(chosen, list) else [chosen]) if c in table.columns]
-        unitless = [c for c in dict.fromkeys(used) if c in declared or not table.units[c]]
+        unitless = state.columns_without_unit(recipe, table)
         if not unitless:
             return
         form = w.form()
@@ -476,15 +492,57 @@ class Inspector(QScrollArea):
             "Apply step", lambda: self.window_.drafts.apply(key, editors, take),
             "Take these values and switch the step on")))
 
+    # ------------------------------------------------------------ prediction
+    def _predict(self) -> None:
+        session = self.session
+        quantity = session.prediction_quantity
+        self.add(w.section("Quantity", first=True))
+        self.add(w.combo(
+            "quantity to predict", [(title, key) for key, title in names.QUANTITIES.items()],
+            quantity, lambda v: self.attempt(lambda: session.set_prediction(quantity=v)),
+            "What to calculate"))
+        self.add(w.section("Conditions"))
+        values = session.prediction_values(quantity)
+        typed = session.prediction_settings["entries"].get(quantity, {})
+        form = w.form()
+        for key, label, tip in forecast.entries(quantity, typed):
+            name = f"prediction {key}"
+            take = self._taker(key)
+            if key == "unit":
+                usual = "meV" if quantity == "neutron" else "cm^-1"
+                items = [(f"usual ({w.symbols(usual)})", ""),
+                         *((w.symbols(u), u) for u in forecast.UNIT_CHOICES)]
+                widget = w.combo(name, items, values.get(key, ""), take, tip)
+            elif key == "pol":
+                widget = w.combo(name, names.POLARISATIONS, values.get(key, "isotropic"), take,
+                                 tip)
+            elif key == "upper" and session.multiplets[1:]:
+                widget = w.combo(name, session.multiplets[1:], values.get(key), take, tip)
+            else:
+                widget = self.field(("predict", quantity, key), name, values.get(key, ""),
+                                    lambda t, k=key: session.set_prediction(key=k, text=t),
+                                    tip, "empty")
+            form.addRow(w.symbols(label), widget)
+        self.add(form)
+        if not forecast.entries(quantity, typed):
+            self.add(w.muted("This quantity needs no condition."))
+        self.add(w.muted("Kept with the project, in a file beside it. An entry left as proposed "
+                         "follows the project."))
+
+    def _taker(self, key: str):
+        return lambda text: self.window_.change(
+            lambda: self.session.set_prediction(key=key, text=text))
+
     # ------------------------------------------------------------ fit and result
     def _fit(self) -> None:
         window = self.window_
         self.add(w.section("Search", first=True))
         form = w.form()
-        form.addRow("Method", w.combo(
+        method = w.combo(
             "method of the fit", METHODS, window.method, window.set_method,
             "Multiple starts (multistart), the recommended choice, tries many starting points; "
-            "a local fit (lm) only refines the start values"))
+            "a local fit (lm) only refines the start values")
+        form.addRow("Method", method)
         seed = w.Spin()
         seed.setAccessibleName("seed of the random numbers")
         seed.setToolTip("The same seed gives the same fit")
@@ -496,9 +554,22 @@ class Inspector(QScrollArea):
                             window.set_starts, "Empty: the default of the fit. More starts find "
                             "better minima more surely and take longer", "default")
         form.addRow("Starts", starts)
+        limit = self.field(
+            ("limit",), "time limit of the fit", window.limit, window.set_limit,
+            "For multiple starts only. The search, the start values included, stops after 80 % "
+            "of the limit, wherever it then is. The best point found is then refined until the "
+            "limit, and for at least 1 s. So the search stops in time; then the errors are "
+            "calculated, which is not cut short and takes a few seconds for a whole basis. The "
+            "result says what the limit cut short; a point that is no minimum gets no error bars",
+            "none")
+        limit.setEnabled(window.method == "multistart")
+        method.activated.connect(      # this side is not rebuilt when the method changes
+            lambda _: limit.setEnabled(window.method == "multistart"))
+        form.addRow("Time limit (s)", limit)
         self.add(form)
         self.add(w.muted("The fit runs in a process of its own, so the window stays usable and "
-                         "the fit can be stopped."))
+                         "the fit can be stopped. The time limit is not saved with the "
+                         "project."))
 
     def _result(self) -> None:
         session, window = self.session, self.window_

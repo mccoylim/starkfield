@@ -1,7 +1,7 @@
 {
   "recipe": 1,
   "title": "Quantum Design PPMS heat capacity, powder",
-  "description": "Sample heat capacity of a MultiVu .dat file, per mole of the magnetic ion, with the instrument's standard error (fit error only). Give per sample: ions (magnetic ions per formula unit); if the instrument wrote the heat capacity of the whole sample (uJ/K, mJ/K) also mass (mg) and molar_mass (g/mol). The lattice is fitted as a T + b T^3, which holds at low temperature only: add the step crop on the temperature. In a field the powder average is calculated.",
+  "description": "Sample heat capacity of a MultiVu .dat file, per mole of the magnetic ion, with the instrument's standard error (fit error only). Give per sample: the number of magnetic ions per formula unit; if the instrument wrote the heat capacity of the whole sample (uJ/K, mJ/K) also the sample mass (mg) and the molar mass (g/mol). The lattice is fitted as a T + b T^3, which holds at low temperature only: crop the data in temperature. In a field the powder average is calculated.",
   "format": "quantum-design",
   "kind": "heat-capacity",
   "columns": {"T": "Sample Temp", "C": "Samp HC", "sigma": "Samp HC Err", "_H": "Field"},

@@ -103,10 +103,72 @@ def symbols(text: str) -> str:
     return text
 
 
+def from_one(text: str) -> str:
+    """Solutions of a prediction counted from 1, as on the result page: predict counts from 0."""
+    return re.sub(r"\b([Ss]olution) (\d+)\b", lambda m: f"{m[1]} {int(m[2]) + 1}", text)
+
+
+def curve_styles(columns: int, solutions: int, colours: int,
+                 dashes: int) -> dict[tuple[int, int], tuple[int, int]]:
+    """{(solution, column): (colour, line style)} of the curves of one table: the colour tells the
+    columns apart (the solutions where there is one column), the line style the solutions. No two
+    curves look alike while there are enough pairs of the two."""
+    out: dict[tuple[int, int], tuple[int, int]] = {}
+    used: set[tuple[int, int]] = set()
+    for s in range(solutions):
+        for j in range(columns):
+            colour = (s if columns == 1 else j) % colours
+            dash = (s % colours + s // colours if columns == 1
+                    else s + solutions * (j // colours)) % dashes
+            pairs = ((c, (dash + d) % dashes) for c in (colour, *range(colours))
+                     for d in range(dashes))                 # the meant one first
+            out[s, j] = next((p for p in pairs if p not in used), (colour, dash))
+            used.add(out[s, j])
+    return out
+
+
+def unnamed_note(styles: dict) -> str:
+    """The line under a figure that has too many curves for a legend."""
+    alike = (" Some curves share colour and line style."
+             if len(set(styles.values())) < len(styles) else "")
+    return "Too many curves for a legend: the numbers are in the CSV export." + alike
+
+
+#: words of the package that name an argument or a method -> what the window says
+_PLAIN = (("a larger max_seconds", "a longer time limit"), ("larger max_seconds", "longer time limit"),
+          ("without chi0=True", "without a constant term"),
+          ("max_seconds", "the time limit"), (" (--draws)", ""), ("Numbers: to_csv.",
+          "All numbers are in the CSV export."), ("(to_csv has all)", "(the CSV export has all)"),
+          ("; it is in .text, not in .columns", ""),                     # where Python keeps it
+          ("; the result is for the file as it is now", ""),             # of the set, not a fit
+          ("1 other minimum/minima lie ", "1 other minimum lies "),
+          ("other minimum/minima", "other minima"))
+
+
 def plain(note: str) -> str:
     """A message of the package without its pointers to Python attributes ("see .minima")."""
     out = re.sub(r"[;,:] see (\.\w+|meta\[[^\]]*\])", "", note)
-    out = out.replace("; the result is for the file as it is now", "")    # of the set, not a fit
-    out = out.replace("; it is in .text, not in .columns", "")          # where Python keeps it
-    return out.replace("1 other minimum/minima lie ", "1 other minimum lies ").replace(
-        "other minimum/minima", "other minima")
+    for code, words in _PLAIN:
+        out = out.replace(code, words)
+    return out
+
+
+#: quantities of starkfield.predict
+QUANTITIES = {
+    "levels": "Energy levels and g values", "magnetization": "Magnetisation against field",
+    "chi": "Susceptibility against temperature", "chiT": "\u03c7T against temperature",
+    "inverse_chi": "Inverse susceptibility against temperature",
+    "heat_capacity": "Heat capacity against temperature", "neutron": "Neutron spectrum",
+    "absorption": "Absorption spectrum", "emission": "Emission spectrum",
+    "lines": "Line positions against field", "epr": "EPR resonance fields",
+}
+#: polarisations of light in a predicted spectrum
+POLARISATIONS = (("isotropic", "isotropic"), ("\u03c0: E along c, k along a", "pi"),
+                 ("\u03c3: E across c, k along a", "sigma"),
+                 ("\u03b1: E along x, k along c", "alpha"), ("circular +, along z", "+"),
+                 ("circular \u2212, along z", "-"))
+#: the value axis of a predicted table, by the quantity of predict
+AXIS_WORDS = {"magnetization": "magnetisation", "chi": "susceptibility \u03c7", "chiT": "\u03c7T",
+              "inverse_chi": "1/\u03c7", "heat_capacity": "heat capacity", "neutron": "intensity",
+              "absorption": "cross section", "emission": "emission rate", "lines": "line position",
+              "epr": "resonance field"}

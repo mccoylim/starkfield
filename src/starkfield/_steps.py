@@ -55,7 +55,7 @@ def canonical(unit: str) -> str:
 
 
 #: factors to tesla
-TESLA = {"T": 1.0, "mT": 1e-3, "G": 1e-4, "Oe": 1e-4}
+TESLA = {"T": 1.0, "mT": 1e-3, "G": 1e-4, "Oe": 1e-4, "kOe": 0.1, "kG": 0.1}
 
 
 # ---------------------------------------------------------------- registry
@@ -574,7 +574,7 @@ def _field_gauss(table: Table, field, field_unit: str | None) -> np.ndarray:
     else:
         unit = canonical(field_unit or "")
         if unit not in TESLA:
-            raise ValueError("give field_unit for the field: T, mT, G or Oe")
+            raise ValueError("give the unit of the field: T, mT, G, Oe, kOe or kG (field_unit)")
         values = np.full(len(table), float(field))
     return values * TESLA[unit] * 1e4
 

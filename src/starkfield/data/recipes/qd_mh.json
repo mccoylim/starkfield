@@ -1,7 +1,7 @@
 {
   "recipe": 1,
   "title": "Quantum Design MPMS or MPMS3, M(H) of a powder",
-  "description": "Magnetisation against field from a MultiVu .dat file, in Bohr magnetons per magnetic ion. Give per sample: mass (mg), molar_mass (g per mole of formula units), ions (magnetic ions per formula unit). For a single crystal add direction (x, y, z). The moment is Moment (VSM), else DC Moment Fixed Ctr, else DC Moment Free Ctr (MPMS3 DC scans), else Long Moment (MPMS); the history of the data set names the column that was taken. The instrument's standard error of each moment is not used; sigma is estimated from the residuals. The holder and the diamagnetism of the sample are not corrected: add the step diamagnetic if they matter.",
+  "description": "Magnetisation against field from a MultiVu .dat file, in Bohr magnetons per magnetic ion. Give per sample: the sample mass (mg), the molar mass (g per mole of formula units) and the number of magnetic ions per formula unit. For a single crystal give the direction of the field (x, y or z). The moment is Moment (VSM), else DC Moment Fixed Ctr, else DC Moment Free Ctr (MPMS3 DC scans), else Long Moment (MPMS); the history of the data set names the column that was taken. The instrument's standard error of each moment is not used; the error is estimated from the residuals. The holder and the diamagnetism of the sample are not corrected: correct for the diamagnetism with the step for it if they matter.",
   "format": "quantum-design",
   "kind": "magnetization",
   "columns": {"B": ["Magnetic Field", "Field"], "M": ["Moment", "DC Moment Fixed Ctr", "DC Moment Free Ctr", "Long Moment"], "T": "Temperature"},

@@ -146,13 +146,16 @@ def not_described(result) -> list[tuple[str, float]]:
 
 
 def stopped(result, found, searched: str) -> bool:
-    """Did the time limit alone stop the fit before a minimum? Its point then says nothing about
-    the model."""
+    """Did the time limit stop the fit before a minimum? Its point then says nothing about the
+    model, nor about what the data determine: parameters can be without effect far from a
+    minimum and be fixed at it. With fewer data than parameters no time would help."""
     return bool(searched == "time" and not found.best.stable and not result.optimality.is_minimum()
-                and result.dof >= 0 and not result.identifiability.undetermined)
+                and result.dof >= 0)
 
 
 def state_of(result) -> str:
+    if result.stopped:
+        return "failed"
     open_ = bool(result.weak or result.dof < 0 or result.identifiability.undetermined)
     if not_described(result) or not (open_ or result.optimality.is_minimum()):
         return "failed"
@@ -167,7 +170,7 @@ def state_text(result, searched: str, otherwise: str) -> str:
     """The claim in words, for readers who do not see any code. ``otherwise``: the sentence of a
     fit with one solution or open ones."""
     if result.state == "failed":
-        if stopped(result, result.context[0], searched):
+        if result.stopped:
             return ("the time limit ended the fit before a minimum was reached, so no error bars "
                     "are given. Give a larger max_seconds.")
         why = [f"the crystal field removes only {max(part, 0.0):.0%} of what a fit of '{name}' "

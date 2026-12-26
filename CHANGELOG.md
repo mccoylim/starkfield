@@ -33,6 +33,12 @@
 - Window: a project can be started from a CIF file, published parameters or observed levels; line lists and EPR spectra can be
   imported, fitted and shown; a curve that cannot be drawn no longer stops a report. The shipped recipes for Zeeman lines
   and EPR ask for the unit of the field (`field_unit`) where the column does not state it.
+- Window: a page predicts any quantity of `predict` from the project or the fit result, shows its warnings and notes, saves
+  the numbers as CSV and puts them into the report on request (the conditions are kept beside the project in
+  `NAME.prediction.json`). The questions of `advice` stand beside the data, with a button to the entry concerned; `explain`
+  runs on request. The orbital reduction factor (held at the value typed), the axis setting of the point group and a time
+  limit can be entered; other parameter sets that match the data equally well are listed beside the result.
+- Magnetic fields can be given in kOe and kG.
 - `starkfield fit --explain` (`starkfield.check.explain`) tries the known mistakes of units, columns and amounts after a
   misfit. It names a change that removes the misfit or most of it, all of them where the data do not decide, and what a
   time limit left untried. It often misses a wrong ion and exchanged columns of M and B; `docs/tutorial_lab.md` has the

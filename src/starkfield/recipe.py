@@ -121,8 +121,8 @@ _UNITS = {
 _CHI = {"chi": _same("emu/mol", "m^3/mol"),                      # by the option "quantity"
         "chiT": {"emuK/mol": "emu/mol", "m^3K/mol": "m^3/mol"},
         "inverse": {"mol/emu": "emu/mol", "mol/m^3": "m^3/mol"}}
-_HINTS = {"emu": "use the step molar (mass, molar mass, ions)", "A m^2": "use the step molar",
-          "J/K": "use the step molar", "mJ/K": "use the step molar", "uJ/K": "use the step molar"}
+_PER_MOLE = "Convert it with the step to molar units (step molar: sample mass, molar mass, ions)"
+_HINTS = dict.fromkeys(("emu", "A m^2", "J/K", "mJ/K", "uJ/K"), _PER_MOLE)
 
 
 def arguments(kind: str) -> dict[str, str]:
@@ -474,9 +474,9 @@ def _neutron(args: dict, said, table: Table, columns: Mapping, history: list) ->
     if said not in (None, "from-file"):
         stated = _yes(said, "ki_over_kf")
         if corrected is not None and stated != corrected:
-            raise ValueError(f"ki_over_kf={said} contradicts the file, which says that its "
-                             f"intensities are{'' if corrected else ' not'} multiplied by ki/kf: "
-                             "leave ki_over_kf out")
+            raise ValueError(f"the statement {said!r} about ki/kf contradicts the file, which says "
+                             f"that its intensities are{'' if corrected else ' not'} multiplied by "
+                             "ki/kf: leave the statement out (ki_over_kf=...)")
         corrected = stated
     if corrected is None and said == "from-file":
         raise ValueError("the file does not say whether its intensities have been multiplied by "
@@ -798,8 +798,9 @@ class Recipe:
                            and np.any(np.nan_to_num(table.columns[n]))]
             if there and not present:
                 if arg != "_monitor" and "" not in names and arg != "sigma":
-                    raise ValueError(f"ignore={there[0]}: the recipe needs that column (for "
-                                     f"{arg.lstrip('_')}), so it cannot be left out")
+                    raise ValueError(f"the recipe needs the column {there[0]!r} (for "
+                                     f"{arg.lstrip('_')}), so it cannot be left out "
+                                     f"(ignore={there[0]})")
                 if arg == "_monitor" or ignored:
                     continue
             # of several names, one that holds values: MultiVu keeps empty columns
@@ -837,7 +838,8 @@ class Recipe:
             if given and said and said != canonical(unit) and (said, canonical(unit)) != ("nm", "nm_air"):
                 stated = "field_unit" if key in ("@B", "@fields") else f"{key[1:]}_unit"
                 raise ValueError(f"{path.name}: the file says column {name!r} is in {said!r}, not "
-                                 f"{unit!r}: leave {stated} out")
+                                 f"{unit!r}. The unit of the file holds: do not state another one "
+                                 f"({stated}=...)")
             if given:
                 table.units[name] = unit
             elif not said:
@@ -929,9 +931,9 @@ class Recipe:
                              f"{', '.join(list(takes)[1:])}")
         if missing := [a for a, p in takes.items() if a != "self" and p.default is p.empty
                        and p.kind not in (p.VAR_POSITIONAL, p.VAR_KEYWORD) and a not in arguments_]:
-            raise ValueError(f"{self.kind} needs {', '.join(missing)}: map it under columns, or "
-                             "give it under options (a number, \"meta:KEY\", \"column:NAME\" or "
-                             "\"ask:NAME\")")
+            raise ValueError(f"{self.kind} needs {', '.join(missing)}: name the column that holds "
+                             "it, or give the value (columns or options of the recipe; a value may "
+                             "be a number, \"meta:KEY\", \"column:NAME\" or \"ask:NAME\")")
         try:
             data = cls(**arguments_)
         except TypeError as error:
@@ -1096,7 +1098,8 @@ class Recipe:
             if arg.startswith("_"):                          # a column for the steps only
                 continue
             if arg in options:
-                raise ValueError(f"{arg!r} is given under columns and under options")
+                raise ValueError(f"{arg!r} is given twice, as a column and as a value: keep one "
+                                 "of them (columns or options of the recipe)")
             if name in table.text:
                 if quantities.get(arg) != "text" and spec:
                     raise ValueError(f"column {name!r} for {arg!r} holds words, not numbers")
@@ -1127,8 +1130,8 @@ class Recipe:
             if spec is None:                                 # a kind of a laboratory
                 if quantity not in (None, "", "any", "text") and unit != canonical(quantity):
                     raise ValueError(f"column {name!r} is in {unit or 'no unit'!r}; {self.kind} "
-                                     f"takes {arg!r} in {quantity}: convert it with a step, or "
-                                     "state its unit under \"units\"")
+                                     f"takes {arg!r} in {quantity}. Convert it with a step, or, "
+                                     "where the file states no unit, give it (units=...)")
                 continue
             if self.kind == "neutron-spectrum" and arg == "intensity":
                 continue
@@ -1144,14 +1147,16 @@ class Recipe:
                 said = f"is in {unit!r}" if unit else "has no unit"
                 raise ValueError(
                     f"column {name!r} for {arg!r} {said}; {self.kind} takes "
-                    f"{', '.join(table_)}. " + _HINTS.get(unit, "State the unit under \"units\" "
-                                                          "in the recipe, or convert with a step"))
+                    f"{', '.join(table_)}. " + _HINTS.get(unit, "If the file states no unit, "
+                                                          "give it; otherwise convert the numbers "
+                                                          "with a step (units=...)"))
             keyword = spec.unit.get(arg)
             if keyword:
                 told = table_[unit]
                 if options.get(keyword, told) != told:
-                    raise ValueError(f"the recipe says {keyword} = {options[keyword]!r} but column "
-                                     f"{name!r} is in {unit!r}; leave the option out")
+                    raise ValueError(f"the unit {options[keyword]!r} was stated, but the file "
+                                     f"says column {name!r} is in {unit!r}; the unit of the file "
+                                     f"holds, so leave the option out ({keyword}=...)")
                 args[keyword] = told
         if y == "chi" and units.get(y) == "mol/emu" and units.get("sigma") == "emu/mol":
             args["sigma"], units["sigma"] = args["sigma"] * args[y] ** 2, "mol/emu"
@@ -1448,8 +1453,8 @@ def propose(path: str | Path, kind: str, format: str | None = None, part=None,
         elif found:
             leave(arg, ", ".join(map(repr, found)))
         else:
-            leave(arg, f"no column has a unit {', '.join(accepted)}; there are {named}. State the "
-                       "unit of a column under \"units\" if the file does not")
+            leave(arg, f"no column has a unit {', '.join(accepted)}; there are {named}. If the file "
+                       "states no unit for a column, state it (units=...)")
     if spec and spec.y not in columns:
         rest = [n for n in full if n not in columns.values()]
         if chosen := _pick(spec.y, rest):

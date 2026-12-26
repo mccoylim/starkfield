@@ -35,7 +35,8 @@ from .export import replacing
 from .fit.result import _ZERO, chi2_text
 from .freeion import literature_set
 from .gui import state, theme      # this package, names and theme import no Qt
-from .gui.names import BASES, KINDS, STEPS, minus, parameter, plain, sentence, symbols
+from .gui.names import (AXIS_WORDS, BASES, KINDS, STEPS, curve_styles, from_one, minus,
+                        parameter, plain, sentence, symbols, unnamed_note)
 from ._steps import file_hash
 from .io import Problem, _content, _relative, _renamed, save_problem
 from .recipe import Recipe, _strings
@@ -634,7 +635,7 @@ def _script(options: Mapping) -> str:
 
 
 def _page(result, problem, curves, levels, links, script: str, project: str | None,
-          where: list, scrub) -> str:
+          where: list, scrub, prediction=None) -> str:
     title = f"starkfield fit report: {problem.ion}" + (f", {problem.group}" if problem.group
                                                        else "")
     said = result.statements()
@@ -646,6 +647,8 @@ def _page(result, problem, curves, levels, links, script: str, project: str | No
         ["Best fit found", sentence(_say(said["best_fit"]))],
         ["Global minimum", sentence(_say(said["global_minimum"]))]]))
     body.append("<h2>Parameters</h2>" + _parameters(result))
+    if note := state.equivalent_note(result):
+        body.append(f"<p>{_text(note)}</p>")
     body.append(_solutions(result))
     body.append("<h2>What was measured</h2>" + _measured(result, curves, scrub))
     body.append("<h2>Assumptions</h2>"
@@ -653,6 +656,7 @@ def _page(result, problem, curves, levels, links, script: str, project: str | No
     body.append(_information(result))
     body.append(_correlations(result))
     body.append(_sections(result, curves, levels, links, scrub))
+    body.append(_prediction(prediction, scrub))
     if where:
         body.append("<h2>Data files</h2>" + _list([scrub(text) for text in where]))
     body.append("<h2>Repeat this fit</h2><pre>" + _text(script) + "</pre>")
@@ -673,6 +677,90 @@ def _page(result, problem, curves, levels, links, script: str, project: str | No
             '<meta name="viewport" content="width=device-width, initial-scale=1">'
             f"<title>{_text(title)}</title><style>{theme.report_css(_faces())}</style></head><body>"
             + "\n".join(b for b in body if b) + "</body></html>\n")
+
+
+# ---------------------------------------------------------------- a prediction from the fit
+
+def _predicted_figure(q, key: str) -> str:
+    """One predicted table as inline SVG, a line per solution with its band; "" without
+    matplotlib."""
+    try:
+        import matplotlib
+        from matplotlib import font_manager
+        from matplotlib.figure import Figure
+    except ImportError:
+        return ""
+    for program, _ in theme.FACES.values():
+        font_manager.fontManager.addfont(str(theme.FONTS / program))
+    series_colours = theme.SERIES["light"]
+    dashes = ("-", "--", "-.", ":")
+    with matplotlib.rc_context({"svg.hashsalt": key, "text.usetex": False, "svg.fonttype": "path",
+                                "font.family": [theme.FAMILY], "font.size": 11.25,
+                                "font.weight": 400, "axes.labelweight": 400,
+                                "axes.unicode_minus": True}):
+        figure = Figure(figsize=(7.0, 3.6), layout="constrained")
+        ax = figure.subplots()
+        few = len(q.axis) < 3
+        entries = len(q.columns) * len(q.curves)
+        styles = curve_styles(len(q.columns), len(q.curves), len(series_colours), len(dashes))
+        for s, (solution, curve) in enumerate(q.curves.items()):
+            for j, column in enumerate(q.columns):
+                colour, dash = series_colours[styles[s, j][0]], styles[s, j][1]
+                label = column if len(q.curves) == 1 else f"{column}, {solution}"
+                if len(q.columns) == 1 and len(q.curves) > 1:
+                    label = solution
+                y = curve["values"][:, j]
+                ax.plot(q.axis, y, "os^D"[dash] if few else dashes[dash], color=colour, lw=1.2,
+                        ms=4, label=symbols(from_one(label)))
+                if curve["lower"] is None:
+                    continue
+                if few:
+                    ax.vlines(q.axis, curve["lower"][:, j], curve["upper"][:, j], color=colour)
+                else:
+                    ax.fill_between(q.axis, curve["lower"][:, j], curve["upper"][:, j],
+                                    color=colour, alpha=0.2, lw=0)
+        if 1 < entries <= theme.LEGEND_MOST:                                 # above the axes: never on a curve
+            handles = ax.get_legend_handles_labels()[0]
+            ax.legend(loc="lower left", bbox_to_anchor=(0.0, 1.0), ncol=min(3, len(handles)),
+                      fontsize=9.75, frameon=False, borderaxespad=0.2, handletextpad=0.4)
+        unit = f" ({q.axis_unit})" if q.axis_unit else ""
+        ax.set_xlabel(symbols(q.axis_name + unit))
+        words = AXIS_WORDS.get(q.quantity, q.quantity)
+        ax.set_ylabel(symbols(f"{words} ({q.unit})" if q.unit else words))
+        out = io.StringIO()
+        figure.savefig(out, format="svg", metadata={"Date": None, "Creator": None,
+                                                    "Format": None, "Type": None})
+    svg = out.getvalue()
+    svg = svg[svg.index("<svg"):]
+    svg = re.sub(r"<metadata>.*?</metadata>", "", svg, flags=re.S)
+    if entries > theme.LEGEND_MOST:
+        svg += f"<p>{_text(unnamed_note(styles))}</p>"
+    return svg
+
+
+def _prediction(prediction, scrub) -> str:
+    """The section on a prediction from the fit: its warnings, numbers, figures and notes, in the
+    words of predict."""
+    if prediction is None:
+        return ""
+    body = ["<h2>Prediction from this fit</h2>"]
+    if prediction.warnings:
+        body.append('<div class="warn">' + _list([scrub(from_one(_say(t)))
+                                                  for t in prediction.warnings]) + "</div>")
+    numbers = [line for line in prediction.summary().splitlines()
+               if not line.startswith(("Warning: ", "Note: "))]
+    said = scrub(from_one(_say("\n".join(numbers).strip())))
+    if any(line.startswith(" ") for line in said.splitlines()):         # tables keep their columns
+        body.append(f"<pre>{_text(said)}</pre>")
+    else:                                                     # sentences wrap, as running text
+        body += [f"<p>{_text(line)}</p>" for line in said.splitlines() if line]
+    for number, (name, q) in enumerate(prediction.quantities.items()):
+        if q.quantity not in ("levels", "g"):
+            svg = _predicted_figure(q, f"prediction-{number}")
+            body.append(f"<h3>{_text(scrub(symbols(name)))}</h3>{svg}")
+    if prediction.notes:
+        body.append(_list([scrub(from_one(_say(t))) for t in prediction.notes]))
+    return "".join(body)
 
 
 # ---------------------------------------------------------------- the data files of a report
@@ -780,7 +868,7 @@ def _parameter_table(result) -> str:
 
 def write_report(result, problem: Problem, folder_or_file: str | Path, *,
                  fit_options: Mapping | None = None, overwrite: bool = False,
-                 include_outside: bool = False) -> list[Path]:
+                 include_outside: bool = False, prediction=None) -> list[Path]:
     """Write the report of a fit and return the files.
 
     result : of ``problem.data_fit().fit(...)``, also for level energies alone (a ``LevelFit``
@@ -794,6 +882,8 @@ def write_report(result, problem: Problem, folder_or_file: str | Path, *,
     warning, as not copied. fit_options : the arguments of ``fit`` that were used, so that the
     script repeats it (default: the method of the result, seed 0); method, seed and n_starts are
     also the "search" of the project that is written. Nothing is replaced unless ``overwrite``.
+    prediction : a :class:`~starkfield.predict.Prediction` from this result, for a section of the
+    report with its curves, numbers, notes and warnings.
     """
     if not hasattr(result, "state"):
         raise TypeError("write_report takes the result of problem.data_fit().fit(...), which also "
@@ -814,7 +904,8 @@ def write_report(result, problem: Problem, folder_or_file: str | Path, *,
         project = scrub(_content(problem, target.parent))   # as if saved beside the report
         where = ["The data files are not in this file: the project.json below names them, seen "
                  "from the folder of this file."] if problem.data else []
-        files = {target: _page(result, problem, curves, levels, {}, script, project, where, scrub)}
+        files = {target: _page(result, problem, curves, levels, {}, script, project, where, scrub,
+                               prediction)}
     else:
         entries, copies, where = _bundle(problem, target, include_outside)
         alone = copy.copy(problem)                      # the project of the report folder
@@ -826,7 +917,7 @@ def write_report(result, problem: Problem, folder_or_file: str | Path, *,
             header, rows = levels[name] if name in levels else _set_table(*curves[name])
             tables[target / links[name]] = _csv(header, rows)
         files = {target / "report.html": _page(result, problem, curves, levels, links, script,
-                                               None, where, scrub),
+                                               None, where, scrub, prediction),
                  target / "repeat.py": script,
                  target / "parameters.csv": _parameter_table(result),
                  **tables}

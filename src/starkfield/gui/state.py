@@ -16,6 +16,7 @@ saved, and ``starkfield fit`` on the saved file repeats the fit of the window.
 from __future__ import annotations
 
 import copy
+import difflib
 import inspect
 import json
 import linecache
@@ -29,7 +30,7 @@ from pathlib import Path
 
 import numpy as np
 
-from .. import io, prepare
+from .. import check, io, prepare
 from ..cif import CIFError, read_cif
 from .._steps import file_hash
 from ..field import convert, unit_factor
@@ -42,9 +43,10 @@ from ..ion import Ion
 from ..prepare import Prepared, candidate_sites
 from ..readers import read_all
 from ..recipe import Recipe, canonical, find, propose, steps, user_folder
-from ..symmetry import PointGroup
-from .job import FitJob
-from .names import KINDS, sentence
+from ..symmetry import HERMANN_MAUGUIN, PointGroup, canonical_name
+from . import forecast
+from .job import FitJob, Job, warnings_of_package
+from .names import KINDS, minus, parameter, plain, sentence
 
 log = logging.getLogger(__name__)
 
@@ -74,11 +76,21 @@ __all__ = ["Session", "TEMPLATES", "KIND_TITLES", "UNITS", "CONVENTIONS", "FREE_
            "steps", "user_folder", "Shown", "tie_text", "stevens_exists", "claim", "tone", "level_numbers", "level_summary",
            "messages", "set_messages", "misfit_note", "model_lines", "STATES",
            "FEW", "MISFIT_COLUMNS", "asked_in", "asked_option", "ignore_named", "direction_text", "line_groups",
-           "line_table", "set_chi2", "STARTS", "cif_sites", "start_project"]
+           "line_table", "set_chi2", "STARTS", "cif_sites", "start_project", "advise",
+           "questions_for", "general_questions", "data_questions", "advice_targets", "columns_without_unit",
+           "explain_choices",
+           "equivalent_note", "group_shown", "group_symbol", "setting_choices", "setting_of", "EXPLAIN_SECONDS",
+           "package_warning", "extra_warnings", "line_ranges"]
 
 UNITS = ("cm^-1", "meV", "K", "GHz", "THz")
 CONVENTIONS = ("starkfield", "carnall", "stevens", "ar")
 FREE_ION_SETS = ("LaF3", "LiYF4")
+NEAREST = 4                              # multiplets named when one is not found
+
+#: the file beside a project that keeps the conditions of its predictions, and what a project
+#: without one has
+_SIDECAR = "starkfield-window-prediction"
+_NO_PREDICTION = {"quantity": "levels", "entries": {}, "in_report": False}
 SITE_KEYS = ("ion", "basis", "multiplet", "group", "setting", "free_ion", "truncate", "citation",
              "sigma", "offset", "temperature", "k")
 
@@ -238,6 +250,7 @@ class Loaded:
     table: object = None
     rows: list = field(default_factory=list)
     error: str = ""
+    warnings: list = field(default_factory=list)     # of the package while it read
 
 
 def load_entry(doc: dict, folder: Path | None, name: str) -> Loaded:
@@ -258,7 +271,8 @@ def load_entry(doc: dict, folder: Path | None, name: str) -> Loaded:
         except (ValueError, KeyError, ImportError):
             out.table = recipe.read(path, folder=problem._base())     # columns for the inspector
             raise
-        out.data = problem._data_set(entry)
+        with warnings_of_package(out.warnings.append):
+            out.data = problem._data_set(entry)
     except (ValueError, KeyError, ImportError, OSError) as error:
         out.error = str(error.args[0] if isinstance(error, KeyError) else error)
     return out
@@ -283,7 +297,7 @@ OPTION_HELP = {
     "direction": ("Direction of B", "x, y, z or [a, b, c] in the crystal frame; empty: a powder "
                   "average"),
     "field": ("Applied field", "The model is calculated at this field; 0: zero-field derivative"),
-    "field_unit": ("Unit of the field", "T, mT, G or Oe"),
+    "field_unit": ("Unit of the field", "T, mT, G, Oe, kOe or kG"),
     "unit": ("Unit of the data", ""),
     "quantity": ("What the column holds", "chi, chi T or 1/chi"),
     "kind": ("Absorption or emission", ""),
@@ -336,7 +350,7 @@ OPTION_HELP = {
 }
 OPTION_CHOICES = {"background": ("constant", "linear"), "kind": ("absorption", "emission"),
                   "quantity": ("chi", "chiT", "inverse"), "elastic": ("exclude", "fit"),
-                  "field_unit": ("T", "mT", "G", "Oe"), "medium": ("air", "vacuum"),
+                  "field_unit": ("T", "mT", "G", "Oe", "kOe", "kG"), "medium": ("air", "vacuum"),
                   "offset": ("auto", "ground", "common", "multiplet"),
                   "direction": ("x", "y", "z"), "at_0": ("x", "y", "z"),
                   "at_90": ("x", "y", "z"), "width_unit": ("mT", "GHz"),
@@ -349,6 +363,9 @@ _ASKED_HELP = {"chi0": ("Diamagnetic term (emu/mol)",
                        "Subtracted from the data; per mole of magnetic ion, negative; 0: none")}
 _KIND_TIPS = {("lines", "direction"): "x, y or z, or [a, b, c] in the crystal frame, for all lines; "
               "not needed if the file gives the direction or there is no field"}
+#: an argument of the same name that means something else in one kind of data
+_KIND_LABELS = {("neutron-spectrum", "direction"): (
+    "Direction of Q", "x, y, z or [a, b, c] in the crystal frame; empty: a powder average")}
 #: option that states a unit -> the column argument that sets it when the column has its own
 _UNIT_OPTIONS = {"levels": {"unit": "levels"}, "optical-spectrum": {"unit": "energy"},
                  "neutron-spectrum": {"unit": "energy"},
@@ -385,6 +402,8 @@ def option(key: str, default=None, required: bool = False) -> Option:
 def asked_option(key: str, required: bool = False, kind: str = "") -> Option:
     """:func:`option` of a value that a recipe asks for with "ask:NAME"."""
     spec = option(key, required=required)
+    if (kind, key) in _KIND_LABELS:
+        return replace(spec, label=_KIND_LABELS[kind, key][0], tip=_KIND_LABELS[kind, key][1])
     if tip := _KIND_TIPS.get((kind, key)):
         return replace(spec, tip=tip)
     if key not in _ASKED_HELP:
@@ -409,6 +428,8 @@ def ignore_named(message: str) -> str:
 def in_window(message: str, kind: str = "") -> str:
     """A refusal with the option names in its brackets replaced by the labels of the window's
     entries, "(T=...)" by "(see the entry 'Temperature (K)')"."""
+    message = message.replace("(units=...)", "(see the unit of the column, under Columns)")
+
     def labels(found) -> str:
         if not (names := asked_in(found[0])):
             return found[0]
@@ -485,6 +506,8 @@ def option_specs(kind: str, columns: Mapping) -> list[Option]:
            for key, p in inspect.signature(cls.__init__).parameters.items()
            if key != "self" and key not in taken and key not in hidden
            and p.kind not in (p.VAR_POSITIONAL, p.VAR_KEYWORD)]
+    out = [replace(o, label=_KIND_LABELS[kind, o.key][0], tip=_KIND_LABELS[kind, o.key][1])
+           if (kind, o.key) in _KIND_LABELS else o for o in out]
     return sorted(out, key=lambda o: not o.required)
 
 
@@ -541,7 +564,7 @@ def suggest_kind(table) -> tuple[str | None, str]:
     moment = having("emu", "emu/g", "mu_B", "A m^2/kg")
     molar = having("emu/mol", "m^3/mol", "mol/emu", "emuK/mol")
     temperature = having("K")
-    fields = having("Oe", "T", "mT", "G")
+    fields = having("Oe", "kOe", "T", "mT", "G", "kG")
     words = {n.lower(): n for n in (*table.columns, *table.text)}
     if fields and not (temperature or moment or molar):
         def values(name):
@@ -570,7 +593,7 @@ def suggest_kind(table) -> tuple[str | None, str]:
     if heat and temperature:
         return "heat-capacity", f"column {heat[0]!r} is a heat capacity"
     if (moment or molar) and temperature:
-        fields = having("Oe", "T", "mT", "G")
+        fields = having("Oe", "kOe", "T", "mT", "G", "kG")
         spread = [np.ptp(v[np.isfinite(v)]) / max(np.abs(v[np.isfinite(v)]).max(), 1e-30)
                   for v in (table.columns[n] for n in (fields[:1] + temperature[:1]))]
         if moment and fields and spread[0] > spread[-1]:
@@ -648,14 +671,30 @@ def make_entry(doc: dict, folder: Path | None, path: str | Path, name: str, reci
     # a multiplet that the ion does not have would stop only the fit
     named = [(key, value) for key in ("initial", "upper")
              if isinstance(value := getattr(data, key, None), str)]
+    if isinstance(window := getattr(data, "window", None), str):    # of an optical spectrum
+        named.append(("upper" if data.emission else "initial", window))
     if named:
         scheme = problem.hamiltonian.solve(problem._known(), k=problem.k)
         for key, value in named:
             try:
                 scheme.multiplet(value)
             except ValueError as error:
-                raise ValueError(f"{name}: {error} ({key}=...)") from None
+                raise ValueError(f"{name}: {_multiplet_refusal(scheme, value, str(error))} "
+                                 f"({key}=...)") from None
     return problem.data[-1], data
+
+
+def _multiplet_refusal(scheme, wanted: str, said: str) -> str:
+    """The refusal of a multiplet that the ion does not have, with the few nearest names."""
+    if not said.startswith("no multiplet"):
+        return said                                       # it exists, above the truncation
+    names = [m.label for m in scheme.multiplets()]
+    close = difflib.get_close_matches(wanted.replace(" ", ""), names, n=NEAREST, cutoff=0.4)
+    close += [n for n in names if n not in close][: NEAREST - len(close)]
+    listed = [n for n in names if n in close]             # by energy
+    others = len(names) - len(listed)
+    rest = f" ({others} others)" if others else ""
+    return f"the ion has no multiplet {wanted!r}. The nearest names: {', '.join(listed)}{rest}"
 
 
 # ---------------------------------------------------------------- the start of a project
@@ -763,11 +802,15 @@ def start_project(how: str, values: Mapping[str, str]) -> Prepared:
 
 # ---------------------------------------------------------------- repeating a fit
 
+#: option of a fit -> the flag of "starkfield fit", where the two differ
+_FLAGS = {"n_starts": "starts", "max_seconds": "max-seconds"}
+
+
 def command_text(project: str, options: Mapping) -> str:
     """The command line that repeats a fit of the window."""
     words = ["starkfield", "fit", project]
     for key, value in options.items():
-        words += [f"--{'starts' if key == 'n_starts' else key}", str(value)]
+        words += [f"--{_FLAGS.get(key, key)}", str(value)]
     return " ".join(w if w.startswith("-") else shlex.quote(w) for w in words)
 
 
@@ -824,11 +867,15 @@ class Session:
         self.cache: dict[str, Loaded] = {}
         self._hashes: dict[tuple, str] = {}
         self.job: FitJob | None = None
+        self.predicting: Job | None = None
+        self.explaining: Job | None = None
         self.options: dict = {"method": "multistart", "seed": 0}
         self._reset(new_document("optical"), None)
 
     def _reset(self, doc: dict, path: Path | None, off: dict | None = None) -> None:
         self.stop_fit()
+        self.stop_prediction()
+        self.stop_explain()
         # the settings of the search are saved with the project, but are not part of its undo
         # steps and do not make a result old
         self.search: dict = plain_search(doc.pop("search", {}))
@@ -851,6 +898,17 @@ class Session:
         self.fit_error = ""
         self._start_notes: list[str] = []
         self._start_site: tuple = (None, None)
+        self.fit_log: list[str] = []                # warnings of the package during the fit
+        self.prediction_settings = self._read_prediction(path)
+        self._saved_prediction = copy.deepcopy(self.prediction_settings)
+        self.predicting = self.explaining = None
+        self.prediction, self.prediction_of = None, None
+        self._predicted = self._explained = None
+        self.explanation_of = None
+        self.prediction_error = self.explain_error = self.prediction_note = ""
+        self.prediction_log: list[str] = []
+        self.explain_log: list[str] = []
+        self._levels_of: tuple = (None, [])
 
     # ------------------------------------------------------------ the start
     def start(self, prepared: Prepared) -> None:
@@ -903,7 +961,8 @@ class Session:
     @property
     def dirty(self) -> bool:
         return (self.doc != (self._saved if self.path else self._fresh)
-                or self.search != self._saved_search)
+                or self.search != self._saved_search
+                or self.prediction_settings != self._saved_prediction)
 
     @property
     def unreported(self) -> bool:
@@ -961,6 +1020,8 @@ class Session:
         search = {"search": dict(self.search)} if self.search else {}
         save_problem(_parse(doc | search, new), path, overwrite=True)
         self._disk, self._saved_search = file_hash(path), dict(self.search)
+        self.prediction_note = self._write_prediction(path)
+        self._saved_prediction = copy.deepcopy(self.prediction_settings)
         saved = _parse(doc, new).to_dict()
         if old != new:                  # undo, redo and the fitted project name the same files
             self._undo, self._redo = (
@@ -1530,7 +1591,7 @@ class Session:
         text = json.dumps({k: v for k, v in self.doc.items() if k != "version"})
         self.job = FitJob(text, None if self.folder is None else str(self.folder), self.options)
         self._job = self._fingerprint(), self.problem(), self.data_stamps()
-        self.progress, self.fit_error = None, ""
+        self.progress, self.fit_error, self.fit_log = None, "", []
         self.job.start()
 
     def poll(self) -> str:
@@ -1541,10 +1602,19 @@ class Session:
         for kind, content in self.job.poll():
             if kind == "progress":
                 self.progress, out = content, "progress"
+            elif kind == "log":
+                if content not in self.fit_log:
+                    self.fit_log.append(content)
             elif kind == "done":
                 self.result = content
                 self.result_of, self.result_problem, self.result_data = self._job
                 self.result_options = dict(self.options)
+                self.stop_explain()     # what a search or a prediction said was of the result
+                self.explain_error, self.explain_log = "", []                   # before this one
+                if not self.predicting_now:
+                    self.prediction_error = ""
+                    if self.prediction is None:
+                        self.prediction_log = []
                 out = "done"
             else:
                 self.fit_error, out = content, "error"
@@ -1602,7 +1672,8 @@ class Session:
         if self.report_target(target) and not overwrite:
             raise ValueError(f"{Path(target).name} exists and was not to be replaced")
         written = write_report(self.result, self._fitted(), target, fit_options=self.result_options,
-                               overwrite=overwrite, include_outside=include_outside)
+                               overwrite=overwrite, include_outside=include_outside,
+                               prediction=self.report_prediction()[0])
         self._reported = self.result
         return written
 
@@ -1615,6 +1686,251 @@ class Session:
                            self.result_options or self.options)
         io.write_text(text, target, overwrite=True)
         return target
+
+    # ------------------------------------------------------------ prediction
+    @property
+    def prediction_quantity(self) -> str:
+        return self.prediction_settings["quantity"]
+
+    def set_prediction(self, quantity: str | None = None, key: str | None = None,
+                       text: str | None = None, in_report: bool | None = None) -> None:
+        """Choose the quantity, type into an entry of the present one (``key``, ``text``), or ask
+        for the prediction in the report. Kept with the project."""
+        settings = copy.deepcopy(self.prediction_settings)
+        if quantity is not None:
+            if quantity not in forecast.USES:
+                raise ValueError(f"unknown quantity {quantity!r}")
+            settings["quantity"] = quantity
+        if key is not None:
+            here = settings["quantity"]
+            typed = settings["entries"].setdefault(here, {})
+            text = str(text or "").strip()
+            old = forecast.unit_of(here, typed)
+            typed.pop(key, None)
+            if text != self._start_values(here, typed).get(key, ""):
+                typed[key] = text
+            if key == "unit":                   # what was typed keeps its meaning
+                typed.update(forecast.converted(typed, old, forecast.unit_of(here, typed)))
+            if not typed:
+                del settings["entries"][here]
+        if in_report is not None:
+            settings["in_report"] = bool(in_report)
+        if settings != self.prediction_settings:
+            self.prediction_settings = settings
+            self.changed()
+
+    def _parameters_now(self) -> dict:
+        """The parameters that the next prediction is made with, for start values only."""
+        known = self.problem()._known()
+        if self.prediction_source()[0] == "result":
+            known |= self.result.values
+        return known
+
+    def _multiplets(self) -> list[tuple[str, float, float]]:
+        key = self._fingerprint(), id(self.result)
+        if self._levels_of[0] != key:
+            found: dict[str, list[float]] = {}
+            try:
+                for level in calculated_levels(self.problem(), self._parameters_now()):
+                    found.setdefault(level["multiplet"], []).append(level["energy"])
+            except (ValueError, KeyError):               # values are still missing
+                found = {}
+            self._levels_of = key, sorted(((m, min(e), max(e)) for m, e in found.items()),
+                                          key=lambda row: row[1])
+        return self._levels_of[1]
+
+    @property
+    def multiplets(self) -> list[str]:
+        """The multiplets of the calculated levels, lowest first."""
+        return [m for m, _, _ in self._multiplets()]
+
+    def _start_values(self, quantity: str, typed: Mapping) -> dict[str, str]:
+        needs = self._multiplets() if quantity in ("absorption", "emission") else []
+        return forecast.start_values(quantity, typed, self.problem().temperature, needs)
+
+    def prediction_values(self, quantity: str | None = None) -> dict[str, str]:
+        """{condition: text} as the entries show them: what was typed, else the start value."""
+        quantity = quantity or self.prediction_quantity
+        typed = self.prediction_settings["entries"].get(quantity, {})
+        return self._start_values(quantity, typed) | typed
+
+    def prediction_source(self) -> tuple[str, str]:
+        """("result" or "project", sentence): where the next prediction takes its parameters."""
+        if self.result is not None and not self.stale:
+            return "result", "From the parameters of the fit result."
+        if self.result is None:
+            return "project", ("From the values of the project (start values and fixed ones): "
+                               "there is no fit yet, so there is no band.")
+        return "project", ("The fit result is out of date, so the values of the project are used, "
+                           "without a band. Run the fit again to predict from it.")
+
+    def _prediction_stamp(self) -> tuple:
+        quantity = self.prediction_quantity
+        source = self.prediction_source()[0]
+        return (quantity, json.dumps(self.prediction_values(quantity), sort_keys=True), source,
+                self._fingerprint(), id(self.result) if source == "result" else 0)
+
+    @property
+    def predicting_now(self) -> bool:
+        return self.predicting is not None and not self.predicting.over
+
+    def start_prediction(self) -> None:
+        """Start predict in its own process; follow it with :meth:`poll_prediction`."""
+        if self.predicting_now:
+            raise ValueError("a prediction is being calculated; stop it first")
+        quantity = self.prediction_quantity
+        given = forecast.arguments(quantity, self.prediction_values(quantity), _named_values)
+        source = self.prediction_source()[0]
+        text = json.dumps({k: v for k, v in self.doc.items() if k != "version"})
+        what = (self.result if source == "result"
+                else (text, None if self.folder is None else str(self.folder)))
+        self.predicting = Job("predict", what, quantity, given)
+        self._predicted = self._prediction_stamp(), self.result if source == "result" else None
+        self.prediction_error, self.prediction_log = "", []
+        self.predicting.start()
+
+    def poll_prediction(self) -> str:
+        """"running", "log", "done", "error" or "idle"."""
+        if self.predicting is None or self.predicting.over:
+            return "idle"
+        out = "running"
+        for kind, content in self.predicting.poll():
+            if kind == "log":
+                self.prediction_log.append(content)
+                out = "log"
+            elif kind == "done":
+                self.prediction, self.prediction_of = content, self._predicted
+                out = "done"
+            else:
+                of = self._predicted[1]             # a refusal for an earlier result is over
+                self.prediction_error = content if of is None or of is self.result else ""
+                self.prediction, out = None, "error"
+        return out
+
+    def stop_prediction(self) -> None:
+        if self.predicting_now:
+            self.predicting.stop()
+            self.prediction_error = "The prediction was stopped."
+
+    @property
+    def prediction_stale(self) -> str:
+        """Why the numbers shown are not those of the present entries, in a sentence; "" if they
+        are (or there are none)."""
+        if self.prediction is None:
+            return ""
+        stamp, result = self.prediction_of
+        if result is not None and result is not self.result:
+            return "These numbers are of an earlier fit result: press Predict again."
+        if stamp != self._prediction_stamp():
+            return ("The entries or the project have changed since these numbers were calculated: "
+                    "press Predict again.")
+        return ""
+
+    def prediction_warnings(self) -> list[str]:
+        """Warnings of the package while predicting that the prediction itself does not hold."""
+        said = [] if self.prediction is None else [*self.prediction.warnings,
+                                                   *self.prediction.notes]
+        return [t for t in dict.fromkeys(self.prediction_log) if t not in said]
+
+    def save_prediction_csv(self, folder: str | Path, overwrite: bool = False) -> list[Path]:
+        if self.prediction is None:
+            raise ValueError("there is no prediction yet: press Predict")
+        if why := self.prediction_stale:
+            raise ValueError(f"No file is written. {why}")
+        return self.prediction.to_csv(folder, overwrite)
+
+    def report_prediction(self) -> tuple[object | None, str]:
+        """(the prediction that a report of the present result holds, or None; why not)."""
+        if not self.prediction_settings["in_report"]:
+            return None, ""
+        if self.prediction is None:
+            return None, "There is no prediction yet: press Predict."
+        if self.prediction_of[1] is None or self.prediction_of[1] is not self.result:
+            return None, ("These numbers are not from the present fit result, so the report "
+                          "does not hold them: press Predict again.")
+        if why := self.prediction_stale:
+            return None, why
+        return self.prediction, ""
+
+    def _read_prediction(self, path: Path | None) -> dict:
+        settings = copy.deepcopy(_NO_PREDICTION)
+        if path is None:
+            return settings
+        try:
+            found = json.loads(_sidecar(path).read_text(encoding="utf-8"))
+            if found.get("format") != _SIDECAR:
+                return settings
+            if found.get("quantity") in forecast.USES:
+                settings["quantity"] = found["quantity"]
+            settings["entries"] = {
+                q: {k: str(v) for k, v in typed.items() if k in forecast.USES[q]}
+                for q, typed in dict(found.get("entries", {})).items() if q in forecast.USES}
+            settings["in_report"] = bool(found.get("in_report"))
+        except (OSError, ValueError, TypeError, AttributeError):
+            pass
+        return settings
+
+    def _write_prediction(self, path: Path) -> str:
+        """Keep the conditions beside the project file ``path``; "" or why they were not."""
+        target = _sidecar(path)
+        if target.exists():
+            try:
+                ours = json.loads(target.read_text(encoding="utf-8")).get("format") == _SIDECAR
+            except (OSError, ValueError, AttributeError):
+                ours = False
+            if not ours:
+                return (f"The conditions of the prediction are not saved: {target.name} exists "
+                        "and is not a file of this program.")
+        elif self.prediction_settings == _NO_PREDICTION:
+            return ""
+        io.write_text(json.dumps({"format": _SIDECAR, **self.prediction_settings}, indent=1),
+                      target, overwrite=True)
+        return ""
+
+    # ------------------------------------------------------------ explain
+    @property
+    def explaining_now(self) -> bool:
+        return self.explaining is not None and not self.explaining.over
+
+    def start_explain(self) -> None:
+        """Start explain on the result; follow it with :meth:`poll_explain`."""
+        if self.result is None:
+            raise ValueError("there is no result yet: run a fit first")
+        if why := self.stale_why:
+            raise ValueError(why)
+        if self.explaining_now:
+            raise ValueError("the search is running; stop it first")
+        self.explaining = Job("explain", self.result, EXPLAIN_SECONDS)
+        self._explained = self.result
+        self.explain_error, self.explain_log = "", []
+        self.explaining.start()
+
+    def poll_explain(self) -> str:
+        """"running", "log", "done", "error" or "idle"."""
+        if self.explaining is None or self.explaining.over:
+            return "idle"
+        out = "running"
+        for kind, content in self.explaining.poll():
+            if kind == "log":
+                self.explain_log.append(content)
+                out = "log"
+            elif kind == "done":
+                self.explanation_of = self._explained, content
+                out = "done"
+            else:
+                self.explain_error, out = content, "error"
+        return out
+
+    def stop_explain(self) -> None:
+        if self.explaining_now:
+            self.explaining.stop()
+            self.explain_error = "The search was stopped; nothing was found out. It can be run again."
+
+    @property
+    def explanation(self) -> list[str] | None:
+        """The sentences of explain on the present result; None if it was not asked."""
+        found = self.explanation_of
+        return found[1] if found and found[0] is self.result else None
 
     # ------------------------------------------------------------ state of the sections
     def status(self) -> dict[str, tuple[str, str]]:
@@ -1660,10 +1976,285 @@ class Session:
         else:
             chi2 = chi2_text(self.result.chi2, 4)
             out["result"] = ("ok", f"chi2 = {chi2}, dof = {self.result.dof}")
+        if self.predicting_now:
+            out["predict"] = ("run", "running")
+        elif self.prediction_error and self.prediction is None:
+            out["predict"] = ("warn", "refused")
+        elif self.prediction is None:
+            out["predict"] = ("todo", "not calculated")
+        elif self.prediction_stale:
+            out["predict"] = ("warn", "out of date")
+        else:
+            out["predict"] = ("ok", "calculated")
         return out
 
 
+# ---------------------------------------------------------------- the point group as written
+
+#: group with two settings of its axes (or a second one of x) -> the two choices of the window:
+#: (words, group as written in the project, setting)
+_AXIS_CHOICES = {
+    "D2d": (("x along a two-fold axis (-42m)", "-42m", None),
+            ("x in a mirror plane (-4m2)", "D2d", "mirror")),
+    "D3h": (("two-fold axis along x (-62m)", "-62m", None),
+            ("two-fold axis along y (-6m2)", "D3h", "y")),
+    "D3": (("two-fold axis along y (312)", "312", None), ("two-fold axis along x (321)", "D3", "x")),
+    "C3v": (("mirror normal along y (31m)", "31m", None),
+            ("mirror normal along x (3m1)", "C3v", "x")),
+    "D3d": (("mirror normal along y (-31m)", "-31m", None),
+            ("mirror normal along x (-3m1)", "D3d", "x")),
+    "C2": (("two-fold axis along z", "C2", None), ("two-fold axis along y", "C2", "y")),
+    "Cs": (("mirror normal along z", "Cs", None), ("mirror normal along y", "Cs", "y")),
+    "C2h": (("two-fold axis along z", "C2h", None), ("two-fold axis along y", "C2h", "y")),
+    **{cubic: (("z along a cube edge", cubic, None),
+               ("z along a body diagonal [111]", cubic, "111"))
+       for cubic in ("T", "Th", "O", "Td", "Oh")},
+}
+#: the groups whose two settings the package tells apart as "stated" or not
+_STATED = ("D2d", "D3h", "D3", "C3v", "D3d")
+
+
+#: the symbol of each setting: (as taken where none is stated, the other)
+_SETTING_SYMBOLS = {"D2d": ("-42m", "-4m2"), "D3h": ("-62m", "-6m2"), "D3": ("312", "321"),
+                    "C3v": ("31m", "3m1"), "D3d": ("-31m", "-3m1")}
+
+
+def group_symbol(group: str, setting: str | None) -> str:
+    """The Hermann-Mauguin symbol of a group with the axes as they are set."""
+    name = canonical_name(group)
+    if name not in _SETTING_SYMBOLS:
+        return HERMANN_MAUGUIN[name]
+    return _SETTING_SYMBOLS[name][PointGroup(group, setting).setting is not None]
+
+
+def group_shown(group: str | None) -> str | None:
+    """The entry of the list of point groups that a written group means: "D2d" for "-42m"."""
+    return None if group is None else canonical_name(group)
+
+
+def setting_choices(group: str | None, setting: str | None) -> tuple[list[tuple[str, str]], str]:
+    """([(words, key)], key of the present one) of the choices of the axes of a point group;
+    ([], "") where there is none. :func:`setting_of` reads a key."""
+    if group is None or (name := canonical_name(group)) not in _AXIS_CHOICES:
+        return [], ""
+    point = PointGroup(group, setting)
+    default, other = _AXIS_CHOICES[name]
+    items = [(words, f"{written}|{chosen or ''}") for words, written, chosen in (default, other)]
+    if point.setting is not None:
+        return items, items[1][1]
+    if name not in _STATED or point.setting_stated:
+        return items, items[0][1]
+    unstated = f"{name}|"
+    return [(f"not stated: taken as {default[0].split(' (')[0]}", unstated), *items], unstated
+
+
+def setting_of(key: str) -> dict:
+    """{"group": ..., "setting": ...} of a key of :func:`setting_choices`."""
+    group, setting = key.split("|")
+    return {"group": group, "setting": setting or None}
+
+
+# ---------------------------------------------------------------- other parameter sets
+
+def equivalent_note(result) -> str:
+    """What a result says in ``.equivalents``, for beside the table of parameters; "" if there is
+    no other set. A parameter differs if it is off by more than its error."""
+    if result is None or not (others := getattr(result, "equivalents", None)):
+        return ""
+    errors = result.errors
+    differ: list[tuple[str, list[float]]] = []
+    for name, value in result.values.items():
+        error = errors.get(name)
+        if error is None or not np.isfinite(error):
+            error = 1e-6 * max(abs(value), 1.0)
+        if found := [o[name] for o in others if name in o and abs(o[name] - value) > error]:
+            differ.append((name, found))
+    one = len(others) == 1
+    head = ("Another parameter set gives" if one else f"{len(others)} other parameter sets give"
+            ) + " the same calculated values for these data as the one in the table"
+    if not differ:
+        return f"{head}; {'it agrees' if one else 'they agree'} with it within the errors."
+
+    def number(x: float) -> str:
+        return minus(f"{no_rounding(x):.4g}")
+
+    said = [f"{parameter(n)} ({number(found[0])} instead of {number(result.values[n])})" if one
+            else parameter(n) for n, found in differ[:8]]
+    more = f" and {len(differ) - 8} more" if len(differ) > 8 else ""
+    return (f"{head}. {'It differs' if one else 'They differ'} from it by more than the errors in "
+            f"{', '.join(said)}{more}.")
+
+
+# ---------------------------------------------------------------- advice and explain
+
+#: the longest that explain searches for the cause of a misfit, s
+EXPLAIN_SECONDS = 120.0
+
+
+def advise(doc: dict, folder: Path | None, datasets: list) -> list[str]:
+    """What :func:`starkfield.check.advice` says of the data sets as read and of the parameters of
+    the project. No state is touched: this may run in a thread."""
+    return check.advice(_parse(doc, folder), copy.deepcopy(datasets))
+
+
+def _about(text: str, names: list[str]) -> tuple[list[str], str]:
+    """(the data sets that a sentence of advice is about, what it says of them). The names are
+    matched as a whole against those known, so a name with a quote or " and " in it is one."""
+    for name in names:
+        if text.startswith(head := f"'{name}': "):
+            return [name], text[len(head):]
+    for first in names:
+        for second in names:
+            if first != second and text.startswith(f"'{first}' and '{second}' hold "):
+                return [first, second], text
+    return [], text
+
+
+def questions_for(messages: list[str], name: str, names: list[str] | None = None) -> list[str]:
+    """The sentences of advice on one data set, without its name in front; one on two sets
+    stands on both. ``names``: of all data sets."""
+    found = [_about(text, [name] if names is None else names) for text in messages]
+    return [sentence(said) for about, said in found if name in about]
+
+
+def general_questions(messages: list[str], names: list[str]) -> list[str]:
+    """The sentences of advice on no data set."""
+    return [sentence(t) for t in messages if not _about(t, names)[0]]
+
+
+def data_questions(messages: list[str], names: list[str]) -> list[str]:
+    """Every sentence of advice once, for the page of all data: with the name in front where it
+    is on one set."""
+    found = [_about(text, names) for text in messages]
+    return [f"{about[0]}: {sentence(said)}" if len(about) == 1 else sentence(said)
+            for about, said in found]
+
+
+def columns_without_unit(recipe: Mapping, table) -> list[str]:
+    """The columns that a data set uses and whose unit is not in the file: those of the fields
+    "Unit of ..." on the right."""
+    declared = recipe.get("units", {})
+    used = [c for chosen in recipe.get("columns", {}).values()
+            for c in (chosen if isinstance(chosen, list) else [chosen])
+            if table is not None and c in table.columns]
+    return [c for c in dict.fromkeys(used) if c in declared or not table.units[c]]
+
+
+#: the argument that holds the field of a kind of data, and the entry that says its unit
+_FIELD_ENTRY = {"magnetization": ("B", "field_unit"), "lines": ("B", "field_unit"),
+                "epr-spectrum": ("fields", "unit"), "resonance-fields": ("fields", "unit"),
+                "susceptibility": ("field", "field"), "heat-capacity": ("field", "field")}
+#: words of a sentence of check.advice -> what it asks to be checked. A sentence that is not here
+#: names no entry of the data set, so it gets no button: none is better than a wrong one
+_ASKS = (
+    ("the moment reaches", ("moment", "mass", "molar_mass", "ions")),
+    ("times smaller than that of", ("moment", "field", "mass", "molar_mass")),
+    ("chi t is ", ("chi", "mass", "molar_mass", "ions")),
+    ("chi t stays below", ("chi", "mass", "molar_mass")),
+    ("declared as chi", ("quantity",)),
+    ("is it in mj/(mol k)", ("capacity",)),
+    ("is it in uev", ("Ei",)),
+    ("is the number in mhz", ("frequency",)),
+    ("in another unit than ghz", ("frequency",)),
+    ("is it in oersted, gauss or mt", ("field",)),
+    ("are they in percent", ("errors",)),
+    ("check the unit (cm^-1, mev, k)", ("energy",)),
+    ("are the numbers in ", ("energy",)),
+    ("is the unit of the energies right", ("energy",)),
+    ("is the axis in nm", ("energy",)),
+)
+
+
+def advice_targets(entry: Mapping, table, question: str) -> list[tuple[str, str, str, str | None]]:
+    """[(words of a button, page, name of the entry, step)] for a question of advice that asks
+    for a check of a unit, a mass or a number: only entries that the data set has. page: "set";
+    step: the kind of the recipe step whose field it is."""
+    out: list[tuple[str, str, str, str | None]] = []
+    text = question.lower()
+    recipe = entry["recipe"]
+    kind, columns = recipe["kind"], recipe.get("columns", {})
+    keys = {s.key: s.label for s in option_specs(kind, columns)}
+    keys |= {key: asked_option(key, kind=kind).label
+             for key in recipe.get("options", {}) if key in OPTION_HELP and key not in keys}
+    molar = "molar" in [s["step"] for s in recipe.get("steps", [])]
+    unitless = columns_without_unit(recipe, table)
+
+    def option_(key: str) -> bool:
+        if key in keys:
+            out.append((f"Go to '{keys[key]}'", "set", keys[key], None))
+        return key in keys
+
+    def unit_of(argument: str, *entries: str) -> None:
+        """The unit of the column that holds ``argument``; without a column, the first of
+        ``entries`` that the data set has. A unit that the file states has no entry."""
+        chosen = columns.get(argument)
+        if not chosen:
+            value = recipe.get("options", {}).get(argument)
+            if isinstance(value, str) and value.startswith("column:"):
+                chosen = value.removeprefix("column:")
+        if not chosen:
+            any(option_(key) for key in entries)
+            return
+        for column in chosen if isinstance(chosen, list) else [chosen]:
+            if column in unitless:
+                out.append((f"Go to the unit of {column}", "set", f"unit of {column}", None))
+
+    for words, asked in _ASKS:
+        if words not in text:
+            continue
+        for what in asked:
+            if what in ("mass", "molar_mass", "ions"):
+                if molar:               # else the molar mass is an entry of its own, if at all
+                    label = {"mass": "sample mass", "molar_mass": "molar mass",
+                             "ions": "ions per formula unit"}[what]
+                    out.append((f"Go to the {label}", "set", f"{what} of step molar", "molar"))
+                elif what == "molar_mass":
+                    option_(what)
+            elif what == "moment":
+                unit_of("M", "unit")
+            elif what == "chi":
+                unit_of("chi", "unit")
+            elif what == "capacity":
+                unit_of("C", "unit")
+            elif what == "energy":
+                unit_of("levels" if kind == "levels" else "energy", "unit", "energy_unit")
+            elif what == "field" and kind in _FIELD_ENTRY:
+                argument, key = _FIELD_ENTRY[kind]
+                unit_of(argument, key, argument)
+            elif what == "errors":                  # a column has no unit "percent"
+                if "sigma" not in columns:
+                    option_("sigma")
+            else:
+                option_(what)
+    return list(dict.fromkeys(out))
+
+
+def explain_choices(said: str) -> tuple[str, list[str], str]:
+    """(before, [choices], after) of a sentence of explain with "either (1) ... or (2) ...", so
+    that the choices can be shown as equals; (said, [], "") for any other. The words are those of
+    explain."""
+    head, found, rest = said.partition("either (1) ")
+    if not found:
+        return said, [], ""
+    tail = ""
+    for mark in (". The data were not changed.", ". A set is still missed"):
+        if (place := rest.find(mark)) >= 0:
+            rest, tail = rest[:place + 1], rest[place + 2:]
+            break
+    else:
+        return said, [], ""
+    parts = re.split(r",? or \((\d+)\) ", rest.rstrip("."))
+    choices = [f"({i}) {t}" for i, t in zip(["1", *parts[1::2]], parts[::2])]
+    if len(choices) < 2:
+        return said, [], ""
+    return head + "either:", choices, tail
+
+
 # ---------------------------------------------------------------- paths of a saved project
+
+def _sidecar(project: Path) -> Path:
+    return project.with_name(project.stem + ".prediction.json")
+
 
 def _fingerprint(doc: dict) -> str:
     return json.dumps(doc, sort_keys=True)
@@ -1902,7 +2493,7 @@ def plot_series(data) -> dict:
         unit = data.unit
         group, labels = line_groups(data)
         x, xlabel = (data.B, "B (T)") if np.any(data.B) else (np.arange(1.0, n + 1), "line")
-        more = {"labels": dict(enumerate(labels)), "marks": True}
+        more = {"labels": dict(enumerate(labels)), "marks": True, "ranges": line_ranges(data)}
     return {"x": x, "y": y, "group": group, "group_name": group_name, "xlabel": xlabel,
             "ylabel": f"{name} ({unit})" if unit else name,
             "sigma": np.asarray(data.shape / data.factor) if data.known else None} | more
@@ -2025,6 +2616,36 @@ def _line_curves(result, data) -> list[tuple[np.ndarray, np.ndarray, int]]:
     return list(zip(grids, np.split(positions, np.cumsum([len(g) for g in grids])[:-1]), groups))
 
 
+def line_ranges(data, result=None) -> list[tuple[str, float, float]]:
+    """[(words, low, high)] of the parts of the axis of a set of lines that lie apart, for the
+    choice of the part to show, so that a splitting in a field can be seen; [] if there is one
+    part. With a result of a fit a part is a multiplet (that of the upper level of the calculated
+    line each observed one is compared with); without, a stretch of the observed positions."""
+    if data.kind != "lines" or len(data) < 2:
+        return []
+    observed = np.asarray(data.to_data(data.y), float)
+    unit = data.unit
+    parts: dict[str, list[float]] = {}
+    if result is None:
+        order = np.sort(observed)
+        cuts = np.flatnonzero(np.diff(order) > 0.1 * (order[-1] - order[0])) + 1
+        for part in np.split(order, cuts):
+            parts[f"{part[0]:.6g} to {part[-1]:.6g} {unit}"] = [float(part[0]), float(part[-1])]
+    else:
+        scheme = result.problem.model(result.x).scheme
+        multiplet = {int(i): m.label for m in scheme.multiplets() for i in m.indices}
+        for row in line_table(result, data.name):
+            parts.setdefault(multiplet[int(row["levels"][1])], []).extend(
+                (row["observed"], row["calculated"]))
+    if len(parts) < 2:
+        return []
+    found = [(words, float(min(v)), float(max(v))) for words, v in parts.items()]
+    if result is not None:
+        found = [(f"{words}: {low:.6g} to {high:.6g} {unit}", low, high)
+                 for words, low, high in found]
+    return sorted(found, key=lambda part: part[1])
+
+
 def line_table(result, name: str) -> list[dict]:
     """One entry per observed line of a set of lines: {"line": its number from 1, "B": T,
     "direction": of the field or "", "observed", "sigma", "calculated" (unit of the data),
@@ -2142,6 +2763,27 @@ def parameter_results(result) -> list[dict]:
 
 def information(result) -> tuple[list[str], list[tuple[str, list[float]]]]:
     """(cases, [(parameter, error in each case)]): "all data", then without each data set."""
-    cases = list(next(iter(result.information.values())))
+    cases = list(next(iter(result.information.values()), {}))
     headers = ["all data" if c == "all" else f"without {c}" for c in cases]
     return headers, [(n, [row[c] for c in cases]) for n, row in result.information.items()]
+
+
+def package_warning(text: str) -> str:
+    """A warning of the package as a page shows it: its own words, and where the window has the
+    setting that it names."""
+    said = sentence(plain(text))
+    if "without its axis setting" in text:
+        said += " The setting can be chosen under Ion and site."
+    return said
+
+
+def extra_warnings(logged: list[str], said: list[str]) -> list[str]:
+    """The warnings of the package that were logged and that no sentence of ``said`` holds
+    already, each once, as a page shows them."""
+    known = [plain(t).lower() for t in said]
+    out = []
+    for text in dict.fromkeys(logged):
+        words = plain(text).lower().rstrip(".")
+        if not any(words in other or other.rstrip(".") in words for other in known if other):
+            out.append(package_warning(text))
+    return out

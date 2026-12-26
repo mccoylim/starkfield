@@ -5,6 +5,7 @@ from __future__ import annotations
 import copy
 import json
 import logging
+import math
 import sys
 from collections.abc import Callable
 from pathlib import Path
@@ -30,18 +31,19 @@ from .inspector import Inspector
 log = logging.getLogger(__name__)
 
 SECTIONS = (("site", "Ion and site"), ("parameters", "Parameters"), ("data", "Data"),
-            ("fit", "Fit"), ("result", "Result"))
+            ("fit", "Fit"), ("result", "Result"), ("predict", "Prediction"))
 _STATE_WORDS = {"ok": "complete", "todo": "needs input", "warn": "warning", "run": "running"}
 _STATE_ICONS = {"ok": ("ok", "muted"), "todo": ("todo", "muted"), "warn": ("warn", "warn"),
                 "run": ("busy", "accent")}
 _HINT = Qt.ItemDataRole.UserRole + 1
 _GUIDE = (
-    "The list on the left is the order of the work: ion and site, parameters, data, fit, result. "
+    "The list on the left is the order of the work: ion and site, parameters, data, fit, result, "
+    "prediction. "
     "The settings of what is chosen are on the right.\n\n"
     "Drop measurement files on the window to import them. Every change can be undone. A saved "
     "project is a problem file: 'starkfield fit project.json' repeats the fit on the command line."
     "\n\nCtrl+N new, Ctrl+O open, Ctrl+S save, Ctrl+I import, Ctrl+E report, F5 run, Esc stop, "
-    "Ctrl+1 to Ctrl+5 the five parts, Ctrl+Z and Ctrl+Y undo and redo.")
+    "Ctrl+1 to Ctrl+6 the six parts, Ctrl+Z and Ctrl+Y undo and redo.")
 
 
 def _short(key: str, what: str, sentence: str) -> str:
@@ -143,6 +145,8 @@ class MainWindow(QMainWindow):
         self.selected_set = ""
         self.selected_step = 0
         self.stopped = False
+        self.limit = ""                            # time limit of a fit, s, as typed
+        self.advice: tuple = (None, [])            # what advice said of the data as they are
         readers.formats()                          # load the readers and the plug-ins here:
         datasets.kinds()                           # two threads cannot do it at once
         self.tasks = w.Tasks(self)
@@ -179,7 +183,7 @@ class MainWindow(QMainWindow):
         self.pages = {"site": pages.SitePage(self), "parameters": pages.ParametersPage(self),
                       "data": pages.DataPage(self), "levels": pages.LevelsPage(self),
                       "set": pages.SetPage(self), "fit": pages.FitPage(self),
-                      "result": pages.ResultPage(self)}
+                      "result": pages.ResultPage(self), "predict": pages.PredictPage(self)}
         for page in self.pages.values():
             page.holder = pages.Holder(page)
             self.stack.addWidget(page.holder)
@@ -256,7 +260,7 @@ class MainWindow(QMainWindow):
         self.act_undo = a("Undo", self.undo, "Ctrl+Z", icon="undo")
         self.act_redo = a("Redo", self.redo, ["Ctrl+Y", "Ctrl+Shift+Z"], icon="redo")
         self.act_run = a("Run fit", self.run_fit, "F5", "Start the fit", "run")
-        self.act_stop = a("Stop", self.stop_fit, "Esc", "Stop the fit", "stop")
+        self.act_stop = a("Stop", self.stop_work, "Esc", "Stop the calculation that runs", "stop")
 
         bar = self.menuBar()
         menu = bar.addMenu("&File")
@@ -420,6 +424,7 @@ class MainWindow(QMainWindow):
             self.section = "data"
         if self.convention == "stevens" and not state.stevens_exists(session.problem()):
             self.convention = "starkfield"
+        self._advise()
         self._fill_nav()
         self.stack.setCurrentWidget(self.page.holder)
         self.page.refresh()
@@ -438,13 +443,15 @@ class MainWindow(QMainWindow):
         self.act_undo.setEnabled(session.can_undo or typed)
         self.act_redo.setEnabled(session.can_redo)
         self.act_run.setEnabled(not session.running and (typed or not session.blockers()))
-        self.act_stop.setEnabled(session.running)
+        self.act_stop.setEnabled(session.running or session.predicting_now
+                                 or session.explaining_now)
         current = session.result is not None and not session.stale
         for action in (self.act_report, self.act_folder):
             action.setEnabled(current)             # an old result is not written out
         self.act_script.setEnabled(session.result is not None)
         # one filled button: the tool bar's, unless the page has its own "Run fit"
-        own = self.section == "fit" or (self.section == "result" and session.result is None)
+        own = self.section in ("fit", "predict") or (self.section == "result"
+                                                     and session.result is None)
         w.set_primary(self.run_button, not own)
         self._colour_icons()
 
@@ -512,6 +519,8 @@ class MainWindow(QMainWindow):
                 what, sentence = "warn", state.in_window(found.error)
             else:
                 what, sentence = "ok", f"{kind}, {len(found.data)} points"
+                if count := len(state.questions_for(self.questions(), name, session.names)):
+                    sentence += f", {count} question{'s' if count > 1 else ''}"
             wanted.append((f"set:{name}", name, what, sentence))
         while data.childCount() > len(wanted):
             data.removeChild(data.child(data.childCount() - 1))
@@ -667,6 +676,11 @@ class MainWindow(QMainWindow):
                                                 "the data."
             else:
                 fit["lines"] = lines
+            if any(s.name == name and s.kind == "lines" for s in result.problem.data):
+                ranges = self._computed(
+                    ("ranges", id(result), name), result, lambda own: state.line_ranges(
+                        next(s for s in own.problem.data if s.name == name), own))
+                fit["ranges"] = ranges if isinstance(ranges, list) else []
         return fit
 
     def lines_of(self, result, name: str) -> list | str | None:
@@ -778,10 +792,25 @@ class MainWindow(QMainWindow):
     def starts(self, text: str) -> None:
         self.session.set_search("n_starts", int(text) if text else None, None)
 
+    def set_limit(self, text: str) -> None:
+        text = text.strip()
+        if text:
+            try:
+                value = float(text)
+            except ValueError:
+                value = math.nan
+            if not (math.isfinite(value) and value > 0):
+                raise ValueError("The time limit is a number of seconds above 0, or empty for "
+                                 "none.")
+        self.limit = text
+        self._options_changed()
+
     def fit_options(self) -> dict:
         out = {"method": self.method, "seed": self.seed}
         if self.starts:
             out["n_starts"] = int(self.starts)
+        if self.limit and self.method == "multistart":
+            out["max_seconds"] = float(self.limit)
         return out
 
     def run_fit(self) -> None:
@@ -793,29 +822,132 @@ class MainWindow(QMainWindow):
             self.timer.start()
         self.refresh()
 
+    def stop_work(self) -> None:
+        """Esc and the Stop button: the fit if one runs, else the prediction or the search for a
+        cause."""
+        if self.session.running:
+            self.stop_fit()
+        elif self.session.predicting_now:
+            self.stop_prediction()
+        else:
+            self.stop_explain()
+
     def stop_fit(self) -> None:
         if not self.session.running:
             return
         self.session.stop_fit()
         self.stopped = True
-        self.timer.stop()
+        if not (self.session.predicting_now or self.session.explaining_now):
+            self.timer.stop()
         self.statusBar().showMessage("The fit was stopped.", 8000)
         self.refresh()
 
+    # ------------------------------------------------------------ prediction and explain
+    def run_prediction(self) -> None:
+        if self.session.predicting_now or not self.commit() or not self.show_section("predict"):
+            return
+        if self.attempt(self.session.start_prediction):
+            self.statusBar().showMessage("Predicting; Esc stops it.")
+            self.timer.start()
+        self.refresh()
+
+    def stop_prediction(self) -> None:
+        if not self.session.predicting_now:
+            return
+        self.session.stop_prediction()
+        self.statusBar().showMessage("The prediction was stopped.", 8000)
+        self.refresh()
+
+    def run_explain(self) -> None:
+        if self.session.explaining_now or not self.commit():
+            return
+        if self.attempt(self.session.start_explain):
+            self.statusBar().showMessage("Looking for the cause of the misfit; Esc stops it.")
+            self.timer.start()
+        self.refresh()
+
+    def stop_explain(self) -> None:
+        if not self.session.explaining_now:
+            return
+        self.session.stop_explain()
+        self.statusBar().showMessage("The search was stopped.", 8000)
+        self.refresh()
+
     def _poll(self) -> None:
-        found = self.session.poll()
-        if found in ("done", "error"):
-            self.timer.stop()
+        session = self.session
+        fit = session.poll()
+        if fit in ("done", "error"):
             self.statusBar().showMessage(
-                "The fit has finished: see Result." if found == "done" else
-                f"The fit failed: {self.session.fit_error}", 15000)
-            if found == "done" and self.section == "fit":
+                "The fit has finished: see Result." if fit == "done" else
+                f"The fit failed: {session.fit_error}", 15000)
+            if fit == "done" and self.section == "fit":
                 self.show_section("result")
             self.refresh()
-        elif found == "idle":
-            self.timer.stop()
-        elif self.section == "fit":
+        elif session.running and self.section == "fit":
             self.pages["fit"].progress()
+        predicted = session.poll_prediction()
+        if predicted in ("done", "error"):
+            self.statusBar().showMessage(
+                "The prediction is ready." if predicted == "done" else
+                "The prediction was refused.", 8000)
+            self.refresh()
+        elif session.predicting_now and self.section == "predict":
+            self.pages["predict"].progress()
+        explained = session.poll_explain()
+        if explained in ("done", "error"):
+            self.statusBar().showMessage("The search for the cause is over.", 8000)
+            self.refresh()
+        elif session.explaining_now and self.section == "result":
+            self.pages["result"].searching()
+        if not (session.running or session.predicting_now or session.explaining_now):
+            self.timer.stop()
+
+    # ------------------------------------------------------------ advice on the data
+    def _advise(self) -> None:
+        """Ask check.advice of the data sets that are read, in a thread, when they or the project
+        have changed."""
+        session = self.session
+        loaded = [session.loaded(name) for name in session.names]
+        if not session.names or any(found is None for found in loaded):
+            return
+        key = json.dumps([session.doc, [found.key for found in loaded]], sort_keys=True)
+        if key == self.advice[0] or self.tasks.running(("advice", key)):
+            return
+        self.tasks.drop_waiting("advice")
+        doc, folder = copy.deepcopy(session.doc), session.folder
+        datasets_ = [found.data for found in loaded if found.data is not None]
+
+        def then(out, error):
+            if error:                           # advice must never cost the window
+                log.warning("no advice: %s", error)
+            self.advice = key, [] if error else out
+            self.schedule_refresh()
+        self.tasks.start(("advice", key), lambda: state.advise(doc, folder, datasets_), then)
+
+    def questions(self) -> list[str]:
+        """What advice says of the data as they are; [] while it is not known."""
+        session = self.session
+        loaded = [session.loaded(name) for name in session.names]
+        if not session.names or any(found is None for found in loaded):
+            return []
+        key = json.dumps([session.doc, [found.key for found in loaded]], sort_keys=True)
+        return self.advice[1] if key == self.advice[0] else []
+
+    def go_to(self, section: str, name: str, step: str | None = None) -> None:
+        """Show a page and give the keyboard to the field ``name`` of its settings."""
+        if not self.show_section(section):
+            return
+        if step is not None:
+            items = self.session.steps_of(self.selected_set)
+            self.selected_step = next((i for i, (s, on) in enumerate(items)
+                                       if on and s["step"] == step), self.selected_step)
+        self.refresh()
+        fields = self.inspector.widget().findChildren(QWidget)
+        found = ([f for f in fields if f.accessibleName() == name]     # else with its unit
+                 or [f for f in fields if f.accessibleName().startswith(f"{name} (")])
+        if found:
+            self.inspector.ensureWidgetVisible(found[0])
+            found[0].setFocus()
 
     # ------------------------------------------------------------ files
     def _ask(self) -> str:
@@ -961,6 +1093,8 @@ class MainWindow(QMainWindow):
             return False
         self._remember(self.session.path)
         self.statusBar().showMessage(f"Saved {self.session.path.name}", 8000)
+        if self.session.prediction_note:
+            self.page.show_message(self.session.prediction_note, "info")
         self.refresh()
         return True
 
@@ -1037,13 +1171,61 @@ class MainWindow(QMainWindow):
         if not self.attempt(lambda: self.session.write_report(target, overwrite=bool(found),
                                                               include_outside=include)):
             return False
-        said = f"Report written to {target.name}."
+        said = []
+        if why := self.session.report_prediction()[1]:     # ticked, but not usable
+            said.append(f"Report written to {target.name} without the prediction. {why}")
         if left and not include:
-            said = (f"Report written to {target.name} without {', '.join(left)}: outside the "
-                    "project folder, so not copied. Export again to copy.")
-            self.page.show_message(said, "info")
-        self.statusBar().showMessage(said, 8000)
+            said.append(f"Report written to {target.name} without {', '.join(left)}: outside the "
+                        "project folder, so not copied. Export again to copy.")
+        if said:                                       # stays on the page
+            self.page.show_message(" ".join(said), "info")
+        self.statusBar().showMessage(" ".join(said) or f"Report written to {target.name}.", 8000)
         return True
+
+    def export_prediction(self, folder) -> bool:
+        """The CSV files of the prediction, in ``folder``; nothing is replaced without a yes."""
+        if not self.commit():
+            return False
+        written = []
+        try:
+            written = self.session.save_prediction_csv(folder)
+        except FileExistsError as error:
+            if not self.confirm(f"Replace {Path(error.filename).name} and the other files of "
+                                f"the prediction in {Path(folder).name}?"):
+                return False
+            if not self.attempt(lambda: written.extend(
+                    self.session.save_prediction_csv(folder, overwrite=True))):
+                return False
+        except (ValueError, OSError) as error:
+            self.page.show_message(w.sentence(str(error)))
+            return False
+        self.statusBar().showMessage(f"{len(written)} files written to {Path(folder).name}", 8000)
+        return True
+
+    def export_prediction_dialog(self) -> None:
+        stem = self.session.path.stem if self.session.path else "project"
+        if path := self._target_dialog("Name of a folder for the CSV files",
+                                       f"{stem}_prediction", "All files (*)"):
+            self.export_prediction(path)
+
+    def save_picture(self, path) -> bool:
+        if not self.commit():
+            return False
+        if why := self.session.prediction_stale:       # a typed entry, taken just now, too
+            self.page.show_message(f"No picture is written. {why}")
+            return False
+        path = Path(path)
+        if path.exists() and not self.confirm(f"Replace {path}?"):
+            return False
+        if not self.attempt(lambda: self.pages["predict"].plot.export(path)):
+            return False
+        self.statusBar().showMessage(f"Picture written to {path.name}", 8000)
+        return True
+
+    def save_picture_dialog(self) -> None:
+        if path := self._target_dialog("Save the picture", "prediction.svg",
+                                       "SVG (*.svg);;PNG (*.png)"):
+            self.save_picture(path if path.lower().endswith((".svg", ".png")) else path + ".svg")
 
     def export_script(self, target) -> bool:
         if not self.commit():
@@ -1121,6 +1303,8 @@ class MainWindow(QMainWindow):
             event.ignore()
             return
         self.session.stop_fit()
+        self.session.stop_prediction()
+        self.session.stop_explain()
         self.timer.stop()
         self.settings.setValue("geometry", self.saveGeometry())
         self.hide()                                # no frozen window while a thread ends

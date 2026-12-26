@@ -9,6 +9,7 @@ import sys
 import time
 from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -2437,3 +2438,397 @@ def test_a_curve_that_fails_says_why_at_the_plot(app, window, tmp_path, monkeypa
     assert page.plot.why.text().startswith("The calculated curve could not be drawn: x: ")
     assert "marked at the data" in page.plot.why.text()
     assert "calculated" in {label.text for _, label in page.plot.legend.items}
+
+
+# ---------------------------------------------------------------- prediction, advice, explain
+
+def labels(holder, name=None):
+    """The texts of the labels (of this accessible name) that the holder shows."""
+    return [item.text() for item in holder.findChildren(QLabel)
+            if item.isVisibleTo(holder) and (name is None or item.accessibleName() == name)]
+
+
+def combo(win, name):
+    """The list of the right side with this accessible name."""
+    return next(box for box in win.inspector.findChildren(QComboBox)
+                if box.accessibleName() == name and box.isVisibleTo(win))
+
+
+def pick(box, value):
+    """As a user picks an entry of a list."""
+    index = box.findData(value)
+    assert index >= 0, (value, [box.itemData(i) for i in range(box.count())])
+    box.setCurrentIndex(index)
+    box.activated.emit(index)
+
+
+def done(app, win, seconds=FIT_SECONDS):
+    wait(app, lambda: not (win.session.predicting_now or win.session.explaining_now), seconds)
+    settle(app, win)
+
+
+def test_a_prediction_from_the_start_parameters_and_its_files(app, window, tmp_path):
+    win = window
+    win.new_project("neutron")
+    for name, value in TRUTH.items():
+        win.session.set_value(name, value)
+    go(app, win, "predict")
+    page = win.pages["predict"]
+    assert "No prediction yet" in page.state_.text() and not page.saving.isVisibleTo(page)
+    assert "no band" in page.source.text()
+    pick(combo(win, "quantity to predict"), "chiT")
+    settle(app, win)
+    type_into(app, field(win, "prediction T"), "2:100:2")          # without Return
+    assert page.predict.isEnabled() and not page.stop.isEnabled()
+    QTest.mouseClick(page.predict, Qt.MouseButton.LeftButton)
+    done(app, win)
+    found = win.session.prediction
+    assert found is not None, win.session.prediction_error
+    assert len(found["chiT"].axis) == 50
+    assert page.plot.isVisibleTo(page) and page.numbers.toPlainText()
+    assert "No band" in page.notes.text() and page.notes.isVisibleTo(page)
+    assert page.save.isEnabled() and "fit" in page.why_not.text() or not page.report.isChecked()
+    assert win.export_prediction(tmp_path / "csv") and list((tmp_path / "csv").glob("*.csv"))
+    assert win.save_picture(tmp_path / "p.svg") and (tmp_path / "p.svg").stat().st_size > 1000
+    type_into(app, field(win, "prediction T"), "2:100:4")          # the numbers are old now
+    press(app, win, Qt.Key.Key_Return)
+    assert page.old.isVisibleTo(page) and not page.save.isEnabled()
+
+
+def test_a_refusal_of_a_prediction_stands_on_the_page(app, window):
+    win = window
+    win.new_project("neutron")                                     # no parameter has a value
+    go(app, win, "predict")
+    win.run_prediction()
+    done(app, win)
+    page = win.pages["predict"]
+    assert win.session.prediction_error and page.error.isVisibleTo(page)
+    assert not page.saving.isVisibleTo(page) and page.predict.isEnabled()
+
+
+def test_a_prediction_can_be_stopped_with_escape(app, window):
+    win = window
+    win.new_project("neutron")
+    for name, value in TRUTH.items():
+        win.session.set_value(name, value)
+    go(app, win, "predict")
+    win.run_prediction()
+    assert win.session.predicting_now
+    win.stop_work()
+    settle(app, win)
+    page = win.pages["predict"]
+    assert not win.session.predicting_now and page.predict.isEnabled()
+    assert win.session.prediction is None
+
+
+def test_questions_stand_beside_the_data_and_lead_to_their_entry(app, window, tmp_path):
+    win = window
+    win.new_project("magnetometry")
+    for name, value in TRUTH.items():
+        win.session.set_value(name, value)
+    path = multivu(tmp_path / "mh.dat")
+    import_files(app, win, [path], lambda fs: fs.options.update(
+        {k: str(v) for k, v in (MH_VALUES | {"mass": 0.012}).items()}))
+    name = win.session.names[0]
+    wait(app, lambda: state.questions_for(win.questions(), name), 120)
+    settle(app, win)
+    go(app, win, "data")
+    assert any("mass" in text for text in labels(win.page))        # said there too
+    go(app, win, f"set:{name}")
+    assert any("mass" in text for text in labels(win.page))
+    buttons = [b for b in win.page.findChildren(QPushButton)
+               if b.isVisibleTo(win.page) and b.text() == "Go to the sample mass"]
+    assert buttons
+    QTest.mouseClick(buttons[0], Qt.MouseButton.LeftButton)
+    settle(app, win)
+    assert win.section == f"set:{name}"
+    assert QApplication.focusWidget().accessibleName() == "mass of step molar"
+    assert win.session.blockers() == []                            # a question blocks no fit
+
+
+def test_explain_stopped_halfway_leaves_the_window_usable(app, window, tmp_path):
+    win = window
+    fitted_cut(app, win, tmp_path)
+    win.session.set_value("B44", 1.02 * TRUTH["B44"])
+    win.run_fit()
+    settle(app, win)
+    assert win.session.result.misfit
+    page = win.pages["result"]
+    assert page.cause.isVisibleTo(page)
+    QTest.mouseClick(page.cause.findChild(QPushButton), Qt.MouseButton.LeftButton)
+    app.processEvents()
+    assert win.session.explaining_now and page.halt.isEnabled() and not page.search.isEnabled()
+    assert labels(page, "what the search cannot recognise")
+    QTest.mouseClick(page.halt, Qt.MouseButton.LeftButton)
+    settle(app, win)
+    assert not win.session.explaining_now and win.session.explanation is None
+    assert page.search.isEnabled() and not page.halt.isEnabled()
+    assert "stopped" in page.elapsed.text()
+    go(app, win, "parameters")                                     # and the window goes on
+    type_cell(app, win, "B20", "391")
+    press(app, win, Qt.Key.Key_Return)
+    assert win.session.problem().params()["B20"] == 391.0
+    go(app, win, "result")
+    assert not page.search.isEnabled() and "out of date" in page.elapsed.text()
+
+
+def test_other_parameter_sets_stand_beside_the_table(app, window, tmp_path):
+    win = window
+    level_fit(app, win, tmp_path)
+    page = win.pages["result"]
+    assert not page.equal.isVisibleTo(page)
+    for name in ("B44", "B64"):
+        win.session.set_status(name, "free")
+    win.run_fit()
+    settle(app, win)
+    assert win.session.result.equivalents
+    assert page.equal.isVisibleTo(page) and "B64" in page.equal.text()
+
+
+def test_k_the_axis_setting_and_the_time_limit(app, window, tmp_path):
+    win = window
+    win.new_project("neutron")
+    win.session.set_site(group="-42m")
+    go(app, win, "site")
+    assert combo(win, "point group").currentData() == "D2d"
+    setting = combo(win, "axis setting")
+    assert setting.currentData() == "-42m|"
+    pick(setting, "D2d|mirror")
+    settle(app, win)
+    assert win.session.problem().setting == "mirror"
+    type_into(app, field(win, "orbital reduction k"), "0.9")
+    go(app, win, "fit")                                            # typed text is taken
+    assert win.session.problem().k == 0.9
+    limit = field(win, "time limit of the fit")
+    assert limit.isEnabled()
+    type_into(app, limit, "45")
+    press(app, win, Qt.Key.Key_Return)
+    assert win.fit_options()["max_seconds"] == 45.0
+    pick(combo(win, "method of the fit"), "lm")
+    settle(app, win)
+    assert "max_seconds" not in win.fit_options()
+    assert not field(win, "time limit of the fit").isEnabled()
+
+
+def test_one_multiplet_of_two_can_be_shown(app, window, tmp_path):
+    win = window
+    win.session.start(full_start())
+    import_files(app, win, [ascending_file(tmp_path)],
+                 lambda fs: (setattr(fs, "recipe", "zeeman_lines"), fs.options.update({"T": "20"})))
+    go(app, win, f"set:{win.session.names[0]}")
+    wait(app, lambda: win.page.plot.parts.isVisibleTo(win.page))
+    plot = win.page.plot
+    assert plot.part.count() == 3 and plot.part.currentIndex() == 0
+    low, high = plot.top.viewRange()[1]
+    plot.part.setCurrentIndex(1)
+    plot._show_part(1)
+    app.processEvents()
+    bottom, top = plot.top.viewRange()[1]
+    assert top - bottom < 0.2 * (high - low)                      # the splitting can be seen
+    assert bottom <= plot.ranges[0][1] and plot.ranges[0][2] <= top
+
+
+def test_small_values_are_not_rescaled_after_a_change_of_theme(app, window):
+    """pyqtgraph 0.14: an axis whose prefix is switched off twice wrote 0.45 as 450."""
+    win = window
+    plot = win.pages["predict"].plot
+    for theme_ in ("light", "dark", "light"):
+        win.set_theme(theme_)
+        settle(app, win)
+        for axis in (plot.plot.getAxis("left"), win.pages["set"].plot.top.getAxis("left")):
+            axis.setRange(0.16, 0.5)
+            assert axis.autoSIPrefixScale == 1.0 and not axis.autoSIPrefix
+
+
+def test_the_tab_on_the_cause_of_a_misfit_is_there_only_for_a_misfit(app, window, tmp_path):
+    win = window
+    fitted_cut(app, win, tmp_path)
+    page = win.pages["result"]
+    assert not page.tabs.isTabVisible(page.tabs.indexOf(page.causes))
+    win.session.set_value("B44", 1.02 * TRUTH["B44"])
+    win.run_fit()
+    settle(app, win)
+    assert page.tabs.isTabVisible(page.tabs.indexOf(page.causes))
+
+
+def test_a_stopped_fit_says_not_finished_on_the_result_page(app, window, tmp_path):
+    """With the marks of a stopped fit on a real result."""
+    win = window
+    level_project(app, win, tmp_path, [0, 90])
+    result = win.session.result_problem.data_fit().fit(seed=1)
+    result.state, result.stopped = "failed", True
+    result.state_text = "the time limit ended the fit before a minimum was reached."
+    show_result(app, win, result)
+    page = win.pages["result"]
+    assert page.claim.text() == stated(result.state_text)
+    said = [win.nav.topLevelItem(i).data(0, Qt.ItemDataRole.UserRole + 1)
+            for i in range(win.nav.topLevelItemCount())]
+    assert any(str(text).startswith("not finished") for text in said), said
+    assert "no acceptable fit" not in (words(page) + words(win.inspector) + " ".join(
+        str(text) for text in said)).lower()
+
+
+# ---------------------------------------------------------------- repairs after the review
+
+_SOME = {1: ("D2d", ["B20"]), 4: ("D2d", ["B20", "B40", "B44", "B60"]),
+         9: ("C2v", ["B20", "B22", "B40", "B42", "B44", "B60", "B62", "B64", "B66"])}
+
+
+@pytest.mark.parametrize("count", [1, 4, 9])
+def test_nothing_of_the_parameter_tab_is_drawn_over_anything(app, window, count):
+    win = window
+    group, free = _SOME[count]
+    win.new_project("neutron")
+    win.session.set_site(group=group)
+    win.session.set_levels("0 " + " ".join(f"{e:.4f}" for e in levels()))
+    for row in win.session.parameter_rows():
+        if row.name.startswith("B"):
+            win.session.set_value(row.name, 20.0)
+            win.session.set_status(row.name, "free" if row.name in free else "fixed")
+    win.starts, win.method = "1", "lm"
+    win.run_fit()
+    settle(app, win)
+    result = win.session.result
+    assert result is not None, win.session.fit_error
+    other = dict(result.values) | {free[-1]: -result.values[free[-1]] - 1.0}
+    page = win.pages["result"]
+    for equivalents in ([], [other]):
+        show_result(app, win, replace(result, equivalents=equivalents))
+        page.tabs.setCurrentIndex(0)
+        for size in ((1280, 800), (win.minimumSizeHint().width(),
+                                   win.minimumSizeHint().height())):
+            win.resize(*size)
+            settle(app, win)
+            assert page.equal.isVisibleTo(page) == bool(equivalents)
+            tab = page.tabs.widget(0)
+            parts = [part for part in tab.children()
+                     if isinstance(part, QWidget) and part.isVisibleTo(tab)]
+            assert page.parameters in parts and page.sets in parts
+            boxes = [part.geometry() for part in parts]
+            for i, box in enumerate(boxes):
+                assert not any(box.intersects(other_) for other_ in boxes[i + 1:]), (size, boxes)
+                assert tab.rect().contains(box), (size, box, tab.rect())
+                if parts[i] is page.equal:                    # the whole note has its room
+                    assert box.height() >= parts[i].heightForWidth(box.width()), (size, box)
+            assert page.parameters.height() >= page.parameters.sizeHint().height()
+
+
+def test_no_picture_of_numbers_that_are_old(app, window, tmp_path):
+    win = window
+    win.new_project("neutron")
+    for name, value in TRUTH.items():
+        win.session.set_value(name, value)
+    go(app, win, "predict")
+    pick(combo(win, "quantity to predict"), "chiT")
+    settle(app, win)
+    win.run_prediction()
+    done(app, win)
+    assert win.session.prediction is not None, win.session.prediction_error
+    type_into(app, field(win, "prediction T"), "2:100:4")          # typed, not yet taken
+    assert not win.save_picture(tmp_path / "old.svg")
+    assert not (tmp_path / "old.svg").exists()
+    assert "No picture is written" in win.pages["predict"].message.text()
+
+
+def test_a_report_without_the_ticked_prediction_says_so(app, window, tmp_path):
+    win = window
+    level_fit(app, win, tmp_path)
+    go(app, win, "predict")
+    pick(combo(win, "quantity to predict"), "chiT")
+    settle(app, win)
+    win.run_prediction()
+    done(app, win)
+    win.session.set_prediction(in_report=True)
+    win.session.set_prediction(key="T", text="2, 10")          # the numbers are old now
+    win.refresh()
+    settle(app, win)
+    why = win.session.report_prediction()[1]
+    assert why
+    assert win.export_report(tmp_path / "report.html")
+    settle(app, win)
+    said = win.page.message.text()
+    assert "without the prediction" in said and win.page.message.isVisibleTo(win.page), said
+    assert "Prediction from this fit" not in (tmp_path / "report.html").read_text("utf-8")
+
+
+@pytest.mark.parametrize("written, symbol", [("-4m2", "-4m2"), ("-42m", "-42m"), ("-6m2", "-6m2"),
+                                             ("321", "321")])
+def test_the_point_group_shows_its_setting_and_choosing_it_again_changes_nothing(
+        app, window, written, symbol):
+    win = window
+    win.new_project("neutron")
+    win.session.set_site(group=written)
+    go(app, win, "site")
+    box = combo(win, "point group")
+    assert box.currentText().endswith(f"({symbol})"), box.currentText()
+    before = json.dumps(win.session.doc, sort_keys=True)
+    pick(box, box.currentData())
+    settle(app, win)
+    assert json.dumps(win.session.doc, sort_keys=True) == before
+
+
+def test_the_button_of_a_question_reaches_an_entry_that_shows_its_unit(app, window, tmp_path):
+    win = window
+    win.new_project("magnetometry")
+    import_files(app, win, [multivu(tmp_path / "mh.dat")], lambda fs: fs.options.update(
+        {k: str(v) for k, v in MH_VALUES.items()}))
+    name = win.session.names[0]
+    win.session.set_column(name, "sigma", None)
+    win.go_to(f"set:{name}", "Sigma of the data")
+    settle(app, win)
+    focus = QApplication.focusWidget().accessibleName()
+    assert focus.startswith("Sigma of the data ("), focus
+
+
+def test_warnings_of_a_prediction_and_its_band_are_on_the_page(app, window):
+    win = window
+    win.new_project("neutron")
+    for name, value in TRUTH.items():
+        win.session.set_value(name, value)
+    go(app, win, "predict")
+    pick(combo(win, "quantity to predict"), "chiT")
+    settle(app, win)
+    win.run_prediction()
+    done(app, win)
+    page = win.pages["predict"]
+    found = win.session.prediction
+    assert found is not None, win.session.prediction_error
+    assert not page.warnings.isVisibleTo(page)
+    found.warnings.append("solution 0: the fit misses the data.")
+    page.of = None
+    win.refresh()
+    settle(app, win)
+    assert page.warnings.isVisibleTo(page) and "Solution 1: the fit" in page.warnings.text()
+
+    x = np.linspace(2.0, 300.0, 20)
+    values = np.linspace(1.0, 2.0, 20)[:, None]
+    for axis, name, count in ((x, "T", 20), (x[:2], "T", 2)):
+        table = SimpleNamespace(
+            axis_name=name, axis_unit="K", axis=axis, columns=["chi T"], quantity="chiT",
+            unit="", curves={"solution 0": {"values": values[:count], "lower": values[:count] - 0.3,
+                                            "upper": values[:count] + 0.7}})
+        page.plot.show_table(table)
+        app.processEvents()
+        items = page.plot.plot.items
+        if count > 2:
+            (band,) = [i for i in items if isinstance(i, pg.FillBetweenItem)]
+            low, high = (curve.getData()[1] for curve in band.curves)
+            assert np.allclose(np.minimum(low, high), values[:, 0] - 0.3)
+            assert np.allclose(np.maximum(low, high), values[:, 0] + 0.7)
+        else:
+            (bars,) = [i for i in items if isinstance(i, pg.ErrorBarItem)]
+            assert np.allclose(bars.opts["y"], values[:count, 0] - 0.3)
+            assert np.allclose(bars.opts["top"], 1.0) and np.allclose(bars.opts["bottom"], 0.0)
+
+
+def test_the_list_of_tables_is_there_only_where_it_changes_something(app, window):
+    win = window
+    win.new_project("neutron")
+    for name, value in TRUTH.items():
+        win.session.set_value(name, value)
+    go(app, win, "predict")
+    win.run_prediction()                                           # levels and g values
+    done(app, win)
+    page = win.pages["predict"]
+    assert win.session.prediction is not None, win.session.prediction_error
+    assert not page.chooser.isVisibleTo(page) and "cm\u207b\u00b9" in page.numbers.toPlainText()

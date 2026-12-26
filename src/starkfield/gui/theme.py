@@ -130,8 +130,11 @@ SCROLL = 12                     # width of a scroll bar
 # plots
 AXIS_WIDTH = 72
 LEGEND_ROW = 28
+LEGEND_MOST = 12                # curves a legend lists; more are told apart in the numbers
+BAND_ALPHA = 60                 # of the fill of a band, of 255
 DIAGRAM_MIN = 240
 PLOT_MIN = 280                  # height of a plot under which the page scrolls instead
+TABLE_ROWS = 5                  # rows of a table that stay in view before the page scrolls
 LINES_TAB = 700                 # of the plot and the table of the lines under it
 EXPORT_WIDTH = 1600
 STROKE = 1.8                    # of an icon, on its grid of 24

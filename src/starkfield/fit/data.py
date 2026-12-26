@@ -1082,7 +1082,8 @@ class DataResult(FitResult):
             if len(shown) > 8:
                 shown = [*shown[:8], f"... ({len(terms)} terms, see .linear)"]
             lines.append(f"{name}: " + ", ".join(shown))
-        lines.append("error of each parameter without one data set:")
+        if self.information:
+            lines.append("error of each parameter without one data set:")
         for name, errors in self.information.items():
             lines.append(f"  {name:<16s} " + ", ".join(
                 f"{'all data' if k == 'all' else 'without ' + k}: "
@@ -2318,6 +2319,8 @@ def _result(problem: _DataProblem, found: Search, searched: str,
         misfit={} if timed else problem.misfit(x, match),
         explained={} if timed else problem.explained(x, match),
         unscaled_covariance=result.covariance, stopped=timed)
+    if timed:                           # those of analyse judge the point as if it were a solution
+        out.warnings = list(found.notes)
     out.warnings += warnings
     for s in problem.data:
         if s.name in out.misfit:
@@ -2345,8 +2348,6 @@ def _result(problem: _DataProblem, found: Search, searched: str,
     out.covariance = _claims.sandwich(jacobian, out.covariance, factors)
     if not timed:
         _weak(out)
-    else:                               # said below; not the assignment's fault
-        out.warnings = [w for w in out.warnings if w != problem.unstable]
     errors = np.sqrt(np.diag(out.covariance))
     if best is None:
         best = found.best
@@ -2404,7 +2405,7 @@ def _result(problem: _DataProblem, found: Search, searched: str,
         out.warnings = [w for w in out.warnings if not w.startswith("chi2/dof = ")]
     if demoted or out.misfit or out.state in ("failed", "several"):
         out.warnings.insert(0, out.state_text[0].upper() + out.state_text[1:])
-    out.information = _information(problem, out, jacobian, factors)
+    out.information = {} if timed else _information(problem, out, jacobian, factors)
     out.linear = _linear(problem, out)
     out.advice = list(getattr(problem, "checked", []))
     if not timed:

@@ -36,8 +36,8 @@ _ARGUMENTS = {"energy": "Energy", "signal": "Signal", "intensity": "Intensity", 
 #: and where a kind means something else by an argument
 _KIND_ARGUMENTS = {"lines": {"energy": "Line position", "directions": "Direction of B"},
                    "epr-spectrum": {"fields": "Swept field"}}
-_UNITS = ("cm^-1", "meV", "nm", "nm_air", "THz", "GHz", "K", "T", "mT", "Oe", "G", "emu", "emu/mol", "emu/g",
-          "mu_B", "J/(mol K)", "mJ/(mol K)", "uJ/K", "deg")
+_UNITS = ("cm^-1", "meV", "nm", "nm_air", "THz", "GHz", "K", "T", "mT", "Oe", "kOe", "G", "kG", "emu", "emu/mol",
+          "emu/g", "mu_B", "J/(mol K)", "mJ/(mol K)", "uJ/K", "deg")
 _ASKED = ("T", "Ei", "Q", "frequency")     # conditions of one measurement, not of the instrument
 
 

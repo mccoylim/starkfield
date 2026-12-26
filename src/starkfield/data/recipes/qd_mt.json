@@ -1,7 +1,7 @@
 {
   "recipe": 1,
   "title": "Quantum Design MPMS or MPMS3, susceptibility M/H against T",
-  "description": "M(T) at one field from a MultiVu .dat file, as M/H in emu/mol per magnetic ion; the model is M/H at the same field. The moment is Moment (VSM), else DC Moment Fixed Ctr, else DC Moment Free Ctr, else Long Moment. Give per sample: mass (mg), molar_mass (g per mole of formula units), ions (magnetic ions per formula unit). For a single crystal add direction (x, y, z). The diamagnetism of holder and sample is not corrected: add the step diamagnetic, or set chi0 = true to fit a constant.",
+  "description": "M(T) at one field from a MultiVu .dat file, as M/H in emu/mol per magnetic ion; the model is M/H at the same field. The moment is Moment (VSM), else DC Moment Fixed Ctr, else DC Moment Free Ctr, else Long Moment. Give per sample: the sample mass (mg), the molar mass (g per mole of formula units) and the number of magnetic ions per formula unit. For a single crystal give the direction of the field (x, y or z). The diamagnetism of holder and sample is not corrected: add the step that corrects for diamagnetism, or let a constant be fitted.",
   "format": "quantum-design",
   "kind": "susceptibility",
   "columns": {"T": "Temperature", "chi": ["Moment", "DC Moment Fixed Ctr", "DC Moment Free Ctr", "Long Moment"], "_H": ["Magnetic Field", "Field"]},

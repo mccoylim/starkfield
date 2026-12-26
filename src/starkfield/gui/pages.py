@@ -14,13 +14,14 @@ from PySide6.QtWidgets import (QAbstractItemDelegate, QHeaderView, QLineEdit, QP
                                QProgressBar, QScrollArea, QSplitter, QStyle,
                                QTableWidgetSelectionRange, QTabWidget, QWidget)
 
+from ..check import _CANNOT
 from ..field import unit_factor
 from ..fit.result import chi2_text
 from ..report import _unit
 from ..symmetry import PointGroup
 from . import drafts, names, state, style, theme
 from . import widgets as w
-from .plots import DataPlot, LevelDiagram
+from .plots import DataPlot, LevelDiagram, PredictionPlot
 
 _HEADINGS = {"free_ion": "Free ion", "crystal_field": "Crystal field",
              "symmetry": "Fixed by the point group"}
@@ -91,7 +92,8 @@ class Page(QWidget):
         return self.layout_.minimumHeightForWidth(width)
 
     def restyle(self) -> None:
-        for plot in self.findChildren(DataPlot) + self.findChildren(LevelDiagram):
+        for plot in (self.findChildren(DataPlot) + self.findChildren(LevelDiagram)
+                     + self.findChildren(PredictionPlot)):
             plot.restyle(self.window_.colours)
 
 
@@ -111,10 +113,30 @@ class Holder(QScrollArea):
 
 
 class _Tabs(QTabWidget):
-    """Tabs that take the height that is left: each scrolls its own table or text."""
+    """Tabs that take the height that is left: each scrolls its own table or text. A tab is never
+    lower than what its parts need at the present width; the page scrolls instead."""
+
+    def __init__(self):
+        super().__init__()
+        self.currentChanged.connect(lambda _: self.updateGeometry())
 
     def hasHeightForWidth(self) -> bool:
         return False
+
+    def minimumSizeHint(self) -> QSize:
+        hint = super().minimumSizeHint()
+        page = self.currentWidget()
+        layout = None if page is None else page.layout()
+        if layout is None or not layout.hasHeightForWidth() or page.width() <= 0:
+            return hint
+        # Qt sizes wrapped text for another width, and draws it over what stands above
+        need = (layout.minimumHeightForWidth(page.width()) + self.tabBar().sizeHint().height()
+                + theme.S)
+        return QSize(hint.width(), max(hint.height(), need))
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        self.updateGeometry()
 
 
 class _NextStep(QWidget):
@@ -184,6 +206,8 @@ class SitePage(Page):
         else:
             lines.append("No point group: every crystal-field parameter is allowed")
         lines.append(f"Crystal-field parameters: {', '.join(state._cf_names(problem))}")
+        if problem.k != 1.0:
+            lines.append(f"Orbital reduction k = {problem.k:g}, held fixed")
         self.summary.setText("\n".join(lines))
         status = session.status()
         if status["data"][0] == "todo":
@@ -490,6 +514,53 @@ def _float(text: str) -> float:
     return value
 
 
+class _Questions(QWidget):
+    """What advice asks about the data: the sentences, and where a question has its answer in an
+    entry, a button that leads there. Nothing is applied by itself."""
+
+    def __init__(self, window):
+        super().__init__()
+        self.window_ = window
+        box = w.column(self, 0, theme.XS)
+        box.addWidget(w.section("Questions about the data"))
+        self.text = w.label("", "banner-warn", selectable=True)
+        self.text.setAccessibleName("questions about the data")
+        box.addWidget(self.text)
+        self.buttons = QWidget()
+        self.row = w.column(self.buttons, 0, theme.XS)
+        box.addWidget(self.buttons)
+        box.addWidget(w.muted("These are questions, not findings: nothing is changed, and the "
+                              "fit can be run as it is."))
+        self.shown: tuple = ()
+        self.hide()
+
+    def set(self, lines: list[str], targets: list[tuple[str, str, str, str | None]]) -> None:
+        self.text.set_messages([w.symbols(w.minus(line)) for line in lines])
+        self.setVisible(bool(lines))
+        if tuple(targets) == self.shown:
+            return
+        self.shown = tuple(targets)
+        while (item := self.row.takeAt(0)) is not None:
+            if item.widget() is not None:
+                item.widget().deleteLater()
+        line: list = []                          # two buttons side by side
+        for words, page, name, step in targets:
+            section = "site" if page == "site" else f"set:{self.window_.selected_set}"
+            button = w.button(w.symbols(words), lambda s=section, n=name, k=step:
+                              self.window_.go_to(s, n, k))
+            line.append(button)
+            if len(line) == 2:
+                self._line(line)
+                line = []
+        if line:
+            self._line(line)
+
+    def _line(self, buttons: list) -> None:
+        holder = QWidget()
+        holder.setLayout(w.row(*buttons))
+        self.row.addWidget(holder)
+
+
 # ---------------------------------------------------------------- data
 
 class DataPage(Page):
@@ -513,6 +584,8 @@ class DataPage(Page):
         self.layout_.addWidget(self.table, 1000)
         self.layout_.addStretch(1)
         w.align_right(self.table, (2,))
+        self.questions = _Questions(window)
+        self.layout_.insertWidget(self.layout_.count() - 1, self.questions)
         self.rows: list[str] = []
 
     def refresh(self) -> None:
@@ -539,6 +612,8 @@ class DataPage(Page):
             for j, value in enumerate(values):
                 self.table.setItem(i, j, w.cell(value, number=j == 2, tip=str(value)))
         self.table.setVisible(bool(entries))
+        messages = self.window_.questions()
+        self.questions.set(state.data_questions(messages, session.names), [])
         w.set_primary(self.import_, not entries)
         self.empty.setText("" if entries else "No data yet: import a file, drop it on the window, "
                            "or type the levels.")
@@ -558,6 +633,8 @@ class SetPage(Page):
         super().__init__(window)
         self.problem_ = w.label("", "banner-error", selectable=True)
         self.layout_.addWidget(self.problem_)
+        self.questions = _Questions(window)
+        self.layout_.addWidget(self.questions)
         self.plot = DataPlot(window.colours)
         self.plot.before_export = window.commit
         self.plot.report_error = self.show_message
@@ -576,6 +653,7 @@ class SetPage(Page):
         self.head.setText(name)
         loaded = self.window_.ensure_loaded(name)
         error, warnings, said = "", [], []
+        asked, targets = [], []
         if loaded is None:
             self.plot.set_data(name, None, caption="Reading the file...")
         elif loaded.error:
@@ -589,6 +667,10 @@ class SetPage(Page):
                        + (", with the fit" if fit else ""))
             self.plot.set_data(name, state.plot_series(data), fit, caption)
             warnings, said = state.set_messages(data)
+            warnings += [state.package_warning(t) for t in dict.fromkeys(loaded.warnings)]
+            asked = state.questions_for(self.window_.questions(), name, session.names)
+            targets = [t for line in asked
+                       for t in state.advice_targets(entry, loaded.table, line)]
             warnings, said = ([w.sentence(w.plain(n).removeprefix(f"{name}: ")) for n in part]
                               for part in (warnings, said))
             if assumed := getattr(data, "assumed", None):
@@ -597,6 +679,7 @@ class SetPage(Page):
                 said.append("No sigma is given: the fit estimates it from the residuals of this "
                             "data set, and chi2 of this set then tests nothing.")
             self.plot.select.setEnabled(data.axis is not None and "columns" in entry["recipe"])
+        self.questions.set(asked, list(dict.fromkeys(targets)))
         self.problem_.setText(w.sentence(w.symbols(error)))
         self.problem_.setVisible(bool(error))
         for label, lines in ((self.notes, warnings), (self.information, said)):
@@ -703,6 +786,9 @@ class FitPage(Page):
         self.layout_.addWidget(self.state_)
         self.error = w.label("", "banner-error", selectable=True)
         self.layout_.addWidget(self.error)
+        self.said = w.label("", "banner-warn", selectable=True)
+        self.said.setAccessibleName("warnings during the fit")
+        self.layout_.addWidget(self.said)
         self.layout_.addSpacing(theme.S)
         self.layout_.addWidget(w.section("The same fit on the command line"))
         self.command = w.line("command line of this fit", read_only=True,
@@ -731,6 +817,9 @@ class FitPage(Page):
         self.stop.setEnabled(running)
         self.error.setText(w.symbols(session.fit_error and f"The fit failed: {session.fit_error}"))
         self.error.setVisible(bool(session.fit_error))
+        said = [state.package_warning(t) for t in session.fit_log]
+        self.said.set_messages([w.symbols(t) for t in said])
+        self.said.setVisible(bool(said) and (running or bool(session.fit_error)))
         saved = session.path is not None and not session.dirty
         self.command.setText(state.command_text(session.path.name, self.window_.fit_options())
                              if saved else "")
@@ -801,6 +890,11 @@ class ResultPage(Page):
         self.warnings = w.label("", "banner-warn", selectable=True)
         self.warnings.setAccessibleName("warnings of the fit")
         self.layout_.addWidget(self.warnings)
+        self.cause = QWidget()                       # shown where a set is missed
+        self.cause.setLayout(w.row(w.button(
+            "Look for the cause of the misfit", self._to_cause,
+            "Try known mistakes on the data and search again", name="look for the cause")))
+        self.layout_.addWidget(self.cause)
         self.which = QWidget()                       # with several solutions: which one is shown
         box = w.column(self.which, 0, theme.XS)
         self.choose = w.combo("solution shown", [], None, self._choose)
@@ -822,6 +916,9 @@ class ResultPage(Page):
         self.under = w.muted("")
         box.addWidget(self.under)
         box.addWidget(self.parameters, 1000)
+        self.equal = w.label("", selectable=True)
+        self.equal.setAccessibleName("other parameter sets with the same calculated values")
+        box.addWidget(self.equal)
         self.misfit = w.label("")
         box.addWidget(self.misfit)
         box.addWidget(w.section("\u03c7\u00b2 of each data set"))
@@ -906,6 +1003,8 @@ class ResultPage(Page):
         box.addStretch(1)
         self.assumed = self.tabs.addTab(assumed, "Assumptions")
 
+        self._causes_tab()
+
         report, box = _part()
         self.printed = w.muted("")
         box.addWidget(self.printed)
@@ -928,6 +1027,88 @@ class ResultPage(Page):
         self.everything = False                       # are all solutions listed?
         self.current = None                           # its result
 
+    # ------------------------------------------------------------ the cause of a misfit
+    def _causes_tab(self) -> None:
+        causes, box = _part()
+        box.addWidget(w.muted("Tries known mistakes (units, amounts, the ion) on the data and "
+                              "searches all of them again, for up to two minutes. Nothing is "
+                              "changed: what comes out says what to check."))
+        self.search = w.button("Search for the cause", self.window_.run_explain,
+                               name="search for the cause")
+        self.halt = w.button("Stop", self.window_.stop_explain, "Stop the search (Esc)",
+                             name="stop the search")
+        box.addLayout(w.row(self.search, self.halt))
+        self.elapsed = w.label("")
+        self.elapsed.setAccessibleName("state of the search")
+        box.addWidget(self.elapsed)
+        self.found = QWidget()
+        self.found.setAccessibleName("what the search found")
+        self.found_box = w.column(self.found, 0, theme.S)
+        box.addWidget(self.found)
+        self.explain_said = w.label("", "banner-warn", selectable=True)
+        box.addWidget(self.explain_said)
+        self.cannot = w.muted(_CANNOT)                # always to be seen
+        self.cannot.setAccessibleName("what the search cannot recognise")
+        box.addWidget(self.cannot)
+        box.addStretch(1)
+        self.causes = causes
+        self.tabs.addTab(causes, "Misfit cause")
+        self.found_shown: list | None = []
+
+    def _to_cause(self) -> None:
+        self.tabs.setCurrentWidget(self.causes)
+        self.window_.run_explain()
+
+    def searching(self) -> None:
+        """Called while the search runs, and after it."""
+        session = self.session
+        job, running = session.explaining, session.explaining_now
+        stale = session.stale
+        self.search.setEnabled(session.result is not None and not running and not stale)
+        self.halt.setEnabled(running)
+        if running:
+            text = f"Searching... {job.elapsed:.0f} s of at most {state.EXPLAIN_SECONDS:.0f} s"
+        elif session.explain_error:
+            text = w.sentence(w.symbols(w.plain(session.explain_error)))
+        elif session.explanation is not None:
+            text = (f"Searched in {job.elapsed:.1f} s." if job is not None else "")
+        else:
+            text = "Not searched yet."
+        if stale:
+            text += " The result is out of date: run the fit again before searching."
+        self.elapsed.setText(text)
+        said = [state.package_warning(t) for t in dict.fromkeys(session.explain_log)]
+        self.explain_said.set_messages([w.symbols(t) for t in said])
+        self.explain_said.setVisible(bool(said))
+
+    def _explanation(self) -> None:
+        """The sentences of explain, those with "either ... or ..." with their choices as
+        equals."""
+        found = self.session.explanation
+        self.searching()
+        if found == self.found_shown:
+            return
+        self.found_shown = found
+        while (item := self.found_box.takeAt(0)) is not None:
+            if item.widget() is not None:
+                item.widget().hide()
+                item.widget().deleteLater()
+        for said in found or []:
+            if said == _CANNOT:
+                continue
+            head, choices, tail = state.explain_choices(said)
+            self.found_box.addWidget(w.label(_shown_sentence(head), selectable=True))
+            for choice in choices:
+                holder = QWidget()
+                box = w.column(holder, 0, 0)
+                box.setContentsMargins(theme.L, 0, 0, 0)
+                label = w.label(w.minus(w.symbols(w.plain(choice))), selectable=True)
+                label.setAccessibleName("one possible cause")
+                box.addWidget(label)
+                self.found_box.addWidget(holder)
+            if tail:
+                self.found_box.addWidget(w.label(_shown_sentence(tail), selectable=True))
+
     def refresh(self) -> None:
         session, window = self.session, self.window_
         result = session.result
@@ -940,7 +1121,7 @@ class ResultPage(Page):
                                "data against fit and which data determine what.")
             self.empty.show()
             self.start.refresh()
-            for widget in (self.claim, self.warnings, self.which):
+            for widget in (self.claim, self.warnings, self.cause, self.which):
                 widget.hide()
             return
         self.empty.hide()
@@ -964,12 +1145,26 @@ class ResultPage(Page):
         if why := session.stale_why:
             warnings.insert(0, f"Out of date. {why} No curve is drawn and no report is written "
                                "until then.")
-        self.warnings.set_messages([_shown_sentence(t) for t in warnings])
-        self.warnings.setVisible(bool(warnings))
+        extra = state.extra_warnings(session.fit_log, [*current.warnings, *warnings, *notes])
+        self.warnings.set_messages([_shown_sentence(t) for t in warnings]
+                                   + [w.symbols(t) for t in extra])
+        self.warnings.setVisible(bool(warnings or extra))
+        missed = not result.stopped and (bool(result.misfit)
+                                         or state.claim(result)[0] == "failed")
+        self.cause.setVisible(missed and not session.stale and session.explanation is None
+                              and not session.explaining_now)
+        self._explanation()
         self.notes.set_messages([_shown_sentence(t) for t in notes])
         self.tabs.setTabVisible(self.assumed, bool(notes))
+        self.tabs.setTabVisible(self.tabs.indexOf(self.causes), bool(
+            missed or session.explanation is not None or session.explaining_now
+            or session.explain_error))
         self._parameters(current, problem)
         self._sets(current)
+        self.parameters.setMinimumHeight(self.parameters.sizeHint().height())   # all rows
+        self.sets.setMinimumHeight(                     # several rows stay in view: the page
+            theme.ROW * (min(self.sets.rowCount(), theme.TABLE_ROWS) + 1) + theme.S)
+        self.tabs.updateGeometry()                      # scrolls before a tab closes up
         sets = [s.name for s in current.problem.data if s.name in current.curves()]
         if len(sets) < len(current.sets):
             sets.append("levels")
@@ -1093,7 +1288,12 @@ class ResultPage(Page):
             lines.append(f"Solution {self.viewed + 1} of {count}, "
                          f"{self.mark if self.viewed else 'the best'}; the errors hold only "
                          "around it.")
+        if problem.k != 1.0:
+            lines.append(f"Orbital reduction k = {problem.k:g}, held fixed.")
         self.under.setText(" ".join(lines))
+        said = "" if self.viewed else state.equivalent_note(self.of)
+        self.equal.setText(w.minus(said))
+        self.equal.setVisible(bool(said))
         note = state.misfit_note(result)
         self.misfit.setText(f"{note} The last column has the errors without this." if note
                             else "")
@@ -1333,3 +1533,151 @@ class ResultPage(Page):
             if self.window_.change(lambda: self.session.use_as_start(values)):
                 self.window_.statusBar().showMessage(
                     f"Solution {row + 1} is now the start of the next fit (F5).", 8000)
+
+
+# ---------------------------------------------------------------- prediction
+
+class PredictPage(Page):
+    """What starkfield.predict says of a measurement: its curves, numbers, warnings and notes."""
+
+    heading = "Prediction"
+
+    def __init__(self, window):
+        super().__init__(window)
+        self.source = w.muted("")
+        self.source.setAccessibleName("where the parameters come from")
+        self.layout_.addWidget(self.source)
+        self.predict = w.button("Predict", window.run_prediction, "Calculate the quantity at the "
+                                "conditions on the right", primary=True)
+        self.stop = w.button("Stop", window.stop_prediction, "Stop the calculation (Esc)",
+                             name="stop the prediction")
+        self.layout_.addLayout(w.row(self.predict, self.stop))
+        self.state_ = w.label("", selectable=True)
+        self.state_.setAccessibleName("state of the prediction")
+        self.layout_.addWidget(self.state_)
+        self.error = w.label("", "banner-error", selectable=True)
+        self.error.setAccessibleName("why there is no prediction")
+        self.layout_.addWidget(self.error)
+        self.old = w.label("", "banner-warn", selectable=True)
+        self.layout_.addWidget(self.old)
+        self.warnings = w.label("", "banner-warn", selectable=True)
+        self.warnings.setAccessibleName("warnings of the prediction")
+        self.layout_.addWidget(self.warnings)
+        self.choice = w.combo("table of the prediction", [], None, lambda _: self._table())
+        self.choice.setMinimumContentsLength(24)
+        self.chooser = QWidget()
+        self.chooser.setLayout(w.row(w.muted("Table"), self.choice))
+        self.layout_.addWidget(self.chooser)
+        self.plot = PredictionPlot(window.colours)
+        self.layout_.addWidget(self.plot, 1000)
+        self.said = w.muted("")                        # what a plot says in words
+        self.said.setAccessibleName("summary of the prediction")
+        self.layout_.addWidget(self.said)
+        self.numbers = QPlainTextEdit()                 # levels and g values: tables
+        self.numbers.setReadOnly(True)
+        self.numbers.setAccessibleName("numbers of the prediction")
+        self.numbers.setFont(style.mono())
+        self.numbers.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
+        self.numbers.setTabChangesFocus(True)
+        self.layout_.addWidget(self.numbers)
+        self.notes = w.label("", "banner-info", selectable=True)
+        self.notes.setAccessibleName("notes of the prediction")
+        self.layout_.addWidget(self.notes)
+        self.save = w.button("Save numbers (CSV)...", window.export_prediction_dialog,
+                             "One CSV file per table, and the notes, in a folder")
+        self.picture = w.button("Save picture...", window.save_picture_dialog, "SVG or PNG")
+        self.report = w.check("Put it in the report", False, self._report,
+                              "A section with these curves and numbers in the HTML report of the "
+                              "fit (Ctrl+E)", "put the prediction in the report")
+        self.saving = QWidget()
+        self.saving.setLayout(w.row(self.save, self.picture, self.report))
+        self.layout_.addWidget(self.saving)
+        self.why_not = w.muted("")
+        self.why_not.setAccessibleName("why the report does not hold it")
+        self.layout_.addWidget(self.why_not)
+        self.layout_.addStretch(1)
+        self.of = None                                  # the prediction that is drawn
+
+    def _report(self, on: bool) -> None:
+        self.window_.change(lambda: self.session.set_prediction(in_report=on))
+
+    def refresh(self) -> None:
+        session = self.session
+        self.source.setText(session.prediction_source()[1])
+        running = session.predicting_now
+        self.predict.setEnabled(not running)
+        self.stop.setEnabled(running)
+        error = session.prediction_error
+        self.error.setText(w.sentence(w.symbols(w.plain(error))))
+        self.error.setVisible(bool(error))
+        found = session.prediction
+        self.old.setText(session.prediction_stale)
+        self.old.setVisible(bool(session.prediction_stale))
+        warnings = [] if found is None else [_shown_sentence(t) for t in found.warnings]
+        warnings += [w.symbols(state.package_warning(t)) for t in session.prediction_warnings()
+                     if not t.startswith("predict: ")]
+        warnings = [names.from_one(t) for t in warnings]
+        self.warnings.set_messages(warnings)
+        self.warnings.setVisible(bool(warnings))
+        notes = [] if found is None else [names.from_one(_shown_sentence(t)) for t in found.notes]
+        self.notes.set_messages(notes)
+        self.notes.setVisible(bool(notes))
+        if found is not self.of:
+            self.of = found
+            names_ = [] if found is None else list(found.quantities)
+            self.choice.clear()
+            for name in names_:
+                self.choice.addItem(w.symbols(name), name)
+            self._table()
+            text = "" if found is None else "\n".join(
+                line for line in found.summary().splitlines()
+                if not line.startswith(("Warning: ", "Note: "))).strip()
+            text = names.from_one(w.symbols(w.plain(text)))
+            self.numbers.setPlainText(text)
+            self.said.setText(text)
+            height = (text.count("\n") + 2) * self.numbers.fontMetrics().lineSpacing() + theme.XL
+            self.numbers.setMinimumHeight(min(height, 2 * theme.DIAGRAM_MIN))
+            self.numbers.setMaximumHeight(height + theme.XL)
+        self.chooser.setVisible(found is not None and len(found.quantities) > 1 and any(
+            q.quantity not in ("levels", "g") for q in found.quantities.values()))
+        tables = found is not None and "levels" in found.quantities
+        self.numbers.setVisible(tables)
+        self.said.setVisible(found is not None and not tables and bool(self.said.text()))
+        self.saving.setVisible(found is not None)
+        current = found is not None and not session.prediction_stale
+        self.save.setEnabled(current)
+        self.picture.setEnabled(current and self.plot.table is not None)
+        self.report.blockSignals(True)
+        self.report.setChecked(session.prediction_settings["in_report"])
+        self.report.blockSignals(False)
+        why = session.report_prediction()[1]
+        self.why_not.setText(why)
+        self.why_not.setVisible(bool(why) and found is not None)
+        self.progress()
+
+    def _table(self) -> None:
+        """The chosen table as a plot; levels and g values are numbers only."""
+        found, name = self.session.prediction, self.choice.currentData()
+        table = None
+        if found is not None and name is not None:
+            table = found.quantities[name]
+            if table.quantity in ("levels", "g"):
+                table = None
+        self.plot.setVisible(table is not None)
+        self.plot.show_table(table)
+
+    def progress(self) -> None:
+        """Called while the calculation runs."""
+        session = self.session
+        job = session.predicting
+        if session.predicting_now:
+            said = [w.plain(t.removeprefix("predict: ")) for t in session.prediction_log
+                    if t.startswith("predict: ")]
+            text = " ".join([f"Calculating... {job.elapsed:.0f} s.", *map(w.sentence, said[-1:])])
+        elif session.prediction is None:
+            text = ("" if session.prediction_error else "No prediction yet. Choose the quantity "
+                    "and its conditions on the right, then press Predict.")
+        else:
+            text = "" if job is None else f"Calculated in {job.elapsed:.1f} s."
+        self.state_.setText(text)
+        self.state_.setVisible(bool(text))

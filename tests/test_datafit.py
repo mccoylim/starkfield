@@ -71,14 +71,14 @@ def test_curie_law(free_yb, quantity, unit, factor):
 
 @pytest.mark.parametrize("unit, field_unit, factor", [
     ("mu_B", "T", 1.0), ("emu/mol", "Oe", MOLAR * 1e3), ("emu/g", "mT", MOLAR * 1e3 / 400.0),
-    ("A m^2/kg", "G", MOLAR * 1e3 / 400.0)])
+    ("A m^2/kg", "G", MOLAR * 1e3 / 400.0), ("mu_B", "kOe", 1.0), ("mu_B", "kG", 1.0)])
 def test_brillouin_function(free_yb, unit, field_unit, factor):
     h, g, J = free_yb
     B, T = np.array([0.1, 1.0, 5.0, 14.0]), 2.0
     x = g * J * MU_B * B / (K_B * T)
     a, b = (2 * J + 1) / (2 * J), 1 / (2 * J)
     M = g * J * (a / np.tanh(a * x) - b / np.tanh(b * x))
-    field = B * {"T": 1.0, "mT": 1e3, "Oe": 1e4, "G": 1e4}[field_unit]
+    field = B * {"T": 1.0, "mT": 1e3, "Oe": 1e4, "G": 1e4, "kOe": 10.0, "kG": 10.0}[field_unit]
     data = ds.Magnetization(field, M * factor, T, 1e-6 * factor, unit=unit,
                             field_unit=field_unit, molar_mass=400.0, direction="x")
     fit = DataFit(h, data, free=["B20"])
@@ -2562,6 +2562,34 @@ def test_a_fit_that_only_the_time_limit_stopped_blames_nothing_else(tmp_path, mo
     assert "no acceptable fit" not in text and "not finished: stopped by the time limit" in text
     found = predict(result, "levels")
     assert "no acceptable" not in found.summary() and "time limit" in found.summary()
+
+
+def test_a_stopped_fit_judges_nothing_where_its_point_leaves_parameters_open(monkeypatch):
+    """Far from a minimum some parameters are often without effect. That says nothing about the
+    data."""
+    h = Hamiltonian(Ion("Er3+", "multiplet"), "D2d")
+    truth = free_ion("Er3+", "LiYF4") | {"B20": 200.0, "B40": -700.0, "B44": 900.0, "B60": -40.0,
+                                         "B64": 450.0}
+    B = np.linspace(0.5, 7.0, 14)
+    M = magnetization(h, truth, 2.0, B[:, None] * np.array([[0, 0, 1.0]]))[:, 2]
+    data = ds.Magnetization(B, M, 2.0, 0.02, direction="z")
+    fit = DataFit(h, data, {k: v for k, v in truth.items() if not k.startswith("B")},
+                  free=[k for k in truth if k.startswith("B")])
+    clock, seen = _counted_clock(monkeypatch), 0
+    for limit in (1, 2, 3, 5, 8, 12):
+        clock[0] = 0.0
+        result = fit.fit(max_seconds=limit)
+        if not result.identifiability.undetermined or result.context[0].best.stable:
+            continue
+        seen += 1
+        assert result.stopped and result.state == "failed"
+        text = result.summary()
+        assert "time limit ended the fit before a minimum" in text
+        assert not [t for t in [*_BLAMES, "not determined", "do not determine", "determined only",
+                                "fit equally well", "No error is given for them"] if t in text]
+        assert np.isnan(list(result.errors.values())).all()
+        assert "not fix all" not in predict(result, "levels").summary()
+    assert seen
 
 
 def test_a_fit_that_the_time_limit_stopped_is_not_asked_for_causes(tmp_path, monkeypatch,

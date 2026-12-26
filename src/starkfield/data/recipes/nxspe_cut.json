@@ -1,7 +1,7 @@
 {
   "recipe": 1,
   "title": "Cut from an NXspe or SPE powder map over a range of Q",
-  "description": "For a time-of-flight powder map (direct geometry): an NXspe file, or an ASCII SPE file with its detector file. Give per file: Q_min and Q_max (1/angstrom), E_step (width of the energy bins, meV), T (K). An SPE file also needs detectors=file:NAME.phx (or .par, beside the data) and Ei= (meV); an NXspe file that does not mark its geometry needs geometry=direct. Whether the intensities were already multiplied by ki/kf (Mantid does so by default) is read from the file; if it does not say, give ki_over_kf=yes or no. Intensity is in arbitrary units (a scale is fitted), the form factor is that of the ion, the elastic line is left out, the resolution width and a constant background are fitted.",
+  "description": "For a time-of-flight powder map (direct geometry): an NXspe file, or an ASCII SPE file with its detector file. Give per file: the lowest and the highest |Q| of the cut (1/angstrom), the width of the energy bins (meV) and T (K). An SPE file also needs its detector file (.phx or .par, beside the data, written file:NAME.phx) and the incident energy Ei (meV); for an NXspe file that does not mark its geometry, say that it is direct. Whether the intensities were already multiplied by ki/kf (Mantid does so by default) is read from the file; if it does not say, state it, yes or no. Intensity is in arbitrary units (a scale is fitted), the form factor is that of the ion, the elastic line is left out, the resolution width and a constant background are fitted.",
   "kind": "neutron-spectrum",
   "reader": {"detectors": "ask?:detectors", "ei": "ask?:Ei", "geometry": "ask?:geometry"},
   "columns": {"energy": "E", "intensity": "I", "sigma": "dI", "_Q": "Q"},
