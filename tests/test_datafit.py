@@ -16,7 +16,7 @@ import pytest
 from scipy import constants as sc
 from scipy.optimize import brentq
 
-from starkfield import Hamiltonian, Ion, free_ion, magnetism
+from starkfield import Hamiltonian, Ion, check, free_ion, magnetism
 from starkfield.cli import main
 from starkfield.io import load_problem
 from starkfield.constants import G_S, GHZ, K_B, MEV, MU_B
@@ -2559,3 +2559,30 @@ def test_a_fit_that_only_the_time_limit_stopped_blames_nothing_else(tmp_path, mo
     assert main(["report", str(path), "--out", str(tmp_path / "r.html"), "--max-seconds", "3"]) == 0
     text = (tmp_path / "r.html").read_text(encoding="utf-8")
     assert said in text and not [t for t in _BLAMES if t in text]
+
+
+def test_a_fit_that_the_time_limit_stopped_is_not_asked_for_causes(tmp_path, monkeypatch,
+                                                                   capsys):
+    h = Hamiltonian(Ion("Yb3+"), "D2d")
+    E = h.solve(free_ion("Yb3+", "LiYF4") | TRUNCATED_CF).energies
+    path = tmp_path / "yb.json"
+    path.write_text(json.dumps({"ion": "Yb3+", "group": "D2d", "free_ion": "LiYF4",
+                                "free": list(TRUNCATED_CF),
+                                "levels": [float(e) for e in E - E[0]]}), encoding="utf-8")
+    clock = _counted_clock(monkeypatch)
+    result = load_problem(path).data_fit().fit(max_seconds=3)
+    assert result.stopped
+    (said,) = check.explain(result)                         # nothing is tried
+    assert "Finish the fit first" in said and "max_seconds" in said
+    clock[0] = 0.0
+    assert main(["fit", str(path), "--max-seconds", "3", "--explain"]) == 0
+    out, err = capsys.readouterr()
+    assert said in out and "trying" not in err and "with --explain" not in out.lower()
+    assert not [t for t in [*_BLAMES, "misses", "No single mistake"] if t in out]
+    clock[0] = 0.0
+    assert main(["report", str(path), "--out", str(tmp_path / "r.html"), "--max-seconds", "3"]) == 0
+    text = (tmp_path / "r.html").read_text(encoding="utf-8")
+    assert "No error bars: the time limit ended the fit" in text
+    assert "no acceptable fit was found" not in text
+    clock[0] = 0.0
+    assert not load_problem(path).data_fit().fit().stopped

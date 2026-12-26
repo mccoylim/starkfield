@@ -28,6 +28,31 @@ METHODS = ("lm", "multistart", "de", "basinhopping", "annealing", "stages")
 CHI2_TOL = 1e-4
 
 
+class OutOfTime(BaseException):
+    """A time limit of :func:`time_limit` ran out. Not an Exception, so that no search takes it
+    for a failed start."""
+
+
+_END = [float("inf")]           # the time.perf_counter() at which the work must stop
+
+
+@contextmanager
+def time_limit(seconds: float):
+    """Within this block, :func:`check_time` raises :class:`OutOfTime` after ``seconds``."""
+    before = _END[0]
+    _END[0] = min(before, time.perf_counter() + seconds)
+    try:
+        yield
+    finally:
+        _END[0] = before
+
+
+def check_time() -> None:
+    """Asked for wherever a search spends its time."""
+    if time.perf_counter() > _END[0]:
+        raise OutOfTime
+
+
 class Problem:
     """What a fit needs to know. Subclasses give ``residual``; the rest has working defaults.
 

@@ -70,7 +70,10 @@ def unit_factor(unit_from: str, unit_to: str) -> float:
     try:
         return _UNITS[unit_from] / _UNITS[unit_to]
     except KeyError as err:
-        raise ValueError(f"unknown unit {err.args[0]!r}; use one of {list(_UNITS)}") from None
+        bad = err.args[0]
+        near = [u for u in _UNITS if u.lower() == str(bad).lower()]
+        hint = f"did you mean {near[0]!r}?" if near else f"use one of {list(_UNITS)}"
+        raise ValueError(f"unknown unit {bad!r}; {hint}") from None
 
 
 def _convention(name: str) -> str:
@@ -271,6 +274,11 @@ def _from_complex(field: dict, convention: str, theta=None, rk=None) -> Params:
         else:
             prefix = "B" if convention == "stevens" else "A"
             factor = _scale(convention, k, theta, rk) * stevens_lambda(k, q) * (-1) ** q
+            if abs(factor) < 1e-11 and (re_ or im):     # it would be written as 0, or left out
+                raise ValueError(f"the Stevens factor theta_{k} is 0 in this level (as for every "
+                                 f"rank of an S state such as Gd3+), so {param_name(k, q)} = "
+                                 f"{re_ if re_ else im:g} cannot be written as a Stevens "
+                                 "parameter. Keep it in another convention.")
             out[f"{prefix}{k}{q}"] = factor * re_
             if im:
                 out[f"{prefix}{k}-{q}"] = -factor * im

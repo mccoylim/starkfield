@@ -37,3 +37,9 @@ H_PLANCK = _c.h / _J_PER_CM
 MEV = 1e-3 * _c.e / _J_PER_CM
 #: 1 GHz in cm^-1.
 GHZ = 1e9 * _c.h / _J_PER_CM
+
+#: fields are given in tesla: above FIELD_USUAL only pulsed magnets reach, and a larger number is
+#: asked about; above FIELD_MOST no laboratory magnet that keeps its sample does, and it is refused
+#: (gauss or oersted, as a rule)
+FIELD_USUAL = 100.0
+FIELD_MOST = 1000.0

@@ -80,12 +80,13 @@ from scipy.stats import chi2 as chi2_law
 from scipy.stats import qmc
 
 from ..constants import MEV
+from .. import check
 from ..field import _find_rotation, equivalent_solutions, rotate, strength
 from ..hamiltonian import Hamiltonian
 from ..symmetry import PointGroup, rotation_matrix
 from . import _claims, _rivals
-from ._core import (Problem, Search, _again, _attempt, _collect, _distinct,
-                    central_difference, refine, search)
+from ._core import (Problem, Search, _again, _attempt, _collect, _distinct, central_difference,
+                    check_time, refine, search)
 from ._model import Model
 from .datasets import (DataSet, EPRSpectrum, GValues, Levels, Lines, NeutronSpectrum,
                        OpticalSpectrum, _Spectrum)
@@ -373,6 +374,7 @@ class _DataProblem(Problem):
         return self._cache[s.name][1]
 
     def _solve(self, x, s: DataSet, without: int | None = None) -> _Solved:
+        check_time()
         if self._held is not None:
             at, choices = self._held
             near = np.all(np.abs(np.asarray(x, float) - at) <= _NEXT * np.maximum(np.abs(at), 1.0))
@@ -401,6 +403,7 @@ class _DataProblem(Problem):
         return _Solved(curve, sigma, c, a @ c - b, a, basis, active)
 
     def residual(self, x, match=None):
+        check_time()
         if time.monotonic() > self.stop_at:
             raise TimeoutError
         if self.level_problems and match is None:
@@ -544,7 +547,8 @@ class _DataProblem(Problem):
                 raise ValueError(
                     f"sigma of '{s.name}' cannot be estimated: {len(residual)} points, and only "
                     f"{spare:.1f} are left to show the scatter after the parameters have taken the "
-                    "rest. Give sigma= for this data set")
+                    "rest. Give the error of the data (sigma = ... on the data line, or a column "
+                    "of errors)")
             square = float(residual @ residual) * self._tau(s, residual)
             scatter = self.scales[s.name] * math.sqrt(square / spare)
             data = np.abs(s.to_data(s.y))
@@ -918,8 +922,13 @@ class DataResult(FitResult):
     was given. linear : {set: {term: (value, error)}} in internal units (spectra: cm^-1 or meV;
     susceptibility: emu/mol). weak : parameters without error bar because their linear error
     exceeds half of their range. notes : what was assumed; warnings : what needs attention.
+    advice : what looks wrong in the input (:func:`starkfield.check.advice`), suggestions only.
+    stopped : the time limit alone ended the fit before a minimum: its point says nothing about the
+    model, and the fit has to be finished first.
     """
 
+    advice: list = None
+    stopped: bool = False
     information: dict = None
     sigmas: dict = None
     linear: dict = None
@@ -1061,7 +1070,8 @@ class DataResult(FitResult):
             head = f"Parameters: {self.state_text}"
             text = "\n".join([head, *_claims.solution_lines(self), "",
                               text.replace(head + "\n", "")])
-        lines = [text]
+        lines = [*(["Check the input (suggestions; nothing was changed):",
+                   *(f"  - {t}" for t in self.advice), ""] if self.advice else []), text]
         for name, (sigma, estimated) in self.sigmas.items():
             if estimated:
                 lines.append(f"{name}: sigma = {sigma:.4g} (units of the data), estimated from "
@@ -1105,7 +1115,8 @@ class DataResult(FitResult):
         return super().to_dict() | _plain({
             "state": self.state, "state_text": self.state_text, "solutions": self.solutions,
             "next_solution": self.next_solution,
-            "notes": self.notes, "information": self.information, "linear": self.linear,
+            "advice": self.advice, "notes": self.notes, "information": self.information,
+            "linear": self.linear,
             "weak": self.weak, "misfit": self.misfit, "explained": self.explained,
             "unscaled_errors": self.unscaled_errors,
             "sigmas": {n: {"sigma": s, "estimated": e} for n, (s, e) in self.sigmas.items()},
@@ -1531,6 +1542,9 @@ class DataFit:
         names = list(free)
         constant = {n: v for n, v in values.items() if n not in names}
         tied = LevelFit._check(self, names, None, constant, ties)
+        if h.ion.n in (0, 4 * h.ion.l + 2):
+            raise ValueError(f"{h.ion.name} has an empty or a full shell: a crystal field does "
+                             "not split it, so there is nothing to fit. Is the charge right?")
         scalars = h.ion.configuration.scalar_names
         if h.ion.basis != "multiplet" and not any(
                 n in scalars and n != "E0" for n in [*constant, *names]):
@@ -1549,6 +1563,16 @@ class DataFit:
         problem = self.problem = _DataProblem(h, sets, names, constant, tied, float(k))
         self.names = problem.names
         self._bounds(dict(bounds or {}))
+        problem.made = {"params": values, "free": names, "ties": ties,        # for check.explain
+                        "bounds": dict(bounds or {}), "k": float(k)}
+        try:                    # suggestions only: a fault in them must not stop a fit
+            # values that the fit will change say nothing about the input
+            fitted = set(names) - set(scalars)
+            problem.checked = check.advice(
+                h, sets, {n: v for n, v in values.items() if not fitted or n in scalars})
+        except Exception as error:
+            log.warning("the input could not be checked: %s", error)
+            problem.checked = []
 
     def _bounds(self, user: dict) -> None:
         p, h = self.problem, self.hamiltonian
@@ -1579,7 +1603,10 @@ class DataFit:
                 if value is not None:
                     lo, hi = min(lo, value - 0.1 * abs(value)), max(hi, value + 0.1 * abs(value))
             if not lo < hi:
-                raise ValueError(f"bounds of {name} need lo < hi")
+                short = (". The spectrum has too few points or too short a range to fit a line "
+                         "width: give the width, or more points") if name in own and name.endswith(
+                             "fwhm") else ""
+                raise ValueError(f"bounds of {name} need lo < hi{short}")
             box.append((float(lo), float(hi)))
         p.set_bounds(*np.array(box).T)
 
@@ -2287,7 +2314,7 @@ def _result(problem: _DataProblem, found: Search, searched: str,
         sigmas={s.name: (float(problem.scales[s.name]), not s.known) for s in problem.data},
         misfit={} if timed else problem.misfit(x, match),
         explained={} if timed else problem.explained(x, match),
-        unscaled_covariance=result.covariance)
+        unscaled_covariance=result.covariance, stopped=timed)
     out.warnings += warnings
     for s in problem.data:
         if s.name in out.misfit:
@@ -2376,8 +2403,12 @@ def _result(problem: _DataProblem, found: Search, searched: str,
         out.warnings.insert(0, out.state_text[0].upper() + out.state_text[1:])
     out.information = _information(problem, out, jacobian, factors)
     out.linear = _linear(problem, out)
+    out.advice = list(getattr(problem, "checked", []))
     if not timed:
         out.warnings += _disagreement(problem, out, match, refits)
+        warnings, notes = check.claims(problem, out, jacobian)
+        out.warnings += warnings
+        out.notes = [*out.notes, *notes]
     return out
 
 

@@ -9,6 +9,7 @@ the connected components of its non-zero pattern.
 """
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping
 from copy import copy
 from dataclasses import dataclass
@@ -168,7 +169,11 @@ class Hamiltonian:
         values = self._as_dict(params)
         unknown = sorted(set(values) - self._known)
         if unknown:
-            raise ValueError(f"unknown parameters for {self.ion.name}: {', '.join(unknown)}")
+            written = {re.sub(r"[_^:{}]", "", k).upper(): k for k in self._known}
+            meant = [written[k] for n in unknown
+                     if (k := re.sub(r"[_^:{}]", "", n).upper()) in written]
+            raise ValueError(f"unknown parameters for {self.ion.name}: {', '.join(unknown)}"
+                             + (f"; did you mean {', '.join(meant)}?" if meant else ""))
         if not np.all(np.isfinite(list(values.values()))):
             raise ValueError("parameters must be finite")
         forbidden = sorted(n for n, v in values.items()

@@ -40,7 +40,7 @@ import numpy as np
 from scipy import sparse
 from scipy.optimize import linear_sum_assignment
 
-from ..constants import G_S, K_B, K_B_SI, MEV, GHZ, MU_0, MU_B, MU_B_SI, N_A
+from ..constants import FIELD_MOST, G_S, K_B, K_B_SI, MEV, GHZ, MU_0, MU_B, MU_B_SI, N_A
 from ..epr import field_swept_spectrum, rotation_pattern
 from ..field import unit_factor
 from ..hyperfine import SpinSystem
@@ -61,6 +61,8 @@ __all__ = ["DataSet", "Curve", "kind", "kinds", "Levels", "OpticalSpectrum", "Ne
            "Lines", "EPRSpectrum"]
 
 _FIELD = {"T": 1.0, "mT": 1e-3, "G": 1e-4, "Oe": 1e-4}
+EPR_GHZ = (0.1, 1000.0)     # microwave frequencies outside are asked about (check.advice)
+EPR_MOST = 20000.0          # and above this one (GHz) refused
 #: emu/mol per mu_B per tesla and ion.
 _MOLAR = N_A * MU_B_SI * MU_0 * 1e6 / (4 * np.pi)
 _EMU_PER_MOL = N_A * MU_B_SI * 1e3          # emu/mol of one mu_B per ion (1 A m^2 = 1000 emu)
@@ -298,6 +300,7 @@ class Levels(DataSet):
                 "(offset none).")
         super().__init__(name, [v.energy for v in observed], per_data=f)
         self.known, self.sigma, self.unit_factor = sigma is not None, sigma, f
+        self.unit = unit                       # as declared, for check.explain
         self.guess = 1.0 / f
 
 
@@ -526,6 +529,7 @@ class OpticalSpectrum(_Spectrum):
         if unit in ("nm", "nm_air") and kind == "emission" and per == "cm^-1" and A is not None:
             self.notes.append(f"{name}: the signal is taken as photons per cm^-1; for a signal "
                               "per nm give per='axis'.")
+        self.unit, self.unit_stated = unit, False    # unit_stated: by the file that was read
         self.T, self.emission, self.window = float(T), kind == "emission", upper or initial
         self.A = None if A is None else dict(A)
         self.geometry, self.n, self.local = (pol, k), float(n), local
@@ -722,6 +726,7 @@ class NeutronSpectrum(_Spectrum):
         f = unit_factor(unit, "meV")
         x = np.asarray(energy, float) * f
         self._spectrum(name, x, intensity, sigma, background, not absolute, priors)
+        self.unit = unit                       # as declared, for check.explain
         self.T, self.Ei = float(T), None if Ei is None else float(Ei) * f
         if self.Ei is not None and not x.max() < self.Ei:
             raise ValueError(f"{name}: energy transfers must be below Ei")
@@ -731,6 +736,12 @@ class NeutronSpectrum(_Spectrum):
         if np.ndim(Q) and np.shape(Q) != (2,):
             raise ValueError(f"{name}: Q is one number or a range (Qmin, Qmax)")
         Q = np.linspace(*Q, 21) if np.ndim(Q) else np.array([float(Q)])
+        if not (np.all(np.isfinite(Q)) and np.all(Q >= 0)):
+            raise ValueError(f"{name}: |Q| is the length of the wave vector (1/angstrom) and "
+                             f"cannot be negative: got {Q.min():g}")
+        if np.any(np.diff(Q) < 0):
+            raise ValueError(f"{name}: the range of |Q| runs from {Q[0]:g} down to {Q[-1]:g}: "
+                             "give (Qmin, Qmax), the smaller first")
         self.Q, self.form_factor, self.msd = Q, form_factor, float(msd)
         self._resolution = None
         start = np.clip(4 * self._step, self._range / 200, self._range / 20)
@@ -1063,6 +1074,7 @@ class Magnetization(_Bulk):
         else:
             raise ValueError(f"unit must be 'mu_B', 'emu/mol', 'emu/g' or 'A m^2/kg', not {unit!r}")
         B = _column(_each(B, len(M), name, "fields"), f"{name}: B") * _lookup(_FIELD, field_unit)
+        check_field(B, name)
         T = _temperatures(_each(T, len(M), name, "temperatures"), name)
         super().__init__(name, M * factor, sigma, per_data=factor, axis=B, series=T, scale=scale,
                          priors=priors)
@@ -1125,6 +1137,7 @@ class Susceptibility(_Bulk):
         super().__init__(name, y, sigma, per_data=factor, axis=T, scale=scale, priors=priors)
         self.T, self.chi0, self.quantity, self.per = T, chi0, quantity, per
         self.field = float(field) * _lookup(_FIELD, field_unit)
+        check_field(self.field, name)
         self._set_average(direction, quadrature)
         if not self.field:
             self.notes.append(f"{name}: field 0, so the zero-field derivative dM/dH.")
@@ -1190,6 +1203,7 @@ class HeatCapacity(_Bulk):
         if set(self.lattice) - {"T", "T3"}:
             raise ValueError("lattice must be True, False or a tuple of 'T' and 'T3'")
         self.field = float(field) * _lookup(_FIELD, field_unit)
+        check_field(self.field, name)
         self._set_average(direction, quadrature, bool(self.field))
         self.notes.append(f"{name}: not in the model: the nuclear (hyperfine) heat capacity and "
                           "exchange between the ions" + ("." if self.lattice else ", nor, without "
@@ -1372,6 +1386,8 @@ class ResonanceFields(DataSet):
         self.directions = _directions(directions, len(fields), name)
         if not (frequency > 0 and T > 0):
             raise ValueError(f"{name}: frequency (GHz) and T (K) must be positive")
+        check_frequency(frequency, name)
+        check_field(fields, name)
         self.frequency, self.T = float(frequency), float(T)
         self.b_max = 1.5 * fields.max() + 0.2 if b_max is None else float(b_max) * f
         self.guess = 0.002 / f
@@ -1516,6 +1532,7 @@ class Lines(DataSet):
         B = np.zeros(n) if B is None else _column(
             np.full(n, B) if np.ndim(B) == 0 else B, f"{name}: the field of each line", n)
         self.B = B * _lookup(_FIELD, field_unit)
+        check_field(self.B, name)
         if np.any(self.B < 0):
             raise ValueError(f"{name}: B is the strength of the field and must not be negative, got "
                              f"{B.min():g}; for a field the other way give the opposite direction")
@@ -1868,6 +1885,8 @@ class EPRSpectrum(DataSet):
             raise ValueError(f"{name}: in a powder b1 is 'perpendicular' or 'parallel'")
         if sigma is not None and np.ndim(sigma):
             sigma = _column(sigma, f"{name}: sigma", len(signal))
+        check_frequency(frequency, name)
+        check_field(B, name)
         super().__init__(name, signal, sigma, axis=B, scale=True, priors=priors)
         self.frequency, self.T = float(frequency), float(T)
         self.direction = None if direction is None else _unit(direction)
@@ -2016,7 +2035,27 @@ def _lookup(table: dict, unit: str) -> float:
     return table[unit]
 
 
+def check_field(B, where: str) -> None:
+    """Refuse a field above ``FIELD_MOST`` tesla: gauss or oersted given as tesla, as a rule."""
+    largest = float(np.max(np.abs(B), initial=0.0))
+    if not largest <= FIELD_MOST:
+        raise ValueError(f"{where}: a field of {largest:g} T is beyond any laboratory magnet "
+                         f"that keeps its sample (more than {FIELD_MOST:g} T is refused). Is it "
+                         "in oersted, gauss or mT? Give the unit of the field.")
+
+
+def check_frequency(frequency: float, where: str) -> None:
+    """Refuse what is no microwave frequency at all: another unit, as a rule."""
+    if not 0 < frequency <= EPR_MOST:
+        raise ValueError(f"{where}: a frequency of {frequency:g} GHz is no microwave frequency (0 "
+                         f"and below, or above {EPR_MOST:g} GHz, is refused). Give it in GHz: is "
+                         "this number in MHz or Hz?")
+
+
 def _unit(direction) -> np.ndarray:
+    if isinstance(direction, str) and direction not in _AXES:
+        raise ValueError(f"direction {direction!r} is not known: write x, y, z or three numbers "
+                         "(the c axis is z here)")
     n = finite_vector(_AXES.get(direction, direction) if isinstance(direction, str)
                       else direction, "direction", nonzero=True)
     return n / np.linalg.norm(n)

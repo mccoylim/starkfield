@@ -28,7 +28,7 @@ from ..ion import Ion
 from ..levels import equal_groups
 from ..magnetism import g_tensor, zeeman_operators
 from ..symmetry import PointGroup
-from ._core import Problem, Search, central_difference, refine, search
+from ._core import Problem, Search, central_difference, check_time, refine, search
 from .assign import assign_levels, ordered_assignment
 from .certify import Block, LevelProblem, certify
 from .result import MORE_STARTS, FitResult, analyse, is_better
@@ -285,6 +285,7 @@ class _LevelProblem(Problem):
 
     def solve(self, x: np.ndarray, vectors: bool = False):
         """Level scheme at x; the last one is kept, since r and J are asked for in turn."""
+        check_time()
         key = np.asarray(x, float).tobytes()
         vectors = vectors or bool(self.g)
         if self._cached[0] != key or (vectors and self._cached[1].vectors is None):

@@ -68,6 +68,16 @@ def ion_name(name: str) -> str:
     return f"{match[1].capitalize()}{match[2] or match[3]}+" if match else name
 
 
+def _meant(name: str) -> str | None:
+    """The known ion that an unknown spelling such as "Er(III)" or "er" probably means."""
+    text = name.translate(str.maketrans("²³⁴⁺", "234+", " ^_()"))
+    for written, plain in (("IV", "4+"), ("III", "3+"), ("II", "2+"), ("+++", "3+"), ("++", "2+")):
+        text = text.replace(written, plain)
+    match = re.fullmatch(r"([A-Za-z]{1,2})(\d)?\+?", text)
+    guess = f"{match[1].capitalize()}{match[2] or 3}+" if match else None
+    return guess if guess in _CONFIGURATIONS else None
+
+
 def electron_configuration(name: str) -> tuple[str, int, int]:
     """(shell, l, n) of an ion.
 
@@ -76,6 +86,9 @@ def electron_configuration(name: str) -> tuple[str, int, int]:
     """
     key = ion_name(name)
     if key not in _CONFIGURATIONS:
+        if meant := _meant(name):
+            raise ValueError(f"unknown ion {name!r}. Did you mean {meant!r}? Write element and "
+                             "charge, as in 'Er3+'")
         raise ValueError(f"unknown ion {name!r}. Write it as 'Er3+', or use Ion.shell(l, n); "
                          f"known ions: {', '.join(SUPPORTED_IONS)}")
     return _CONFIGURATIONS[key]

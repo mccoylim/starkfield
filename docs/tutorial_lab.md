@@ -286,3 +286,64 @@ our_lab = "our_lab.torque"
 
 Test a new reader, step or kind against something known before you trust a fit with it: a file
 whose values you can check by eye, and a calculation by another route.
+
+## What the program notices by itself
+
+Before a fit, `starkfield fit` prints `check the input:` where data look wrong for the ion: more
+moment than the ion can carry, a field or an energy beyond the usual instruments, a level below the
+ground level, a multiplet whose given levels average far from where the free ion has it, a signal cut
+off at the top, or an axis read as cm^-1 that has no line to another multiplet there and has one as
+wavelengths in nm (asked from 800 cm^-1 up, not where the file states its unit). These are
+questions. Nothing is changed.
+
+`--explain` adds a search after a misfit. It puts one known mistake at a time right and fits again:
+units of the field, of chi and of energies (taken from the unit that you declared; angstrom given as
+nm too), exchanged columns of M and B, and the size of a set (mass, molar mass, ions per formula
+unit). The misfit "goes away" with a change only if no set is missed then. If no change does that,
+one can be named as removing most of the misfit, not all: for each set that it changes and that was
+missed, it takes away at least 90 % of chi2 above the number of data (for an estimated sigma, of the
+squared residual), and no other set gets worse by more than 10 %. A set is then still missed:
+something else may be wrong, the model may not be complete, or the search with this change may not
+have found the best values. Where the data do not decide between several (chi2 within 25),
+all of them are named as "either ... or ...". A size that the data fix to worse than 5 % is given as
+"about N times", with the range that fits. The search takes up to 120 s (`--max-seconds`, also with
+a method that takes no time limit) and lists what it left untried if that was not enough. "No
+single mistake that was tried explains the misfit" is no all-clear: it may come from two mistakes at
+once or from one that is not tried. Without a misfit no search is made: only errors far too large
+for the scatter and the nm question (from 600 cm^-1) are looked at. A fit that the time limit
+stopped has to be finished first.
+
+Neither sees a small impurity, exchange between the ions, two sites, an offset common to all
+energies, a wrong point group, axis or temperature, or a powder taken for a crystal, and they often
+miss a wrong ion and exchanged columns of M and B (the table below). A fit without a misfit can
+still rest on a wrong unit or ion.
+
+How often it helps, on 182 simulated cases with one mistake each (Tb, Dy, Ho, Tm, Pr, Ce and Sm;
+M(H) at 2 K and chi(T), all crystal-field parameters free; half powders, half crystals along z; the
+thresholds were not set on these cases):
+
+| mistake | cases | named | among several | most of it: right | most of it: off | in part | nothing said | no misfit |
+|---|---|---|---|---|---|---|---|---|
+| field in kOe, or mT | 28 | 22 | 3 | 1 | 0 | 0 | 1 | 1 |
+| size of one set (x2, x1.15, SI, 4 pi) | 70 | 63 | 1 | 2 | 3 | 0 | 0 | 1 |
+| size of both sets (x2, x1.15) | 28 | 24 | 0 | 1 | 0 | 2 | 1 | 0 |
+| wrong ion | 28 | 6 | 0 | 20 | 0 | 0 | 2 | 0 |
+| M and B exchanged | 14 | 2 | 0 | 9 | 2 | 0 | 1 | 0 |
+| 5 % of another ion | 14 | 0 | 0 | 6 | 0 | 0 | 5 | 3 |
+
+"Named": the misfit goes away with the right mistake, stated alone (for a wrong ion: the ion is
+asked about by name). "Among several": the right one is one of an "either ... or". "Most of it" is
+the sentence that one change removes most of the misfit, not all. "Off" there is a factor 13 to 25 %
+away from the true one (3 cases) or, for exchanged columns, a size of several hundred times (2
+cases): read such a factor as a hint only. In the 20 wrong-ion cases of "most of it" a size is
+given, with another ion among the possible causes (9 of them also ask about the ion by name). "In
+part" is a factor shared by both sets that was reported for one of them. The search ran out of time
+in 24 of the 91 powder cases (trials were left untried in 6) and in none of the crystals.
+
+Levels and optical spectra behave differently (84 more cases, Yb, Pr and Tm). Level energies in meV
+or kelvin declared as cm^-1 were all asked about before the fit (12 of 12), and the 9 that missed
+the model were named with the right unit. An optical spectrum in a wrong unit (36 cases, air against
+vacuum among them) mostly gives no misfit, because its lines can be fitted as other lines: in 25
+cases nothing was tried, in 8 nothing that was tried explained the misfit, and in 3 a unit was
+named. In 2 of these it was the wrong one: angstrom declared as cm^-1 were named as nm. That change
+does remove the misfit, so look at the unit in the file.

@@ -42,6 +42,7 @@ import numpy as np
 
 from . import __version__
 from . import io as files
+from .constants import FIELD_MOST, FIELD_USUAL
 
 __all__ = ["main"]
 
@@ -54,10 +55,34 @@ def _json(content) -> str:
 
 # ---------------------------------------------------------------- commands: arguments -> text
 
+def _solvable(problem, field) -> None:
+    """Refuse what would give levels that nobody can mean: of a field that no magnet reaches, or
+    without spin-orbit coupling."""
+    largest = 0.0 if field is None else max(map(abs, field))
+    if not largest <= FIELD_MOST:
+        raise ValueError(f"--field: {largest:g} T is beyond any laboratory magnet that keeps "
+                         f"its sample (more than {FIELD_MOST:g} T is refused); the field is in "
+                         "tesla. Is this number in gauss or oersted?")
+    if largest > FIELD_USUAL:
+        sys.stderr.write(f"starkfield: check the input: a field of {largest:g} T is above "
+                         f"{FIELD_USUAL:g} T, which only pulsed magnets pass. Is it in gauss or "
+                         "oersted?\n")
+    if text := problem.no_spin_orbit():
+        raise ValueError(text)
+    from .check import advice
+    try:
+        params = problem.params()
+    except ValueError:                  # said by the solver itself
+        return
+    for text in advice(problem, [], params):
+        sys.stderr.write(f"starkfield: check the input: {text}\n")
+
+
 def _levels(args) -> str:
     if args.json and (args.eigenvectors or args.latex):
         args.usage_error("--json has its own form: leave out --eigenvectors and --latex")
     problem = files.load_problem(args.problem)
+    _solvable(problem, args.field)
     scheme = problem.solve(**({} if args.field is None else {"B": args.field}))
     options = {"unit": args.unit, "zero": "absolute" if args.absolute else "ground"}
     if args.json:
@@ -101,6 +126,37 @@ _LEVEL_ONLY = ("Fitted by the level fit (LevelFit), the only one with --certify 
                "enlarged for a misfit, and it can say 'determined' for a model that does not fit.")
 
 
+def _causes(result, limit: float, missed: bool) -> list[str]:
+    """The sentences of ``check.explain``; a fault or Ctrl-C ends it and costs nothing else."""
+    from .check import explain
+    sys.stdout.flush()
+    if missed:                  # without a misfit no search is made
+        sys.stderr.write(f"starkfield: trying the known mistakes, for at most {limit:g} s; "
+                         "Ctrl-C stops it.\n")
+    sys.stderr.flush()
+    try:
+        causes = explain(result, max_seconds=limit)
+    except KeyboardInterrupt:
+        sys.stderr.write("starkfield: the search for causes was stopped; the result stands.\n")
+        return []
+    except Exception as error:
+        sys.stderr.write(f"starkfield: the search for causes failed ({error}); the result "
+                         "stands.\n")
+        return []
+    if not (missed and causes):
+        return causes
+    # what was noticed in the input about the missed sets, said here again
+    names = {*result.misfit, *(n for n, part in result.explained.items() if part < 0.5)}
+    asked_nm = any("wavelengths in nm" in c for c in causes)      # asked once is enough
+    return causes + [f"Noticed in the input before the fit: {t}" for t in result.advice or ()
+                     if t.startswith("'") and t.split("'")[1] in names
+                     and not (asked_nm and "wavelengths in nm" in t)]
+
+
+def _causes_text(causes: list[str]) -> str:
+    return "".join(["\npossible causes:\n", *(f"  - {t}\n" for t in causes)]) if causes else ""
+
+
 def _fit(args) -> str:
     problem = files.load_problem(args.problem)
     options = _fit_options(args, problem, bool(problem.data))
@@ -108,11 +164,28 @@ def _fit(args) -> str:
         raise ValueError("--certify proves global minima of level fits only; remove it, or the "
                          "data sets")
     level_only = args.certify or options["method"] == "stages"
+    if (args.explain and not level_only and args.max_seconds is not None
+            and options["method"] != "multistart"):
+        # a method that takes no time limit: --max-seconds is then that of the search for causes
+        if not args.max_seconds > 0:
+            raise ValueError("max_seconds must be positive")
+        del options["max_seconds"]
     try:                                        # only the import of the fit, not the fit itself
         fit = problem.level_fit() if level_only else problem.data_fit()
     except ModuleNotFoundError as error:
         raise ValueError(f"fits are not available in this installation ({error})") from None
+    for text in getattr(getattr(fit, "problem", None), "checked", ()):    # before the fit runs
+        sys.stderr.write(f"starkfield: check the input: {text}\n")
     fit, result = files.run_fit(problem, options, fit=fit)
+    limit = args.max_seconds or 120.0
+    # said, not done: the search for causes can take as long again as the fit
+    # a fit that only the clock stopped says nothing about the model
+    missed = not (level_only or getattr(result, "stopped", False)) and bool(
+        getattr(result, "misfit", None) or getattr(result, "state", None) == "failed"
+        or any(part < 0.5 for part in (getattr(result, "explained", None) or {}).values()))
+    explain = args.explain and not level_only
+    missed_text = ("The model misses the data. With --explain the known mistakes (units, "
+                   f"amounts, another ion) are tried; that can take up to {limit:g} s more.")
     if args.certify:
         result = fit.certify(result, **{n: v for n, v in options.items() if n == "max_seconds"})
     assumed, levels = {}, {}
@@ -127,11 +200,21 @@ def _fit(args) -> str:
         beside = {"problem": problem.to_dict()} | ({"assumed": assumed} if problem.data else {})
         beside |= {"fitted_by": _LEVEL_ONLY} if level_only else {}
         beside |= {"levels": levels} if levels else {}
+        causes = []
+        if explain:                         # one JSON document: it holds the causes too
+            causes = _causes(result, limit, missed)
+        elif missed:
+            sys.stderr.write(f"starkfield: {missed_text}\n")
+        beside |= {"possible_causes": causes} if causes else {}
         return files._result_text(result.to_dict(), **beside).rstrip("\n")
     lines = [f"  {name}: {what}" for name, said in assumed.items() for what in said]
-    return "\n".join([*([_LEVEL_ONLY, ""] if level_only else []), result.summary(),
+    text = "\n".join([*([_LEVEL_ONLY, ""] if level_only else []), result.summary(),
                       *(["", level_summary(result)] if levels else []),
-                      *(["", "assumed:", *lines] if lines else [])])
+                      *(["", "assumed:", *lines] if lines else []),
+                      *(["", missed_text] if missed and not args.explain else [])])
+    if explain:                             # printed after the result, which is safe by then
+        args.after = lambda: _causes_text(_causes(result, limit, missed))
+    return text
 
 
 def _report(args) -> str:
@@ -184,9 +267,11 @@ def _data(args) -> str:
             **_settings(args.set, "--set"))
         steps = recipe.preview(path)
         data = recipe.apply(path)
+        from .check import advice
+        said = advice(None, [data])
         content = {"file": path.name, "kind": recipe.kind, "points": len(data),
                    "sigma_given": data.known, "history": data.history, "assumed": data.assumed,
-                   "notes": data.notes,
+                   "advice": said, "notes": data.notes,
                    "rows": {label: len(table) for label, table in steps}}
         if args.json:
             return _json(content)
@@ -194,7 +279,8 @@ def _data(args) -> str:
             [f"{path.name} with the recipe {args.recipe}: {data.kind}, {len(data)} data",
              "rows after each step: " + ", ".join(f"{k} {v}" for k, v in content["rows"].items()),
              *(f"  {line}" for line in data.history),
-             *(f"  assumed: {a}" for a in data.assumed), *(f"  note: {n}" for n in data.notes)])
+             *(f"  assumed: {a}" for a in data.assumed), *(f"  note: {n}" for n in data.notes),
+             *(f"  check: {t}" for t in said)])
     if args.set:
         raise ValueError("--set goes with --recipe")
     tables = read_all(path, args.format, **reader)
@@ -325,6 +411,9 @@ def _spectrum(args) -> str:
     low, high = args.range
     if not low < high or args.points < 2:
         raise ValueError("--range needs low < high, and --points at least 2")
+    _solvable(problem, None)
+    if not temperature > 0:
+        raise ValueError(f"the temperature must be above 0, in kelvin, not {temperature:g}")
     x = np.linspace(low, high, args.points)
     scheme = problem.solve()
     if args.kind == "neutron":
@@ -643,6 +732,10 @@ def _parser() -> argparse.ArgumentParser:
     fit_arguments(sub)
     sub.add_argument("--certify", action="store_true",
                      help="look for a proof of the global minimum (levels only)")
+    sub.add_argument("--explain", action="store_true",
+                     help="after a misfit, try the known mistakes (units, amounts, another ion), "
+                          "which can take --max-seconds more (default 120 s); without one, ask "
+                          "what costs no search")
 
     sub = command("report", _report, "Fit a project and write the report: a folder (default "
                   "NAME_report, or --out) with copies of the data files, or one .html file.")
@@ -745,6 +838,12 @@ def main(argv=None) -> int:
             files.write_text(text, args.out, args.overwrite)
         else:
             sys.stdout.write(text)
+        after = getattr(args, "after", None)        # what may be stopped without losing the text
+        if after and (more := after()):
+            if args.out:
+                files.write_text(text + more, args.out, True)
+            else:
+                sys.stdout.write(more)
     except FileExistsError as error:
         return _fail(f"{error.filename} exists; use --overwrite to replace it")
     except OSError as error:

@@ -84,6 +84,7 @@ from pathlib import Path
 
 import numpy as np
 
+from .constants import FIELD_MOST
 from .export import replacing
 from .field import _convention, convert, unit_factor
 from .freeion import free_ion
@@ -144,6 +145,7 @@ class Problem:
     folder = None       # of the project file, where relative file names of ``data`` start
 
     def __post_init__(self):
+        _check_physical(self.field, self.temperature, self.k)
         self.data = _entries(self.data, self.folder)
         _check_search(self.search)
         h = self.hamiltonian
@@ -197,8 +199,27 @@ class Problem:
 
         return {name: value(name) for name in dict.fromkeys([*values, *self.free, *self.ties])}
 
+    def no_spin_orbit(self) -> str | None:
+        """A sentence if the problem is in the full basis without the free-ion parameters that
+        the levels need (f shells: zeta; d shells: any of them); None else."""
+        if self.basis != "full":
+            return None
+        ion = self.hamiltonian.ion
+        if not 0 < ion.n < 4 * ion.l + 2:
+            return None
+        named = {*self._known(), *self.free, *self.ties}
+        scalars = set(ion.configuration.scalar_names) - {"E0"}
+        if ("zeta" in named) if ion.l == 3 else (scalars & named):
+            return None
+        return ("there is no spin-orbit parameter zeta, so the levels would be those of an ion "
+                "without spin-orbit coupling. Add 'free_ion LaF3' to the problem file (in JSON "
+                '"free_ion": "LaF3"), or give zeta (and F2, F4, F6) under [parameters]; '
+                "'zeta 0' leaves it out on purpose.")
+
     def solve(self, **options):
         """Level scheme at :meth:`params` and the field of the problem."""
+        if text := self.no_spin_orbit():
+            log.warning("%s", text)
         return self.hamiltonian.solve(self.params(), **({"B": self.field, "k": self.k} | options))
 
     def level_fit(self):
@@ -322,6 +343,19 @@ class Problem:
         if not self.search:
             del out["search"]
         return _plain(out)
+
+
+def _check_physical(field, temperature, k) -> None:
+    """Numbers of a problem that are of the right type and cannot be meant."""
+    if field is not None and not np.max(np.abs(np.asarray(field, float))) <= FIELD_MOST:
+        raise ValueError(f"'field': {np.max(np.abs(np.asarray(field, float))):g} T is beyond any "
+                         f"laboratory magnet that keeps its sample (more than {FIELD_MOST:g} T is "
+                         "refused); the field is in tesla. Is this number in gauss or oersted?")
+    if temperature is not None and not 0 < temperature < np.inf:
+        raise ValueError(f"'temperature' must be above 0, in kelvin, not {temperature:g}")
+    if not 0 < k <= 1.5:
+        raise ValueError("'k', the orbital reduction factor, is about 1 (less for covalent "
+                         f"bonds): it must lie above 0 and at most 1.5, not {k:g}")
 
 
 def _check_search(search) -> None:
@@ -486,6 +520,8 @@ def _scaled_level(level, scale: float):
         raise ValueError(f"a level must be a number, null or an object, not {level!r}")
     known = ("energy", "sigma", "irrep", "g", "g_sigma", "multiplet")
     if unknown := set(level) - set(known):
+        for key in unknown:
+            _refuse_intensities("oscillator_strengths" if key == "f" else key)
         raise ValueError(f"unknown keys of a level: {', '.join(sorted(unknown))}")
     return {k: v * scale if k in ("energy", "sigma") and v is not None else v
             for k, v in level.items()}
@@ -510,6 +546,8 @@ def _from_dict(data: Mapping, folder: Path | None = None) -> Problem:
     scale = unit_factor(data.pop("unit", "cm^-1"), "cm^-1")
     convention = data.pop("convention", "starkfield")
     if unknown := set(data) - {f.name for f in fields(Problem)}:
+        for key in unknown:
+            _refuse_intensities(key)
         raise ValueError(f"unknown keys: {', '.join(sorted(unknown))}")
     if "ion" not in data:
         raise ValueError("the key 'ion' is missing")
@@ -521,6 +559,9 @@ def _from_dict(data: Mapping, folder: Path | None = None) -> Problem:
         return new, None if value is None else value * factor * scale
 
     def limits(name, pair):
+        if len(pair) == 2 and all(isinstance(v, (int, float)) for v in pair) and pair[0] > pair[1]:
+            log.warning("the bounds of %s are written as %g %g, the larger first: read as %g to %g",
+                        name, pair[0], pair[1], pair[1], pair[0])
         if "." in name:                     # an own parameter of a data set, in its own units
             return name, sorted(pair)
         return scaled(name, 0)[0], sorted(scaled(name, b)[1] for b in pair)
@@ -560,12 +601,23 @@ _LEVEL = re.compile(rf"(?P<energy>{_NUMBER})(?:(?:\+-|\+/-|±)(?P<sigma>{_NUMBER
 _TERM = re.compile(rf"\s*([-+]?)\s*(?:({_NUMBER})\s*\*?\s*)?([A-Za-z]\w*)")
 
 
+_INTENSITIES = re.compile(r"\[?(life_?times?|tau_?rad|branching|oscillator|judd_?ofelt)", re.I)
+
+
+def _refuse_intensities(word: str) -> None:
+    if _INTENSITIES.match(word):
+        raise ValueError(f"{word!r}: lifetimes, branching ratios and oscillator strengths are "
+                         "not fitted together with the crystal field, for they fix intensity "
+                         "parameters; fit them on their own with starkfield.fit.intensity")
+
+
 def _setting_line(line: str, data: dict) -> None:
     key, _, value = line.partition(" ") if " " in line else (line, "", "")
     key, value = key.rstrip(":=").lower(), value.strip().lstrip(":=").strip()
     if not value:
         raise ValueError(f"no value after {key!r}")
     if key not in ("field", *_NUMBERS, *_WORDS):
+        _refuse_intensities(key)
         raise ValueError(f"unknown key {key!r}")
     if key in data:
         raise ValueError(f"{key!r} is given twice")
@@ -664,6 +716,7 @@ def _text_to_dict(text: str) -> dict:
             continue
         if line.startswith("["):
             if line.lower() not in sections:
+                _refuse_intensities(line)
                 raise ValueError(f"line {number}: unknown section {line}")
             read = sections[line.lower()]
             continue

@@ -400,7 +400,9 @@ def _parameters(result) -> str:
            "looked at in; the column \"unit\" gives the unit of every row.</p>"
            + _rows(["parameter", "value", "error", "unit", "bounds"], rows))
     if failed:
-        return "<p>No error bars: no acceptable fit was found.</p>" + out
+        why = ("the time limit ended the fit before a minimum was reached"
+               if getattr(result, "stopped", False) else "no acceptable fit was found")
+        return f"<p>No error bars: {why}.</p>" + out
     if not (note := state.misfit_note(result)):
         return out
     alone = [[parameter(n), *_rounded(result.values[n], e), _unit(result, n)]

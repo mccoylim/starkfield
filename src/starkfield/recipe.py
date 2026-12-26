@@ -143,6 +143,8 @@ def arguments(kind: str) -> dict[str, str]:
 def _class(kind: str) -> type:
     known = kinds()
     if kind not in known:
+        from .io import _refuse_intensities
+        _refuse_intensities(kind)
         raise ValueError(f"unknown kind of data {kind!r}; known are {', '.join(known)}")
     return known[kind]
 
@@ -769,6 +771,7 @@ class Recipe:
             raise ValueError(f"{path.name}: the reader does not take these options ({error})"
                              ) from None
         table = copy_table(table)
+        table.meta["_stated"] = [name for name, unit in table.units.items() if unit]
         for name, unit in self.units.items():
             if name.startswith("@"):                    # needs the columns: see _run
                 continue
@@ -933,6 +936,8 @@ class Recipe:
             raise ValueError(f"{self.kind}: {error}") from None
         data.history = history
         data.units = units
+        if self.kind == "optical-spectrum":
+            data.unit_stated = recipe._columns(raw, False).get("energy") in raw.meta["_stated"]
         data.assumed = _assumed(self.kind, arguments_, {e["step"] for e in self.steps})
         if any("already multiplied by ki/kf" in line for line in history):
             data.assumed = [a for a in data.assumed if "no Ei given" not in a]

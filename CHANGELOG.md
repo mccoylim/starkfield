@@ -28,6 +28,12 @@
 - `InFieldFit` warns when the lattice part of a nuclear quadrupole coupling is neither given nor free. That warning comes
   once per fit and once per `transition_response`.
 - Point groups can be named 321 or 312, 3m1 or 31m, -3m1 or -31m, which states where x is; `starkfield new` keeps it.
+- Before a fit, `starkfield fit` prints what looks wrong in the data: moment, field, energies, levels far from the free ion,
+  cut-off signals, an axis in nm read as cm^-1. Nothing is changed (`starkfield.check.advice`, `result.advice`).
+- `starkfield fit --explain` (`starkfield.check.explain`) tries the known mistakes of units, columns and amounts after a
+  misfit. It names a change that removes the misfit or most of it, all of them where the data do not decide, and what a
+  time limit left untried. It often misses a wrong ion and exchanged columns of M and B; `docs/tutorial_lab.md` has the
+  counts.
 
 ### Fixed
 
@@ -50,6 +56,8 @@
 
 ### Changed
 
+- A wrong input that cannot be meant is refused in words: fields, frequencies and temperatures outside their limits, an
+  empty or full shell, a free ion without spin-orbit coupling.
 - `k` of `Hamiltonian.matrix`, `energies` and `solve`, and `vectors` of `solve`, are given by name: `solve(params, B, 0.8)`
   set `vectors` and left k at 1, and is now a `TypeError`.
 - numpy 2.0 and scipy 1.15 are the oldest supported versions (matplotlib 3.8.4 and h5py 3.11 for the extras). New extra
