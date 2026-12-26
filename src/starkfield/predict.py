@@ -942,7 +942,9 @@ def _off_axis(turns, n: np.ndarray) -> bool:
 @dataclass
 class _Part:
     """One table: evaluate(model) -> (len(axis), len(columns)); info(model) -> {word: list}.
-    lines: of a spectrum, (initial(model) -> mask of states, signed unit factor, width)."""
+    lines: of a spectrum, (initial(model) -> mask of states, signed unit factor, width).
+    fresh: called before the curve and the band of a solution, forgets what was kept for the
+    last one. powder: an average over all directions on a grid; no turn of the axes changes it."""
 
     name: str
     quantity: str
@@ -954,6 +956,8 @@ class _Part:
     evaluate: Callable
     info: Callable = lambda model: {}
     lines: tuple | None = None
+    fresh: Callable = lambda: None
+    powder: bool = False
 
 
 def _both(columns: list) -> list:
@@ -1079,17 +1083,25 @@ def _levels(c: _Conditions, models: list, turns, notes: list) -> list:
     return out
 
 
-def _fixed_grid(data) -> None:
+def _fixed_grid(data) -> Callable:
     """Keep the powder grid of the first parameters: one that changed from draw to draw would be
-    noise in the derivative."""
-    original = data._powder
+    noise in the derivative. The function returned forgets it: another solution needs its own,
+    with another axis and size."""
+    original, kept = data._powder, []
 
-    def first(low, average, strongest):
+    def powder(low, average, strongest):
+        if kept:
+            return (*kept[0], None)
         directions, weights, value = original(low, average, strongest)
-        data._powder = lambda *_: (directions, weights, None)
+        kept.append((directions, weights))
         return directions, weights, value
 
-    data._powder = first
+    def forget():
+        kept.clear()
+        data._grid = None
+
+    data._powder = powder
+    return forget
 
 
 def _inverse(table: np.ndarray) -> np.ndarray:
@@ -1112,7 +1124,9 @@ def _bulk(quantity: str, c: _Conditions, models: list, turns, notes: list) -> li
             unit = {"chi": "emu/mol", "chiT": "emu K/mol", "inverse_chi": "mol/emu",
                     "heat_capacity": "J/(mol K)"}[quantity]
 
-        def make(v, shape=shape):
+        forgets: list = []
+
+        def make(v, shape=shape, forgets=forgets):
             v = None if v is None else v[0]
             if quantity == "magnetization":
                 data = kinds.Magnetization(
@@ -1122,7 +1136,7 @@ def _bulk(quantity: str, c: _Conditions, models: list, turns, notes: list) -> li
                 kind = (kinds.HeatCapacity if quantity == "heat_capacity"
                         else kinds.Susceptibility)
                 data = kind(c.T, np.zeros(len(c.T)), field=c.field, direction=v, name="predicted")
-            _fixed_grid(data)
+            forgets.append(_fixed_grid(data))
 
             def evaluate(m):
                 value = data.physics(m, {})[0]
@@ -1141,6 +1155,8 @@ def _bulk(quantity: str, c: _Conditions, models: list, turns, notes: list) -> li
                      columns, unit, quadratic=quantity in ("chi", "chiT", "inverse_chi") and not c.field)
         if late:                            # the ends of chi are turned over afterwards
             part.evaluate = lambda m, found=part.evaluate: _inverse(found(m))
+        part.fresh = lambda forgets=forgets: [forget() for forget in forgets]
+        part.powder = n is None
         out.append(part)
     return out
 
@@ -1642,6 +1658,8 @@ def _curves(given: _Source, s: _Solution, turn, model: Model, parts: list, level
     def evaluate(x):
         return values(at(x))
 
+    for part in parts:
+        part.fresh()
     y0 = values(model)
     bands, why = None, s.why
     if s.covariance is not None:
@@ -1777,10 +1795,13 @@ def predict(source, quantities=("levels",), *, T=None, B=None, field: float = 0.
         variants.append((s.name, number, s, None, model))
         if given.turns is not None:
             continue
-        seen = [np.concatenate([np.ravel(p.evaluate(model)) for p in parts])]
+        turning = [p for p in parts if not p.powder]
+        if not turning:
+            continue
+        seen = [np.concatenate([np.ravel(p.evaluate(model)) for p in turning])]
         for turn in _turns(h, s.params(s.x0), s.equivalents):
             other = Model(h, turn(s.params(s.x0)), [], given.k)
-            y = np.concatenate([np.ravel(p.evaluate(other)) for p in parts])
+            y = np.concatenate([np.ravel(p.evaluate(other)) for p in turning])
             if not any(np.allclose(y, old, rtol=1e-6, atol=1e-7, equal_nan=True) for old in seen):
                 variants.append((f"{s.name}, axes turned {len(seen)}", number, s, turn, other))
                 seen.append(y)

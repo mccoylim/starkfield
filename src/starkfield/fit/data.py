@@ -1159,7 +1159,8 @@ def _turnable(problem: _DataProblem, one_axis: bool) -> set[str]:
     powder |= {s.name for s in problem.data
                if isinstance(s, NeutronSpectrum) and s.direction is None}
     return {s.name for s in problem.data if s.name not in powder
-            and not (one_axis and isinstance(s, OpticalSpectrum) and s.pol in ("isotropic", "pi"))}
+            and not (one_axis and isinstance(s, OpticalSpectrum)
+                     and s.geometry[0] in ("isotropic", "pi"))}
 
 
 def _flip(axis: np.ndarray) -> np.ndarray:

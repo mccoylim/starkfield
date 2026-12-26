@@ -1309,3 +1309,47 @@ def test_the_profile_without_a_point_group():
     found = sys.modules["starkfield.fit.data"]._x_profile(
         result, [solution], [(x, problem.match(x), {})], [np.eye(3)])
     assert "turned by +10 degrees about one axis" in found
+
+
+# ------------------------------------------------------------------------------ several solutions
+
+def test_a_powder_curve_of_every_solution_has_its_own_grid(monkeypatch):
+    """Dy3+ with three different easy axes. Each curve must be the one that its
+    parameters give alone; one grid for all made the heat capacity in a field wrong by 9 and 30 %."""
+    module = sys.modules["starkfield.predict"]
+    given = [problem({"B20": b20, "B22": b22, "B40": 30.0}, ion="Dy3+", group="D2h")
+             for b20, b22 in ((-300.0, 350.0), (300.0, 350.0), (900.0, -300.0))]
+    asked = dict(quantities=["heat_capacity", "magnetization", "chi"], T=2.0, B=[2.0, 7.0],
+                 field=2.0)
+    alone = [predict(p, **asked) for p in given]
+    sources = [module._source(p, None) for p in given]
+    for i, one in enumerate(sources):
+        one.solutions[0].name = f"solution {i}"
+    monkeypatch.setattr(module, "_source", lambda *_: replace(
+        sources[0], solutions=[one.solutions[0] for one in sources]))
+    together = predict(given[0], **asked)
+    for name in together.quantities:
+        assert name.endswith("powder")
+        for i, one in enumerate(alone):
+            np.testing.assert_allclose(values(together, name, solution=f"solution {i}"),
+                                       values(one, name), rtol=1e-12)
+
+
+@pytest.mark.parametrize("group", ["S4", "C2", "C3"])
+@pytest.mark.parametrize("pol", ["isotropic", "sigma"])
+def test_an_optical_spectrum_at_a_site_with_an_open_axis(group, pol):
+    """The check of the angle of x runs after every such fit; it stopped with an AttributeError."""
+    field = {"S4": {"B44": -900.0}, "C2": {"B22": 150.0, "B44": -900.0}, "C3": {"B43": 700.0}}
+    p = problem({"B20": 200.0, "B40": -600.0} | field[group], basis="full", group=group,
+                extra="free_ion LiYF4")
+    h, params = p.hamiltonian, p.params()
+    E = h.solve(params).relative
+    x = np.linspace(E[4] - 300, E[6] + 200, 120)
+    signal = sum(np.exp(-((x - e) / 40) ** 2) for e in E[4:])
+    A = {name: 1e-10 for name in list(intensity_basis(group).values())[0]}
+    data = [ds.OpticalSpectrum(x, signal, 20.0, 0.05, pol=pol, A=A, fwhm=60.0),
+            ds.Levels(E[:4], 1.0)]
+    result = DataFit(h, data, params, free=["B20", "B40"]).fit("lm")
+    record = result.to_dict()
+    assert record["state"] and "band" in record
+    assert predict(result, "levels").solutions
