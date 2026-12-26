@@ -75,17 +75,17 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field, fields, replace
 
 import numpy as np
-from scipy.optimize import nnls
+from scipy.optimize import least_squares, minimize_scalar, nnls
 from scipy.stats import chi2 as chi2_law
 from scipy.stats import qmc
 
 from ..constants import MEV
-from ..field import _find_rotation, equivalent_solutions, strength
+from ..field import _find_rotation, equivalent_solutions, rotate, strength
 from ..hamiltonian import Hamiltonian
-from ..symmetry import PointGroup
+from ..symmetry import PointGroup, rotation_matrix
 from . import _claims, _rivals
-from ._core import (Problem, Search, _again, _attempt, _collect, _distinct, central_difference,
-                    refine, search)
+from ._core import (Problem, Search, _again, _attempt, _collect, _distinct,
+                    central_difference, refine, search)
 from ._model import Model
 from .datasets import (DataSet, EPRSpectrum, GValues, Levels, Lines, NeutronSpectrum,
                        OpticalSpectrum, _Spectrum)
@@ -241,6 +241,7 @@ class _DataProblem(Problem):
             self.level_problems[s.name] = lp
 
     lo = hi = np.zeros(0)
+    stop_at = math.inf       # of time.monotonic(): later an evaluation raises TimeoutError
 
     def set_bounds(self, lo, hi) -> None:
         self.lo, self.hi = np.asarray(lo, float), np.asarray(hi, float)
@@ -400,6 +401,8 @@ class _DataProblem(Problem):
         return _Solved(curve, sigma, c, a @ c - b, a, basis, active)
 
     def residual(self, x, match=None):
+        if time.monotonic() > self.stop_at:
+            raise TimeoutError
         if self.level_problems and match is None:
             match = self.match(x)
         parts, level = [], 0
@@ -789,6 +792,12 @@ class _DataProblem(Problem):
             if all(abs(new.get(n, 0.0) - turned.get(n, 0.0)) < 1e-6 * (1 + abs(turned.get(n, 0.0)))
                    for n in {*new, *turned}) and self._same_data(x, y):
                 out.append(self.all_params(y))
+        size = max(map(abs, cf.values()))
+        for y in _flipped(self, x):
+            new = self.all_params(y)
+            if all(any(abs(new[n] - other[n]) > 1e-3 * size for n in cf)
+                   for other in (self.all_params(x), *out)):
+                out.append(new)
         return out
 
     # ------------------------------------------------------------ reporting
@@ -1099,7 +1108,384 @@ class DataResult(FitResult):
             "notes": self.notes, "information": self.information, "linear": self.linear,
             "weak": self.weak, "misfit": self.misfit, "explained": self.explained,
             "unscaled_errors": self.unscaled_errors,
-            "sigmas": {n: {"sigma": s, "estimated": e} for n, (s, e) in self.sigmas.items()}})
+            "sigmas": {n: {"sigma": s, "estimated": e} for n, (s, e) in self.sigmas.items()},
+            "band": _band_data(self)})
+
+
+# ------------------------------------------------------------------- what a prediction needs
+
+def _open_turns(group: PointGroup | None) -> tuple[np.ndarray | None, int] | None:
+    """The rotations of the axes that the point group leaves open: None if a two-fold axis or a
+    vertical mirror fixes x, else (axis, order), the turns by 2 pi / order about ``axis`` being
+    operations of the site; axis None: no axis is fixed at all (C1, Ci, no group)."""
+    if group is None or group.name in ("C1", "Ci"):
+        return None, 1
+    if group.name in ("C2", "Cs", "C2h"):
+        return np.eye(3)[1 if group.setting == "y" else 2], 2
+    order = {"C3": 3, "C3i": 3, "C4": 4, "S4": 4, "C4h": 4, "C6": 6, "C3h": 6, "C6h": 6}
+    return (np.eye(3)[2], order[group.name]) if group.name in order else None
+
+
+def _turned(problem: _DataProblem, x: np.ndarray, rotation: np.ndarray) -> np.ndarray:
+    """x with the crystal field turned (or mirrored) by ``rotation``, as far as the free
+    parameters can follow."""
+    h = problem.hamiltonian
+    scalars = set(h.ion.configuration.scalar_names) | set(h._extra)
+    values = problem.params(x)
+    crystal = {m: v for m, v in values.items() if m not in scalars and v}
+    values |= dict.fromkeys(crystal, 0.0) | rotate(crystal, rotation)    # zeros are left out
+    target = np.array([values.get(m, 0.0) for m in problem.vary]) - problem.base
+    n = len(problem.ham_names)
+    return np.r_[np.linalg.lstsq(problem.matrix, target, rcond=None)[0], x[n:]]
+
+
+def _turnable(problem: _DataProblem, one_axis: bool) -> set[str]:
+    """Names of the sets that a turn of the axes can change: not powder averages and, for a turn
+    about one axis, not spectra in isotropic or pi light."""
+    powder = {s.name for s in _powder_sets(problem)}
+    powder |= {s.name for s in problem.data
+               if isinstance(s, NeutronSpectrum) and s.direction is None}
+    return {s.name for s in problem.data if s.name not in powder
+            and not (one_axis and isinstance(s, OpticalSpectrum) and s.pol in ("isotropic", "pi"))}
+
+
+def _flip(axis: np.ndarray) -> np.ndarray:
+    """Half a turn about an axis perpendicular to ``axis``."""
+    normal = np.roll(axis, 1)
+    return 2 * np.outer(normal, normal) - np.eye(3)
+
+
+def _flipped(problem: _DataProblem, x: np.ndarray) -> list[np.ndarray]:
+    """Where the point group leaves one axis open: x with the crystal field turned upside down
+    and then about that axis, at every angle where all calculated values stay the same (to
+    ``_SAME`` sigma). Such a field has the same levels, but other signs of its parameters, and it
+    can match data along two directions as well as x does, at an angle that is no simple fraction
+    of a turn. Empty where the free parameters cannot follow or no set depends on the angle."""
+    free = _open_turns(problem.hamiltonian.group)
+    if (free is None or free[0] is None or any(problem.constant.get(n)
+                                               for n in problem.hamiltonian._extra)
+            or not _turnable(problem, True) - set(problem.level_problems)):
+        return []
+    axis, order = free
+    match, field = problem.match(x), {n: v for n, v in problem._fields(x).items() if v}
+    wanted, size = problem.residual(x, match), max(map(abs, field.values()))
+
+    def turned(degrees):
+        return _turned(problem, x, rotation_matrix(axis, math.radians(degrees)) @ _flip(axis))
+
+    def away(degrees):
+        return float(np.sum((problem.residual(turned(degrees), match) - wanted) ** 2))
+
+    out = []
+    try:
+        image, unit = turned(0.0), np.ones(len(wanted))
+        for low in _scan(problem, image, axis, True, match, unit,
+                         np.arange(0.0, 360 / order, 0.5), wanted):
+            best = minimize_scalar(away, bounds=(low - 0.5, low + 0.5), method="bounded",
+                                   options={"xatol": 1e-6}).x
+            y = turned(best)
+            exact = rotate(field, rotation_matrix(axis, math.radians(best)) @ _flip(axis))
+            got = problem._fields(y)
+            if (all(abs(got.get(n, 0.0) - exact.get(n, 0.0)) < 1e-6 * size
+                    for n in {*got, *exact}) and problem._same_data(x, y)):
+                out.append(y)
+    except ValueError:                                      # the model has no value there
+        log.debug("search for a flipped field failed", exc_info=True)
+    return out
+
+
+def _scan(problem: _DataProblem, x: np.ndarray, about: np.ndarray, one_axis: bool, match,
+          factors: np.ndarray, angles: np.ndarray, wanted: np.ndarray | None = None) -> np.ndarray:
+    """The ``angles`` (degrees, a full period) at which chi2 has a local minimum when the crystal
+    field of x is turned about ``about`` and nothing is fitted; with ``wanted`` (residuals), the
+    distance from those instead. Only the sets that a turn can change are calculated: the others
+    add a constant."""
+    names = _turnable(problem, one_axis) | set(problem.level_problems)
+    part = problem._replaced([s for s in problem.data if s.name in names])
+    keep = np.concatenate([np.full(n + p, s.name in names) for s, n, p in problem.rows_of()])
+    chi2 = []
+    for degrees in angles:
+        r = part.residual(_turned(problem, x, rotation_matrix(about, math.radians(degrees))), match)
+        r = r if wanted is None else r - wanted[keep]
+        chi2.append(float(np.sum((r / factors[keep]) ** 2)))
+    chi2 = np.round(chi2, 6)                                     # rounding noise makes no minima
+    return angles[np.flatnonzero((chi2 <= np.roll(chi2, 1)) & (chi2 < np.roll(chi2, -1)))]
+
+
+_PROFILE_SECONDS = 120.0      # for the refits at turned angles; a check not finished does not pass
+# A fit at a turned angle that ends this far below the solutions found has found a better one: a
+# tenth of the step of one standard error, far above what the optimiser and the powder grid leave.
+_BETTER = 0.1
+
+
+def _x_profile(result: DataResult, solutions: list, points: list, spreads: list) -> str:
+    """The covariance says that x is fixed. It is linear, and too small near an extremum of the
+    data against the angle, so two checks follow, in chi2 in the units of the covariance (misfit
+    factors and chi2/dof scale). "" if both pass, else what was found.
+
+    1. The crystal field of each solution is turned by +-10 degrees, the angle is held (the
+       parameters stay orthogonal to the direction in which a turn moves them) and all other free
+       parameters are fitted again: chi2 must rise by more than 1.
+    2. No second minimum: the whole period is scanned in steps of 0.5 degrees with the turned
+       field alone, and a free fit starts from every local minimum of the scan and every 10
+       degrees. One that ends no worse than 1 above the solution and is not a listed solution
+       means x is not fixed. (M along one direction takes its value at a second angle too, in a
+       minimum a few degrees wide.)
+
+    A fit of either kind that ends more than ``_BETTER`` below every listed solution says that
+    the search missed a better one. That is judged in the chi2 that the fits minimise: with the
+    misfit factors a solution is not the minimum, and a fit can end below it for that alone.
+
+    For C1 and no group the three turns are about the principal axes of the covariance of the
+    angles, and a second minimum is missed if it takes a turn about several of them at once, if it
+    shows only once the other parameters have changed, or if it is narrower than the step.
+    points : (x, match, misfit) and spreads of each solution."""
+    problem, h = result.problem, result.problem.hamiltonian
+    axis, order = _open_turns(h.group)
+    n = len(problem.ham_names)
+    work = problem._copy()
+    work.tolerances = ((1e-12, 200, 6), problem.tolerances[1])     # narrow minima
+    work.data = [copy.copy(s) for s in problem.data]     # their grids stay as they are
+    for s in work.data:
+        s.notes = list(s.notes)
+    known = [(x[:n], one["covariance"]) for (x, _, _), one in zip(points, solutions)]
+    known += [(np.array([other[m] for m in problem.ham_names]), one["covariance"])
+              for one in solutions for other in one["equivalents"]]
+    work.stop_at = time.monotonic() + _PROFILE_SECONDS       # holds inside every fit
+    period = 360 / order
+    angles = np.arange(0.0, period if axis is not None else 360.0, 0.5)
+
+    def turned(x, about, degrees):
+        return _turned(problem, x, rotation_matrix(about, math.radians(degrees)))
+
+    def refitted(x, hold):
+        """(x, match, converged) of a fit from x with hold.T @ (x - start) = 0."""
+        free = np.linalg.svd(hold[None, :])[2][1:].T                 # (n, n - 1)
+        own = len(x) - n
+        move = np.zeros((len(x), n - 1 + own))
+        move[:n, :n - 1], move[n:, n - 1:] = free, np.eye(own)
+        low = np.r_[np.full(n - 1, -np.inf), problem.lo[n:]]
+        high = np.r_[np.full(n - 1, np.inf), problem.hi[n:]]
+        y = np.r_[np.zeros(n - 1), np.clip(x[n:], problem.lo[n:], problem.hi[n:])]
+        start = np.r_[x[:n], np.zeros(own)]
+        match, converged = work.match(start + move @ y), True
+        for _ in range(6):                          # until the matching of levels settles
+            if len(y):
+                found = least_squares(lambda y: work.residual(start + move @ y, match), y,
+                                      lambda y: work.jacobian(start + move @ y, match) @ move,
+                                      bounds=(low, high), x_scale="jac", ftol=1e-10,
+                                      xtol=1e-10, gtol=1e-10, max_nfev=2000)
+                y, converged = found.x, found.status > 0
+            new = work.match(start + move @ y)
+            if new == match:
+                break
+            match = new
+        return start + move @ y, match, converged
+
+    def chi2(x, match, factors):
+        return float(np.sum((work.residual(x, match) / factors) ** 2))
+
+    def better(turn, where, fall):
+        return (f"a better fit than any listed was found at a turned angle ({turn:+.3g} "
+                f"degrees{where}, chi2 lower by {fall:.2g}): the search missed it, so fit again "
+                "with more starts")
+
+    try:
+        for (x, match, misfit), one, spread in zip(points, solutions, spreads):
+            factors = problem.row_factors(misfit) * one["scale"]
+            best = chi2(x, match, factors)
+            scale = one["scale"]                  # without the misfit factors: see above
+            lowest = min(chi2(y, m, scale) for y, m, _ in points)
+            turns = [axis] if axis is not None else list(np.linalg.eigh(spread)[1].T)
+            where = "" if axis is not None else " about one axis"
+            for about, degrees in itertools.product(turns, (10, -10)):
+                move = turned(x, about, degrees + 0.01) - turned(x, about, degrees - 0.01)
+                if not np.any(move):
+                    continue                                # a turn about this axis does nothing
+                y, matched, converged = refitted(turned(x, about, degrees), move[:n])
+                value = chi2(y, matched, factors)
+                raw = chi2(y, matched, scale)
+                if raw < lowest - _BETTER:
+                    return better(degrees, where, lowest - raw)
+                if value - best <= 1:
+                    return (f"with the crystal field turned by {degrees:+d} degrees{where} and the "
+                            f"other parameters fitted again the data are matched as well (chi2 "
+                            f"rises by {max(value - best, 0.0):.2g}, less than 1)")
+                if not converged:
+                    return "a fit at a turned angle did not converge"
+            for about in turns:
+                lows = _scan(work, x, about, axis is not None, match, factors, angles)
+                grid = range(20, math.ceil(period - 1e-9) - 10, 10) if axis is not None else ()
+                for degrees in (*lows, *grid):
+                    end = refine(work, turned(x, about, degrees))
+                    value = chi2(end.x, end.match, factors)
+                    raw = chi2(end.x, end.match, scale)
+                    missed = raw < lowest - _BETTER
+                    if not missed and (value - best > 1 or any(
+                            np.all(np.abs(end.x[:n] - other)
+                                   <= np.sqrt(np.abs(np.diag(c))) + 1e-3 * np.abs(other).max())
+                            for other, c in known)):
+                        continue
+                    far = [np.linalg.norm(turned(x, about, a)[:n] - end.x[:n]) for a in angles]
+                    turn = float(angles[int(np.argmin(far))])     # the turn nearest the end
+                    span = 0.5 * len(angles)
+                    turn -= span if turn > span / 2 else 0
+                    if missed:
+                        return better(turn, where, lowest - raw)
+                    return (f"the data are matched as well with the crystal field turned by "
+                            f"{turn:+.3g} degrees{where} (chi2 rises by "
+                            f"{max(value - best, 0.0):.2g}, less than 1)")
+    except TimeoutError:
+        return "it took too long"
+    except (ValueError, np.linalg.LinAlgError):
+        log.debug("profile over the angle of x failed", exc_info=True)
+        return "a fit at a turned angle failed"
+    return ""
+
+
+def _x_axis(result: DataResult, solutions: list, points: list) -> tuple[bool, str]:
+    """Did the fit determine where x lies, where the group does not say? (fixed, why not).
+
+    It did if the free parameters can follow a turn of the axes, the covariance gives the angle
+    of every solution to better than 10 degrees (68 %) and a profile over the angle confirms it
+    (:func:`_x_profile`); its error is then in the band like any
+    other. Held imaginary parameters (a fixed field, values taken from a published set) keep the
+    frame they are written in.
+    """
+    problem, h = result.problem, result.problem.hamiltonian
+    free = _open_turns(h.group)
+    if free is None or any(problem.constant.get(n) for n in h._extra):
+        return True, ""
+    axes = [free[0]] if free[0] is not None else list(np.eye(3))
+    scalars = set(h.ion.configuration.scalar_names) | set(h._extra)
+    x, match = result.x, result.match
+    values = problem.params(x)
+    crystal = {n: v for n, v in values.items() if n not in scalars and v}
+    rest = {n: v for n, v in values.items() if n not in crystal}
+    size = max(map(abs, crystal.values()), default=0.0)
+
+    def turned(params, rotation):
+        return rotate(params, rotation) if params else {}
+
+    # can the free parameters follow a turn? if not, what stands in the way
+    held: dict = {}
+    for axis in axes:
+        new = turned(crystal, rotation_matrix(axis, 0.1))
+        fitted = np.array([new.get(n, 0.0) for n in problem.vary]) - problem.base
+        left = fitted - problem.matrix @ np.linalg.lstsq(problem.matrix, fitted, rcond=None)[0]
+        broken = [n for n, v in zip(problem.vary, left) if abs(v) > 1e-6 * size]
+        broken += [n for n in {*new, *crystal} - set(problem.vary)
+                   if abs(new.get(n, 0.0) - problem.constant.get(n, 0.0)) > 1e-6 * size]
+        held |= dict.fromkeys(sorted(broken))
+    if any(n.endswith("i") and problem.constant.get(n) for n in held):
+        return True, ""
+
+    # does anything in the data depend on the angle?
+    turnable = _turnable(problem, free[0] is not None)
+    rows = [part for s, part in zip(problem.data, problem.slices().values())
+            if s.name in turnable]
+
+    before = problem.residual(x, match) if rows else None
+
+    def depends(rotation) -> bool:
+        test = problem._copy()
+        test.data = [copy.copy(s) for s in problem.data]     # their grids stay as they are
+        for s in test.data:
+            s.notes = list(s.notes)
+        key = np.asarray(x, float)[:len(problem.ham_names)].tobytes()
+        model = Model(h, rest | turned(crystal, rotation), problem.vary, problem.k)
+        test._cache["model"] = key, model
+        change = test.residual(x, match) - before
+        return any(np.abs(change[part]).max(initial=0.0) > 1e-6 for part in rows)
+
+    unknown = "the angle between x and your a axis is unknown: "
+    if not (rows and any(depends(rotation_matrix(a, 0.7)) for a in axes)):
+        return False, unknown + "nothing in the data depends on it"
+    if held:
+        imaginary = [n for n in held if n.endswith("i")]
+        named = ", ".join(sorted(imaginary or held))
+        how = (f"assuming x to be the axis for which {named} "
+               f"{'is' if len(imaginary) == 1 else 'are'} zero" if imaginary
+               else f"by holding {named}, which turn with x")
+        missed = ""
+        if result.misfit:
+            field_of = f"{named} = 0" if imaginary else f"{named} as held"
+            missed = (f". The range holds for a field with {field_of}, and the misfit of "
+                      f"{', '.join(result.misfit)} may come from exactly that")
+        return False, (unknown + f"the fit held it, {how}; free "
+                       f"{'it' if len(held) == 1 else 'them'} to let the data decide" + missed)
+
+    # the angle and its error: the part of the parameters that a turn moves
+    worst, spreads = 0.0, []
+    n = len(problem.ham_names)
+    for one in solutions:
+        p = problem.constant | dict(zip(problem.vary, problem.base + problem.matrix @ one["x"]))
+        at = {m: v for m, v in p.items() if m not in scalars and v}
+        steps = [[turned(at, rotation_matrix(a, t)) for t in (1e-4, -1e-4)] for a in axes]
+        v = np.array([[(up.get(m, 0.0) - down.get(m, 0.0)) / 2e-4 for up, down in steps]
+                      for m in problem.vary[:n]])
+        moved = np.any(np.abs(v) > 1e-9 * np.abs(v).max(initial=0.0), axis=1)
+        inverse = np.linalg.pinv(v[moved])
+        covariance = inverse @ one["covariance"][np.ix_(moved, moved)] @ inverse.T
+        spreads.append(covariance)
+        worst = max(worst, math.degrees(math.sqrt(max(np.linalg.eigvalsh(covariance).max(), 0.0)))
+                    if moved.any() and np.isfinite(covariance).all() else math.inf)
+    unsure = "the angle between x and your a axis is not known: "
+    if worst >= 10:
+        return False, unsure + (
+            f"the data give it only to +-{worst:.2g} degrees (more than 10)" if worst < 180
+            else "the data do not determine it")
+    found = getattr(result, "_profile", None)           # once for a result: it takes refits
+    if found is None:
+        found = result._profile = _x_profile(result, solutions, points, spreads)
+    if not found:
+        return True, ""
+    if found.startswith(("with", "the data are matched", "a better fit")):
+        return False, unsure + f"the errors of the fit give it to +-{worst:.2g} degrees, but {found}"
+    todo = ("fewer points in the measured curves make the check faster"
+            if found == "it took too long" else "fit again with more starts")
+    return False, (f"the angle between x and your a axis is treated as unknown, because the check "
+                   f"of it could not be finished ({found}). This does not say that the data leave "
+                   f"it open: the errors of the fit give it to +-{worst:.2g} degrees. To settle it, "
+                   f"{todo}")
+
+
+def _band_data(result: DataResult) -> dict:
+    """What :func:`~starkfield.predict.predict` needs of a result beyond its parameters; kept in the
+    result file, so that the file and the result in memory predict the same.
+
+    params of x (the free parameters of the Hamiltonian) = constant | dict(zip(vary,
+    base + matrix x)). solutions : of each solution that fits ("several": all of them) x, the
+    covariance for a band (the errors of that solution, times chi2/dof if the fit warns that the
+    sigmas are too small: ``scale`` is that square root), the parameters held at a bound, and the
+    equivalent parameter sets.
+    """
+    problem = result.problem
+    n = len(problem.ham_names)
+    solutions, points = [], []
+    for i in range(len(result.solutions) if result.state == "several" else 1):
+        r = result.solution(i) if i else result
+        covariance = np.array(r.covariance[:n, :n], float)
+        held = [p for p in problem.ham_names if p in r.optimality.active]
+        if held and r.state not in ("open", "failed"):
+            # at a bound a result has errors for fixed values only; draws need all of them
+            x, match = r.x, r.match
+            jacobian = first_order(problem, x, match, problem.residual(x, match),
+                                   problem.jacobian(x, match))
+            own = np.array([p in r.optimality.active and p not in held for p in problem.names])
+            full = covariance_matrix(jacobian, r.dof, own)
+            covariance = _claims.sandwich(jacobian, full, problem.row_factors(r.misfit))[:n, :n]
+        warned = any(w.startswith("chi2/dof = ") for w in r.warnings)
+        scale = math.sqrt(r.chi2 / r.dof) if warned else 1.0
+        points.append((r.x, r.match, r.misfit))
+        solutions.append({"x": r.x[:n], "covariance": covariance * scale**2, "scale": scale,
+                          "held": held, "equivalents": r.equivalents})
+    fixed, why = _x_axis(result, solutions, points)
+    return {"names": problem.ham_names, "vary": problem.vary, "base": problem.base,
+            "matrix": problem.matrix, "constant": problem.constant, "lo": problem.lo[:n],
+            "hi": problem.hi[:n], "x_fixed": fixed, "x_why": why, "solutions": solutions,
+            "free_centres": any(s.kind == "levels" and s.offset == "multiplet"
+                                for s in problem.data)}
 
 
 # ------------------------------------------------------------------------------ the public class

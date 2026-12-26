@@ -56,15 +56,18 @@ the same levels.
 There is also a command line: `starkfield template --out yb.txt`, then `starkfield levels yb.txt`;
 `starkfield --help` lists the other commands.
 
-## Data of every kind (version 1.2)
+## Data of every kind
 
 - One fit to level energies, optical and neutron spectra, magnetisation, susceptibility, heat
-  capacity, g values and EPR fields together. The result says what it determines, which data sets
-  the model misses and what each set fixes
+  capacity, g values, positions of lines in a field, EPR fields and EPR spectra together. The result
+  says what it determines, which data sets the model misses and what each set fixes
   ([how far to trust that](docs/data_fit_checks.md)).
 - Measurement files are read by format, and a recipe says what the columns mean. A project file lists
   them; `starkfield report project.json` fits it and writes an HTML report and the script that
   repeats the fit ([tutorial for your own instrument](docs/tutorial_lab.md)).
+- `starkfield new` starts a project from a crystal structure file, published parameters or observed
+  levels. `starkfield predict` shows what the next measurement would see, with the uncertainty of
+  the parameters ([tutorial](docs/tutorial_predict.md)).
 - The same in a window: `pip install ".[gui]"`, then `starkfield gui`
   ([the desktop program](docs/gui.md)).
 
@@ -77,6 +80,7 @@ There is also a command line: `starkfield template --out yb.txt`, then `starkfie
 | Levels and wave functions, g tensors, magnetisation, susceptibility, heat capacity | `hamiltonian`, `levels`, `magnetism` |
 | Fits of levels, data of every kind, intensities, field maps or your own data; errors; certificates | `fit` |
 | Data files, recipes, reports, the desktop program | `readers`, `recipe`, `report`, `gui` |
+| Start of a project; what a measurement would show | `prepare`, `predict` |
 | Optical lines (magnetic and electric dipole, Judd-Ofelt), neutron spectra | `optical`, `neutron` |
 | Strain, stress and electric fields | `response` |
 | EPR: resonance fields, field-swept and powder spectra | `epr` |
@@ -88,7 +92,8 @@ There is also a command line: `starkfield template --out yb.txt`, then `starkfie
 ## Where to read on
 
 - [Manual](docs/manual.tex) (LaTeX source; its fonts are in TeX Live, collection fontsextra)
-- Tutorials: [levels](docs/tutorial_levels.md), [fits](docs/tutorial_fit.md)
+- Tutorials: [levels](docs/tutorial_levels.md), [fits](docs/tutorial_fit.md),
+  [predictions](docs/tutorial_predict.md)
 - [Conventions](docs/conventions.md): units, operators, parameter names
 - [Published analyses repeated](docs/literature.md), with the scripts in `examples/`
 - [Comparison with PyCrystalField, qlanth and YouZhiSan](docs/parity.md), feature by feature

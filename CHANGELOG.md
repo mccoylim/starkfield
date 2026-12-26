@@ -14,6 +14,13 @@
 - Eight more shipped recipes: emission, peak list, Zeeman lines, EPR spectrum, EPR resonance fields, triple-axis scan, NXspe or
   SPE cut, Quantum Design chi or 1/chi. A recipe can have optional columns, ask for the unit of a column and leave one out
   (`ignore`).
+- `starkfield predict` and `starkfield.predict.predict`: levels, g values, magnetisation, susceptibility, heat capacity,
+  neutron and optical spectra, lines in a field and EPR fields from a problem file or the result of a fit, one curve per
+  solution, with a band for the uncertainty of the parameters. Where neither the site symmetry nor the data say where x
+  lies, a quantity off z is given as a range over that angle. A result file keeps what the bands need.
+- `result.equivalents` of a `DataFit` also has the fields that match the data equally well once they are turned upside down
+  and by any angle about the axis that S4, C4, C6, C3, C2 and their centred forms leave open. They have other signs (e.g.
+  of B64); `predict` gives each its own curve.
 - A warning says when a quadrupole tensor lacks the lattice part (neither `gamma_inf` nor `lattice`): its sign can be wrong.
   `SpinHamiltonian` marks such a Q as "open shell only".
 - A warning says which axis setting is taken for D2d, D3h, D3, C3v and D3d when intensity parameters are used and the name

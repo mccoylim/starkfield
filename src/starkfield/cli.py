@@ -1,10 +1,12 @@
-"""Command line: ``starkfield new|levels|fit|report|data|recipe|formats|symmetry|convert|spectrum|
-charges|template|gui``.
+"""Command line: ``starkfield new|levels|predict|fit|report|data|recipe|formats|symmetry|convert|
+spectrum|charges|template|gui``.
 
     starkfield template --out yb.txt            # an example problem file, to be edited
     starkfield new --cif yb2ti2o7.cif --site Yb1 -o yb.json
     starkfield new --ion Yb3+ --levels "2F7/2: 0 231 396 491" --unit cm^-1 --group D2d -o yb.json
     starkfield levels yb.txt --unit meV
+    starkfield predict yb.txt --quantity chiT --T 2:300:2 -o predicted
+    starkfield predict fit.json --quantity magnetization --T 2 --B 0:7:0.1 --direction z
     starkfield fit yb.txt --out fit.json --json --max-seconds 60 --workers 4
     starkfield data mh.dat                      # columns, units, header of a data file
     starkfield data mh.dat --recipe qd_mh --set mass=12.3 --set molar_mass=380 --set ions=1
@@ -347,6 +349,56 @@ def _spectrum(args) -> str:
                      + [f"{a:.6f} {b:.6e}" for a, b in zip(x, y)])
 
 
+def _values(text: str | None, option: str) -> list[float] | None:
+    """The numbers of "2", "2,10,20" or "0:7:0.1" (start:stop:step)."""
+    if text is None:
+        return None
+    out: list[float] = []
+    for item in text.split(","):
+        try:
+            numbers = [_finite(word) for word in item.split(":")]
+        except ValueError:
+            numbers = []
+        if len(numbers) == 1:
+            out += numbers
+        elif len(numbers) == 3:
+            start, stop, step = numbers
+            if not step or (stop - start) * step < 0:
+                raise ValueError(f"{option} {item}: from {start:g} to {stop:g} in steps of "
+                                 f"{step:g} goes nowhere; write start:stop:step with a step "
+                                 "towards the stop")
+            count = (stop - start) / step
+            if count > 100_000:
+                raise ValueError(f"{option} {item}: more than 100000 values; take a larger step")
+            out += [round(start + step * i, 12) for i in range(int(count + 1e-9) + 1)]
+        else:
+            raise ValueError(f"{option} {text}: cannot read {item!r}; write numbers as 2, "
+                             "2,10,20 or 0:7:0.1 (start:stop:step)")
+    return out
+
+
+def _predict(args) -> str:
+    from .predict import predict
+    target, args.out = args.out, None                    # main() must not write there
+    if target and not args.overwrite and (Path(target).is_file()
+                                          or (Path(target) / "notes.txt").exists()):
+        raise FileExistsError(17, "File exists", target)         # before the work, not after
+    errors, intensity = _settings(args.error, "--error"), _settings(args.intensity, "--intensity")
+    found = predict(
+        args.file, args.quantity or ["levels"], T=_values(args.T, "--T"),
+        B=_values(args.B, "--B"), field=args.field, direction=args.direction, unit=args.unit,
+        window=args.window, resolution=args.resolution, gamma=args.lorentz, Ei=args.Ei,
+        Q=args.Q if args.Q is not None else 0.0, upper=args.upper, intensity=intensity or None,
+        pol=args.pol, frequency=args.frequency, plane=args.plane,
+        angles=_values(args.angles, "--angles"), b_max=args.b_max, errors=errors or None,
+        level=args.level, draws=args.draws, seed=args.seed)
+    written = [str(p) for p in found.to_csv(target, args.overwrite)] if target else []
+    if args.json:
+        return _json(found.to_dict() | ({"files": written} if target else {}))
+    return "\n".join([found.summary(),
+                      *(["", "written:", *(f"  {p}" for p in written)] if target else [])])
+
+
 #: options of 'new' that belong to one source only: option -> the source
 _NEW_ONLY = {"site": "cif", "charge": "cif", "rmax": "cif", "block": "cif",
              "convention": "parameters", "basis": "parameters"}
@@ -532,6 +584,47 @@ def _parser() -> argparse.ArgumentParser:
     sub.add_argument("--components", type=int, default=2, help="of each state (default 2)")
     sub.add_argument("--eigenvectors", action="store_true", help="amplitudes of every state")
     sub.add_argument("--latex", action="store_true", help="LaTeX tabular")
+
+    sub = command("predict", _predict, "What a measurement would show: levels, g values, "
+                  "magnetisation, spectra ... of a problem file or of a result of 'fit --json', "
+                  "with the uncertainty of the parameters. Fields in tesla, T in kelvin.")
+    sub.add_argument("file", help="problem file, or result of 'starkfield fit --json'")
+    sub.add_argument("--quantity", action="append", metavar="NAME",
+                     help="levels (default), magnetization, chi, chiT, inverse_chi, "
+                          "heat_capacity, neutron, absorption, emission, lines, epr; repeat it")
+    sub.add_argument("-o", dest="out", metavar="FOLDER",
+                     help="write one CSV file per table and notes.txt there")
+    sub.add_argument("--T", help="temperatures: 2, 2,10,20 or 2:300:2 (start:stop:step)")
+    sub.add_argument("--B", help="field values (tesla) of magnetization and lines: 0:7:0.1; "
+                     "write --B=-7:7:0.1 if it starts with a minus")
+    sub.add_argument("--field", type=_finite, default=0.0,
+                     help="one field (tesla) for chi (then M/H) and heat_capacity")
+    sub.add_argument("--direction", action="append", metavar="DIR",
+                     help="x, y, z or a vector like 1,1,0; repeat it; default: powder")
+    sub.add_argument("--unit", help="of all energies: cm^-1, meV, GHz, THz, K; default: meV for "
+                     "neutron, else cm^-1")
+    sub.add_argument("--window", type=_finite, nargs=2, metavar=("LOW", "HIGH"),
+                     help="energies of spectra and lines")
+    sub.add_argument("--resolution", type=_finite, help="Gaussian full width at half maximum")
+    sub.add_argument("--lorentz", type=_finite, default=0.0, help="Lorentzian width of spectra")
+    sub.add_argument("--Ei", type=_finite, help="incident neutron energy")
+    sub.add_argument("--Q", type=_finite, nargs="+", help="|Q| (1/angstrom), or Qmin Qmax")
+    sub.add_argument("--upper", metavar="MULTIPLET", help="the emitting multiplet, e.g. 4I13/2")
+    sub.add_argument("--intensity", action="append", metavar="NAME=VALUE",
+                     help="intensity parameter A^lambda_tp (cm) of optical spectra")
+    sub.add_argument("--pol", default="isotropic", help="isotropic, pi, sigma, alpha")
+    sub.add_argument("--frequency", type=_finite, help="of epr, GHz")
+    sub.add_argument("--plane", nargs=2, metavar=("FROM", "TO"),
+                     help="epr: turn the field from one axis to another, e.g. z x")
+    sub.add_argument("--angles", help="epr: degrees in that plane, default 0:180:10")
+    sub.add_argument("--b-max", type=_finite, default=2.0, help="largest field of epr (tesla)")
+    sub.add_argument("--error", action="append", metavar="NAME=VALUE",
+                     help="standard deviation of a parameter of a problem file (cm^-1, as the "
+                          "project file holds it), e.g. of a published set")
+    sub.add_argument("--level", type=_finite, default=0.6826894921370859,
+                     help="of the band: 0.683 (default, one standard deviation), 0.95 ...")
+    sub.add_argument("--draws", type=int, default=200)
+    sub.add_argument("--seed", type=int, default=0)
 
     def fit_arguments(sub):
         sub.add_argument("problem")

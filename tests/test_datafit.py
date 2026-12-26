@@ -34,6 +34,8 @@ from starkfield.magnetism import (heat_capacity, magnetization, powder_magnetiza
 from starkfield.neutron import SIGMA_0, Neutron
 from starkfield.optical import (Transitions, absorption_spectrum, emission_spectrum,
                                 expand_intensity, intensity_basis)
+from starkfield.predict import _turns, predict
+from starkfield.symmetry import rotation_matrix
 
 GAUDET = Path(__file__).parents[1] / "examples" / "literature" / "yb_yb2ti2o7_gaudet2015.json"
 MOLAR = sc.N_A * sc.physical_constants["Bohr magneton"][0]      # A m^2/mol of one mu_B per ion
@@ -2335,6 +2337,50 @@ def test_constant_data_without_sigma_are_refused(ytterbium, make):
 def test_a_flat_curve_with_a_sigma_is_a_measurement(ytterbium):
     h, truth, exact = ytterbium
     DataFit(h, ds.Magnetization(exact["B"], np.full(len(exact["B"]), 1.5), 2.0, 0.1), truth)
+
+
+def test_a_flipped_field_that_gives_the_same_data_is_an_equivalent():
+    """S4, M along x and at 20 degrees: the field turned upside down and about z by the right
+    angle gives the same values within 0.1 sigma, with B64 of the other sign: one solution, but
+    its parameters must not stand alone."""
+    true = {"B20": -200.0, "B40": 350.0, "B44": -900.0, "B60": -650.0, "B64": 40.0, "B64i": 200.0}
+    h = Hamiltonian(Ion("Er3+", basis="multiplet"), "S4")
+    rng = np.random.default_rng(7100)
+    turned = rotate(true, rotation_matrix((0, 0, 1), math.radians(rng.uniform(0, 90))))
+    rows = h.solve(true).relative
+    data = [ds.Levels([float(e) for e in rows + rng.normal(0, 0.4, len(rows))], 0.4,
+                      offset="common")]
+    B, T = np.tile([1.0, 3.0, 5.0, 7.0], 2), np.repeat([2.0, 10.0], 4)
+    for degrees, name in ((0.0, "m1"), (20.0, "m2")):
+        d = np.array([math.cos(math.radians(degrees)), math.sin(math.radians(degrees)), 0.0])
+        M = np.array([magnetization(h, turned, t, b * d) @ d for b, t in zip(B, T)])
+        data.append(ds.Magnetization(B, M + rng.normal(0, 0.05, len(M)), T, 0.05, direction=d,
+                                     name=name))
+    free = ["B20", "B40", "B44", "B44i", "B60", "B64", "B64i"]
+    fit = DataFit(h, data, free=free)
+    start = {n: turned.get(n, 0.0) for n in free}
+    result = fit.fit(method="lm", start=start)
+    others = [e for e in result.equivalents if e["B64"] * result.values["B64"] < 0]
+    assert len(others) == 1 and min(abs(others[0]["B64"]), abs(result.values["B64"])) > 150
+    assert "other parameter set" in result.summary()
+    problem = fit.problem
+    x = np.array([result.values[n] for n in problem.names])
+    y = np.array([others[0][n] for n in problem.names])
+    away = np.abs(problem.residual(x) - problem.residual(y)).max()
+    assert 1e-4 < away < 0.1                        # the same data, though not by symmetry
+    np.testing.assert_allclose(h.solve(others[0]).relative, h.solve(result.values).relative,
+                               atol=1e-6)
+    # predict gives it a curve of its own, and that curve is the one of its parameters
+    found = predict(result, "magnetization", T=2.0, B=5.0, direction=(1, 1, 0), draws=20)
+    curves = found["magnetization 1,1,0"].curves
+    assert len(curves) == 2 and any("axes turned" in name for name in curves), found.notes
+    turns = _turns(h, result.values, others)
+    assert len(turns) == 1
+    for name, value in turns[0](dict(result.values)).items():
+        assert value == pytest.approx(others[0][name], abs=1e-3)
+    # nothing measured at an angle, or an axis fixed by the group: no such search
+    for other, group in ((data[:1], "S4"), (data, "D2d")):
+        assert fitdata._flipped(DataFit(Hamiltonian(h.ion, group), other).problem, x) == []
 
 
 def test_the_time_limit_holds(ytterbium, monkeypatch):

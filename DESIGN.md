@@ -257,6 +257,11 @@ method, seed and number of starts; paths are relative to its folder. `Problem.da
 `prepare.py` : the start of a project (`starkfield new`): from a CIF file (site, axes, point-charge estimate), from published
 parameters in a supported convention, or from observed levels.
 
+`predict.py` : what a measurement would show. It adds no physics: it evaluates the data kinds of the fit at the best parameters of
+each solution, so a prediction is what a fit would calculate. The band is the uncertainty of the parameters alone; solutions are never
+averaged. Where the point group does not fix x, x counts as known only if the fit determined the angle and refits at turned angles are
+worse; otherwise a quantity off z is a range.
+
 `report.py` : a result with its data as one HTML file or a folder (HTML, CSV tables, copies of the data files, project file, the script
 that repeats the fit). A file outside the project folder is copied only on request. A parameter without an error bar has none in any
 table.
