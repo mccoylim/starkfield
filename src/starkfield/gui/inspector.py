@@ -280,8 +280,9 @@ class Inspector(QScrollArea):
             in_file = [*table.columns, *table.text]
             for argument, chosen in columns.items():
                 wanted = chosen if isinstance(chosen, list) else [chosen]
-                current = next((c for c in wanted if c in in_file), wanted[0])
-                items = in_file if current in in_file else [current, *in_file]
+                current = next((c for c in wanted if c in in_file), None)
+                # none of the names that the recipe knows: not the first of them as if chosen
+                items = in_file if current else [("none", None), *in_file]       # fits the field
                 title = argument.lstrip("_")
                 shown = names.argument(title)
                 form.addRow(shown, w.combo(
@@ -293,12 +294,19 @@ class Inspector(QScrollArea):
 
         self.add(w.section("Conditions and options"))
         form = w.form()
-        options = recipe.get("options", {})
+        # "ask?:NAME" of a recipe that was not given is no value of the data set
+        options = {k: v for k, v in recipe.get("options", {}).items()
+                   if not (isinstance(v, str) and v.startswith("ask?:"))}
         units = state.column_units(recipe["kind"], columns, recipe.get("units", {}), table, options)
         if loaded is not None and loaded.data is not None:       # what the data set was built with
             found = loaded.data.units
             units |= {k: found[k] for k in ("energy", "y") if found.get(k)}
-        for spec in state.option_specs(recipe["kind"], columns):
+        specs = state.option_specs(recipe["kind"], columns)
+        # and what is stated already, or asked by the refusal of this data set
+        others = [*options, *state.asked_in("" if loaded is None else loaded.error)]
+        specs += [state.asked_option(key, kind=recipe["kind"]) for key in dict.fromkeys(others)
+                  if key in state.OPTION_HELP and key not in {s.key for s in specs}]
+        for spec in specs:
             spec = state.in_unit(spec, recipe["kind"], units)
             self._option(form, name, spec, options.get(spec.key))
         self.add(form)
@@ -324,7 +332,7 @@ class Inspector(QScrollArea):
         """One line of a form for an option of a data set."""
         def apply(new):
             self.attempt(lambda: self.session.set_option(name, spec.key, new))
-        label = w.symbols(spec.label) + (" *" if spec.required else "")
+        label = w.symbols(spec.label) + ("\u00a0*" if spec.required else "")
         if isinstance(spec.default, bool):
             box = w.check("", bool(spec.default if value is None else value),
                           lambda on: apply(None if on == spec.default else on), spec.tip,
@@ -333,6 +341,8 @@ class Inspector(QScrollArea):
         elif spec.choices:
             default = "none" if spec.default is None else spec.default
             items = [(f"default ({default})", None), *spec.choices]
+            if spec.default in spec.choices and len(str(default)) > 6:     # cut off otherwise
+                items = [(str(default), None), *(c for c in spec.choices if c != default)]
             if value is not None and value not in spec.choices:
                 items.append((text_of(value), value))
             form.addRow(label, w.combo(spec.label, items, value, apply, spec.tip))
@@ -436,7 +446,7 @@ class Inspector(QScrollArea):
         editors = {}
         for spec in state.step_specs(kind):
             value = step.get(spec.key)
-            label = names.argument(spec.key) + (" *" if spec.required else "")
+            label = names.argument(spec.key) + ("\u00a0*" if spec.required else "")
             if spec.key in _COLUMN_OPTIONS and columns:
                 editor = w.combo(f"{spec.key} of step {kind}", [("", None), *columns], value,
                                  editable=True, tip="A column of the table")

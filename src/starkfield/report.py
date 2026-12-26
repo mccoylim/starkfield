@@ -45,7 +45,8 @@ log = logging.getLogger(__name__)
 __all__ = ["write_report", "outside_files"]
 
 _AXIS = {"optical-spectrum": "energy (cm^-1)", "neutron-spectrum": "energy transfer (meV)",
-         "magnetization": "B (T)", "susceptibility": "T (K)", "heat-capacity": "T (K)"}
+         "magnetization": "B (T)", "susceptibility": "T (K)", "heat-capacity": "T (K)",
+         "epr-spectrum": "field (T)"}
 
 
 # ---------------------------------------------------------------- small pieces
@@ -171,14 +172,20 @@ def _unit(result, name: str) -> str:
     """The unit of a parameter: of the Hamiltonian cm^-1, of a data set that of its energies."""
     if "." not in name:
         return "cm^-1"
-    kind = getattr(_sets(result).get(name.rsplit(".", 1)[0]), "kind", "")
-    return {"optical-spectrum": "cm^-1", "neutron-spectrum": "meV"}.get(kind, "as the kind has it")
+    prefix, term = name.rsplit(".", 1)
+    s = _sets(result).get(prefix)
+    kind = getattr(s, "kind", "")
+    if kind == "epr-spectrum":
+        return {"width": s.width_unit, "eta": "1"}.get(term, "as the kind has it")
+    return {"optical-spectrum": "cm^-1", "neutron-spectrum": "meV",
+            "lines": "cm^-1"}.get(kind, "as the kind has it")
 
 
 def _term_unit(s, term: str) -> str:
     """The unit of a linear term of a data set."""
     y = getattr(s, "units", {}).get("y") or "signal unit"
-    x = {"optical-spectrum": "cm^-1", "neutron-spectrum": "meV"}.get(s.kind, "unit of x")
+    x = {"optical-spectrum": "cm^-1", "neutron-spectrum": "meV",
+         "epr-spectrum": "T"}.get(s.kind, "unit of x")
     if term.startswith("line ") or term == "elastic":
         return f"{y} x {x} (area)"
     return {"constant": y, "slope": f"{y} per {x}", "scale": "factor on the calculated values",
@@ -241,6 +248,11 @@ def _abscissa(s, curve) -> tuple[np.ndarray, str, np.ndarray, str]:
     """(x, its label, series value of each point, name of the series) for tables and figures."""
     n = len(curve["observed"])
     none = np.zeros(n)
+    if s.kind == "lines":          # the series of a list of lines: zero field, each direction
+        group = state.line_groups(s)[0]
+        if np.any(s.B):
+            return s.B, "B (T)", group, "group"
+        return np.arange(1.0, n + 1), "line", group, "group"
     if s.axis is None:
         return np.arange(n, dtype=float), "point", none, ""
     if s.kind == "magnetization":
@@ -255,6 +267,15 @@ def _set_table(s, curve) -> tuple[list, list]:
     x, label, series, series_name = _abscissa(s, curve)
     header = ["x", "observed", "sigma", "calculated"]
     columns = [x, curve["observed"], curve["sigma"], curve["calculated"]]
+    if s.kind == "lines":
+        # the field of every line, and the calculated line that it is compared with
+        directions = getattr(s, "directions", None)
+        directions = np.zeros((len(x), 3)) if directions is None else np.asarray(directions)
+        pairs = np.array([line[1:] for line in curve["lines"]], float)
+        header += ["B_T", "nx", "ny", "nz", "initial", "final", "assigned_in_file"]
+        directions = np.where(np.asarray(s.B)[:, None] > 0, directions, 0.0)    # no field, none
+        columns += [s.B, *directions.T, *pairs.T, s.assigned[:, 0] >= 0]
+        return header, [[float(v) for v in row] for row in zip(*columns)]
     if series_name:
         header.append(series_name)
         columns.append(series)
@@ -293,22 +314,41 @@ def _figure(s, curve, key: str, lines: list) -> str:
             rows = rows[np.argsort(x[rows], kind="stable")]
             color = series_colours[i % len(series_colours)]
             name = f"T = {value:.4g} K" if series_name and value is not None else "data"
+            if s.kind == "lines":
+                groups = state.line_groups(s)[1]
+                name = groups[int(value)] if value is not None and len(groups) > 1 else "observed"
             many = len(rows) > 2000
             top.plot(x[rows], observed[rows], markers[i % len(markers)], ms=3, color=color, label=name,
                      rasterized=many)
-            if not lines:                       # no abscissa: the values at the data
+            if s.kind != "lines" and not lines:     # no abscissa: the values at the data
                 top.plot(x[rows], calculated[rows], "x", ms=5, color=colours["text"],
                          label="fit" if i == 0 else None, rasterized=many)
             bottom.plot(x[rows], residual[rows], markers[i % len(markers)], ms=2.5, color=color,
                         rasterized=many)
-        for i, (at, model) in enumerate(lines):
-            top.plot(at, model, "-" if len(at) > 1 else "_", lw=1, ms=9, color=colours["text"],
-                     label="fit" if i == 0 else None, zorder=3)
+        if s.kind == "lines":                       # a ring at the calculated line of each one
+            top.plot(x, calculated, "o", ms=7, mfc="none", color=colours["text"],
+                     label="calculated")
+        groups = state.line_groups(s)[1] if s.kind == "lines" else []
+        told = 1 < len(groups) and len(values) <= 12           # the points have colours
+        named = set()
+        for at, model, group in lines:
+            colour, name = colours["text"], "fit"
+            if told and group is not None:         # in the colour of its points
+                place = list(values).index(group)
+                colour, name = series_colours[place % len(series_colours)], f"fit, {groups[group]}"
+            top.plot(at, model, "-" if len(at) > 1 else "_", lw=1, ms=9, color=colour,
+                     label=None if name in named else name, zorder=3)
+            named.add(name)
         bottom.axhline(0.0, color=colours["muted"], lw=0.6)
-        top.legend(fontsize=9.75)
+        handles = top.get_legend_handles_labels()[0]       # above the axes: never on a curve
+        top.legend(loc="lower left", bbox_to_anchor=(0.0, 1.0), ncol=min(4, len(handles)),
+                   fontsize=9.75, frameon=False, borderaxespad=0.2, handletextpad=0.4)
         unit = str(getattr(s, "units", {}).get("y", ""))
+        what = "data"
+        if s.kind == "lines":
+            unit, what = s.unit, "line position"
         unit = unit if re.fullmatch(r"[\w .*/^()-]{1,30}", unit) else ""     # nothing for mathtext
-        top.set_ylabel(symbols(f"data ({unit})") if unit else "data")
+        top.set_ylabel(symbols(f"{what} ({unit})") if unit else what)
         bottom.set_ylabel("(data \u2212 fit) / \u03c3")
         bottom.set_xlabel(symbols(label))
         out = io.StringIO()
@@ -375,9 +415,10 @@ def _claim(result, scrub) -> str:
     """What the result claims, before everything else: the sentence with the icon of its state."""
     kind, said = state.claim(result)
     role, icon = state.tone(result)
+    word = state.no_fit(result) if kind == "failed" else state.STATES.get(kind, ("",))[0]
     mark = "" if not icon else (
         '<svg viewBox="0 0 24 24" role="img" '
-        f'aria-label="{state.STATES[kind][0]}" fill="none" stroke="currentColor" '
+        f'aria-label="{word}" fill="none" stroke="currentColor" '
         f'stroke-width="{theme.STROKE}" stroke-linecap="round" stroke-linejoin="round">'
         f"{theme.SHAPES[icon]}</svg>")
     return (f'<div class="state{_ROLES[role]}">{mark}'
@@ -477,6 +518,8 @@ def _correlations(result) -> str:
 def _measured(result, curves, scrub) -> str:
     rows = []
     sigmas = result.sigmas
+    per_set = {row["name"]: row for row in state.set_chi2(result)}
+    noted = any(name in (result.misfit or {}) for name in result.sets)
     for name, (chi2, n) in result.sets.items():
         entry = sigmas.get(name)
         if entry and entry[1]:
@@ -493,10 +536,27 @@ def _measured(result, curves, scrub) -> str:
             for s in result.problem.data:
                 if s.name == name:
                     source = getattr(s, "source", None) or {}
+        per_point = per_set[name]["per_point"]
         rows.append([name, KINDS.get(what, what), scrub(source.get("file", "in the project file")),
-                     source.get("sha256", "")[:16], n, unit, noise, chi2_text(chi2, 4)])
-    return _rows(["data\u00a0set", "kind", "file", "sha256 (start)", "data", "unit", "sigma",
-                  "chi2"], rows, keep=(0, 2))
+                     source.get("sha256", "")[:16], n, unit, noise, chi2_text(chi2, 4),
+                     "-" if per_point is None else chi2_text(per_point, 3),
+                     *([per_set[name]["note"]] if noted else [])])
+    said = "".join(f"<p>{_text(minus(text))}</p>" for text in state.chi2_notes(result))
+    return said + _rows(["data\u00a0set", "kind", "file", "sha256 (start)", "points", "unit",
+                         "sigma", "chi2", "chi2 per point", *(["note"] if noted else [])],
+                        rows, keep=(0, 2))
+
+
+def _line_rows(result, s) -> str:
+    """The table of a set of lines: the field of each one, and what it is compared with."""
+    rows = [[row["line"], _number(row["B"], 5), row["direction"] or "-",
+             _number(row["observed"], 7), _number(row["sigma"], 3),
+             _number(row["calculated"], 7), _number(row["calculated"] - row["observed"], 3),
+             "{} \u2192 {}".format(*row["states"]), "the file" if row["given"] else "nearest"]
+            for row in state.line_table(result, s.name)]
+    return _rows(["line", "B (T)", "direction", f"observed ({s.unit})", f"sigma ({s.unit})",
+                  f"calculated ({s.unit})", "calculated \u2212 observed", "levels",
+                  "matched by"], rows)
 
 
 def _sections(result, curves, levels, links, scrub) -> str:
@@ -520,14 +580,28 @@ def _sections(result, curves, levels, links, scrub) -> str:
         difference = np.asarray(curve["calculated"]) - np.asarray(curve["observed"])
         out.append(f"<p>{len(difference)} points; rms of the difference "
                    f"{_number(float(np.sqrt(np.mean(difference**2))), 4)}.</p>")
-        out.append(_figure(s, curve, f"set-{len(out)}", state.model_lines(result, name)))
+        try:
+            lines = state.model_lines(result, name)
+            figure = _figure(s, curve, f"set-{len(out)}", lines)
+        except Exception as error:                   # a curve must never cost the report
+            log.warning("no curve of %s in the report: %s", name, error, exc_info=True)
+            why = state.curve_failure(error).partition(": ")[2]
+            out.append("<p>The calculated curve could not be drawn and is left out; the "
+                       "calculated values are marked at the data."
+                       + (f" Why: {_text(_say(scrub(why)))}." if why else "") + "</p>")
+            figure = _figure(s, curve, f"set-{len(out)}", [])
+        out.append(figure)
         terms = result.linear
         if name in terms:
             listed = [[t, *_rounded(v, e), _term_unit(s, t)] for t, (v, e) in terms[name].items()]
             out.append("<details><summary>Linear terms (scale, background, line strengths, "
                        "lattice)</summary>"
                        + _rows(["term", "value", "error", "unit"], listed[:200]) + "</details>")
-        if s.axis is None:
+        if s.kind == "lines":
+            out.append("<p>Levels are numbered in the order of their energies, 0 the ground "
+                       "level (a Kramers doublet counts once). In a field a, b, ... are the "
+                       "states of a level, the lowest first.</p>" + _line_rows(result, s))
+        elif s.axis is None:
             header, rows = _set_table(s, curve)
             out.append(_rows(header, [[_number(v, 6) for v in r] for r in rows]))
     return "".join(out)

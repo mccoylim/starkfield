@@ -11,7 +11,7 @@
               "sigma": ["error", "Error", "err", "Err", "sigma", "std", "uncertainty", "Uncertainty", "energy error", "dE", ""],
               "intensity": ["intensity", "Intensity", ""],
               "assignment": ["assignment", "Assignment", "transition", ""]},
-  "units": {"@energy": "ask?:energy_unit"},
+  "units": {"@energy": "ask?:energy_unit", "@B": "ask?:field_unit"},
   "steps": [{"step": "drop_missing"}],
   "options": {"T": "ask:T", "directions": "ask?:direction", "plane": ["ask?:at_0", "ask?:at_90"], "kind": "ask?:kind", "upper": "ask?:upper"}
 }

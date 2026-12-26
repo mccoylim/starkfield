@@ -30,6 +30,9 @@
 - Point groups can be named 321 or 312, 3m1 or 31m, -3m1 or -31m, which states where x is; `starkfield new` keeps it.
 - Before a fit, `starkfield fit` prints what looks wrong in the data: moment, field, energies, levels far from the free ion,
   cut-off signals, an axis in nm read as cm^-1. Nothing is changed (`starkfield.check.advice`, `result.advice`).
+- Window: a project can be started from a CIF file, published parameters or observed levels; line lists and EPR spectra can be
+  imported, fitted and shown; a curve that cannot be drawn no longer stops a report. The shipped recipes for Zeeman lines
+  and EPR ask for the unit of the field (`field_unit`) where the column does not state it.
 - `starkfield fit --explain` (`starkfield.check.explain`) tries the known mistakes of units, columns and amounts after a
   misfit. It names a change that removes the misfit or most of it, all of them where the data do not decide, and what a
   time limit left untried. It often misses a wrong ion and exchanged columns of M and B; `docs/tutorial_lab.md` has the

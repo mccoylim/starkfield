@@ -599,6 +599,6 @@ def test_one_line_on_kf_over_ki_and_the_angle(tmp_path):
     lines = Recipe.load("zeeman_lines").filled(T=1.0)
     plain = write(tmp_path, "a.csv", "energy (cm^-1),field (T)", [(300, 1)])
     angle = write(tmp_path, "b.csv", "energy (cm^-1),field (T),angle (deg)", [(300, 1, 0)])
-    refused(lines.filled(at_0="z", direction="z"), plain, "both at_0= and at_90=")
-    refused(lines.filled(at_0="z"), angle, "both at_0= and at_90=")
+    refused(lines.filled(at_0="z", direction="z"), plain, "both", "(at_0=..., at_90=...)")
+    refused(lines.filled(at_0="z"), angle, "both", "(at_0=..., at_90=...)")
     refused(lines.filled(at_0="z", at_90="x", direction="z"), plain, "column of angles")

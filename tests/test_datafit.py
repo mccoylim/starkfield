@@ -2559,6 +2559,9 @@ def test_a_fit_that_only_the_time_limit_stopped_blames_nothing_else(tmp_path, mo
     assert main(["report", str(path), "--out", str(tmp_path / "r.html"), "--max-seconds", "3"]) == 0
     text = (tmp_path / "r.html").read_text(encoding="utf-8")
     assert said in text and not [t for t in _BLAMES if t in text]
+    assert "no acceptable fit" not in text and "not finished: stopped by the time limit" in text
+    found = predict(result, "levels")
+    assert "no acceptable" not in found.summary() and "time limit" in found.summary()
 
 
 def test_a_fit_that_the_time_limit_stopped_is_not_asked_for_causes(tmp_path, monkeypatch,

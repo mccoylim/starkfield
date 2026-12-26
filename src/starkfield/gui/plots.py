@@ -95,11 +95,14 @@ class DataPlot(QWidget):
             action.triggered.connect(lambda *_, k=kind: self.export_dialog(k))
             menu.addAction(action)
         export.setMenu(menu)
+        self.why = w.muted("")                  # why there is no calculated curve
+        self.why.hide()
         top = w.row(stretch=False)
         top.addWidget(self.caption, 1)
         for widget in (self.select, reset, export):
             top.addWidget(widget)
         layout.addLayout(top)
+        layout.addWidget(self.why)
 
         self.low = w.line("range from", placeholder="from", tip="Lower end of the range")
         self.high = w.line("range to", placeholder="to", tip="Upper end of the range")
@@ -180,6 +183,9 @@ class DataPlot(QWidget):
         if self.select.isChecked():
             self.top.addItem(self.region, ignoreBounds=True)
         self._residuals(fit is not None)
+        why = (fit or {}).get("why", "")
+        self.why.setText(w.minus(w.symbols(w.plain(why))))
+        self.why.setVisible(bool(why))
         if series is None:
             return
         x, y, group = series["x"], series["y"], series["group"]
@@ -200,6 +206,8 @@ class DataPlot(QWidget):
             colour = c["series"][i % len(c["series"])]
             label = (f"{series['group_name']} = {value:.4g} K"
                      if series["group_name"] and value is not None else "data")
+            if value is not None and len(values) > 1 and "labels" in series:
+                label = series["labels"][int(value)]
             if series["sigma"] is not None and len(rows) <= 500:
                 s = np.broadcast_to(sigma, x.shape)[rows]
                 self.top.addItem(pg.ErrorBarItem(x=x[rows], y=y[rows], top=s, bottom=s,
@@ -211,9 +219,10 @@ class DataPlot(QWidget):
             if fit is None:
                 continue
             lines = fit.get("lines")        # None while they are computed; [] without an abscissa
-            if lines is not None and not lines:
+            marks = series.get("marks", False)      # a mark at each calculated position
+            if lines is not None and (marks or not lines):
                 _rings(self.top, x[rows], fit["calculated"][rows], c,
-                       "fit" if i == len(values) - 1 else None)     # named last
+                       ("calculated" if marks else "fit") if i == len(values) - 1 else None)
             self.bottom.plot(x[rows], fit["residual"][rows], pen=None, symbol=_SYMBOLS[i % 6],
                              symbolSize=theme.MARKER_SMALL, symbolBrush=colour, symbolPen=None)
         if fit is not None:
@@ -228,16 +237,27 @@ class DataPlot(QWidget):
 
     def _model(self, lines: list) -> None:
         """The calculated curve on its fine grid, one item with breaks between curves and
-        stretches; a stretch of one point is a ring."""
-        long = [(x, y) for x, y in lines if len(x) > 1]
-        alone = [(x[0], y[0]) for x, y in lines if len(x) == 1]
-        if long:
-            x = np.concatenate([np.append(part, np.nan) for part, _ in long])
-            y = np.concatenate([np.append(part, np.nan) for _, part in long])
-            self.top.plot(x, y, pen=pg.mkPen(self.colours["text"], width=theme.LINE_MODEL),
-                          name="fit", connect="finite")
+        stretches; a stretch of one point is a ring. The curves of lines in a field are drawn
+        for each direction in its colour and named in the legend."""
+        c, series = self.colours, self.series
+        long = [(x, y, g) for x, y, g in lines if len(x) > 1]
+        alone = [(x[0], y[0]) for x, y, _ in lines if len(x) == 1]
+        several = len(series.get("labels", ())) > 1
+        told = several and len(np.unique(series["group"])) <= len(c["series"])     # colours
+        for group in dict.fromkeys(g for _, _, g in long):
+            own = [(x, y) for x, y, g in long if g == group]
+            x = np.concatenate([np.append(part, np.nan) for part, _ in own])
+            y = np.concatenate([np.append(part, np.nan) for _, part in own])
+            colour, name = c["text"], "fit"
+            if told and group is not None:     # the colour of the points: by their order
+                place = list(np.unique(series["group"])).index(group)
+                colour, name = c["series"][place], f"fit, {series['labels'][group]}"
+            elif group is not None and group != long[0][2]:
+                name = None                    # one entry for curves of one colour
+            self.top.plot(x, y, pen=pg.mkPen(colour, width=theme.LINE_MODEL), name=name,
+                          connect="finite")
         if alone:
-            _rings(self.top, *np.array(alone).T, self.colours, None if long else "fit")
+            _rings(self.top, *np.array(alone).T, c, None if long else "fit")
 
     def _residuals(self, shown: bool) -> None:
         """Show the residuals, or give their height to the data."""
@@ -369,6 +389,9 @@ def write_csv(path: Path, series: dict, fit: dict | None) -> None:
     if series["group_name"]:
         header.append(f"{series['group_name']} (K)")
         columns.append(series["group"])
+    if "labels" in series:
+        header.append("field")
+        columns.append([series["labels"][int(g)] for g in series["group"]])
     with open(path, "w", encoding="utf-8", newline="") as file:
         writer = csv.writer(file, lineterminator="\n")
         writer.writerow(header)

@@ -835,13 +835,15 @@ class Recipe:
             said, ask = canonical(table.units[name]), str(unit).removeprefix("ask?:")
             given = not str(unit).startswith("ask?:")
             if given and said and said != canonical(unit) and (said, canonical(unit)) != ("nm", "nm_air"):
+                stated = "field_unit" if key in ("@B", "@fields") else f"{key[1:]}_unit"
                 raise ValueError(f"{path.name}: the file says column {name!r} is in {said!r}, not "
-                                 f"{unit!r}: leave {key[1:]}_unit out")
+                                 f"{unit!r}: leave {stated} out")
             if given:
                 table.units[name] = unit
             elif not said:
+                usual = "T or mT" if ask == "field_unit" else "meV, cm^-1 or nm"
                 raise ValueError(f"{path.name}: the file states no unit for column {name!r}: give "
-                                 f"{ask}=... (the unit it is in, e.g. meV, cm^-1 or nm)")
+                                 f"the unit it is in, e.g. {usual} ({ask}=...)")
         sigma, y = first.get("sigma"), first.get(_KINDS[self.kind].y if self.kind in _KINDS
                                                   else getattr(_class(self.kind), "recipe_y", ""))
         table.meta["_errors"] = {y: sigma} if sigma and y else {}
@@ -1010,7 +1012,7 @@ class Recipe:
                 raise ValueError(f"column {name!r} is a magnetic field that this recipe does not "
                                  "use, so the data would be taken as measured without it. If it "
                                  f"is the field of the measurement, {how}; if it does not "
-                                 f"matter, give ignore={name}")
+                                 f"matter, leave the column out (ignore={name})")
             if (table.format != "quantum-design" and "sigma" not in self.options and argument
                     and _is_error(name, unit, fitted, canonical(table.units.get(fitted, "")),
                                   argument)):
@@ -1021,8 +1023,8 @@ class Recipe:
                 else:
                     how = "if it holds them, map it as sigma in the recipe"
                 raise ValueError(f"column {name!r} looks like the errors of the data that are "
-                                 f"fitted and is not used: {how}; to leave it out give "
-                                 f"ignore={name}")
+                                 f"fitted and is not used: {how}; or leave the column out "
+                                 f"(ignore={name})")
         return out + ([f"not used: {', '.join(left)}"] if left else [])
 
     def _weighted(self, table: Table, first: dict) -> tuple[Table, list[str]]:
@@ -1056,7 +1058,7 @@ class Recipe:
             except ValueError as error:
                 if not str(value).startswith("meta:"):
                     raise
-                raise ValueError(f"{error}: for this file, give {key}=...") from None
+                raise ValueError(f"{error}: type it in for this file ({key}=...)") from None
             if isinstance(value, str) and value.startswith("column:"):
                 unit = canonical(table.units[value[7:]])
                 if key == "field" and "field_unit" not in self.options and unit in TESLA:
@@ -1066,7 +1068,7 @@ class Recipe:
                                      f"{unit or 'no unit'!r}")
             if isinstance(value, str) and value.startswith(_REFERENCE):
                 history.append(f"{key} = {options[key]} (from {value})")
-            elif key not in ("name",):
+            elif key != "name" and "ask?:" not in str(value):      # not given: not said
                 history.append(f"{key} = {value} (stated in the recipe)")
         options.pop("ignore", None)                          # see _unused
         ki_over_kf = options.pop("ki_over_kf", None) if self.kind == "neutron-spectrum" else None
@@ -1075,11 +1077,12 @@ class Recipe:
             if absent == 2:
                 del options["plane"]
             elif absent:
-                raise ValueError("give both at_0= and at_90=, the directions of the field at "
-                                 "angle 0 and at 90 degrees")
+                raise ValueError("the field turns in a plane: give both its direction at angle 0 "
+                                 "and at 90 degrees (at_0=..., at_90=...)")
             elif "angle" not in columns:
-                raise ValueError("at_0= and at_90= go with a column of angles (angle, in deg), "
-                                 "and this file has none: leave them out")
+                raise ValueError("the directions of the field at 0 and 90 degrees go with a column "
+                                 "of angles (angle, in deg), and this file has none: leave them "
+                                 "out (at_0=..., at_90=...)")
         for key in ("direction", "directions", "plane"):
             if key in options:
                 value = options[key]
@@ -1114,7 +1117,7 @@ class Recipe:
                     and any(s["step"] == "susceptibility" for s in self.steps)):
                 if np.any(values == 0):
                     raise ValueError(f"1/chi: chi is 0 in some rows of column {name!r}: leave "
-                                     "them out, or give quantity=chi")
+                                     "them out, or fit chi itself (quantity=chi)")
                 args[arg], unit = 1 / values, "mol/emu"
                 history.append("chi turned into 1/chi (mol/emu)")
             units[arg] = unit
@@ -1134,6 +1137,10 @@ class Recipe:
             if table_ is None:                              # "any", "text" or unknown
                 continue
             if unit not in table_:
+                if quantity == "chi" and unit in _CHI["inverse"] \
+                        and options.get("quantity", "chi") == "chi":
+                    raise ValueError(f"column {name!r} holds 1/chi ({unit}), but chi is what is "
+                                     "expected: say that the column holds 1/chi (quantity=inverse)")
                 said = f"is in {unit!r}" if unit else "has no unit"
                 raise ValueError(
                     f"column {name!r} for {arg!r} {said}; {self.kind} takes "
@@ -1158,7 +1165,7 @@ class Recipe:
         if args.get("frequency") is not None and self.kind in ("epr-spectrum", "resonance-fields") \
                 and not 0 < float(args["frequency"]) < 1000:
             raise ValueError(f"the microwave frequency is in GHz, got {args['frequency']:g}: "
-                             "give it as e.g. frequency=9.5")
+                             "type it in GHz, e.g. 9.5 (frequency=...)")
         if spec and "directions" in spec.columns:
             if "directions" in columns and isinstance(args.get("directions"), np.ndarray):
                 raise ValueError(f"column {columns['directions']!r} holds numbers, not directions: "
@@ -1186,8 +1193,8 @@ def _directions(args: dict, units: dict) -> None:
         plane = args.pop("plane", None)
         if plane is None or len(plane) != 2:
             raise ValueError("an angle needs the directions of the field at 0 and at 90 degrees: "
-                             "give at_0= and at_90= (in a recipe the option plane, e.g. "
-                             "[\"z\", \"x\"])")
+                             "give both; in a recipe this is the option plane, e.g. "
+                             "[\"z\", \"x\"] (at_0=..., at_90=...)")
         axes = {"x": (1, 0, 0), "y": (0, 1, 0), "z": (0, 0, 1)}
         a, b = (np.array(axes.get(p, p) if isinstance(p, str) else p, float) for p in plane)
         a = a / np.linalg.norm(a)

@@ -6,6 +6,7 @@
   "columns": {"fields": ["Field", "field", "Magnetic Field", "B"],
               "signal": ["Intensity", "intensity", "Intensity real", "Signal", "signal"],
               "sigma": ["error", "Error", "err", "sigma", "std", "uncertainty", ""]},
+  "units": {"@fields": "ask?:field_unit"},
   "steps": [{"step": "drop_missing"}],
   "options": {"frequency": "meta:frequency_GHz", "T": "ask:T", "direction": "ask?:direction",
               "background": "linear"},

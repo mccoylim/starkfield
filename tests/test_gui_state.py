@@ -3,17 +3,21 @@ saved project gives the same result from the command line."""
 import copy
 import json
 import os
+import re
 import subprocess
 import sys
 import time
 from html import unescape
+from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
 import pytest
-from gui_data import MH_VALUES, TRUTH, levels, multivu, neutron
+from gui_data import (MH_VALUES, TRUTH, ascending_file, full_start, levels, lines_file, multivu,
+                      neutron, sweep_file)
 
 from starkfield import io, report
+from starkfield.recipe import Recipe, library
 from starkfield.cli import main
 from starkfield.field import convert
 from starkfield.fit import datasets
@@ -659,10 +663,10 @@ def test_the_calculated_curve_is_drawn_stretch_by_stretch(tmp_path):
         lines = state.model_lines(result, name)         # M: one curve against temperature
         if name == "magnetization" and not lines:       # result.curve does not yet follow the
             continue                                    # temperatures: no line, not a wrong one
-        assert [bool(len(x) > size) for (x, _), size in zip(lines, sizes[:2])] == [True, True]
+        assert [bool(len(x) > size) for (x, *_), size in zip(lines, sizes[:2])] == [True, True]
         assert len(lines) == 3 and len(lines[2][0]) == 1
         calculated = result.curves()[name]["calculated"]
-        for (x, y), rows in zip(lines, (slice(0, 19), slice(19, 30), slice(30, 31))):
+        for (x, y, _), rows in zip(lines, (slice(0, 19), slice(19, 30), slice(30, 31))):
             assert x[0] == T[rows][0] and x[-1] == T[rows][-1]
             assert np.interp(T[rows], x, y) == pytest.approx(calculated[rows], rel=1e-4)
 
@@ -739,7 +743,7 @@ def test_data_outside_the_project_folder_are_named_and_copied_only_when_asked(tm
 def test_the_unit_of_a_number_of_a_dialog_is_in_its_label():
     spec = next(s for s in state.option_specs("neutron-spectrum", {}) if s.key == "Ei")
     assert state.in_unit(spec, "neutron-spectrum", {}).label.endswith("(meV)")
-    assert state.in_unit(spec, "neutron-spectrum", {"energy": "K"}).label.endswith("(K)")
+    assert state.in_unit(spec, "neutron-spectrum", {"energy": "K"}).label.endswith("(meV)")  # always
 
 
 def test_a_solution_as_good_as_the_best_is_not_called_worse():
@@ -810,3 +814,437 @@ def test_a_search_that_holds_only_defaults_does_not_mark_a_file_as_changed(tmp_p
     assert session.dirty
     session.set_search("seed", 0, 0)
     assert not session.dirty
+
+
+# ---------------------------------------------------------------- lines and EPR, from a file
+
+def free_session(free) -> Session:
+    """A D2d project of Yb3+ with the parameters ``free`` started 3 % away, the rest at the truth."""
+    session = Session()
+    session.new("magnetometry")
+    for name, value in TRUTH.items():
+        session.set_value(name, value * (1.03 if name in free else 1))
+        if name not in free:
+            session.set_status(name, "fixed")
+    return session
+
+
+@pytest.mark.parametrize("kind", ["lines", "epr-spectrum"])
+def test_from_a_file_to_the_report_and_the_command_line(tmp_path, capsys, kind):
+    if kind == "lines":
+        session, path = free_session(["B20", "B40"]), lines_file(tmp_path)
+        recipe, values = "zeeman_lines", {"T": 20.0}
+    else:
+        session, path = free_session(["B44"]), sweep_file(tmp_path)
+        recipe, values = "epr_spectrum", {"T": 10.0, "frequency": 9.5, "direction": "x"}
+    info = state.inspect_file(path)
+    assert state.suggest_kind(info.tables[0])[0] == kind
+    entry, data = state.make_entry(session.doc, session.folder, path, "d", recipe, values)
+    assert data.kind == kind
+    session.add_entry(entry)
+    saved = session.save(tmp_path / "project.json")
+    assert session.blockers() == []
+    session.start_fit(method="lm")
+    assert finish(session) == "done", session.fit_error
+    result = session.result
+    assert result.state != "failed" and not result.misfit, result.warnings
+
+    # the plot: data in their units, one model curve, a calculated value for every datum
+    series = state.plot_series(data)
+    assert series["xlabel"] == ("B (T)" if kind == "lines" else "field (T)")
+    assert series["ylabel"] == ("position (cm^-1)" if kind == "lines" else "signal")
+    fit = state.fit_series(result, "d")
+    curves = state.model_lines(result, "d")
+    assert fit["calculated"].shape == series["y"].shape
+    if kind == "lines":
+        assert state.line_groups(data)[1] == ["B along x", "B along z"]
+        table = state.line_table(result, "d")
+        assert len(table) == len(data) and {r["direction"] for r in table} == {"x", "z"}
+        # each curve passes through the calculated value of its lines at their fields
+        for row, value in zip(table, fit["calculated"]):
+            near = min(abs(np.interp(row["B"], at, y) - value) for at, y, _ in curves)
+            assert near < 0.05, row
+    else:
+        (at, model, _), = curves
+        assert np.allclose(np.interp(series["x"], at, model), fit["calculated"], atol=0.02)
+
+    rows = state.set_chi2(result)
+    assert [(r["name"], r["points"]) for r in rows] == [("d", len(data))]
+    assert rows[0]["chi2"] == pytest.approx(result.chi2, rel=1e-6)
+    assert (rows[0]["per_point"] is None) == (kind == "epr-spectrum")     # sigma estimated
+    if kind == "epr-spectrum":                              # a width in the unit of the field
+        assert data.width_unit == "mT" == report._unit(result, "d.width")
+
+    report.write_report(result, session.problem(), tmp_path / "out")
+    page = unescape((tmp_path / "out" / "report.html").read_text(encoding="utf-8"))
+    assert "Data set d" in page and "\u03c7\u00b2 per point" in page
+    table = (tmp_path / "out" / "data_d.csv").read_text(encoding="utf-8").splitlines()
+    assert len(table) == len(data) + 1
+    if kind == "lines":
+        assert "<th class=\"n\">B (T)</th>" in page and "nearest" in page
+        assert table[0].split(",")[4:8] == ["B_T", "nx", "ny", "nz"]
+
+    # the copy of the report folder and the saved project give the same numbers
+    again = io.load_problem(tmp_path / "out" / "project.json").data_fit().fit("lm")
+    assert again.chi2 == pytest.approx(result.chi2, rel=1e-6)
+    capsys.readouterr()
+    assert main(["fit", str(saved), "--method", "lm", "--json", "--out",
+                 str(tmp_path / "cli.json")]) == 0
+    cli = json.loads((tmp_path / "cli.json").read_text())["result"]
+    assert cli["chi2"] == pytest.approx(result.chi2, rel=1e-6)
+    for name, value in result.values.items():
+        assert cli["values"][name] == pytest.approx(value, rel=1e-6)
+
+
+def test_every_value_that_a_shipped_recipe_asks_for_has_a_label():
+    seen = set()
+    for name in library():
+        recipe = Recipe.load(name)
+        for asked in [*recipe.asks(), *recipe.optional()]:
+            seen.add(asked)
+            spec = state.asked_option(asked, kind=recipe.kind)
+            assert spec.label != asked, (name, asked)
+    assert {"upper", "at_0", "at_90", "chi0", "quantity", "detectors", "energy_unit"} <= seen
+    assert "emu/mol" in state.asked_option("chi0").label
+    assert state.asked_option("chi0").choices == ()
+
+
+def test_a_refusal_names_the_field_that_solves_it(tmp_path):
+    session = free_session(["B20"])
+    (tmp_path / "p.csv").write_text("energy (cm^-1),field (T)\n100,5\n", encoding="utf-8")
+    with pytest.raises(ValueError) as error:
+        state.make_entry(session.doc, None, tmp_path / "p.csv", "p", "peak_list", {"T": 10.0})
+    text = str(error.value)
+    assert state.asked_in(text) == ["ignore"]
+    column = state.ignore_named(text)
+    assert column in state.inspect_file(tmp_path / "p.csv").tables[0].columns
+    entry, data = state.make_entry(session.doc, None, tmp_path / "p.csv", "p", "peak_list",
+                                   {"T": 10.0, "ignore": column})
+    assert len(data) == 1
+
+
+# ---------------------------------------------------------------- the start of a project
+
+CIF = Path(__file__).parent / "data" / "yb2ti2o7.cif"
+
+
+def test_a_project_from_a_crystal_structure(tmp_path):
+    sites, candidates = state.cif_sites(CIF)
+    assert candidates and set(candidates) <= {label for label, _ in sites}
+    prepared = state.start_project("cif", {"file": CIF, "site": candidates[0], "ion": "Yb3+",
+                                           "charges": "O = -2"})
+    assert prepared.notes and prepared.problem.ion == "Yb3+"
+    with pytest.raises(ValueError, match="CIF"):
+        (tmp_path / "x.cif").write_text("nothing here", encoding="utf-8")
+        state.cif_sites(tmp_path / "x.cif")
+
+
+def test_a_start_is_one_step_that_undo_takes_back():
+    prepared = state.start_project("parameters", {
+        "ion": "Er3+", "convention": "stevens", "unit": "meV", "group": "D2d",
+        "text": "B20 = -0.02\nB40: 1.1e-4"})
+    session = Session()
+    session.set_value("B20", 5.0)
+    session.start(prepared)
+    assert session.problem().ion == "Er3+" and session.path is None
+    assert session.start_notes == prepared.notes and session.dirty
+    assert session.undo() and session.doc == state.new_document("optical") and not session.start_notes
+    assert session.redo() and session.start_notes == prepared.notes
+    session.undo()
+    session.set_value("B40", 1.0)                       # something else instead
+    assert session.start_notes == []
+
+
+def test_a_start_from_levels_and_what_is_never_guessed():
+    prepared = state.start_project("levels", {"ion": "Yb3+", "unit": "meV", "group": "D2d",
+                                              "text": "0\n12.1\n30.5\n51"})
+    assert prepared.problem.levels
+    for values, word in (({"ion": "Yb3+", "text": "0 1"}, "choose the unit"),
+                         ({"unit": "meV", "text": "0 1"}, "choose the ion")):
+        with pytest.raises(ValueError, match=word):
+            state.start_project("levels", values)
+    with pytest.raises(ValueError, match="convention"):
+        state.start_project("parameters", {"ion": "Er3+", "unit": "meV", "text": "B20 = 1"})
+    with pytest.raises(ValueError, match="twice"):
+        state.start_project("parameters", {"ion": "Er3+", "unit": "meV", "convention": "wybourne",
+                                           "text": "B20 = 1, B20 = 2"})
+
+
+# ---------------------------------------------------------------- lines of two multiplets
+
+@pytest.fixture(scope="module")
+def two_multiplets(tmp_path_factory):
+    """A fit of sorted Zeeman lines of Yb3+ that go to both multiplets."""
+    folder = tmp_path_factory.mktemp("two")
+    session = Session()
+    session.start(full_start())
+    for name in ("B44", "B60", "B64"):
+        session.set_status(name, "fixed")
+    entry, _ = state.make_entry(session.doc, session.folder, ascending_file(folder), "d",
+                                "zeeman_lines", {"T": 20.0})
+    session.add_entry(entry)
+    session.start_fit(method="lm")
+    assert finish(session) == "done", session.fit_error
+    return session
+
+
+def table_cells(html):
+    return [[unescape(c).replace("\u2212", "-") for c in re.findall(r"<td[^>]*>(.*?)</td>", row)]
+            for row in re.findall(r"<tr>(.*?)</tr>", html, flags=re.S)]
+
+
+def test_curves_and_table_of_lines_of_two_multiplets(two_multiplets, tmp_path):
+    result = two_multiplets.result
+    data = result.problem.data[0]
+    assert data.y[0] < 1000 and data.y.max() > 10000         # the case: basis sized by the top
+    curves = state.model_lines(result, "d")
+    assert {group for _, _, group in curves} == {0, 1}
+    calculated = state.fit_series(result, "d")["calculated"]
+    table = state.line_table(result, "d")
+    for row, value in zip(table, calculated):
+        group = state.line_groups(data)[1].index(f"B along {row['direction']}")
+        assert min(abs(np.interp(row["B"], at, y) - value)
+                   for at, y, g in curves if g == group) < 0.05, row
+        # absorption goes up; calculated - observed is what the table is made of
+        assert row["levels"][0] < row["levels"][1], row
+        assert row["calculated"] == value
+    # Zeeman components of one pair of levels are told apart
+    first, second = [r for r in table if r["B"] == 2.0 and r["direction"] == "z"][:2]
+    assert first["levels"] == second["levels"] == (0, 1)
+    assert {first["states"][0], second["states"][0]} == {"0a", "0b"}
+    assert {first["states"][1], second["states"][1]} <= {"1a", "1b"}
+    # a, b are the states of a level from the lowest up: the energies of the named states
+    params = {n: v for n, v in result.params.items() if "." not in n}
+    params = {**two_multiplets.problem()._known(), **params}
+    for row in table:
+        n = np.array({"x": (1.0, 0, 0), "z": (0, 0, 1.0)}[row["direction"]])
+        E = np.linalg.eigvalsh(result.problem.hamiltonian.matrix(params, row["B"] * n))
+        i, f = (2 * int(s[:-1]) + "ab".index(s[-1]) for s in row["states"])
+        assert row["calculated"] == pytest.approx(E[f] - E[i], abs=0.05), row
+
+    # the report: the difference has its sign
+    cells = [c for c in table_cells(report._line_rows(result, data)) if c]
+    assert len(cells) == len(data)
+    for c in cells:
+        assert float(c[6]) == pytest.approx(float(c[5]) - float(c[3]), abs=0.02), c
+    assert any(float(c[6]) > 0.05 for c in cells) and any(float(c[6]) < -0.05 for c in cells)
+
+    report.write_report(result, two_multiplets.problem(), tmp_path / "out")
+    page = unescape((tmp_path / "out" / "report.html").read_text(encoding="utf-8"))
+    assert "<svg" in page and "could not be drawn" not in page
+
+
+def test_a_curve_that_fails_does_not_stop_the_report(two_multiplets, tmp_path, monkeypatch):
+    monkeypatch.setattr(state, "model_lines", lambda *a: 1 / 0)
+    report.write_report(two_multiplets.result, two_multiplets.problem(), tmp_path / "out")
+    page = unescape((tmp_path / "out" / "report.html").read_text(encoding="utf-8"))
+    assert "could not be drawn and is left out" in page and "<svg" in page
+    assert "matched by" in page
+    monkeypatch.setattr(state, "model_lines", lambda *a: state._number("abc", "x"))
+    report.write_report(two_multiplets.result, two_multiplets.problem(), tmp_path / "why")
+    page = unescape((tmp_path / "why" / "report.html").read_text(encoding="utf-8"))
+    assert "Why: x: 'abc' is not a number; write decimals with a point." in page
+
+
+def test_chi2_of_each_set_beside_that_of_the_fit(two_multiplets):
+    result = two_multiplets.result
+    said = state.chi2_notes(result)
+    assert said[0].startswith("Whole fit: \u03c7\u00b2/dof = ") and len(said) == 1
+    few = SimpleNamespace(sets={"d": (1.0, 5), "e": (9.0, 90)}, sigmas={}, dof=93, chi2=10.0,
+                          free=["B20", "B40"], misfit={"d": 3.0})
+    assert "Fewer than three points per free parameter (2 free): d (5)." in state.chi2_notes(few)[1]
+    rows = state.set_chi2(few)
+    assert [r["note"] for r in rows] == ["the model misses it", ""]
+
+
+def test_what_a_field_column_suggests(tmp_path):
+    def suggested(header, rows):
+        (tmp_path / "t.csv").write_text(header + "\n" + "".join(r + "\n" for r in rows),
+                                        encoding="utf-8")
+        return state.suggest_kind(state.inspect_file(tmp_path / "t.csv").tables[0])[0]
+    spectrum = [f"{100 + i},{1 + i % 3},5" for i in range(20)]
+    assert suggested("energy (cm^-1),intensity,field (T)", spectrum) not in ("lines",
+                                                                             "epr-spectrum")
+    sweep = [f"{300 + i},9.5,{i % 5}" for i in range(20)]
+    assert suggested("field (mT),frequency (GHz),intensity", sweep) == "epr-spectrum"
+    lines = [f"{100 + i},{2 if i < 3 else 6},{1 + i}" for i in range(6)]
+    assert suggested("energy (cm^-1),field (T),intensity", lines) == "lines"
+
+
+def test_refusals_name_the_entry_that_solves_them(tmp_path):
+    session = free_session(["B20"])
+
+    def refused(text, recipe, values, entries):
+        (tmp_path / "r.csv").write_text(text, encoding="utf-8")
+        with pytest.raises(ValueError) as error:
+            state.make_entry(session.doc, None, tmp_path / "r.csv", "r", recipe, values)
+        said = str(error.value)
+        assert state.asked_in(said) == entries, said
+        shown = state.in_window(said)
+        assert "=..." not in shown and f"'{state.asked_option(entries[0]).label}'" in shown, shown
+    lines = "energy (cm^-1),field,direction\n100,2,z\n200,2,z\n"
+    refused(lines, "zeeman_lines", {"T": 10.0}, ["field_unit"])
+    entry, data = state.make_entry(session.doc, None, tmp_path / "r.csv", "r", "zeeman_lines",
+                                   {"T": 10.0, "field_unit": "T"})
+    assert data.B.tolist() == [2.0, 2.0]
+    assert not any("ask?" in line for line in data.history)
+    refused("energy (cm^-1)\n100\n", "peak_list",
+            {"T": 10.0, "kind": "emission", "upper": "2F9/2"}, ["upper"])
+    refused("energy (cm^-1)\n100\n", "peak_list", {"T": 10.0, "initial": "2F9/2"}, ["initial"])
+    inverse = Recipe("susceptibility", columns={"T": "T", "chi": "chi"},
+                     units={"chi": "mol/emu"})
+    refused("T (K),chi\n2,0.5\n4,0.9\n", inverse, {}, ["quantity"])
+    said = state.in_window("leave it (ignore=B (T))")
+    assert said == f"leave it (see the entry '{state.asked_option('ignore').label}')"
+
+
+def test_the_estimate_of_a_cif_start_is_said_after_opening(tmp_path):
+    prepared = state.start_project("cif", {"file": CIF, "site": state.cif_sites(CIF)[1][0],
+                                           "ion": "Yb3+", "charges": "O = -2"})
+    session = Session()
+    session.start(prepared)
+    session.set_site(ion="Er3+")
+    assert "has changed since" in session.start_notes[0]
+    session.undo()
+    assert session.start_notes == prepared.notes
+    path = session.save(tmp_path / "p.json")
+    opened = Session()
+    opened.open(path)
+    note, = opened.start_notes
+    assert "estimate, not a result" in note and "yb2ti2o7.cif" in note
+    assert not opened.start_notes_kept
+
+
+#: header, rows, the kind that is suggested
+_SUGGEST = [
+    ("energy (cm^-1),intensity,field (T)", [f"{100 + i},{1 + i % 3},5" for i in range(20)],
+     "optical-spectrum"),
+    ("wavenumber (cm^-1),absorbance,field (T)", [f"{6500 + i},0.{i + 1},5" for i in range(20)],
+     "optical-spectrum"),
+    ("wavelength (nm),intensity,field (T)", [f"{980 + i},{i % 4},5" for i in range(20)],
+     "optical-spectrum"),
+    ("wavelength (nm),counts", [f"{980 + i},{i % 4}" for i in range(20)], "optical-spectrum"),
+    ("field (mT),frequency (GHz),intensity", [f"{300 + i},9.5,{i % 5}" for i in range(20)],
+     "epr-spectrum"),
+    ("field (T),signal", [f"{0.3 + 0.001 * i},{i % 5}" for i in range(20)], "epr-spectrum"),
+    ("field (G),wavenumber (cm^-1),counts", [f"{3000 + i},0.317,{i % 5}" for i in range(20)],
+     "epr-spectrum"),
+    ("energy (cm^-1),field (T),intensity", [f"{100 + i},{2 if i < 3 else 6},{1 + i}"
+                                            for i in range(6)], "lines"),
+    ("energy (cm^-1),field (T),intensity",                              # a Zeeman list
+     [f"{6498.2 + 0.6 * i},{0.5 + 0.3 * i},{1 + i}" for i in range(6)], "lines"),
+    ("frequency (GHz),field (T),intensity",
+     [f"{194910 + 36 * i},{0.5 + 0.3 * i},{1 + i}" for i in range(6)], "lines"),
+    ("wavelength (nm),field (T),intensity", [f"{1530 + i},{1 + i},{1 + i}" for i in range(6)],
+     "lines"),
+    ("wavelength (nm),field (T)", [f"{1530 + i},5" for i in range(6)], "lines"),
+    ("energy (meV),intensity,error", [f"{i},{i % 4},1" for i in range(20)], "neutron-spectrum"),
+    ("energy transfer (meV),I", [f"{i},{i % 4}" for i in range(20)], "neutron-spectrum"),
+    ("temperature (K),field (Oe),moment (emu)", [f"2,{1000 * i},{0.1 * i}" for i in range(1, 9)],
+     "magnetization"),
+    ("temperature (K),field (T),moment (emu)", [f"5,{i},{0.1 * i}" for i in range(1, 9)],
+     "magnetization"),
+    ("temperature (K),field (Oe),moment (emu)", [f"{2 * i},1000,{1 / i}" for i in range(1, 9)],
+     "susceptibility"),
+    ("temperature (K),chi (emu/mol)", [f"{2 * i},{1 / i}" for i in range(1, 9)], "susceptibility"),
+    ("temperature (K),C (J/mol/K)", [f"{i},{i ** 2}" for i in range(1, 9)], "heat-capacity"),
+    ("temperature (K),field (T),heat capacity (mJ/K)", [f"{i},5,{i ** 2}" for i in range(1, 9)],
+     "heat-capacity"),
+    ("x,y", ["1,2", "2,3", "3,5"], None),
+]
+
+
+@pytest.mark.parametrize("header, rows, kind", _SUGGEST,
+                         ids=[f"{i}-{kind}" for i, (_, _, kind) in enumerate(_SUGGEST)])
+def test_the_kind_that_a_file_suggests(tmp_path, header, rows, kind):
+    (tmp_path / "t.csv").write_text(header + "\n" + "".join(r + "\n" for r in rows),
+                                    encoding="utf-8")
+    assert state.suggest_kind(state.inspect_file(tmp_path / "t.csv").tables[0])[0] == kind
+
+
+def test_what_is_said_about_sets_with_few_points():
+    def said(dof, sets, estimated=(), free=("B20", "B40")):
+        sigmas = {name: (0.1, True) for name in estimated}
+        return " ".join(state.chi2_notes(SimpleNamespace(
+            sets=sets, sigmas=sigmas, dof=dof, chi2=45.0, free=list(free), misfit={})))
+
+    for dof in (-3, 0):
+        text = said(dof, {"d": (0.0, 2)})
+        assert "nothing tests it" in text and "as many parameters as data" in text
+        assert "Whole fit" not in text and "Fewer than three" not in text
+    # every sigma estimated: no chi2 is shown, none is pointed at, and none is said to tell
+    text = said(8, {"d": (5.0, 5), "e": (5.0, 5)}, estimated=("d", "e"))
+    assert text == ""
+    text = said(8, {"d": (5.0, 5), "e": (90.0, 90)}, estimated=("d",))
+    assert "Whole fit" in text and "Fewer than three" not in text
+    # 5 bad points beside 1000 good ones: the whole fit looks fine, the set does not
+    text = said(1003, {"bad": (45.0, 5), "good": (1000.0, 1000)})
+    assert "bad (5)" in text and "weak test" in text
+    assert "large value still means that the model misses that set" in text
+    assert "judge" not in text
+
+
+def test_why_a_curve_failed_is_said_only_for_a_refusal_of_the_package():
+    def failure(function):
+        try:
+            function()
+        except Exception as error:
+            return state.curve_failure(error)
+
+    plain = "The calculated curve could not be drawn"
+    assert failure(lambda: state._number("abc", "x")) == (
+        f"{plain}: x: 'abc' is not a number; write decimals with a point")
+    assert failure(lambda: np.zeros(2) + np.zeros(3)) == plain
+    assert failure(lambda: 1 / 0) == plain
+    assert failure(lambda: np.linalg.inv(np.zeros((2, 2)))) == plain
+    inside = compile("float('a')", state.__file__, "exec")     # not raised by the package
+    assert failure(lambda: exec(inside, {})) == plain
+
+
+def test_curves_of_a_line_assigned_within_the_upper_multiplet(tmp_path):
+    """The line assigned 4-5 is not the first of its direction: the curve copy must still keep
+    the states of 2F5/2, which its small position alone would not ask for."""
+    session = Session()
+    session.start(full_start())
+    for name in ("B44", "B60", "B64"):
+        session.set_status(name, "fixed")
+    problem = full_start().problem
+    E = np.linalg.eigvalsh(problem.hamiltonian.matrix(problem._known(), (2.0, 0.0, 0.0)))
+    rows = [f"{E[f] - E[i]:.4f},2,x,0.3," for i, f in ((0, 2), (1, 3), (0, 4), (1, 5))]
+    rows.append(f"{E[10] - E[8]:.4f},2,x,0.3,4-5")
+    (tmp_path / "u.csv").write_text("energy (cm^-1),field (T),direction,error,assignment\n"
+                                    + "".join(r + "\n" for r in rows), encoding="utf-8")
+    entry, data = state.make_entry(session.doc, session.folder, tmp_path / "u.csv", "d",
+                                   "zeeman_lines", {"T": 20.0})
+    assert data.assigned[-1].tolist() == [4, 5]
+    session.add_entry(entry)
+    session.start_fit(method="lm")
+    assert finish(session) == "done", session.fit_error
+    curves = state.model_lines(session.result, "d")
+    for row, value in zip(state.line_table(session.result, "d"),
+                          state.fit_series(session.result, "d")["calculated"]):
+        assert min(abs(np.interp(row["B"], at, y) - value) for at, y, _ in curves) < 0.05, row
+
+
+def test_the_report_draws_each_curve_in_the_colour_of_its_points(two_multiplets, monkeypatch):
+    from matplotlib.colors import to_hex
+    from matplotlib.figure import Figure
+    drawn, save = [], Figure.savefig
+    monkeypatch.setattr(Figure, "savefig",
+                        lambda self, *a, **k: (drawn.append(self), save(self, *a, **k))[1])
+    result = two_multiplets.result
+    data = result.problem.data[0]
+    curves = state.model_lines(result, "d")
+    report._figure(data, result.curves()["d"], "k", curves)
+    top = drawn[0].axes[0]
+    groups = state.line_groups(data)[1]
+    colour = {line.get_label(): to_hex(line.get_color()) for line in top.lines
+              if line.get_label() in groups}
+    assert len(set(colour.values())) == 2
+    for at, model, group in curves:
+        line, = [ln for ln in top.lines if np.array_equal(ln.get_xdata(), at)
+                 and np.array_equal(ln.get_ydata(), model)]
+        assert to_hex(line.get_color()) == colour[groups[group]], groups[group]
+    # the legend stands above the axes: it covers no curve
+    drawn[0].canvas.draw()
+    assert top.get_legend().get_window_extent().y0 >= top.get_window_extent().y1 - 1

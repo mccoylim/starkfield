@@ -157,6 +157,15 @@ class SitePage(Page):
         self.layout_.addWidget(self.next)
         self.step = _NextStep(window)
         self.layout_.addWidget(self.step)
+        self.started_head = w.section("How this project started")
+        self.layout_.addWidget(self.started_head)
+        self.started = w.label("", "banner-info", selectable=True)
+        self.started.setAccessibleName("what was assumed at the start")
+        self.layout_.addWidget(self.started)
+        self.unsaved = w.muted("Apart from the model that the values come from, these notes "
+                               "stay while the program runs; they are not written to the "
+                               "project file.")
+        self.layout_.addWidget(self.unsaved)
         self.diagram = LevelDiagram(window.colours)
         self.layout_.addWidget(self.diagram, 1)
 
@@ -190,6 +199,11 @@ class SitePage(Page):
         self.step.refresh()
         if session.result is not None:
             self.step.hide()
+        notes = session.start_notes
+        self.started.set_messages([w.minus(w.symbols(n)) for n in notes])
+        for widget in (self.started_head, self.started):
+            widget.setVisible(bool(notes))
+        self.unsaved.setVisible(bool(notes) and session.start_notes_kept)
         self.window_.show_levels(self.diagram)
 
 
@@ -515,7 +529,7 @@ class DataPage(Page):
             if loaded is None:
                 points, what = "", "reading..."
             elif loaded.error:
-                points, what = "", loaded.error
+                points, what = "", state.in_window(loaded.error)
             else:
                 points, what = len(loaded.data), "ok"
             entries.append((name, kind, points, Path(entry["file"]).name, what))
@@ -565,7 +579,7 @@ class SetPage(Page):
         if loaded is None:
             self.plot.set_data(name, None, caption="Reading the file...")
         elif loaded.error:
-            error = f"This data set cannot be read: {loaded.error}"
+            error = f"This data set cannot be read: {state.in_window(loaded.error)}"
             self.plot.set_data(name, None, caption="")
         else:
             data = loaded.data
@@ -810,6 +824,13 @@ class ResultPage(Page):
         box.addWidget(self.parameters, 1000)
         self.misfit = w.label("")
         box.addWidget(self.misfit)
+        box.addWidget(w.section("\u03c7\u00b2 of each data set"))
+        self.whole = w.muted("")
+        box.addWidget(self.whole)
+        self.sets = w.table("chi2 of each data set", ["Data set", "Points", "\u03c7\u00b2",
+                                                      "\u03c7\u00b2 per point", "Note"])
+        w.align_right(self.sets, (1, 2, 3))
+        box.addWidget(self.sets, 1000)
         box.addStretch(1)
         self.tabs.addTab(holder, "Parameters")
 
@@ -830,6 +851,7 @@ class ResultPage(Page):
         self.others = self.tabs.addTab(others, "Solutions")
 
         data, box = _part()
+        self.data_tab = data
         self.choice = w.combo("data set of the plot", [], None, lambda _: self._plot())
         self.choice.setMinimumContentsLength(20)
         box.addLayout(w.row(w.muted("Data set"), self.choice))
@@ -843,8 +865,22 @@ class ResultPage(Page):
         box.addWidget(self.levels, 1000)
         self.level_numbers = w.muted("")
         box.addWidget(self.level_numbers)
+        self.matched = w.table("observed lines and the calculated lines they are compared with",
+                               ["Line", "Field", "Obs.", "Calc.", "Diff.", "Levels"])
+        w.align_right(self.matched, (0, 2, 3, 4))
+        self.matched.setMinimumHeight(7 * theme.ROW)                # six lines and the heads
+        box.addWidget(self.matched, 1000)
+        self.matching = w.muted("Levels are numbered from 0, the lowest; in a field a, b, ... are "
+                                "the states of a level, the lowest first. A line goes to the "
+                                "nearest calculated line; \"(file)\": the file assigns it.")
+        self.matching.setToolTip("Diff.: calculated minus observed. A curve follows its two "
+                                 "states by their order in energy, so it bends where states "
+                                 "cross.")
+        box.addWidget(self.matching)
         box.addStretch(1)
         self.tabs.addTab(data, "Data and fit")
+        self.tall = False
+        self.tabs.currentChanged.connect(lambda _: self._height())
 
         self.diagram = LevelDiagram(window.colours, heading=False)   # the tab says it
         self.tabs.addTab(self.diagram, "Levels")
@@ -933,6 +969,7 @@ class ResultPage(Page):
         self.notes.set_messages([_shown_sentence(t) for t in notes])
         self.tabs.setTabVisible(self.assumed, bool(notes))
         self._parameters(current, problem)
+        self._sets(current)
         sets = [s.name for s in current.problem.data if s.name in current.curves()]
         if len(sets) < len(current.sets):
             sets.append("levels")
@@ -1050,7 +1087,7 @@ class ResultPage(Page):
                  + (" \"-\": no value in this convention (" + "; ".join(missing) + ")."
                     if missing else "")]
         if kind == "failed":
-            lines.append("No error bars: no acceptable fit was found.")
+            lines.append(f"No error bars: {state.no_fit(self.of)}.")
         elif state.claim(self.of)[0] == "several":
             count = len(self.of.solutions)
             lines.append(f"Solution {self.viewed + 1} of {count}, "
@@ -1063,12 +1100,59 @@ class ResultPage(Page):
         self.misfit.setVisible(bool(note))
         table.resizeColumnsToContents()
 
+    def _sets(self, result) -> None:
+        """chi2 of each data set: many easy points must not hide one bad set."""
+        self.whole.setText(w.minus(" ".join(state.chi2_notes(result))))
+        self.whole.setVisible(bool(self.whole.text()))
+        table, rows = self.sets, state.set_chi2(result)
+        table.setRowCount(len(rows))
+        for i, row in enumerate(rows):
+            per = "-" if row["per_point"] is None else w.number(row["per_point"], 3)
+            values = (row["name"], row["points"], w.minus(chi2_text(row["chi2"], 4)), per,
+                      row["note"])
+            for j, value in enumerate(values):
+                table.setItem(i, j, w.cell(value, bold=j == 0, number=0 < j < 4, tip=str(value)))
+        table.setColumnHidden(4, not any(r["note"] for r in rows))
+        table.resizeColumnsToContents()
+
+    def _matched(self, result, name: str) -> None:
+        """Which calculated line each observed line of a set is compared with."""
+        table, rows = self.matched, state.line_table(result, name)
+        data = next(s for s in result.problem.data if s.name == name)
+        unit, field = w.symbols(data.unit), any(r["B"] for r in rows)
+        for column, text in ((2, "Obs."), (3, "Calc."), (4, "Diff.")):
+            table.horizontalHeaderItem(column).setText(f"{text} ({unit})")
+        table.setRowCount(len(rows))
+        for i, row in enumerate(rows):
+            at = f"{w.number(row['B'], 6)} T, {row['direction']}" if row["B"] else "0"
+            values = [row["line"], at, w.number(row["observed"], 7),
+                      w.number(row["calculated"], 7),
+                      w.number(state.no_rounding(row["calculated"] - row["observed"]), 3),
+                      f"{row['states'][0]} \u2192 {row['states'][1]}"
+                      + (" (file)" if row["given"] else "")]
+            for j, value in enumerate(values):
+                table.setItem(i, j, w.cell(value, number=j in (0, 2, 3, 4), tip=str(value)))
+        table.setColumnHidden(1, not field)
+        table.resizeColumnsToContents()
+
+    def _height(self) -> None:
+        """Room for the table of the lines, on its tab only: the page then scrolls."""
+        shown = self.tall and self.tabs.currentWidget() is self.data_tab
+        self.data_tab.setMinimumHeight(theme.LINES_TAB if shown else 0)
+
     def _plot(self) -> None:
         session, result, name = self.session, self.current, self.choice.currentData()
         if result is None or name is None:
             return
         data = next((s for s in result.problem.data if s.name == name), None)
         stale = session.stale
+        lines = data is not None and data.kind == "lines" and not stale
+        for widget in (self.matched, self.matching):
+            widget.setVisible(lines)
+        self.tall = lines
+        self._height()
+        if lines:
+            self._matched(result, name)
         fit = None if stale else self.window_.fit_of(name, result)
         if data is not None and stale:                 # the data as they are now, without a fit
             loaded = (self.window_.ensure_loaded(name) if name in session.names else None)

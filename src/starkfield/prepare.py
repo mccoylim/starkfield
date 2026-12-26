@@ -358,8 +358,9 @@ def from_cif(path: str | Path, site: str | None, ion: str | None, *,
                  f"{', '.join(free)}.")
     if len(turning) == 1:
         notes.append(f"x was turned about z so that {turning[0]} is 0 in the start. Levels and "
-                     "powder data cannot tell it from a turn of x and y: take it out of 'free' "
-                     "unless data have a field or polarisation in a known direction across z.")
+                     "powder data cannot tell it from a turn of x and y: fix it at 0 (in a "
+                     "problem file: take it out of 'free') unless data have a field or "
+                     "polarisation in a known direction across z.")
     source, note = _free_ion(ion, "full", {})
     problem = Problem(ion=ion, group=group.name, setting=group.setting, free_ion=source,
                       parameters={n: float(params.get(n, 0.0)) for n in free}, free=list(free),
@@ -561,8 +562,12 @@ def from_parameters(ion: str, params: Mapping[str, float], *, convention: str, u
                          "axes (see starkfield.symmetry).")
 
     free = chosen.free_parameters(kmax)
-    notes.append(f"The published values are the start of a fit: free are {', '.join(free)}. Take a "
-                 "name out of 'free' to hold its value.")
+    notes.append(f"The published values are the start of a fit: free are {', '.join(free)}. To "
+                 "hold a value, fix that parameter (in a problem file: take its name out of "
+                 "'free').")
+    if zero := [n for n in free if not field.get(n)]:
+        notes.append(f"{', '.join(zero)} {'starts' if len(zero) == 1 else 'start'} at 0: no "
+                     "other value was given.")
     if turning := _turning(chosen, kmax):
         notes.append(f"Some free values ({', '.join(turning)}) only fix axes that symmetry "
                      "leaves open: levels and powder data cannot determine all the free values.")

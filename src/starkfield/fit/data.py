@@ -1060,8 +1060,8 @@ class DataResult(FitResult):
         c = np.array([strength.get(t, 0.0) for t in calculated.terms])
         values = calculated.offset + calculated.columns @ c
         if "slope" in strength:             # the slope is about the middle of the data
-            values = values + strength["slope"] * (np.ptp(new.x) / 2 + new.x.min()
-                                                   - np.ptp(s.x) / 2 - s.x.min())
+            old, x = (getattr(one, "x", one.axis) for one in (s, new))      # EPR: the field
+            values = values + strength["slope"] * (x.max() + x.min() - old.max() - old.min()) / 2
         return new.to_data(values)[len(s):]
 
     def summary(self) -> str:
@@ -1113,7 +1113,8 @@ class DataResult(FitResult):
 
     def to_dict(self) -> dict:
         return super().to_dict() | _plain({
-            "state": self.state, "state_text": self.state_text, "solutions": self.solutions,
+            "state": self.state, "state_text": self.state_text, "stopped": self.stopped,
+            "solutions": self.solutions,
             "next_solution": self.next_solution,
             "advice": self.advice, "notes": self.notes, "information": self.information,
             "linear": self.linear,
@@ -1942,7 +1943,9 @@ def _further(problem: _DataProblem, found: Search, seed: int, n_starts: int, n_s
         # the usual starts are counted once, as part of the wider ones
         minima = _distinct(problem, [*((s, 0) for s, _ in minima), *other.minima])
     found = _restarts(problem, replace(found, best=minima[0][0], minima=minima), seed, in_time)
-    return _reversed(problem, found) if in_time() else found
+    found = _reversed(problem, found) if in_time() else found
+    # every restart counts as a start, so that "reached from m of n starts" has m <= n
+    return replace(found, refined=max(found.refined, sum(n for _, n in found.minima)))
 
 
 def _lines_free(s: DataSet) -> DataSet:

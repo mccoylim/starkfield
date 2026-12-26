@@ -524,6 +524,18 @@ def test_epr_derivatives():
     assert np.abs(jacobian - numerical).max() < 1e-5 * np.abs(numerical).max()
 
 
+def test_the_fitted_epr_curve_on_a_grid_has_the_sloping_background():
+    h, params = hamiltonian("Yb3+")
+    (data, _) = epr_sets(h, params, 1, background="linear")
+    data.y = data.y + 0.3 + 5.0 * (data.axis - data.axis[0])
+    result = DataFit(h, [data], params, free=["B20"]).fit("lm", start={"B20": params["B20"]})
+    shown = result.curves()["along_z"]
+    assert abs(shown["terms"]["slope"]) > 1
+    part = slice(3, len(data) // 2)                 # its middle is not that of the data
+    np.testing.assert_allclose(result.curve("along_z", shown["axis"][part]),
+                               shown["calculated"][part], rtol=1e-9)
+
+
 @pytest.mark.parametrize("seed", [0, 1, 2])
 def test_epr_recovers_planted_parameters(seed):
     """g along z and x of the ground doublet fix two combinations of the parameters."""
@@ -724,6 +736,7 @@ def two_parameter_lines(seed):
 def test_restarts_find_minima_that_the_starts_miss(seed, lowest):
     result = two_parameter_lines(seed).fit(seed=seed)
     assert result.chi2 <= lowest + 0.01
+    assert sum(m.found for m in result.minima) <= result.refined     # "from m of n starts"
 
 
 def test_a_solution_reached_rarely_is_not_called_the_only_one(monkeypatch):

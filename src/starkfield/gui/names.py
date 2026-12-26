@@ -29,14 +29,16 @@ ARGUMENTS = {
     "molar_volume": "Molar volume", "angle": "Angle", "energy": "Energy", "Ei": "Incident energy",
     "Ef": "Final energy", "B": "Field B", "T": "Temperature T", "M": "Moment M",
     "chi": "Susceptibility", "C": "Heat capacity", "sigma": "Sigma", "intensity": "Intensity",
-    "signal": "Signal", "Q": "|Q|", "levels": "Levels",
+    "signal": "Signal", "Q": "|Q|", "levels": "Levels", "assignment": "Assignment",
+    "directions": "Direction of B", "fields": "Field", "nx": "Direction x", "ny": "Direction y",
+    "nz": "Direction z",
 }
 #: kinds of data
 KINDS = {
     "levels": "Level energies", "optical-spectrum": "Optical spectrum",
     "neutron-spectrum": "Neutron spectrum", "magnetization": "Magnetisation",
     "susceptibility": "Susceptibility", "heat-capacity": "Heat capacity", "g-values": "g values",
-    "resonance-fields": "EPR line fields",
+    "resonance-fields": "EPR line fields", "lines": "Line positions", "epr-spectrum": "EPR spectrum",
 }
 #: the space of states of the ion
 BASES = {"full": "all states", "term": "one LS term", "multiplet": "one J multiplet"}
@@ -46,7 +48,7 @@ METHODS = (("Multiple starts", "multistart"), ("Local fit from the start values"
            ("Annealing", "annealing"))
 #: parameters of a data set: "<set>.<key>"
 _OWN = {"fwhm": "line width", "gamma": "Lorentzian width", "strain": "strain width",
-        "elastic_shift": "elastic line shift"}
+        "elastic_shift": "elastic line shift", "width": "line width", "shift": "line shift"}
 _GREEK = {"zeta": "\u03b6", "alpha": "\u03b1", "beta": "\u03b2", "gamma": "\u03b3"}
 
 
@@ -93,7 +95,7 @@ def symbols(text: str) -> str:
     keys keep ASCII."""
     for label, code in METHODS:
         text = text.replace(f"method '{code}'", f"method \"{label}\"")
-    text = re.sub(r"\b\w+\.(?:fwhm|gamma|strain)\b", lambda m: parameter(m[0]), text)
+    text = re.sub(r"\b\w+\.(?:fwhm|gamma|strain|width|shift)\b", lambda m: parameter(m[0]), text)
     for typed, shown in _SYMBOLS:
         text = text.replace(typed, shown)
     for typed, shown in _WORDS:
@@ -105,5 +107,6 @@ def plain(note: str) -> str:
     """A message of the package without its pointers to Python attributes ("see .minima")."""
     out = re.sub(r"[;,:] see (\.\w+|meta\[[^\]]*\])", "", note)
     out = out.replace("; the result is for the file as it is now", "")    # of the set, not a fit
+    out = out.replace("; it is in .text, not in .columns", "")          # where Python keeps it
     return out.replace("1 other minimum/minima lie ", "1 other minimum lies ").replace(
         "other minimum/minima", "other minima")

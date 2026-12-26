@@ -499,6 +499,9 @@ _WHY = {
                   "result, or give the errors of the parameters.",
     "not fixed by the data": "No band: the data do not fix all parameters. The curve is that of "
                              "the best point of the fit; other parameters fit as well.",
+    "fit stopped by its time limit": "No band: the time limit ended the fit before a minimum was "
+                                     "reached. The curve is that of the lowest point so far and "
+                                     "may be far off: finish the fit first (larger max_seconds).",
     "no acceptable fit": "No band: the fit found no acceptable solution. The curve is that of the "
                          "best point; do not rely on it.",
     "at a bound": "No band: {} is at a bound and its error cannot be had. Widen the bounds and fit "
@@ -630,6 +633,7 @@ def _from_record(record: Mapping, problem) -> _Source:
                 return _tied(own | dict(zip(free, map(float, x))), problem.ties, h)
         name = f"solution {i}"
         why = ("not fixed by the data" if state == "open"
+               else "fit stopped by its time limit" if record.get("stopped")
                else "no acceptable fit" if state == "failed"
                else "not kept in this file" if covariance is None
                else "" if np.isfinite(covariance).all()

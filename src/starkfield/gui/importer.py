@@ -23,7 +23,8 @@ from .inspector import text_of, value_of
 _XY = {"optical-spectrum": ("energy", "signal"), "neutron-spectrum": ("energy", "intensity"),
        "magnetization": ("B", "M"), "susceptibility": ("T", "chi"),
        "heat-capacity": ("T", "C"), "levels": (None, "levels"), "g-values": ("angle", "values"),
-       "resonance-fields": ("angle", "fields")}
+       "resonance-fields": ("angle", "fields"), "lines": ("B", "energy"),
+       "epr-spectrum": ("fields", "signal")}
 _Y = {"magnetization": "M", "susceptibility": "chi", "heat-capacity": "C"}
 _ARGUMENTS = {"energy": "Energy", "signal": "Signal", "intensity": "Intensity", "B": "Field B",
               "M": "Moment M", "T": "Temperature T", "chi": "Susceptibility or moment",
@@ -31,8 +32,11 @@ _ARGUMENTS = {"energy": "Energy", "signal": "Signal", "intensity": "Intensity", 
               "multiplet": "Multiplet", "values": "g value", "fields": "Line field",
               "directions": "Direction (words)", "angle": "Angle of B", "nx": "Direction x",
               "ny": "Direction y", "nz": "Direction z", "sigma": "Sigma (error)",
-              "_H": "Applied field"}
-_UNITS = ("cm^-1", "meV", "nm", "THz", "K", "T", "mT", "Oe", "G", "emu", "emu/mol", "emu/g",
+              "_H": "Applied field", "assignment": "Assignment"}
+#: and where a kind means something else by an argument
+_KIND_ARGUMENTS = {"lines": {"energy": "Line position", "directions": "Direction of B"},
+                   "epr-spectrum": {"fields": "Swept field"}}
+_UNITS = ("cm^-1", "meV", "nm", "nm_air", "THz", "GHz", "K", "T", "mT", "Oe", "G", "emu", "emu/mol", "emu/g",
           "mu_B", "J/(mol K)", "mJ/(mol K)", "uJ/K", "deg")
 _ASKED = ("T", "Ei", "Q", "frequency")     # conditions of one measurement, not of the instrument
 
@@ -57,6 +61,8 @@ class FileState:
     save_name: str = ""
     everything: bool = False                          # show all options
     asks: tuple = ()                                  # what a proposed recipe asks for it
+    hints: list = field(default_factory=list)        # entries that a refusal asked for
+    named: list = field(default_factory=list)        # columns that a refusal offered to leave out
     more: bool = False                                # show all of the recipe's description
 
     @property
@@ -97,15 +103,26 @@ def needed(fs: FileState) -> list[state.Option]:
             recipe = Recipe.load(fs.recipe, project=fs.path.parent)
         except ValueError:
             return []
-        out = [replace(state.option(n), required=True) for n in recipe.asks()]
-        out += [state.option(n) for n in recipe.optional()]
-        if recipe.kind in ("magnetization", "susceptibility"):
+        kind = recipe.kind
+        out = [state.asked_option(n, True, kind) for n in recipe.asks()]
+        out += [state.asked_option(n, False, kind) for n in recipe.optional()]
+        # a condition that the recipe takes from the file's header, which this file does not have
+        out += [replace(state.option(key), required=True)
+                for key, value in recipe.options.items()
+                if isinstance(value, str) and value.startswith("meta:") and fs.table is not None
+                and value[len("meta:"):] not in fs.table.meta]
+        if kind in ("magnetization", "susceptibility"):
             out.append(state.option("direction"))
-        kind, columns, stated = recipe.kind, recipe.columns, recipe.units
+        columns, stated = recipe.columns, recipe.units
         set_ = recipe.options
     else:
         out, kind, set_ = _proposed_needs(fs), fs.kind, {}
         columns, stated = fs.columns, fs.units
+    out += [state.asked_option(key, False, kind) for key in fs.hints]     # asked by a refusal
+    once: dict = {}
+    for spec in out:
+        once.setdefault(spec.key, spec)
+    out = sorted(once.values(), key=lambda s: s.key not in fs.hints)      # what solves a refusal
     typed = {k: v for k, v in fs.options.items() if v.strip()}
     units = state.column_units(kind, columns, stated, fs.table, dict(set_) | typed)
     return [state.in_unit(o, kind, units) for o in out]
@@ -137,6 +154,17 @@ def _proposed_needs(fs: FileState) -> list[state.Option]:
     specs = [replace(s, required=True) if s.key in fs.asks else s for s in specs]
     if from_moment(fs) and not fs.columns.get("_H"):
         specs = [replace(s, required=True) if s.key == "field" else s for s in specs]
+    if fs.kind == "lines":
+        # one field for all lines if no column gives it, and then its direction
+        if "B" not in columns:
+            out.append(state.option("B"))
+        if ("B" in columns or fs.options.get("B", "").strip()) and not any(
+                columns.get(a) for a in ("angle", "nx", "directions")):
+            out.append(replace(state.option("directions"), required=True))
+    if fs.kind == "epr-spectrum" and "frequency_GHz" in fs.table.meta:
+        stated = f"The file states {fs.table.meta['frequency_GHz']:g} GHz; empty: that one"
+        specs = [replace(s, required=False, tip=stated) if s.key == "frequency" else s
+                 for s in specs]
     have = {o.key for o in out}
     data = set(arguments(fs.kind))                      # those are columns, not fields
     out += [s for s in specs if s.key not in have and s.key not in data]
@@ -151,8 +179,14 @@ def lacking(fs: FileState) -> list[str]:
     if not any(fs.columns.values()):
         return [*missing, "the column of the data"]
     x, y = _XY[fs.kind]
-    return missing + [_ARGUMENTS[a] for a in (x, y) if a in arguments(fs.kind)
-                      and not fs.columns.get(a) and not (a == "T" and fs.options.get("T"))]
+    return missing + [argument_title(fs.kind, a) for a in (x, y) if a in arguments(fs.kind)
+                      and not fs.columns.get(a) and not (a == "T" and fs.options.get("T"))
+                      and not (a == "B" and fs.kind == "lines")]      # zero field needs none
+
+
+def argument_title(kind: str, argument: str) -> str:
+    """What the dialog calls the column of an argument of a kind of data."""
+    return _KIND_ARGUMENTS.get(kind, {}).get(argument) or _ARGUMENTS.get(argument, argument)
 
 
 def build_recipe(fs: FileState) -> tuple[Recipe, dict]:
@@ -220,6 +254,9 @@ def build_recipe(fs: FileState) -> tuple[Recipe, dict]:
         steps.append(step)
     elif "_H" in columns:
         options.setdefault("field", "column:@_H")
+    if (fs.kind == "epr-spectrum" and "frequency" not in options
+            and "frequency_GHz" in table.meta):
+        options["frequency"] = "meta:frequency_GHz"      # the condition that the file states
     for key in _ASKED:
         if key in typed and key in options:
             options[key] = ask(key)
@@ -394,11 +431,11 @@ class ImportDialog(QDialog):
         for i, fs in enumerate(self.files):
             if fs.info is None:
                 mark = "  (cannot be read)" if fs.error else "  (reading...)"
-                why = fs.error
+                why = state.in_window(fs.error, fs.kind)
             elif missing := lacking(fs):
-                mark, why = f"  (needs: {w.symbols(', '.join(missing))})", fs.error
+                mark, why = f"  (needs: {w.symbols(', '.join(missing))})", state.in_window(fs.error, fs.kind)
             else:
-                mark, why = "  (not imported)" if fs.error else "", fs.error
+                mark, why = "  (not imported)" if fs.error else "", state.in_window(fs.error, fs.kind)
             self.list.item(i).setText(fs.path.name + mark)
             self.list.item(i).setToolTip(why or str(fs.path))
 
@@ -414,7 +451,7 @@ class ImportDialog(QDialog):
             old.deleteLater()
         body = QWidget()
         box = w.column(body, theme.S, theme.S)
-        error = fs.error if fs else ""
+        error = state.in_window(fs.error, fs.kind) if fs else ""
         self.message.setText(w.sentence(w.symbols(error)))
         self.message.setVisible(bool(error))
         self.ok.setEnabled(any(f.info is not None for f in self.files))
@@ -462,6 +499,8 @@ class ImportDialog(QDialog):
                 fs.columns = dict.fromkeys(arguments(value))
         if what in ("kind", "part"):
             fs.asks = state.proposal_asks(fs.info, fs.kind, fs.part)
+        if what in ("kind", "part", "recipe"):
+            fs.hints, fs.named = [], []                    # a refusal of other choices
         if what in ("kind", "recipe", "part", "columns", "units", "everything", "more"):
             if what == "recipe" and value:
                 fs.kind = Recipe.load(value, project=fs.path.parent).kind
@@ -552,7 +591,7 @@ class ImportDialog(QDialog):
         form = w.form()
         for argument in wanted:
             items = [("not in the file", None), *((shown(n), n) for n in names)]
-            form.addRow(_ARGUMENTS.get(argument, argument), w.combo(
+            form.addRow(argument_title(fs.kind, argument), w.combo(
                 f"column of {argument}", items, fs.columns.get(argument),
                 lambda v, a=argument: self._set("columns", v, a),
                 "A column of the file; a suggestion is chosen where the units leave one"))
@@ -579,19 +618,22 @@ class ImportDialog(QDialog):
             return
         box.addWidget(w.section("Conditions"))
         main = {"T", "Ei", "Q", "direction", "background", "resolution", "frequency", "sigma",
-                "field", "lattice", "kind", "upper"}
+                "field", "lattice", "kind", "upper", "B", "energy_unit", "at_0", "at_90",
+                "detectors", "geometry"}
         form = w.form()
         hidden = 0
         for spec in specs:
             if not (spec.required or spec.key in main or fs.everything
-                    or fs.options.get(spec.key)):
+                    or fs.options.get(spec.key) or spec.key in fs.hints):
                 hidden += 1
                 continue
-            label = w.symbols(spec.label) + (" *" if spec.required else "")
+            label = w.symbols(spec.label) + ("\u00a0*" if spec.required else "")
             current = fs.options.get(spec.key, "")
-            if spec.choices:
-                default = "none" if spec.default is None else spec.default
-                items = [("choose..." if spec.required else f"default ({default})", ""),
+            if spec.key == "ignore" and fs.named:
+                form.addRow(label, self._left_out(fs, spec))
+            elif spec.choices:
+                unset = "not given" if spec.default is None else f"default ({spec.default})"
+                items = [("choose..." if spec.required else unset, ""),
                          *spec.choices]
                 form.addRow(label, w.combo(spec.label, items, current,
                                            lambda v, k=spec.key: self._set("options", v, k),
@@ -614,6 +656,22 @@ class ImportDialog(QDialog):
                 "everything", True), "Options that are seldom needed", name="show all options"))
         if any(s.required for s in specs):
             box.addWidget(w.muted("* needed"))
+
+    def _left_out(self, fs: FileState, spec) -> QWidget:
+        """A box per column that a refusal offered to leave out; none is ticked for the user."""
+        holder = QWidget()
+        box = w.column(holder, 0, theme.XS)
+        ticked = [n.strip() for n in fs.options.get("ignore", "").split(",") if n.strip()]
+
+        def toggle(on: bool, name: str) -> None:
+            now = [n.strip() for n in fs.options.get("ignore", "").split(",") if n.strip()]
+            now = [n for n in now if n != name] + ([name] if on else [])
+            self._typed(fs, "options", ", ".join(now), "ignore")
+        for name in dict.fromkeys([*fs.named, *ticked]):
+            box.addWidget(w.check(name, name in ticked,
+                                  lambda on, n=name: toggle(on, n), spec.tip,
+                                  f"leave out column {name}"))
+        return holder
 
     # ------------------------------------------------------------ preview
     def _preview(self, fs: FileState) -> None:
@@ -679,7 +737,7 @@ class ImportDialog(QDialog):
         same = [f for f in self.files if f is not fs and f.info is not None
                 and list(f.table.columns) == list(fs.table.columns)]
         for other in same:
-            for key in ("recipe", "kind", "columns", "units", "options"):
+            for key in ("recipe", "kind", "columns", "units", "options", "hints", "named"):
                 setattr(other, key, copy.deepcopy(getattr(fs, key)))
         skipped = len(self.files) - 1 - len(same)
         self.message.setText(f"Settings copied to {len(same)} file(s)"
@@ -737,6 +795,10 @@ class ImportDialog(QDialog):
         for (fs, recipe, _), result in zip(jobs, out):
             if isinstance(result, str):
                 fs.error = result
+                # the fields that the refusal names are shown, so that it can be solved here
+                fs.hints = list(dict.fromkeys([*fs.hints, *state.asked_in(result)]))
+                if column := state.ignore_named(result):
+                    fs.named = list(dict.fromkeys([*fs.named, column]))
                 continue
             if fs.save and not fs.recipe:
                 try:

@@ -6,6 +6,7 @@
   "columns": {"fields": ["field", "Field", "B", "Bres", "resonance field"],
               "angle": ["angle", "Angle", "theta"],
               "sigma": ["error", "Error", "err", "Err", "sigma", "std", "uncertainty", "Uncertainty", "dB", ""]},
+  "units": {"@fields": "ask?:field_unit"},
   "steps": [{"step": "drop_missing"}],
   "options": {"frequency": "ask:frequency", "T": "ask:T", "plane": ["ask:at_0", "ask:at_90"]}
 }

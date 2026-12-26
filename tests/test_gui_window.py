@@ -16,18 +16,20 @@ from starkfield.gui import load_icu
 
 load_icu()
 pytest.importorskip("PySide6")
-pytest.importorskip("pyqtgraph")
+pg = pytest.importorskip("pyqtgraph")
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import numpy as np  # noqa: E402
-from gui_data import MH_VALUES, TRUTH, levels, multivu, neutron  # noqa: E402
+from gui_data import (MH_VALUES, TRUTH, ascending_file, full_start, levels,  # noqa: E402
+                      lines_file, multivu, neutron,
+                      sweep_file)
 from PySide6.QtCore import QEvent, QPoint, QRect, QSettings, Qt  # noqa: E402
 from PySide6.QtGui import QFontInfo, QFontMetricsF, QImage, QPainter  # noqa: E402
 from PySide6.QtSvg import QSvgRenderer  # noqa: E402
 from PySide6.QtTest import QTest  # noqa: E402
 from PySide6.QtWidgets import (QAbstractButton, QAbstractSpinBox, QApplication,  # noqa: E402
                                QFileDialog,
-                               QComboBox, QLineEdit, QListWidget, QPlainTextEdit, QTableWidget,
+                               QCheckBox, QComboBox, QLineEdit, QListWidget, QPlainTextEdit, QTableWidget,
                                QLabel, QMessageBox, QPushButton, QSpinBox, QStyle, QStyleOptionSlider,
                                QTreeWidget, QWidget)
 
@@ -2134,3 +2136,304 @@ def test_qt_starts_in_a_fresh_process():
     code = "from starkfield.gui import load_icu; load_icu(); import PySide6.QtCore, pyqtgraph"
     done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
     assert done.returncode == 0, done.stderr
+
+
+# ---------------------------------------------------------------- lines, refusals, chi2 per set
+
+def read_dialog(app, win, path):
+    dialog = win.import_dialog([path], run=False)
+    wait(app, lambda: not dialog.tasks.busy)
+    return dialog, dialog.files[0]
+
+
+def test_a_refused_recipe_offers_the_field_that_solves_it(app, window, tmp_path):
+    win = window
+    win.new_project("magnetometry")
+    (tmp_path / "p.csv").write_text("energy (cm^-1),field (T)\n100,5\n", encoding="utf-8")
+    dialog, fs = read_dialog(app, win, tmp_path / "p.csv")
+    dialog._set("recipe", "peak_list")
+    app.processEvents()
+    fs.options["T"] = "10"
+    dialog.import_files()
+    settle(app, win, dialog)
+    assert "magnetic field" in dialog.message.text() and "ignore" in fs.hints
+    boxes = [box for box in dialog.scroll.widget().findChildren(QCheckBox)
+             if box.accessibleName().startswith("leave out column")]
+    assert len(boxes) == 1 and not boxes[0].isChecked()           # offered, not applied
+    boxes[0].click()
+    dialog.import_files()
+    settle(app, win, dialog)
+    name, = dialog.imported
+    assert win.session.entry(name)["recipe"]["options"]["ignore"]
+
+
+def test_lines_chosen_by_hand_ask_the_direction_of_the_field(app, window, tmp_path):
+    win = window
+    win.new_project("magnetometry")
+    rows = "".join(f"{e},2\n" for e in (100, 200, 300))
+    (tmp_path / "z.csv").write_text("energy (cm^-1),field (T)\n" + rows, encoding="utf-8")
+    dialog, fs = read_dialog(app, win, tmp_path / "z.csv")
+    assert fs.kind == "lines" and fs.suggested == "lines"
+    specs = {s.key: s for s in needed(fs)}
+    assert specs["directions"].required and "assignment" not in specs
+    with pytest.raises(ValueError, match="Direction of B"):
+        build_recipe(fs)
+    fs.options.update({"T": "10", "directions": "z"})
+    recipe, values = build_recipe(fs)
+    assert recipe.kind == "lines"
+    fs.columns["B"] = None                               # zero field: no column is asked for
+    fs.options.pop("directions")
+    assert not {s.key for s in needed(fs) if s.required} & {"B", "directions"}
+    build_recipe(fs)
+    dialog.reject()
+
+
+def test_the_result_page_shows_the_lines_and_chi2_of_each_set(app, window, tmp_path):
+    win = window
+    win.new_project("magnetometry")
+    for name in ("B44", "B60", "B64"):
+        win.session.set_value(name, TRUTH[name])
+        win.session.set_status(name, "fixed")
+    for name in ("B20", "B40"):
+        win.session.set_value(name, 1.03 * TRUTH[name])
+
+    def fill(fs):
+        fs.recipe = "zeeman_lines"
+        fs.options.update({"T": "20"})
+    import_files(app, win, [lines_file(tmp_path)], fill)
+    name, = [entry["name"] for entry in win.session.doc["data"]]
+    win.starts = "2"
+    assert win.save_as(tmp_path / "project.json")
+    win.run_fit()
+    settle(app, win, seconds=FIT_SECONDS)
+    assert win.session.result is not None, win.session.fit_error
+    page = win.pages["result"]
+    assert page.sets.rowCount() == 1 and page.sets.item(0, 1).text() == "24"
+    assert not page.matched.isHidden()
+    assert page.matched.rowCount() == 24
+    heads = [page.matched.horizontalHeaderItem(j).text() for j in range(page.matched.columnCount())]
+    assert "Field" in heads and "Levels" in heads
+    assert page.matched.item(0, 1).text() in ("2 T, x", "2 T, z")
+
+
+# ---------------------------------------------------------------- the start of a project
+
+def choose_in(dialog, key, value):
+    box = dialog.fields[key]
+    index = box.findData(value)
+    assert index >= 0, (key, value)
+    box.setCurrentIndex(index)
+    box.activated.emit(index)
+
+
+def check_start(app, dialog):
+    dialog.run_check()
+    wait(app, lambda: not dialog.tasks.busy)
+
+
+def test_a_project_from_published_parameters_shows_what_is_assumed(app, window):
+    win = window
+    dialog = win.start_dialog("parameters", run=False)
+    assert not dialog.ok.isEnabled()
+    check_start(app, dialog)
+    assert "choose the ion" in dialog.message.text().lower()         # nothing is guessed
+    choose_in(dialog, "ion", "Er3+")
+    choose_in(dialog, "unit", "cm^-1")
+    dialog.text.setPlainText("B20 = -216\nB40 = 80")
+    check_start(app, dialog)
+    assert "convention" in dialog.message.text().lower() and not dialog.ok.isEnabled()
+    choose_in(dialog, "convention", "starkfield")
+    choose_in(dialog, "group", "D2d")
+    check_start(app, dialog)
+    assert dialog.ok.isEnabled() and not dialog.notes.isHidden() and dialog.notes.text()
+    dialog.text.setPlainText("B20 = -200\nB40 = 80")                  # a change asks again
+    assert not dialog.ok.isEnabled() and dialog.notes.isHidden()
+    check_start(app, dialog)
+    dialog.make()
+    settle(app, win)
+    assert win.session.problem().ion == "Er3+" and win.section == "site"
+    assert win.session.problem().parameters["B20"] == pytest.approx(-200)
+    page = win.pages["site"]
+    assert not page.started.isHidden() and page.started.text()
+    win.undo()
+    settle(app, win)
+    assert page.started.isHidden()
+
+
+def test_a_project_from_a_cif_file_and_from_levels(app, window, tmp_path):
+    win = window
+    dialog = win.start_dialog("cif", run=False)
+    dialog.read(Path(__file__).parent / "data" / "yb2ti2o7.cif")
+    assert dialog.fields["site"].currentData()                   # the only site that can
+    choose_in(dialog, "ion", "Yb3+")
+    dialog.fields["charges"].setText("O = -2")
+    check_start(app, dialog)
+    assert dialog.ok.isEnabled(), dialog.message.text()
+    dialog.make()
+    settle(app, win)
+    assert win.session.problem().ion == "Yb3+"
+    win.session.save(tmp_path / "from_cif.json")
+    (tmp_path / "bad.cif").write_text("nothing", encoding="utf-8")
+    dialog = win.start_dialog("cif", run=False)
+    dialog.read(tmp_path / "bad.cif")
+    assert "CIF" in dialog.message.text() and not dialog.fields["site"].isEnabled()
+    dialog.reject()
+    dialog = win.start_dialog("levels", run=False)
+    choose_in(dialog, "ion", "Yb3+")
+    choose_in(dialog, "unit", "meV")
+    choose_in(dialog, "group", "D2d")
+    dialog.text.setPlainText("0\n12.1\n30.5\n51")
+    check_start(app, dialog)
+    dialog.make()
+    settle(app, win)
+    assert win.session.problem().levels
+
+
+def test_a_condition_that_the_file_lacks_is_asked_at_once(app, window, tmp_path):
+    """The recipe of an EPR sweep takes the frequency from the header; a table has none."""
+    win = window
+    win.new_project("magnetometry")
+    dialog, fs = read_dialog(app, win, sweep_file(tmp_path))
+    dialog._set("recipe", "epr_spectrum")
+    app.processEvents()
+    specs = {s.key: s for s in needed(fs)}
+    assert specs["frequency"].required and specs["T"].required
+    fs.options.update({"T": "10", "frequency": "9.5", "direction": "x"})
+    dialog.import_files()
+    settle(app, win, dialog)
+    assert dialog.imported, dialog.message.text()
+
+
+def test_what_a_recipe_was_not_given_is_an_empty_field(app, window, tmp_path):
+    """A shipped recipe keeps "ask?:NAME" for what was not given: no field shows it."""
+    win = window
+    win.new_project("magnetometry")
+    (tmp_path / "p.csv").write_text("energy (cm^-1),error\n120,1\n290,1\n", encoding="utf-8")
+
+    def fill(fs):
+        fs.recipe = "peak_list"
+        fs.options["T"] = "100"
+    import_files(app, win, [tmp_path / "p.csv"], fill)
+    win.show_section("set:p")
+    settle(app, win)
+    shown = [e.text() for e in win.inspector.findChildren(QLineEdit)]
+    shown += [c.currentText() for c in win.inspector.findChildren(QComboBox)]
+    assert "100" in shown and not [t for t in shown if "ask" in t], shown
+
+
+def test_sorted_lines_of_two_multiplets_are_drawn_and_exported(app, window, tmp_path):
+    win = window
+    win.session.start(full_start())
+    for name in ("B44", "B60", "B64"):
+        win.session.set_status(name, "fixed")
+
+    def fill(fs):
+        fs.recipe = "zeeman_lines"
+        fs.options.update({"T": "20"})
+    import_files(app, win, [ascending_file(tmp_path)], fill)
+    win.starts = "2"
+    win.run_fit()
+    settle(app, win, seconds=FIT_SECONDS)
+    assert win.session.result is not None, win.session.fit_error
+    page = win.pages["result"]
+    page.tabs.setCurrentIndex(data_tab(page))
+    settle(app, win)
+    wait(app, lambda: {"fit, B along x", "fit, B along z"}
+         <= {label.text for _, label in page.plot.legend.items})
+    curves = {item.name(): item.opts["pen"].color().name() for item in page.plot.top.listDataItems()
+              if str(item.name()).startswith("fit, ")}
+    assert len(set(curves.values())) == 2
+    points = {item.name(): pg.mkBrush(item.opts["symbolBrush"]).color().name()
+              for item in page.plot.top.listDataItems() if str(item.name()).startswith("B along ")}
+    for direction in ("B along x", "B along z"):             # each curve has its points' colour
+        assert curves[f"fit, {direction}"] == points[direction]
+    assert page.plot.why.isHidden()
+    table = state.line_table(win.session.result, win.session.doc["data"][0]["name"])
+    for i, row in enumerate(table):
+        shown = float(page.matched.item(i, 4).text().replace("\u2212", "-"))
+        assert shown == pytest.approx(row["calculated"] - row["observed"], abs=0.01)
+    assert [page.matched.item(i, 5).text() for i in range(len(table))] == [
+        "{} \u2192 {}".format(*row["states"]) for row in table]
+    assert any(page.matched.item(i, 5).text().startswith("0a ") for i in range(len(table)))
+    assert page.whole.text().startswith("Whole fit: \u03c7\u00b2/dof")
+    tall = page.data_tab.minimumHeight()
+    page.tabs.setCurrentIndex(0)
+    settle(app, win)
+    assert tall == theme.LINES_TAB and page.data_tab.minimumHeight() == 0
+    win.export_report(tmp_path / "r.html")
+    text = (tmp_path / "r.html").read_text(encoding="utf-8")
+    assert "<svg" in text and "could not be drawn" not in text
+
+
+def test_a_start_asks_before_it_replaces_work(app, window):
+    win = window
+    win.new_project("magnetometry")
+    win.session.set_value("B20", 5.0)
+    before = dict(win.session.doc["parameters"])
+    win.ask = lambda: "cancel"
+    assert win.start_from(full_start()) is False and win.session.doc["parameters"] == before
+    win.statusBar().showMessage("The fit has finished: see Result.")
+    win.ask = lambda: "discard"
+    assert win.start_from(full_start()) is True and win.session.problem().basis == "full"
+    assert win.statusBar().currentMessage() == "Ready"
+    settle(app, win)
+
+
+def test_a_check_that_returns_after_an_edit_is_dropped(app, window):
+    dialog = window.start_dialog("parameters", run=False)
+    choose_in(dialog, "ion", "Er3+")
+    choose_in(dialog, "unit", "cm^-1")
+    choose_in(dialog, "convention", "starkfield")
+    dialog.text.setPlainText("B20 = -216")
+    dialog.run_check()
+    dialog.text.setPlainText("B20 = -200")                  # while the check is running
+    wait(app, lambda: not dialog.tasks.busy)
+    settle(app, window, dialog)
+    assert dialog.prepared is None and not dialog.ok.isEnabled()
+    dialog.reject()
+
+
+def test_a_field_without_a_unit_gets_an_entry_for_it(app, window, tmp_path):
+    win = window
+    win.new_project("magnetometry")
+    (tmp_path / "z.csv").write_text("energy (cm^-1),field,direction\n100,2,z\n200,2,z\n",
+                                    encoding="utf-8")
+    dialog, fs = read_dialog(app, win, tmp_path / "z.csv")
+    dialog._set("recipe", "zeeman_lines")
+    app.processEvents()
+    fs.options["T"] = "10"
+    dialog.import_files()
+    settle(app, win, dialog)
+    assert "field_unit" in fs.hints and "field_unit=" not in dialog.message.text()
+    label = state.asked_option("field_unit").label
+    assert f"'{label}'" in dialog.message.text()
+    assert label in [e.accessibleName() for kind in (QLineEdit, QComboBox)
+                     for e in dialog.scroll.widget().findChildren(kind)]
+    fs.options["field_unit"] = "T"
+    dialog.import_files()
+    settle(app, win, dialog)
+    assert dialog.imported, dialog.message.text()
+
+
+def test_a_curve_that_fails_says_why_at_the_plot(app, window, tmp_path, monkeypatch):
+    win = window
+    win.new_project("magnetometry")
+    for name in ("B44", "B60", "B64"):
+        win.session.set_value(name, TRUTH[name])
+        win.session.set_status(name, "fixed")
+    monkeypatch.setattr(state, "model_lines", lambda *a: state._number("abc", "x"))
+
+    def fill(fs):
+        fs.recipe = "zeeman_lines"
+        fs.options.update({"T": "20"})
+    import_files(app, win, [lines_file(tmp_path)], fill)
+    win.starts = "2"
+    win.run_fit()
+    settle(app, win, seconds=FIT_SECONDS)
+    page = win.pages["result"]
+    page.tabs.setCurrentIndex(data_tab(page))
+    settle(app, win)
+    wait(app, lambda: not page.plot.why.isHidden())
+    assert page.plot.why.text().startswith("The calculated curve could not be drawn: x: ")
+    assert "marked at the data" in page.plot.why.text()
+    assert "calculated" in {label.text for _, label in page.plot.legend.items}

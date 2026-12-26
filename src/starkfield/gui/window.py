@@ -24,6 +24,7 @@ from . import icons, pages, state, style, theme
 from . import widgets as w
 from .drafts import Drafts
 from .importer import ImportDialog
+from .start import StartDialog
 from .inspector import Inspector
 
 log = logging.getLogger(__name__)
@@ -52,7 +53,8 @@ def _short(key: str, what: str, sentence: str) -> str:
             return sentence.split(",")[0]
         if sentence.startswith(("no fit", "out of date")):
             return sentence.split(":")[0]
-        for part, short in (("no acceptable", "no acceptable fit"), ("several", "several solutions"),
+        for part, short in (("no acceptable", "no acceptable fit"),
+                            ("not finished", "not finished"), ("several", "several solutions"),
                             ("misses data", "model misses data"), ("one start", "one start only"),
                             ("see the", "see the result")):
             if part in sentence:
@@ -227,14 +229,18 @@ class MainWindow(QMainWindow):
     def _actions(self) -> None:
         self._icons: dict[QAction, str] = {}
         a = self._action
-        self.new_menu = QMenu("New from template", self)
+        self.new_menu = QMenu("New project", self)
         self.new_menu.setToolTipsVisible(True)
         for key, (title, purpose, _) in state.TEMPLATES.items():
             action = a(title, lambda k=key: self.new_project(k), tip=purpose)
             action.setToolTip(purpose)
             self.new_menu.addAction(action)
+        self.new_menu.addSeparator()
+        for how, title in state.STARTS.items():
+            self.new_menu.addAction(a(f"{title}...", lambda h=how: self.start_dialog(h)))
         self.act_new = a("New", lambda: self.new_menu.popup(QCursor.pos()), "Ctrl+N",
-                         "New project from a template", "new")
+                         "New project: from a template, a structure, published values or levels",
+                         "new")
         self.act_open = a("Open...", self.open_dialog, "Ctrl+O", "Open a project or problem file",
                           "open")
         self.act_save = a("Save", self.save, "Ctrl+S", "Save the project", "save")
@@ -503,7 +509,7 @@ class MainWindow(QMainWindow):
             if found is None:
                 what, sentence = "ok", kind
             elif found.error:
-                what, sentence = "warn", found.error
+                what, sentence = "warn", state.in_window(found.error)
             else:
                 what, sentence = "ok", f"{kind}, {len(found.data)} points"
             wanted.append((f"set:{name}", name, what, sentence))
@@ -655,14 +661,24 @@ class MainWindow(QMainWindow):
         result = session.result if result is None else result
         fit = state.fit_series(result, name)
         if fit is not None:
-            fit["lines"] = self.lines_of(result, name)
+            lines = self.lines_of(result, name)
+            if isinstance(lines, str):      # without lines the points are marked
+                fit["lines"], fit["why"] = [], f"{lines}. The calculated values are marked at " \
+                                                "the data."
+            else:
+                fit["lines"] = lines
         return fit
 
-    def lines_of(self, result, name: str) -> list | None:
-        """:func:`~starkfield.gui.state.model_lines`; None while they are computed."""
-        out = self._computed(("lines", id(result), name), result,
-                             lambda own: state.model_lines(own, name))
-        return [] if isinstance(out, str) else out    # without lines the points are marked
+    def lines_of(self, result, name: str) -> list | str | None:
+        """:func:`~starkfield.gui.state.model_lines`; None while they are computed, a sentence
+        if they fail."""
+        def calculate(own):
+            try:
+                return state.model_lines(own, name)
+            except Exception as error:              # a curve must never cost the window
+                log.warning("no curve of %s: %s", name, error, exc_info=True)
+                return state.curve_failure(error)
+        return self._computed(("lines", id(result), name), result, calculate)
 
     def solution_of(self, result, index: int):
         """``result.solution(index)``: None while it is computed, a sentence if it fails."""
@@ -881,6 +897,7 @@ class MainWindow(QMainWindow):
         self.timer.stop()
         self.pages["parameters"].drop_cell()
         self.drafts.clear()
+        self.statusBar().showMessage("Ready")        # not what the last project said
         for page in self.pages.values():
             page.show_message("")
         self.refresh()
@@ -889,6 +906,21 @@ class MainWindow(QMainWindow):
         if self.may_discard():
             self.session.new(template)
             self._fresh_view()
+
+    def start_dialog(self, how: str, run: bool = True) -> StartDialog | None:
+        """The dialog that starts a project from a structure, published values or levels."""
+        self.commit()      # typed text that cannot be read is asked about before the project
+        dialog = StartDialog(how, self.start_from, self)
+        if run:
+            dialog.open()
+        return dialog
+
+    def start_from(self, prepared) -> bool:
+        if not self.may_discard():
+            return False
+        self.session.start(prepared)
+        self._fresh_view()
+        return True
 
     def open_path(self, path) -> bool:
         if not self.may_discard():

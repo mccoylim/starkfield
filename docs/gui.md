@@ -16,6 +16,15 @@ does nothing that the package cannot do: what it saves is a problem file, and
 
 1. **New** (Ctrl+N): a template for optical levels, neutron scattering, magnetometry or several
    kinds of data. Then set the ion, the basis and the point group of your site.
+
+   A project can also start from what is known already: a crystal structure (a CIF file; a
+   point-charge estimate, a place to start a fit and no result), published crystal-field parameters
+   (their convention and unit must be chosen, neither is guessed) or observed levels. "Check what
+   is assumed" shows the sentences of what the program takes for granted before anything is made;
+   the page "Ion and site" keeps showing them while the program runs. They are not written to the
+   project file, except that of a start from a structure the file names the model, so the page
+   still says after opening that its values are an estimate. Undo takes the start back as one
+   step.
 2. **Data**: drop measurement files on the window, or press Ctrl+I. The format is detected. If a
    recipe of the library matches the file it is chosen; otherwise choose the kind of data, the
    columns and the units. What the program proposes is marked "suggested": check it against the
@@ -26,6 +35,15 @@ does nothing that the package cannot do: what it saves is a problem file, and
    instrument" keeps the choices for the next file.
 
    ![The import dialog with a MultiVu file, its recipe and the preview](figures/gui_import.png)
+
+   Line positions (a peak list, or Zeeman lines with their field) and field-swept EPR spectra are
+   kinds of data like the others. Lines in a field need its direction, from the file or typed. If a
+   recipe refuses a file, the fields that its sentence names appear in the form; a column that it
+   offers to leave out gets a box, which is never ticked for you. A column of fields without a
+   unit gets an entry for its unit. The kind that is suggested for a column of fields: a field
+   sweep if there is a signal, the field changes and any frequency beside it is one value that an
+   EPR spectrometer has (below 2 THz); a list of lines if there are line positions; a spectrum if
+   the signal was taken in one field.
 
    Level energies are typed instead, one line per multiplet: `2F7/2: 0 231.3+-0.5 - 491.4`.
 3. **A data set**: "Select range" keeps or leaves out a part of the plot. This and every other
@@ -45,7 +63,18 @@ does nothing that the package cannot do: what it saves is a problem file, and
    tab "Assumptions".
    Parameters with standard errors, or words where there is none, in the unit and convention chosen
    at the top of the page ("-" where a convention has no such parameter); where the model misses a
-   data set, a line under the table says by how much the errors were enlarged. Data against fit;
+   data set, a line under the table says by how much the errors were enlarged. Below that, chi2 and
+   the number of points of each data set, so that many easy points cannot hide one bad set (chi2
+   per point is left out where sigma was estimated from the residuals). Above the table stands
+   chi2/dof of the whole fit, and a sentence names the sets with fewer than three points per free
+   parameter: a small chi2 per point of such a set tests little, a large one still means that the
+   model misses it. With as many parameters as data it says only that nothing tests the fit. If a
+   calculated curve cannot be drawn, a line at the plot and the report say so, with the reason
+   where the package gives one. Data against fit; for line
+   positions a table gives each observed line, the calculated one it is compared with and its two
+   levels (in a field a, b, ... are the states of a level, the lowest first), and in a field the
+   plot shows the calculated positions against B, in one colour for each direction (a curve
+   follows its two states by their order in energy, so it bends where states cross);
    the level diagram; the errors without each data set ("By data set"); correlations. If several
    solutions fit about equally well, or the data cannot tell them apart because the model misses
    some of them, a table lists the first five and their number (a button shows the rest): choosing
@@ -68,7 +97,8 @@ does nothing that the package cannot do: what it saves is a problem file, and
   is marked out of date: no curve, no residuals and no report until the fit is repeated.
 - The fit is drawn as a line calculated on a fine grid over each stretch of the data; it is broken
   where the step of the axis is more than three times the median step. Data without an abscissa
-  (g values, resonance fields) have rings at the data points. Residuals are at the data points.
+  (g values, resonance fields) have rings at the data points; line positions have them always, at
+  the calculated values. Residuals are at the data points.
 - New, Open and closing ask first while there are unsaved changes, while a fit runs, and when a
   result is in no report (the project file holds no results). Saving asks before it replaces a
   project file that was changed outside the window.

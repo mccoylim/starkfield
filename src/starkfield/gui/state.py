@@ -18,6 +18,7 @@ from __future__ import annotations
 import copy
 import inspect
 import json
+import linecache
 import logging
 import math
 import re
@@ -28,7 +29,8 @@ from pathlib import Path
 
 import numpy as np
 
-from .. import io
+from .. import io, prepare
+from ..cif import CIFError, read_cif
 from .._steps import file_hash
 from ..field import convert, unit_factor
 from ..fit.data import _WARNED
@@ -37,6 +39,7 @@ from ..fit.datasets import kinds
 from ..freeion import free_ion
 from ..io import Problem, parse_problem, save_problem
 from ..ion import Ion
+from ..prepare import Prepared, candidate_sites
 from ..readers import read_all
 from ..recipe import Recipe, canonical, find, propose, steps, user_folder
 from ..symmetry import PointGroup
@@ -66,10 +69,12 @@ __all__ = ["Session", "TEMPLATES", "KIND_TITLES", "UNITS", "CONVENTIONS", "FREE_
            "FileInfo", "ParameterRow", "load_entry", "inspect_file", "plot_series", "fit_series",
            "calculated_levels", "observed_levels", "parameter_results", "information", "shown_as",
            "suggest_kind", "suggest_columns", "proposal_asks", "make_entry", "new_document", "script_text",
-           "command_text", "Option", "OPTION_HELP", "option", "option_specs", "in_unit", "column_units", "step_specs", "step_text",
+           "command_text", "Option", "OPTION_HELP", "option", "option_specs", "in_window", "chi2_notes",
+           "in_unit", "column_units", "step_specs", "step_text",
            "steps", "user_folder", "Shown", "tie_text", "stevens_exists", "claim", "tone", "level_numbers", "level_summary",
            "messages", "set_messages", "misfit_note", "model_lines", "STATES",
-           "FEW", "MISFIT_COLUMNS"]
+           "FEW", "MISFIT_COLUMNS", "asked_in", "asked_option", "ignore_named", "direction_text", "line_groups",
+           "line_table", "set_chi2", "STARTS", "cif_sites", "start_project"]
 
 UNITS = ("cm^-1", "meV", "K", "GHz", "THz")
 CONVENTIONS = ("starkfield", "carnall", "stevens", "ar")
@@ -99,6 +104,9 @@ _COLUMN_NAMES = {
     "C": ("c", "cp", "heatcapacity"), "sigma": ("sigma", "err", "error", "std", "uncertainty"),
 }
 
+#: unit of a frequency -> the value below which an EPR spectrometer has it (2 THz)
+_EPR_BELOW = {"GHz": 2000.0, "THz": 2.0, "cm^-1": 2000.0 / 29.9792458}
+
 #: argument of a kind -> units of a whole sample, which the step "molar" converts
 SAMPLE_UNITS = {"M": ("emu", "emu/g", "A m^2", "A m^2/kg"), "chi": ("emu", "emu/g", "A m^2", "A m^2/kg"),
                 "C": ("J/K", "mJ/K", "uJ/K")}
@@ -107,7 +115,8 @@ SAMPLE_UNITS = {"M": ("emu", "emu/g", "A m^2", "A m^2/kg"), "chi": ("emu", "emu/
 KIND_TITLES = {kind: (KINDS[kind], short) for kind, short in (
     ("levels", "levels_file"), ("optical-spectrum", "optical"), ("neutron-spectrum", "neutron"),
     ("magnetization", "magnetization"), ("susceptibility", "susceptibility"),
-    ("heat-capacity", "heat_capacity"), ("g-values", "g"), ("resonance-fields", "epr"))}
+    ("heat-capacity", "heat_capacity"), ("g-values", "g"), ("resonance-fields", "epr"),
+    ("lines", "lines"), ("epr-spectrum", "epr_spectrum"))}
 
 
 # ---------------------------------------------------------------- small helpers
@@ -262,8 +271,8 @@ OPTION_HELP = {
     "T": ("Temperature (K)", "Sample temperature of the measurement"),
     "sigma": ("Sigma of the data", "One standard deviation; empty: "
               "estimated from the residuals, and chi2 then tests nothing"),
-    "Ei": ("Incident energy Ei", "Empty: the data are taken as "
-           "already multiplied by ki/kf"),
+    "Ei": ("Incident energy Ei (meV)", "Always in meV, whatever the unit of the energy axis. "
+           "Empty: the data are taken as already multiplied by ki/kf"),
     "Q": ("|Q| (1/angstrom)", "A number, or [Qmin, Qmax] for an average over the range"),
     "resolution": ("Resolution FWHM", "Gaussian width; empty: fitted"),
     "fwhm": ("Gaussian FWHM", "Width of the lines; empty: fitted"),
@@ -305,20 +314,52 @@ OPTION_HELP = {
     "x_max": ("Highest x kept", ""), "angle_min": ("Lowest angle kept (degrees)", ""),
     "angle_max": ("Highest angle kept (degrees)", ""), "x_unit": ("Unit of the x axis", ""),
     "E_step": ("Energy step (meV)", "Width of the bins"),
+    # observed lines and field-swept EPR
+    "B": ("Field B", "One field for all lines, if no column gives it; empty: zero field"),
+    "directions": ("Direction of B", "x, y, z or [a, b, c] in the crystal frame, for all lines"),
+    "width": ("Line width (FWHM)", "Full width at half height of the absorption line, in the unit "
+              "below; empty: fitted"),
+    "width_unit": ("Unit of the width", "mT (in field) or GHz (in frequency)"),
+    "shape": ("Line shape", ""),
+    "eta": ("Lorentzian part", "Of a pseudo-Voigt line, 0 to 1"),
+    "derivative": ("First derivative", "What a continuous-wave spectrometer records"),
+    "b1": ("Microwave field", "perpendicular or parallel to the static field"),
+    "points": ("Points of the powder average", "Directions in cos(theta); twice as many in phi"),
+    # asked by shipped recipes
+    "at_0": ("Field direction at angle 0", "x, y or z in the crystal frame"),
+    "at_90": ("Field direction at 90 degrees", "x, y or z in the crystal frame"),
+    "detectors": ("Detector file (SPE)", "file:NAME.phx or file:NAME.par, beside the data"),
+    "geometry": ("Geometry of the spectrometer", "direct or indirect; empty: from the file"),
+    "ki_over_kf": ("Intensities already times ki/kf", "yes or no; needed if the file does not "
+                   "say"),
+    "ignore": ("Leave out column", "A column of the file that the recipe does not use"),
 }
 OPTION_CHOICES = {"background": ("constant", "linear"), "kind": ("absorption", "emission"),
                   "quantity": ("chi", "chiT", "inverse"), "elastic": ("exclude", "fit"),
                   "field_unit": ("T", "mT", "G", "Oe"), "medium": ("air", "vacuum"),
                   "offset": ("auto", "ground", "common", "multiplet"),
-                  "direction": ("x", "y", "z")}
+                  "direction": ("x", "y", "z"), "at_0": ("x", "y", "z"),
+                  "at_90": ("x", "y", "z"), "width_unit": ("mT", "GHz"),
+                  "shape": ("gaussian", "lorentzian", "pseudo-voigt"),
+                  "b1": ("perpendicular", "parallel"), "geometry": ("direct", "indirect"),
+                  "ki_over_kf": ("yes", "no"),
+                  "energy_unit": ("cm^-1", "meV", "K", "THz", "GHz", "nm", "nm_air")}
+#: what a recipe asks for in another sense than the option of a data set of the same name
+_ASKED_HELP = {"chi0": ("Diamagnetic term (emu/mol)",
+                       "Subtracted from the data; per mole of magnetic ion, negative; 0: none")}
+_KIND_TIPS = {("lines", "direction"): "x, y or z, or [a, b, c] in the crystal frame, for all lines; "
+              "not needed if the file gives the direction or there is no field"}
 #: option that states a unit -> the column argument that sets it when the column has its own
 _UNIT_OPTIONS = {"levels": {"unit": "levels"}, "optical-spectrum": {"unit": "energy"},
                  "neutron-spectrum": {"unit": "energy"},
                  "magnetization": {"unit": "M", "field_unit": "B"},
                  "susceptibility": {"unit": "chi"}, "heat-capacity": {"unit": "C"},
-                 "resonance-fields": {"unit": "fields"}}
+                 "resonance-fields": {"unit": "fields"},
+                 "lines": {"unit": "energy", "field_unit": "B"}, "epr-spectrum": {"unit": "fields"}}
 #: options that are not for a form
 _HIDDEN = {"name", "priors", "A", "form_factor", "quadrature", "populated", "local"}
+#: and those of one kind: columns of data, or what the kind refuses
+_KIND_HIDDEN = {"lines": {"assignment", "intensity", "intensity_sigma"}}
 
 
 @dataclass(frozen=True)
@@ -336,19 +377,57 @@ class Option:
 
 def option(key: str, default=None, required: bool = False) -> Option:
     text, tip = OPTION_HELP.get(key, (key, ""))
+    if key not in OPTION_HELP and key.endswith("_unit"):       # "ask:NAME_unit" of a column
+        text, tip = f"Unit of the column {key[:-5]!r}", "The unit that the column is in"
     return Option(key, text, tip, default, required)
 
 
+def asked_option(key: str, required: bool = False, kind: str = "") -> Option:
+    """:func:`option` of a value that a recipe asks for with "ask:NAME"."""
+    spec = option(key, required=required)
+    if tip := _KIND_TIPS.get((kind, key)):
+        return replace(spec, tip=tip)
+    if key not in _ASKED_HELP:
+        return spec
+    label, tip = _ASKED_HELP[key]
+    return replace(spec, label=label, tip=tip)
+
+
+def asked_in(message: str) -> list[str]:
+    """The entries that a refusal of a recipe asks for, by its "NAME=": "(ignore=Field)" is
+    ["ignore"]. Only names that the program has a field for."""
+    return [n for n in dict.fromkeys(re.findall(r"\b([A-Za-z_]\w*)=", message))
+            if n in OPTION_HELP or n.endswith("_unit")]
+
+
+def ignore_named(message: str) -> str:
+    """The column that a refusal offers to leave out, or ""."""
+    found = re.search(r"\(ignore=(.+)\)\s*$", message)
+    return found[1] if found else ""
+
+
+def in_window(message: str, kind: str = "") -> str:
+    """A refusal with the option names in its brackets replaced by the labels of the window's
+    entries, "(T=...)" by "(see the entry 'Temperature (K)')"."""
+    def labels(found) -> str:
+        if not (names := asked_in(found[0])):
+            return found[0]
+        said = ", ".join(f"'{asked_option(n, kind=kind).label}'" for n in names)
+        return f"(see the {'entry' if len(names) == 1 else 'entries'} {said})"
+    return re.sub(r"\((?:[A-Za-z_]\w*=(?:[^()]|\([^()]*\))*)\)", labels, message)
+
+
 #: option whose number is in a unit of the data -> which unit
-_IN_UNIT = {"Ei": "energy", "resolution": "energy", "fwhm": "energy", "gamma": "energy",
-            "shift": "energy", "elastic_shift": "energy", "elastic_window": "energy",
-            "sigma": "y", "field": "field", "b_max": "fields"}
+_IN_UNIT = {"resolution": "energy", "fwhm": "energy", "gamma": "energy", "shift": "energy",
+            "elastic_shift": "energy", "elastic_window": "energy", "sigma": "y", "field": "field",
+            "B": "field", "b_max": "fields"}
 #: kind -> the units that its options take where neither the file nor the user states one
 _USUAL_UNITS = {"levels": {"y": "cm^-1"}, "optical-spectrum": {"energy": "cm^-1"},
                 "neutron-spectrum": {"energy": "meV"}, "magnetization": {"y": "mu_B"},
                 "susceptibility": {"y": "emu/mol", "field": "T"},
                 "heat-capacity": {"y": "J/(mol K)", "field": "T"},
-                "resonance-fields": {"y": "T", "fields": "T"}}
+                "resonance-fields": {"y": "T", "fields": "T"},
+                "lines": {"energy": "cm^-1", "y": "cm^-1", "field": "T"}}
 
 
 def in_unit(spec: Option, kind: str, units: Mapping) -> Option:
@@ -361,7 +440,8 @@ def in_unit(spec: Option, kind: str, units: Mapping) -> Option:
     if which is None:
         return spec
     known = _USUAL_UNITS.get(kind, {}) | {k: v for k, v in units.items() if v}
-    if kind == "optical-spectrum" and which == "energy":
+    if (kind == "optical-spectrum" and which == "energy") or (kind == "lines" and spec.key ==
+                                                              "shift"):
         known["energy"] = "cm^-1"
     unit = known.get(which)
     if unit is None:
@@ -372,7 +452,7 @@ def in_unit(spec: Option, kind: str, units: Mapping) -> Option:
 #: kind -> the argument that holds its data
 _DATA_ARGUMENT = {"levels": "levels", "optical-spectrum": "signal", "neutron-spectrum": "intensity",
                   "magnetization": "M", "susceptibility": "chi", "heat-capacity": "C",
-                  "resonance-fields": "fields"}
+                  "resonance-fields": "fields", "lines": "energy", "epr-spectrum": "signal"}
 
 
 def column_units(kind: str, columns: Mapping, stated: Mapping, table, options: Mapping) -> dict:
@@ -400,9 +480,10 @@ def option_specs(kind: str, columns: Mapping) -> list[Option]:
     taken = set(columns) | {k for k, a in _UNIT_OPTIONS.get(kind, {}).items() if a in columns}
     if "angle" in columns or "nx" in columns:
         taken.add("directions")
+    hidden = _HIDDEN | _KIND_HIDDEN.get(kind, set())
     out = [option(key, None if p.default is p.empty else p.default, p.default is p.empty)
            for key, p in inspect.signature(cls.__init__).parameters.items()
-           if key != "self" and key not in taken and key not in _HIDDEN
+           if key != "self" and key not in taken and key not in hidden
            and p.kind not in (p.VAR_POSITIONAL, p.VAR_KEYWORD)]
     return sorted(out, key=lambda o: not o.required)
 
@@ -460,6 +541,32 @@ def suggest_kind(table) -> tuple[str | None, str]:
     moment = having("emu", "emu/g", "mu_B", "A m^2/kg")
     molar = having("emu/mol", "m^3/mol", "mol/emu", "emuK/mol")
     temperature = having("K")
+    fields = having("Oe", "T", "mT", "G")
+    words = {n.lower(): n for n in (*table.columns, *table.text)}
+    if fields and not (temperature or moment or molar):
+        def values(name):
+            return table.columns[name][np.isfinite(table.columns[name])]
+
+        def steady(name):                      # one value throughout the file
+            v = values(name)
+            return not len(v) or np.ptp(v) <= 1e-3 * np.abs(v).max()
+
+        def frequency(name):                   # that of a sweep: one value of a spectrometer
+            return (units[name] in _EPR_BELOW and steady(name)
+                    and np.abs(values(name)).max() < _EPR_BELOW[units[name]])
+        position = having("cm^-1", "GHz", "THz", "nm", "nm_air")
+        names = _COLUMN_NAMES["signal"] + _COLUMN_NAMES["intensity"]
+        signal = next((n for n in table.columns
+                       if "".join(filter(str.isalpha, n.lower())) in names), None)
+        # a signal in a field that is swept, at one frequency, is a sweep; a signal in one
+        # field is a spectrum, which the light units below find
+        if signal and "assignment" not in words and not steady(fields[0]) \
+                and all(map(frequency, position)):
+            return "epr-spectrum", f"column {fields[0]!r} is a field and {signal!r} a signal"
+        if "assignment" in words or position and not (signal and steady(fields[0])):
+            return "lines", f"column {fields[0]!r} is a field beside line positions"
+    if "assignment" in words and having("cm^-1", "meV", "GHz", "THz", "nm", "nm_air"):
+        return "lines", "the file has a column of assignments"
     if heat and temperature:
         return "heat-capacity", f"column {heat[0]!r} is a heat capacity"
     if (moment or molar) and temperature:
@@ -515,7 +622,8 @@ def _by_name(columns: dict, table, notes: list) -> None:
         if argument == "sigma" and data:                 # dI beside I, dM beside M
             names = (*names, "d" + plain[data], plain[data] + "err", plain[data] + "error")
         used = set(columns.values())
-        found = [n for n, short in plain.items() if short in names and n not in used]
+        found = [n for n, short in plain.items() if short in names and n not in used
+                 and not (argument == "energy" and n == "e")]    # "e" is mostly the error
         if len(found) == 1:
             columns[argument] = found[0]
             notes.append(f"{argument}: {found[0]!r}, suggested by the name of the column")
@@ -537,7 +645,120 @@ def make_entry(doc: dict, folder: Path | None, path: str | Path, name: str, reci
         raise ValueError(str(error.args[0])) from None
     except OSError as error:
         raise ValueError(f"{Path(path).name}: {error.strerror or error}") from None
+    # a multiplet that the ion does not have would stop only the fit
+    named = [(key, value) for key in ("initial", "upper")
+             if isinstance(value := getattr(data, key, None), str)]
+    if named:
+        scheme = problem.hamiltonian.solve(problem._known(), k=problem.k)
+        for key, value in named:
+            try:
+                scheme.multiplet(value)
+            except ValueError as error:
+                raise ValueError(f"{name}: {error} ({key}=...)") from None
     return problem.data[-1], data
+
+
+# ---------------------------------------------------------------- the start of a project
+
+#: how a project starts -> its title
+STARTS = {"cif": "From a crystal structure (CIF)",
+          "parameters": "From published parameters",
+          "levels": "From observed levels"}
+
+
+def cif_sites(path: str | Path) -> tuple[list[tuple[str, str]], list[str]]:
+    """([(label, element) of every site of a CIF file], [labels that can hold a magnetic ion])."""
+    name = Path(path).name
+    try:
+        crystal = read_cif(path)
+    except (CIFError, OSError, KeyError) as error:
+        why = getattr(error, "strerror", None) or error
+        raise ValueError(f"cannot read {name} as a CIF file: {why}") from None
+    return [(s.label, s.element) for s in crystal.sites], candidate_sites(crystal)
+
+
+def _number(text: str, what: str) -> float:
+    try:
+        value = float(text.strip().replace("\u2212", "-"))
+    except ValueError:
+        raise ValueError(f"{what}: {text.strip()!r} is not a number; write decimals with a "
+                         "point") from None
+    if not math.isfinite(value):
+        raise ValueError(f"{what}: the number must be finite")
+    return value
+
+
+def _named_values(text: str, what: str, example: str) -> dict[str, float]:
+    """{name: number} from lines "B20 = -216", "B20: -216" or "B20 -216", also several on one
+    line with commas or semicolons between them."""
+    out = {}
+    for part in re.split(r"[,;\n]", text):
+        part = part.split("#")[0].strip()
+        if not part:
+            continue
+        found = re.fullmatch(r"([^\s=:]+)\s*(?:[=:]|\s)\s*(\S+)", part)
+        if not found:
+            raise ValueError(f"cannot read {part!r}: write one {what} as in {example!r}")
+        if found[1] in out:
+            raise ValueError(f"{found[1]} is given twice")
+        out[found[1]] = _number(found[2], found[1])
+    return out
+
+
+def _level_lines(text: str) -> dict | list:
+    """Levels from lines "multiplet: energies", as a problem file holds them; lines without
+    "multiplet:" form one list."""
+    parsed: dict = {"levels": {}}
+    for number, raw in enumerate(text.splitlines(), 1):
+        line = raw.split("#")[0].strip()
+        if not line:
+            continue
+        try:
+            io._level_line(line if ":" in line else f": {line}", parsed)
+        except ValueError as error:
+            raise ValueError(f"line {number}: {error}") from None
+    levels = parsed["levels"]
+    if "" in levels and len(levels) > 1:
+        raise ValueError("either every line names its multiplet (\"2F7/2: 0 231\"), or none does")
+    return levels[""] if "" in levels else levels
+
+
+def start_project(how: str, values: Mapping[str, str]) -> Prepared:
+    """:mod:`starkfield.prepare` from what was typed: how is "cif" (file, site, ion, charges,
+    rmax), "parameters" (ion, convention, unit, basis, group, text) or "levels" (ion, unit,
+    group, text). Nothing that the publication states is guessed: ion, convention and unit must
+    be chosen."""
+    got = {k: str(v or "").strip() for k, v in values.items()}
+
+    def need(key: str, sentence_: str) -> str:
+        if not got.get(key):
+            raise ValueError(sentence_)
+        return got[key]
+
+    if how == "cif":
+        path = need("file", "choose the CIF file")
+        charges = _named_values(got.get("charges", ""), "charge", "O = -2")
+        rmax = _number(got["rmax"], "Largest ligand distance") if got.get("rmax") else None
+        try:
+            return prepare.from_cif(path, got.get("site") or None, got.get("ion") or None,
+                                    charges=charges or None, rmax=rmax)
+        except OSError as error:
+            raise ValueError(f"{Path(path).name}: {error.strerror or error}") from None
+    ion = need("ion", "choose the ion")
+    unit = need("unit", "choose the unit of the published values" if how == "parameters"
+                else "choose the unit of the levels")
+    group = got.get("group") or None
+    if how == "parameters":
+        convention = need("convention", "choose the convention of the published values: the "
+                          "paper states it")
+        params = _named_values(need("text", "type the parameters, one per line"), "parameter",
+                               "B20 = -216")
+        return prepare.from_parameters(ion, params, convention=convention, unit=unit, group=group,
+                                       basis=got.get("basis") or "full")
+    if how == "levels":
+        levels = _level_lines(need("text", "type the observed levels, one multiplet per line"))
+        return prepare.from_levels(ion, levels, group=group, unit=unit)
+    raise ValueError(f"unknown way to start a project {how!r}")
 
 
 # ---------------------------------------------------------------- repeating a fit
@@ -628,6 +849,47 @@ class Session:
         self.result_options: dict = {}
         self.progress: tuple | None = None
         self.fit_error = ""
+        self._start_notes: list[str] = []
+        self._start_site: tuple = (None, None)
+
+    # ------------------------------------------------------------ the start
+    def start(self, prepared: Prepared) -> None:
+        """A new project from :func:`start_project`: a blank one, and what was prepared as one
+        step of undo."""
+        doc = prepared.problem.to_dict()
+        self._reset(new_document("optical"), None)
+
+        def change(current, off):
+            current.clear()
+            current.update(copy.deepcopy(doc))
+        if not self.edit(change):                   # the same as the blank one
+            self.changed()
+        self._start_notes = list(prepared.notes)
+        self._start_site = self.doc.get("ion"), self.doc.get("group")
+
+    @property
+    def start_notes(self) -> list[str]:
+        """What was assumed when the project started from a structure, a published set or
+        levels. The sentences are kept while the program runs; gone when that step is undone. Of
+        a start from a structure the project file names the model (its citation), so what that
+        model is stays said after the project is opened again."""
+        if self.start_notes_kept:
+            notes = list(self._start_notes)
+            if (self.doc.get("ion"), self.doc.get("group")) != self._start_site:
+                was = ", ".join(v for v in self._start_site if v)
+                notes.insert(0, f"These notes were written at the start, for {was}; the ion or "
+                                "the point group has changed since.")
+            return notes
+        source = str(self.doc.get("citation") or "")
+        if not source.startswith("start: point charges of "):
+            return []
+        return [f"This project was started from {source.split(';')[0][7:]}. Values taken from "
+                "that point-charge model are an estimate, not a result."]
+
+    @property
+    def start_notes_kept(self) -> bool:
+        """Are there notes of a start that only this run of the program holds?"""
+        return bool(self._start_notes and self._undo)
 
     # ------------------------------------------------------------ files
     @property
@@ -744,6 +1006,8 @@ class Session:
             raise ValueError(str(error.args[0])) from None
         if (doc, off) == (self.doc, self.off):
             return False
+        if not self._undo:                  # the start was undone and something else is done
+            self._start_notes = []
         self._undo.append((self.doc, self.off))
         del self._undo[:-200]
         self._redo.clear()
@@ -998,24 +1262,14 @@ class Session:
             raise ValueError("these levels hold g values, which the line form cannot express: "
                              "edit the project file, or remove the g values there")
         factor = unit_factor(unit, "cm^-1")
-        parsed: dict = {"levels": {}}
-        for number, raw in enumerate(text.splitlines(), 1):
-            line = raw.split("#")[0].strip()
-            if not line:
-                continue
-            try:
-                io._level_line(line if ":" in line else f": {line}", parsed)
-            except ValueError as error:
-                raise ValueError(f"line {number}: {error}") from None
-        levels = parsed["levels"]
-        if "" in levels and len(levels) > 1:
-            raise ValueError("either every line names its multiplet (\"2F7/2: 0 231\"), or none "
-                             "does")
-        scaled = {label: [io._scaled_level(v, factor) for v in group]
-                  for label, group in levels.items()}
+        levels = _level_lines(text)
+        if isinstance(levels, list):
+            new = [io._scaled_level(v, factor) for v in levels]
+        else:
+            new = {label: [io._scaled_level(v, factor) for v in group]
+                   for label, group in levels.items()}
 
         def change(doc, off):
-            new = scaled.get("", []) if "" in scaled else scaled
             if unit == "cm^-1" or not _same_levels(doc.get("levels") or {}, new):
                 doc["levels"] = new
         self.edit(change)
@@ -1139,12 +1393,13 @@ class Session:
         plot lies in [low, high], in the units of their column."""
         loaded = self.load(name)
         if loaded.data is None:
-            raise ValueError(f"the data set cannot be read: {loaded.error}")
+            raise ValueError(f"the data set cannot be read: {in_window(loaded.error)}")
         data = loaded.data
         x = plot_series(data)["x"]
         columns = self.entry(name)["recipe"]["columns"]
         argument = {"magnetization": "B" if np.array_equal(x, getattr(data, "B", None)) else "T",
-                    "susceptibility": "T", "heat-capacity": "T"}.get(data.kind, "energy")
+                    "susceptibility": "T", "heat-capacity": "T",
+                    "epr-spectrum": "fields"}.get(data.kind, "energy")
         names = columns.get(argument)
         names = names if isinstance(names, list) else [names]
         column = next((n for n in names if n in loaded.table.columns), None)
@@ -1205,7 +1460,7 @@ class Session:
         for name in self.names:
             found = self.loaded(name)
             if found is not None and found.error:
-                out.append(f"Data set {name}: {found.error}")
+                out.append(f"Data set {name}: {in_window(found.error)}")
         return out
 
     def _fingerprint(self) -> str:
@@ -1392,7 +1647,7 @@ class Session:
         elif self.stale:
             out["result"] = ("warn", "out of date: run again")
         elif (kind := claim(self.result)[0]) in ("failed", "open", "several"):
-            out["result"] = ("warn", {"failed": "no acceptable fit", "open": "not all parameters "
+            out["result"] = ("warn", {"failed": no_fit(self.result), "open": "not all parameters "
                              "are determined", "several": "several solutions fit the data"}[kind])
         elif self.result.misfit:
             out["result"] = ("warn", "the model misses data: errors enlarged")
@@ -1500,6 +1755,13 @@ def claim(result) -> tuple[str, str]:
     return result.state or "", text
 
 
+def no_fit(result) -> str:
+    """Why a "failed" result has no error bars: the clock alone can have stopped it, and then
+    nothing is known about the model."""
+    return ("not finished: stopped by the time limit" if getattr(result, "stopped", False)
+            else STATES["failed"][0])
+
+
 def tone(result) -> tuple[str, str]:
     """(colour role, icon) of the claim: "error", "warn" or "info"; a misfit is a warning. No icon
     for a state that is not in STATES: its sentence says what it is."""
@@ -1586,18 +1848,46 @@ def _same_levels(old, new) -> bool:
 
 _KIND_AXIS = {"optical-spectrum": "energy (cm^-1)", "neutron-spectrum": "energy transfer (meV)",
               "magnetization": "B (T)", "susceptibility": "T (K)", "heat-capacity": "T (K)",
-              "g-values": "datum", "resonance-fields": "datum"}
+              "g-values": "datum", "resonance-fields": "datum", "epr-spectrum": "field (T)"}
+
+
+def direction_text(direction) -> str:
+    """"B along z" or "B along (1, 1, 0)/|...|": the direction of the field of a line."""
+    named = {(1, 0, 0): "x", (0, 1, 0): "y", (0, 0, 1): "z"}
+    key = tuple(round(float(v), 6) + 0.0 for v in direction)
+    return f"B along {named.get(key) or '(' + ', '.join(f'{v:.3g}' for v in key) + ')'}"
+
+
+def line_groups(data) -> tuple[np.ndarray, list[str]]:
+    """(number of the group of each observed line, name of each group) of a set of lines: the
+    lines in zero field, and one group for each direction of the field."""
+    group = np.zeros(len(data), int)
+    names_ = ["zero field"] if np.any(data.B == 0) else []
+    if np.any(data.B):
+        seen = {}
+        for row in np.flatnonzero(data.B):
+            key = tuple(data.directions[row].round(9) + 0.0)
+            if key not in seen:
+                seen[key] = len(names_)
+                names_.append(direction_text(key))
+            group[row] = seen[key]
+    return group, names_
 
 
 def plot_series(data) -> dict:
     """What a data set looks like on a plot: x, y, sigma (None if it is to be estimated), group
     (curve number by temperature, or zeros), xlabel, ylabel. In the units of the data; the axis
-    in cm^-1, meV, T or K."""
+    in cm^-1, meV, T or K.
+
+    A set of lines has one datum per line: against the field if a line was observed in one, else
+    against its number. "labels" then names the groups, and "marks" asks for a mark at each
+    calculated position."""
     y = np.asarray(data.to_data(data.y), float)
     n = len(y)
     x = np.arange(n, dtype=float) if data.axis is None else np.asarray(data.axis, float)
     group, group_name = np.zeros(n), ""
     xlabel = _KIND_AXIS.get(data.kind, "x" if data.axis is not None else "datum")
+    more = {}
     if data.kind == "magnetization":
         if np.ptp(data.B) == 0 and np.ptp(data.T) > 0:
             x, xlabel = data.T, "T (K)"
@@ -1606,10 +1896,16 @@ def plot_series(data) -> dict:
     unit = getattr(data, "units", {}).get("y", "")
     name = {"magnetization": "M", "susceptibility": "susceptibility", "heat-capacity": "C",
             "optical-spectrum": "signal", "neutron-spectrum": "intensity", "g-values": "|g|",
-            "resonance-fields": "resonance field"}.get(data.kind, "value")
+            "resonance-fields": "resonance field", "epr-spectrum": "signal",
+            "lines": "position"}.get(data.kind, "value")     # short: it stands beside a low plot
+    if data.kind == "lines":
+        unit = data.unit
+        group, labels = line_groups(data)
+        x, xlabel = (data.B, "B (T)") if np.any(data.B) else (np.arange(1.0, n + 1), "line")
+        more = {"labels": dict(enumerate(labels)), "marks": True}
     return {"x": x, "y": y, "group": group, "group_name": group_name, "xlabel": xlabel,
             "ylabel": f"{name} ({unit})" if unit else name,
-            "sigma": np.asarray(data.shape / data.factor) if data.known else None}
+            "sigma": np.asarray(data.shape / data.factor) if data.known else None} | more
 
 
 def fit_series(result, name: str) -> dict | None:
@@ -1625,13 +1921,18 @@ def fit_series(result, name: str) -> dict | None:
             "residual": (observed - calculated) / sigma}
 
 
-def model_lines(result, name: str) -> list[tuple[np.ndarray, np.ndarray]]:
-    """The calculated curve of a data set on a fine grid, [(x, y)]: one line for each curve of the
-    set and each stretch of its data, where a new stretch begins at a step of the axis of more than
-    three times the median step. A stretch of one point is that point alone. Empty for a set
-    without an abscissa. x and y are those of :func:`plot_series`."""
+def model_lines(result, name: str) -> list[tuple[np.ndarray, np.ndarray, int | None]]:
+    """The calculated curve of a data set on a fine grid, [(x, y, group)]: one line for each curve
+    of the set and each stretch of its data, where a new stretch begins at a step of the axis of
+    more than three times the median step. A stretch of one point is that point alone. Empty for a
+    set without an abscissa. x and y are those of :func:`plot_series`; group is that of
+    :func:`line_groups` for the curve of a set of lines, else None."""
     data = next((s for s in result.problem.data if s.name == name), None)
-    if data is None or data.axis is None or name not in result.curves():
+    if data is None or name not in result.curves():
+        return []
+    if data.kind == "lines":
+        return _line_curves(result, data)
+    if data.axis is None:
         return []
     shown = plot_series(data)["x"]
     against_t = data.kind == "magnetization" and np.ptp(data.B) == 0 and np.ptp(data.T) > 0
@@ -1652,7 +1953,140 @@ def model_lines(result, name: str) -> list[tuple[np.ndarray, np.ndarray]]:
         grids = [np.linspace(s[0], s[-1], int(np.ceil((s[-1] - s[0]) / fine)) + 1)
                  for s in stretches]
         values = result.curve(name, np.concatenate(grids), number)
-        out += zip(grids, np.split(values, np.cumsum([len(g) for g in grids])[:-1]))
+        out += [(g, v, None) for g, v in
+                zip(grids, np.split(values, np.cumsum([len(g) for g in grids])[:-1]))]
+    return out
+
+
+def curve_failure(error: BaseException) -> str:
+    """One sentence for a calculated curve that raised ``error``: with its words if the package
+    raised it as a ValueError of its own, else only that it failed."""
+    trace = error.__traceback__
+    while trace is not None and trace.tb_next is not None:
+        trace = trace.tb_next
+    said = "The calculated curve could not be drawn"
+    if isinstance(error, ValueError) and trace is not None:
+        code = trace.tb_frame.f_code.co_filename
+        ours = Path(code).is_relative_to(Path(__file__).parents[1])
+        if ours and linecache.getline(code, trace.tb_lineno).lstrip().startswith("raise "):
+            said += f": {str(error).rstrip('. ')}"
+    return said
+
+
+#: points of a calculated line against the field
+_LINE_POINTS = 121
+
+
+def _line_states(result, data) -> tuple[np.ndarray, np.ndarray]:
+    """(the two states that each line is compared with, the level of each state). In a field a
+    state is its place in the order of the energies; in zero field it is a level."""
+    model = result.problem.model(result.x)
+    fitted = copy.copy(data)
+    fitted.held = None
+    fitted.curve(model, result.problem.own_values(result.x))
+    degeneracy = model.scheme.degeneracy
+    return fitted.last, np.repeat(np.arange(len(degeneracy)), degeneracy)
+
+
+def _line_curves(result, data) -> list[tuple[np.ndarray, np.ndarray, int]]:
+    """[(B in T, position in the unit of the data, group)]: against the field, one curve for each
+    pair of states that an observed line is compared with and each direction. A state is named by
+    its place in the order of the energies, as the fit names it, so a curve bends where states
+    cross. Empty for lines in zero field. The package calculates: the pairs of the fit are held
+    and the set is evaluated on a grid of fields."""
+    if not np.any(data.B):
+        return []
+    values = result.problem.own_values(result.x)
+    pairs, _ = _line_states(result, data)
+    group, _ = line_groups(data)
+    grids, held, rows, groups = [], [], [], []
+    for number in np.unique(group[data.B > 0]):
+        mine = np.flatnonzero((group == number) & (data.B > 0))
+        top = data.B[mine].max()
+        grid = np.linspace(top / _LINE_POINTS, top, _LINE_POINTS)    # not 0: other numbering
+        for pair in dict.fromkeys(map(tuple, pairs[mine])):
+            grids.append(grid)
+            held.append(np.tile(pair, (len(grid), 1)))
+            rows.append(np.full(len(grid), mine[0]))
+            groups.append(int(number))
+    at = np.concatenate(rows)
+    on = copy.copy(data)
+    for attribute in data._per_datum:
+        if (value := getattr(data, attribute, None)) is not None:
+            setattr(on, attribute, value[at])
+    on.B = np.concatenate(grids)
+    on.held = np.concatenate(held)
+    # the states of the fit, so the same basis: Lines takes its size from the largest line
+    # position and the highest assigned level, which the first line of a direction need not have
+    # (a line assigned within an upper multiplet would be missing from a smaller basis)
+    on.y = np.full(len(at), data.y.max())
+    on.assigned = np.full((len(at), 2), data.assigned.max())
+    positions = on.to_data(on.curve(result.problem.model(result.x), values).offset)
+    return list(zip(grids, np.split(positions, np.cumsum([len(g) for g in grids])[:-1]), groups))
+
+
+def line_table(result, name: str) -> list[dict]:
+    """One entry per observed line of a set of lines: {"line": its number from 1, "B": T,
+    "direction": of the field or "", "observed", "sigma", "calculated" (unit of the data),
+    "levels": (initial, final) numbers of the calculated line it is compared with, "states": the
+    same as text, in a field with a, b, ... for the states of a level in the order of their
+    energies, "given": True if the file assigns them}."""
+    data = next(s for s in result.problem.data if s.name == name)
+    curve = result.curves()[name]
+    pairs, level = _line_states(result, data)
+
+    def state_name(place: int) -> str:
+        same = np.flatnonzero(level == level[place])
+        letter = "abcdefghijklmnopqrstuvwxyz"[place - same[0]] if len(same) > 1 else ""
+        return f"{level[place]}{letter}"
+    out = []
+    for i, (_, a, b) in enumerate(curve["lines"]):
+        states = tuple(map(state_name, pairs[i])) if data.B[i] else (str(a), str(b))
+        out.append({"line": i + 1, "B": float(data.B[i]),
+                    "direction": direction_text(data.directions[i])[len("B along "):]
+                    if data.B[i] else "",
+                    "observed": float(curve["observed"][i]), "sigma": float(curve["sigma"][i]),
+                    "calculated": float(curve["calculated"][i]), "levels": (a, b),
+                    "states": states, "given": bool(data.assigned[i, 0] >= 0)})
+    return out
+
+
+def chi2_notes(result) -> list[str]:
+    """What the chi2 of one data set cannot say: chi2/dof of the whole fit, and the sets with
+    fewer than three points per free parameter. A set whose sigma is estimated is not named:
+    its chi2 tests nothing, as its note says."""
+    if getattr(result, "stopped", False):
+        return ["The time limit ended the fit before a minimum was reached: \u03c7\u00b2 says "
+                "nothing about the model yet."]
+    if result.dof <= 0:
+        return ["The fit has as many parameters as data, or more: nothing tests it."]
+    out = []
+    estimated = {name for name in result.sets if (result.sigmas or {}).get(name, (0, False))[1]}
+    if len(estimated) < len(result.sets):
+        out.append(f"Whole fit: \u03c7\u00b2/dof = {chi2_text(result.chi2 / result.dof, 3)} "
+                   f"with {result.dof} degrees of freedom.")
+    free = len(result.free)
+    if few := [f"{name} ({n})" for name, (_, n) in result.sets.items()
+               if n < 3 * free and name not in estimated]:
+        out.append(f"Fewer than three points per free parameter ({free} free): {', '.join(few)}. "
+                   "For such a set \u03c7\u00b2 per point is a weak test of the parameters, but a "
+                   "large value still means that the model misses that set.")
+    return out
+
+
+def set_chi2(result) -> list[dict]:
+    """chi2 of each data set, so that many easy points cannot hide one bad set: {"name",
+    "points", "chi2", "per_point" (None where sigma is estimated: chi2 then tests nothing),
+    "note"}."""
+    sigmas, misfit = result.sigmas or {}, result.misfit or {}
+    out = []
+    for name, (chi2, points) in result.sets.items():
+        estimated = sigmas.get(name, (0, False))[1]
+        note = [text for text, on in (("the model misses it", name in misfit),
+                                      ("sigma estimated: chi2 tests nothing", estimated)) if on]
+        out.append({"name": name, "points": int(points), "chi2": float(chi2),
+                    "per_point": None if estimated or not points else float(chi2) / points,
+                    "note": "; ".join(note)})
     return out
 
 
@@ -1691,7 +2125,7 @@ def parameter_results(result) -> list[dict]:
         error = errors[name]
         note = ""
         if failed:
-            error, note = None, "no acceptable fit"
+            error, note = None, no_fit(result)
         elif not np.isfinite(error):
             error = None
             if name in result.optimality.active:
