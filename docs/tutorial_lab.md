@@ -208,6 +208,24 @@ print(Recipe.load("our_torque", project=".").title, find("run7.tq", project=".")
 Torque magnetometer: chi_c - chi_a ['our_torque']
 ```
 
+The shipped recipes (`starkfield recipe show NAME` prints what each assumes and asks):
+
+| recipe | for which file | give per file |
+|---|---|---|
+| `absorption` | absorbance against wavelength | T, medium |
+| `emission` | emission spectrum against wavelength | T, medium, upper |
+| `peak_list` | observed lines in zero field, one per row | T |
+| `zeeman_lines` | observed lines with field and direction | T; direction if no column has it |
+| `epr_spectrum` | one field sweep (Bruker, or field and intensity) | T; frequency if not in the file; direction for a crystal |
+| `epr_fields` | resonance fields against angle | frequency, T, at_0, at_90 |
+| `neutron_cut` | table of Q, E, I, dI | Q_min, Q_max, E_step, T, Ei |
+| `nxspe_cut` | NXspe or SPE powder map | Q_min, Q_max, E_step, T; for SPE detectors, Ei |
+| `triple_axis` | constant-Q scan (ILL, SPICE, ICE) | T, Q; energy_unit if not in the file |
+| `qd_mh` | MultiVu M(H) | mass, molar_mass, ions |
+| `qd_mt` | MultiVu M(T) as M/H | mass, molar_mass, ions |
+| `qd_inverse_chi` | MultiVu M(T) as 1/chi or chi(T), diamagnetism subtracted | mass, molar_mass, ions, chi0, quantity |
+| `qd_hc` | PPMS heat capacity | ions; mass and molar_mass if per sample |
+
 For files that starkfield reads already, no code is needed. To try it, we make a magnetisation file
 as a Quantum Design MPMS3 writes it (simulated again: M(H) at 2 K of 12.3 mg with 400 g/mol) and a
 project file that will use the recipe made below:

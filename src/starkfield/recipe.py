@@ -25,6 +25,10 @@ Values of steps and options may be written as
 ``"column:NAME"``  the value of a column that is constant, ``"range:NAME"`` its [smallest, largest],
 ``"file:PATH"``    a file, relative to the project file (without a project: to the data file).
 
+A list of names that holds "" may be absent from the file. Under "units", "@arg" stands for the
+column taken for arg (with "ask?:NAME": given per file if the file states no unit). A chi made by
+the step susceptibility is turned into 1/chi by the option quantity = "inverse".
+
 ``columns`` takes ``sigma`` for a column of standard deviations; steps that change the data change
 it too. Its unit must be that of the data. A point with a sigma of 0 or less has no usable weight
 and is left out, with a note. Without ``sigma`` it is estimated from the residuals of the fit.
@@ -55,6 +59,7 @@ import numpy as np
 from . import _steps
 from ._steps import TESLA, canonical, copy_table, step, steps
 from .export import replacing
+from .field import unit_factor
 from .fit.datasets import DataSet, kinds
 from .readers import Table, detect, read, read_all
 
@@ -231,9 +236,14 @@ _MEANING = {
     "Q_max": "largest |Q| of the cut in 1/angstrom", "E_step": "width of the energy bins in meV",
     "frequency": "microwave frequency in GHz", "kind": "absorption or emission",
     "direction": "direction of the field: x, y or z",
-    "upper": "for emission, the emitting multiplet", "Q": "|Q| of the measurement in 1/angstrom",
+    "upper": "for emission, the emitting multiplet, e.g. 2F5/2",
+    "Q": "|Q| of the measurement in 1/angstrom",
     "x_min": "smallest x of the range to keep", "x_max": "largest x of the range to keep",
     "angle_min": "smallest angle to keep", "angle_max": "largest angle to keep",
+    "chi0": "diamagnetic susceptibility to subtract, emu/mol of magnetic ion (negative; 0 for none)",
+    "quantity": "chi, or inverse for 1/chi",
+    "at_0": "direction of the field at angle 0: x, y or z",
+    "at_90": "direction of the field at 90 degrees: x, y or z",
 }
 
 
@@ -327,6 +337,160 @@ def _assumed(kind: str, args: Mapping, done: set) -> list[str]:
     if kind == "g-values" and "level" not in args:
         out.append("the g values are those of the lowest level")
     return out
+
+
+# ---------------------------------------------------------------- what a file holds besides
+
+#: units of a magnetic field: a column in one of them is not left out without a word
+_FIELD_UNITS = {*TESLA, "A/m", "kA/m", "uT", "µT", "kG", "kOe"}
+#: words that mark a column of errors
+#: what a field column without a unit is called
+_FIELD_NAMES = {"field", "h", "b", "b0", "hext", "bext", "appliedfield", "magneticfield"}
+_ERROR_WORDS = {"err", "error", "errors", "errorbar", "bar", "std", "stderr", "uncertainty",
+                "sigma"}
+
+
+def _is_error(name: str, unit: str, fitted: str, fitted_unit: str, argument: str) -> bool:
+    """Does the column hold the errors of the fitted quantity (column ``fitted``, argument
+    ``argument``)? Its own name or unit tells; "error", "std" and the like say no quantity and
+    count as such."""
+    def stem(text: str) -> str:
+        return "".join(w for w in re.findall(r"[a-z]+", text.lower()) if w not in _ERROR_WORDS)
+    own = {"energy": ("energy", "position", "wavenumber", "wavelength", "frequency"),
+           "signal": ("signal", "intensity", "counts"),
+           "intensity": ("intensity", "signal", "counts"),
+           "fields": ("field", "bres")}.get(argument, (argument.lower(),))
+    quantities = {stem(fitted), argument.lower(), *own}
+    short = {"energy": "e", "intensity": "i", "signal": "i", "fields": "b"}.get(argument)
+    words = set(re.findall(r"[a-z]+", name.lower()))
+    if not words & (_ERROR_WORDS - {"bar"}):
+        return "".join(re.findall(r"[a-z]+", name.lower())) in {
+            f"d{q}" for q in [*quantities, short] if q}
+    rest = stem(name)
+    if unit and fitted_unit and unit != fitted_unit:
+        return False
+    return rest in {"", "standard", "fit", "value", *quantities} or bool(unit and unit == fitted_unit
+                                                                        and rest != "field")
+
+
+def _ignored(value) -> list[str]:
+    """The names of ``ignore``: one, several separated by commas, or a list."""
+    if value in (None, ""):
+        return []
+    return [str(n).strip() for n in (value if isinstance(value, list) else str(value).split(","))]
+
+
+def _axis(value):
+    """A direction as it is written: x, y or z in either case, or "[0 0 1]"."""
+    if not isinstance(value, str) or not value.strip() or value.startswith("ask"):
+        return value
+    text = value.strip()
+    if text.lower() in ("x", "y", "z"):
+        return text.lower()
+    if text[0] in "[(" and text[-1] in "])":
+        try:
+            numbers = [float(w) for w in re.split(r"[,;\s]+", text[1:-1].strip())]
+        except ValueError:
+            numbers = []
+        if len(numbers) == 3 and all(map(math.isfinite, numbers)) and any(numbers):
+            return numbers
+    why = (" a, b and c are not axes of the frame of the crystal field (that frame depends on "
+           "the site)." if text.lower().strip("[]() ") in ("a", "b", "c") else "")
+    raise ValueError(f"cannot read the direction {value!r}:{why} Write x, y, z or a vector of "
+                     "three numbers in that frame, such as [0 0 1]")
+
+
+def _yes(value, name: str) -> bool:
+    word = str(value).strip().lower()
+    if word in ("yes", "true", "1", "1.0"):
+        return True
+    if word in ("no", "false", "0", "0.0"):
+        return False
+    raise ValueError(f"{name} is yes or no, not {value!r}")
+
+
+def _fixed_energy(table: Table) -> str | None:
+    """"Ei" or "Ef": what a triple-axis file says was held fixed; None if it does not say."""
+    if table.format not in ("ill-tas", "spice", "nist-ice"):
+        return None
+    if words := str(table.meta.get("FixedE", "")).split():                       # NIST ICE
+        return words[0] if words[0] in ("Ei", "Ef") else None
+    if found := re.search(r"\bFX=\s*([12])", str(table.meta.get("PARAM", ""))):  # ILL
+        return "Ei" if found[1] == "1" else "Ef"
+    columns = {n.lower(): v for n, v in table.columns.items()}
+    if "ei" in columns and "ef" in columns:
+        moves = {n: np.ptp(columns[n]) > 0.01 * abs(columns[n].mean()) for n in ("ei", "ef")}
+        if moves["ei"] != moves["ef"]:
+            return "Ef" if moves["ei"] else "Ei"
+    return None
+
+
+#: columns of a scan that say what moved instead of the energy
+_Q_NAMES = {"h", "k", "l", "qh", "qk", "ql", "q", "qx", "qy", "qz"}
+_T_NAMES = {"temp", "tt", "trt", "tvti", "tsample", "temperature"}
+
+
+def _neutron(args: dict, said, table: Table, columns: Mapping, history: list) -> None:
+    """A neutron scan: monitor, a scan that is not in energy, fixed energy, ki/kf, unit of Ei."""
+    energy, unit = args["energy"], args.get("unit", "meV")
+    name = columns.get("energy")
+    if len(energy) and np.ptp(energy) * unit_factor(unit, "meV") <= 0.011:     # rounding
+        moving = [n for n, v in table.columns.items()
+                  if (n.lower() in _Q_NAMES and np.ptp(v) > 0.01)
+                  or (n.lower() in _T_NAMES and np.ptp(v) > max(0.5, 0.02 * abs(v.mean())))]
+        if moving:
+            raise ValueError(f"column {name!r} stays at {energy.mean():g} {unit} while "
+                             f"{', '.join(moving)} changes: this is not a scan in energy "
+                             "transfer, which a spectrum needs")
+    if "_monitor" in columns:
+        monitor = table.columns[columns["_monitor"]]
+        if not np.all(monitor > 0):
+            raise ValueError(f"column {columns['_monitor']!r} (the monitor) is 0 or missing in "
+                             "some rows: leave them out")
+        if np.ptp(monitor) > 0:
+            factor = monitor.mean() / monitor
+            args["intensity"] = args["intensity"] * factor
+            if "sigma" in args:
+                args["sigma"] = args["sigma"] * factor
+            history.append(f"counts divided by the monitor {columns['_monitor']!r} (it runs from "
+                           f"{monitor.min():g} to {monitor.max():g}), times its mean")
+    fixed = _fixed_energy(table)
+    if fixed == "Ef" and "Ei" in args:
+        raise ValueError("the file says that the final energy was held fixed: leave Ei out (a "
+                         "scan against the monitor then needs no factor kf/ki)")
+    if fixed == "Ei":
+        if "Ei" not in args:
+            raise ValueError("the file says that the incident energy was held fixed: give Ei= in "
+                             "meV, so that the factor kf/ki is applied (the change of the "
+                             "analyser's acceptance with kf is not: correct the counts for it)")
+        history.append("fixed incident energy: the change of the analyser's acceptance with kf "
+                       "is not corrected")
+    if "Ei" not in args:
+        return
+    flag = table.meta.get("NXSPE_info/ki_over_kf_scaling")
+    corrected = None if flag is None else _yes(flag, "ki_over_kf_scaling of the file")
+    if said not in (None, "from-file"):
+        stated = _yes(said, "ki_over_kf")
+        if corrected is not None and stated != corrected:
+            raise ValueError(f"ki_over_kf={said} contradicts the file, which says that its "
+                             f"intensities are{'' if corrected else ' not'} multiplied by ki/kf: "
+                             "leave ki_over_kf out")
+        corrected = stated
+    if corrected is None and said == "from-file":
+        raise ValueError("the file does not say whether its intensities have been multiplied by "
+                         "ki/kf already (Mantid's reductions do that unless told not to): give "
+                         "ki_over_kf=yes or ki_over_kf=no")
+    if corrected:
+        del args["Ei"]
+        history.append("the intensities are already multiplied by ki/kf: the model leaves that "
+                       "factor out")
+        return
+    history.append("the intensities are taken as not multiplied by ki/kf: the model has the "
+                   "factor kf/ki")
+    if unit != "meV":
+        args["Ei"] = args["Ei"] / unit_factor(unit, "meV")
+        history.append(f"Ei turned from meV into {unit}, the unit of the energies: "
+                       f"{args['Ei']:.6g}")
 
 
 # ---------------------------------------------------------------- the recipe
@@ -595,11 +759,19 @@ class Recipe:
         try:
             table = read(path, self.format, self.part, **_walk(self.reader, lambda s: (
                 str(folder / s[5:]) if s.startswith("file:") else s)))
+        except OSError as error:                        # e.g. the .phx file is not there
+            raise ValueError(f"{path.name}: {error.strerror or error}: "
+                             f"{error.filename or ''}") from None
         except TypeError as error:
+            if {"ei", "detectors"} & set(self.reader) and "nxspe" in detect(path):
+                raise ValueError(f"{path.name}: an NXspe file holds its detector angles and its "
+                                 "incident energy: leave out detectors and Ei") from None
             raise ValueError(f"{path.name}: the reader does not take these options ({error})"
                              ) from None
         table = copy_table(table)
         for name, unit in self.units.items():
+            if name.startswith("@"):                    # needs the columns: see _run
+                continue
             said = canonical(table.units.get(name, ""))
             _steps._values(table, name)
             refines = said == "nm" and canonical(unit) == "nm_air"
@@ -613,9 +785,20 @@ class Recipe:
     def _columns(self, table: Table, must: bool) -> dict[str, str]:
         """{argument: column that is there}; with ``must``, every argument needs one."""
         out = {}
+        ignored = _ignored(self.options.get("ignore"))
         for arg, names in self.columns.items():
             names = names if isinstance(names, list) else [names]
-            present = [n for n in names if n in table.columns or n in table.text]
+            there = [n for n in names if n in table.columns or n in table.text]
+            present = [n for n in there if n not in ignored]
+            if arg == "_monitor":                      # a monitor of zeros is not in use
+                present = [n for n in present if n in table.columns
+                           and np.any(np.nan_to_num(table.columns[n]))]
+            if there and not present:
+                if arg != "_monitor" and "" not in names and arg != "sigma":
+                    raise ValueError(f"ignore={there[0]}: the recipe needs that column (for "
+                                     f"{arg.lstrip('_')}), so it cannot be left out")
+                if arg == "_monitor" or ignored:
+                    continue
             # of several names, one that holds values: MultiVu keeps empty columns
             found = [n for n in present if n in table.text
                      or np.isfinite(table.columns[n]).any()] or present
@@ -626,10 +809,13 @@ class Recipe:
                 raise ValueError(f"the recipe has no column for {arg!r} yet (\"?\"): write the "
                                  f"name of one under columns. The file has: {has}. The recipe's "
                                  "description says why none was proposed")
-            elif must:
+            elif must and "" not in names:
+                hint = (" For Q give, for an SPE file, detectors=file:NAME.phx (its detector "
+                        "angles) and Ei=; for an NXspe file, geometry=direct."
+                        if arg == "_Q" and table.format in ("nxspe", "isis-spe") else "")
                 raise ValueError(f"no column {' or '.join(map(repr, names))} for {arg!r}; the "
                                  f"file has: {has}. 'starkfield recipe new FILE --kind "
-                                 f"{self.kind}' starts a recipe for this file")
+                                 f"{self.kind}' starts a recipe for this file.{hint}")
         return out
 
     def _run(self, path: Path, folder: Path):
@@ -637,6 +823,22 @@ class Recipe:
         recipe = self._complete()
         table = recipe.read(path, folder)
         first = recipe._columns(table, False)
+        if table.format == "ill-tas" and "EN" in table.units:            # "UN=THZ", "UN=MEV"
+            table.units["EN"] = {"mev": "meV", "thz": "THz"}.get(table.units["EN"].lower(),
+                                                                 table.units["EN"])
+        for key, unit in self.units.items():                # "@arg": the column taken for arg
+            if not (key.startswith("@") and (name := first.get(key[1:])) in table.columns):
+                continue
+            said, ask = canonical(table.units[name]), str(unit).removeprefix("ask?:")
+            given = not str(unit).startswith("ask?:")
+            if given and said and said != canonical(unit) and (said, canonical(unit)) != ("nm", "nm_air"):
+                raise ValueError(f"{path.name}: the file says column {name!r} is in {said!r}, not "
+                                 f"{unit!r}: leave {key[1:]}_unit out")
+            if given:
+                table.units[name] = unit
+            elif not said:
+                raise ValueError(f"{path.name}: the file states no unit for column {name!r}: give "
+                                 f"{ask}=... (the unit it is in, e.g. meV, cm^-1 or nm)")
         sigma, y = first.get("sigma"), first.get(_KINDS[self.kind].y if self.kind in _KINDS
                                                   else getattr(_class(self.kind), "recipe_y", ""))
         table.meta["_errors"] = {y: sigma} if sigma and y else {}
@@ -645,6 +847,7 @@ class Recipe:
         if sigma and y and y in table.columns:
             _steps._error_of(table, y)                  # its unit, before a step changes it
         yield "read", table
+        ions = None
         known = steps()
         for i, entry in enumerate(recipe.steps, 1):
             where = f"step {i} ({entry['step']})"
@@ -657,6 +860,19 @@ class Recipe:
                 options["file"] = f"file:{options.get('file', '')}"
             options = _resolve(options, table, folder)
             _check_numbers(known[entry["step"]], options, where)
+            if entry["step"] == "molar":
+                ions = options.get("ions")
+            if entry["step"] == "diamagnetic":
+                per = 1e6 / (4 * math.pi) if canonical(options.get("chi0_unit", "")) == "m^3/mol" else 1
+                chi0 = options.get("chi0")
+                if chi0 is not None and chi0 > 0:
+                    raise ValueError(f"{where}: chi0 = {chi0:g} {options.get('chi0_unit')}: a "
+                                     "diamagnetic susceptibility is negative; 0 for none")
+                if chi0 is not None and ions and abs(chi0 * per * ions) > 0.01:
+                    raise ValueError(f"{where}: chi0 = {chi0:g} {options.get('chi0_unit')} per mole "
+                                     f"of magnetic ion is {chi0 * per * ions:g} emu/mol of formula "
+                                     "units, more than diamagnetism gives (0.01 at most): was "
+                                     "a value listed in 1e-6 emu/mol typed as it stands?")
             try:
                 table = known[entry["step"]](table, **options)
             except TypeError as error:
@@ -683,12 +899,14 @@ class Recipe:
         for label, table in self._run(path, folder):
             if label == "read":
                 said = list(table.notes)
+                raw = copy_table(table)
         history = [f"read {path.name} (format {table.format}"
                    + (f", part {table.label!r}" if table.label else "") + ")"]
         history += table.notes[len(said):]
         recipe = self._complete()
         table, left_out = recipe._weighted(table, first=recipe._columns(table, True))
         history += left_out
+        history += recipe._unused(raw, recipe._columns(raw, False))
         read_so: list[str] = []
         if self.kind == "lines":
             mapped = recipe._columns(table, True)
@@ -716,12 +934,91 @@ class Recipe:
         data.history = history
         data.units = units
         data.assumed = _assumed(self.kind, arguments_, {e["step"] for e in self.steps})
+        if any("already multiplied by ki/kf" in line for line in history):
+            data.assumed = [a for a in data.assumed if "no Ei given" not in a]
         if "sigma" in units and not units["sigma"] and units.get("y"):
             data.assumed.append("the column of errors states no unit: taken in that of the data")
         data.assumed += read_so
         data.notes += [f"{data.name}: {note}" for note in [*read_so, *left_out]]
         data.notes += [f"{data.name}: {path.name}: {note}" for note in said]
         return data
+
+    def _unused(self, table: Table, first: dict) -> list[str]:
+        """What ``ignore`` does and which columns of the file are not used. Refused if one is a
+        magnetic field and none is taken, or holds the errors of the fitted quantity (not for a
+        MultiVu file, whose many columns of the instrument's errors are only named)."""
+        ignored = _ignored(self.options.get("ignore"))
+        everything = [*table.columns, *table.text]
+        if unknown := [n for n in ignored if n not in everything]:
+            raise ValueError(f"ignore={unknown[0]}: the file has no column of that name; it has: "
+                             f"{', '.join(everything[:40])}")
+        named = {s.removeprefix("column:").removeprefix("range:")
+                 for s in _strings([self.steps,
+                                    {k: v for k, v in self.options.items() if k != "ignore"}])}
+        if held := [n for n in ignored if n in named]:
+            raise ValueError(f"ignore={held[0]}: the recipe works with that column, so it cannot "
+                             "be left out")
+        out = []
+        for name in ignored:
+            for arg, names in self.columns.items():
+                if name not in (names if isinstance(names, list) else [names]):
+                    continue
+                if arg in first:
+                    then = f"{arg.lstrip('_')} is taken from {first[arg]!r}"
+                elif arg == "sigma":
+                    then = "its errors are not taken; sigma is estimated from the residuals"
+                elif arg == "_monitor":
+                    then = "the counts are not divided by the monitor"
+                elif arg == "B":
+                    then = "the data are taken as measured without a field"
+                else:
+                    then = f"{arg} is not taken"
+                out.append(f"ignore={name}: {then}")
+        monitors = self.columns.get("_monitor", [])
+        if "_monitor" not in first and set(monitors) & set(table.columns) - set(ignored):
+            out.append("the monitor is 0 throughout: the counts are not normalised")
+
+        used = [n for n in everything if n in {*first.values(), *named}]
+        left = [n for n in everything if n not in used
+                and (n in table.text or np.isfinite(table.columns[n]).any())]
+        has_field = ({"B", "field"} & set(self.options) or any(
+            a in ("B", "fields", "_H") for a in first)
+            or any(canonical(table.units.get(n, "")) in _FIELD_UNITS for n in used))
+        argument = (_KINDS[self.kind].y if self.kind in _KINDS
+                    else getattr(_class(self.kind), "recipe_y", ""))
+        fitted = first.get(argument, "")
+        for name in left:
+            if name in ignored:
+                continue
+            unit = canonical(table.units.get(name, ""))
+            field_like = unit in _FIELD_UNITS or (
+                self.kind == "lines" and not unit
+                and "".join(re.findall(r"[a-z0-9]+", name.lower())) in _FIELD_NAMES)
+            is_field = field_like and not set(re.findall(r"[a-z]+", name.lower())) & _ERROR_WORDS
+            if not has_field and is_field and np.any(
+                    np.nan_to_num(table.columns.get(name, np.ones(1)))):
+                if "B" in self.columns:
+                    how = "rename its header to field"
+                else:
+                    how = ("take a recipe that has a field: for line positions, zeeman_lines"
+                           if self.kind == "lines" else "take a recipe that has a field")
+                raise ValueError(f"column {name!r} is a magnetic field that this recipe does not "
+                                 "use, so the data would be taken as measured without it. If it "
+                                 f"is the field of the measurement, {how}; if it does not "
+                                 f"matter, give ignore={name}")
+            if (table.format != "quantum-design" and "sigma" not in self.options and argument
+                    and _is_error(name, unit, fitted, canonical(table.units.get(fitted, "")),
+                                  argument)):
+                if "sigma" in first:
+                    how = f"the errors are taken from {first['sigma']!r} already"
+                elif "sigma" in self.columns:
+                    how = "if it holds them, rename its header to error"
+                else:
+                    how = "if it holds them, map it as sigma in the recipe"
+                raise ValueError(f"column {name!r} looks like the errors of the data that are "
+                                 f"fitted and is not used: {how}; to leave it out give "
+                                 f"ignore={name}")
+        return out + ([f"not used: {', '.join(left)}"] if left else [])
 
     def _weighted(self, table: Table, first: dict) -> tuple[Table, list[str]]:
         """Without the rows whose sigma is 0 or less, which have no usable weight; and the
@@ -749,7 +1046,12 @@ class Recipe:
         columns = self._columns(table, True)
         options = {}
         for key, value in _named(self.options, columns).items():
-            options[key] = _resolve(value, table, folder)
+            try:
+                options[key] = _resolve(value, table, folder)
+            except ValueError as error:
+                if not str(value).startswith("meta:"):
+                    raise
+                raise ValueError(f"{error}: for this file, give {key}=...") from None
             if isinstance(value, str) and value.startswith("column:"):
                 unit = canonical(table.units[value[7:]])
                 if key == "field" and "field_unit" not in self.options and unit in TESLA:
@@ -761,6 +1063,23 @@ class Recipe:
                 history.append(f"{key} = {options[key]} (from {value})")
             elif key not in ("name",):
                 history.append(f"{key} = {value} (stated in the recipe)")
+        options.pop("ignore", None)                          # see _unused
+        ki_over_kf = options.pop("ki_over_kf", None) if self.kind == "neutron-spectrum" else None
+        if plane := options.get("plane"):
+            absent = sum(str(p).startswith("ask?:") for p in plane)
+            if absent == 2:
+                del options["plane"]
+            elif absent:
+                raise ValueError("give both at_0= and at_90=, the directions of the field at "
+                                 "angle 0 and at 90 degrees")
+            elif "angle" not in columns:
+                raise ValueError("at_0= and at_90= go with a column of angles (angle, in deg), "
+                                 "and this file has none: leave them out")
+        for key in ("direction", "directions", "plane"):
+            if key in options:
+                value = options[key]
+                options[key] = ([_axis(v) for v in value] if isinstance(value, list)
+                                and any(isinstance(v, str) for v in value) else _axis(value))
         _check_numbers(_class(self.kind).__init__, options, self.kind)
         args: dict = dict(options)
         units: dict = {}
@@ -785,8 +1104,15 @@ class Recipe:
                                  "add the step {\"step\": \"drop_missing\"}")
             args[arg] = values.copy()
             unit = canonical(table.units[name])
-            units[arg] = unit
             history.append(f"{arg} = column {name!r}" + (f" in {unit}" if unit else ""))
+            if (arg == "chi" and options.get("quantity") == "inverse" and unit == "emu/mol"
+                    and any(s["step"] == "susceptibility" for s in self.steps)):
+                if np.any(values == 0):
+                    raise ValueError(f"1/chi: chi is 0 in some rows of column {name!r}: leave "
+                                     "them out, or give quantity=chi")
+                args[arg], unit = 1 / values, "mol/emu"
+                history.append("chi turned into 1/chi (mol/emu)")
+            units[arg] = unit
             if arg == "sigma":
                 continue
             quantity = quantities.get(arg)
@@ -815,12 +1141,25 @@ class Recipe:
                     raise ValueError(f"the recipe says {keyword} = {options[keyword]!r} but column "
                                      f"{name!r} is in {unit!r}; leave the option out")
                 args[keyword] = told
+        if y == "chi" and units.get(y) == "mol/emu" and units.get("sigma") == "emu/mol":
+            args["sigma"], units["sigma"] = args["sigma"] * args[y] ** 2, "mol/emu"
         if "sigma" in columns and y in units and units["sigma"] not in ("", units[y]):
             raise ValueError(f"the sigma column is in {units['sigma']!r} and the data in "
                              f"{units[y] or 'no unit'!r}")
         if "sigma" not in args:
             history.append("no sigma given: it is estimated from the residuals of this data set")
+        if self.kind == "neutron-spectrum":
+            _neutron(args, ki_over_kf, table, columns, history)
+        if args.get("frequency") is not None and self.kind in ("epr-spectrum", "resonance-fields") \
+                and not 0 < float(args["frequency"]) < 1000:
+            raise ValueError(f"the microwave frequency is in GHz, got {args['frequency']:g}: "
+                             "give it as e.g. frequency=9.5")
         if spec and "directions" in spec.columns:
+            if "directions" in columns and isinstance(args.get("directions"), np.ndarray):
+                raise ValueError(f"column {columns['directions']!r} holds numbers, not directions: "
+                                 "write x, y, z or [0 0 1], or use columns nx, ny, nz")
+            if isinstance(args.get("directions"), list):
+                args["directions"] = [_axis(d) for d in args["directions"]]
             _directions(args, units)
         if self.kind == "levels":
             _levels(args)
@@ -829,11 +1168,21 @@ class Recipe:
 
 def _directions(args: dict, units: dict) -> None:
     """Directions of B from an angle in a plane, or from three columns of components."""
+    parts = [n for n in ("nx", "ny", "nz") if n in args]
+    if parts and len(parts) < 3:
+        raise ValueError(f"a direction needs all of nx, ny, nz; there is only {', '.join(parts)}")
+    given = [text for text, there in (("direction (column or value)", "directions" in args),
+                                      ("nx, ny, nz", parts), ("an angle", "angle" in args))
+             if there]
+    if len(given) > 1:
+        raise ValueError(f"the direction of the field is given more than once, by "
+                         f"{' and by '.join(given)}: keep one of them")
     if "angle" in args:
         plane = args.pop("plane", None)
         if plane is None or len(plane) != 2:
-            raise ValueError("an angle needs the option plane: [direction at 0, direction at 90 "
-                             "degrees], e.g. [\"z\", \"x\"]")
+            raise ValueError("an angle needs the directions of the field at 0 and at 90 degrees: "
+                             "give at_0= and at_90= (in a recipe the option plane, e.g. "
+                             "[\"z\", \"x\"])")
         axes = {"x": (1, 0, 0), "y": (0, 1, 0), "z": (0, 0, 1)}
         a, b = (np.array(axes.get(p, p) if isinstance(p, str) else p, float) for p in plane)
         a = a / np.linalg.norm(a)

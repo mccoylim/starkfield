@@ -1,0 +1,13 @@
+{
+  "recipe": 1,
+  "title": "Field-swept EPR spectrum",
+  "description": "For one continuous-wave field sweep: a Bruker .DSC/.DTA or .par/.spc pair, or a table with columns field (unit T, mT, G or Oe in the header) and intensity. The microwave frequency is taken from the file; if the file has none, give frequency= (GHz). Give per file: T (K); for a single crystal direction= (x, y or z, the direction of the field), else the sample is taken as a powder, which is much slower. Assumes the first derivative of the absorption (else derivative=false), one line width for all lines (fitted), a linear background, no hyperfine structure.",
+  "kind": "epr-spectrum",
+  "columns": {"fields": ["Field", "field", "Magnetic Field", "B"],
+              "signal": ["Intensity", "intensity", "Intensity real", "Signal", "signal"],
+              "sigma": ["error", "Error", "err", "sigma", "std", "uncertainty", ""]},
+  "steps": [{"step": "drop_missing"}],
+  "options": {"frequency": "meta:frequency_GHz", "T": "ask:T", "direction": "ask?:direction",
+              "background": "linear"},
+  "match": {"extension": [".dsc", ".dta", ".par"]}
+}

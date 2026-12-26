@@ -1,0 +1,11 @@
+{
+  "recipe": 1,
+  "title": "EPR resonance fields against angle",
+  "description": "For a rotation pattern read off the spectra: a table with columns field (unit mT, T, G or Oe in the header), angle (deg or rad) and optionally error (unit of the field). Give per file: frequency (GHz), T (K), at_0 and at_90: the directions of the field (x, y or z in the crystal frame) at angle 0 and at 90 degrees. Assumes one microwave frequency and no hyperfine structure.",
+  "kind": "resonance-fields",
+  "columns": {"fields": ["field", "Field", "B", "Bres", "resonance field"],
+              "angle": ["angle", "Angle", "theta"],
+              "sigma": ["error", "Error", "err", "Err", "sigma", "std", "uncertainty", "Uncertainty", "dB", ""]},
+  "steps": [{"step": "drop_missing"}],
+  "options": {"frequency": "ask:frequency", "T": "ask:T", "plane": ["ask:at_0", "ask:at_90"]}
+}

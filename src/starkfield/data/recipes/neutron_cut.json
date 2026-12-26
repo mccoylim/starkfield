@@ -1,7 +1,7 @@
 {
   "recipe": 1,
   "title": "Neutron cut in energy from a table of Q, E, I, dI",
-  "description": "A powder map in long form (text with one row per point; columns Q in 1/angstrom, E in meV, I, dI), cut between Q_min and Q_max and binned in steps of E_step meV. Give per file: Q_min, Q_max, E_step, T (K), Ei (meV). Intensity is in arbitrary units (a scale is fitted), the form factor is that of the ion, the elastic line is left out, the resolution width is fitted.",
+  "description": "A powder map in long form (text with one row per point; columns Q in 1/angstrom, E in meV, I, dI), cut between Q_min and Q_max and binned in steps of E_step meV. Give per file: Q_min, Q_max, E_step, T (K), Ei (meV). Intensity is in arbitrary units (a scale is fitted), the form factor is that of the ion, the elastic line is left out, the resolution width is fitted. Ei is in meV. The intensities are assumed not to be multiplied by ki/kf already, so the model has the factor kf/ki, unless the file says otherwise; for data that a reduction has corrected give ki_over_kf=yes.",
   "kind": "neutron-spectrum",
   "columns": {"energy": ["E", "Energy"], "intensity": ["I", "Intensity"],
               "sigma": ["dI", "Error", "error"], "_Q": "Q"},

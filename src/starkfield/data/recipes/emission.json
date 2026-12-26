@@ -1,0 +1,16 @@
+{
+  "recipe": 1,
+  "title": "Emission spectrum against wavelength",
+  "description": "For a luminescence spectrum: a table of text or a spectrometer file with wavelength in nm and intensity (counts per nm, as most spectrometers record them). Give per file: T (K) of the sample, medium (air or vacuum: in which the instrument states its wavelengths) and upper (the emitting multiplet, e.g. 2F5/2). If the file states no unit for the wavelength, give energy_unit=nm. Assumes: background and dark counts are removed or linear, the response of the detector and grating is already corrected, nothing is reabsorbed. Line strengths are fitted, so only the positions say something about the crystal field.",
+  "kind": "optical-spectrum",
+  "columns": {"energy": ["Wavelength", "wavelength", "Lambda", "x"],
+              "signal": ["Intensity", "intensity", "Counts", "counts", "Signal", "signal"],
+              "sigma": ["error", "Error", "err", "sigma", "std", "uncertainty", ""]},
+  "units": {"@energy": "ask?:energy_unit"},
+  "steps": [
+    {"step": "drop_missing"},
+    {"step": "air_to_vacuum", "column": "@energy", "medium": "ask:medium"}
+  ],
+  "options": {"T": "ask:T", "kind": "emission", "upper": "ask:upper", "per": "axis",
+              "background": "linear"}
+}

@@ -683,8 +683,9 @@ class NeutronSpectrum(_Spectrum):
 
     energy : transfer in ``unit`` ("meV", "cm^-1", "K", "THz", "GHz"); the widths and shifts
     given here are in the same unit, fitted ones come out in meV. intensity : in mb/sr/meV/ion with
-    ``absolute=True``, else any unit (a scale is fitted). T : K. Ei : incident energy; None: the
-    data are taken as already multiplied by k_i/k_f.
+    ``absolute=True``, else any unit (a scale is fitted). T : K. Ei : incident energy, in ``unit``
+    like the energies (a recipe takes it in meV); None: the data are taken as already multiplied
+    by k_i/k_f.
     Q : |Q| in 1/angstrom, or (Qmin, Qmax): the factors of the matrix elements are then averaged
     uniformly over the range. form_factor : an ion with tabulated <j0>, <j2>, or a function f(Q);
     default: the ion of the model if Q is not 0. msd : <u^2> in angstrom^2. direction : of Q in

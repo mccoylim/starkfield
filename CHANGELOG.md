@@ -11,6 +11,9 @@
   looks for the reversed crystal field, and says when lines lie too close together to tell which is which. Unassigned lines
   of an ion with many levels in a field, such as Er3+, are often not solved; the result says so.
 - EPR spectra as data (`EPRSpectrum`, kind "epr-spectrum"): one field-swept curve, without hyperfine structure.
+- Eight more shipped recipes: emission, peak list, Zeeman lines, EPR spectrum, EPR resonance fields, triple-axis scan, NXspe or
+  SPE cut, Quantum Design chi or 1/chi. A recipe can have optional columns, ask for the unit of a column and leave one out
+  (`ignore`).
 
 ### Changed
 
@@ -21,6 +24,9 @@
   digits; start such a line with `#`. Before, the first row could be lost.
 - `read_columns` no longer drops a first row that it cannot read; D exponents and quoted cells are read. A comma that may
   separate thousands is reported, not guessed.
+- Recipes name every column of the file that they do not use, and refuse an unused column of fields or of errors of the
+  fitted quantity. The incident energy Ei of a neutron recipe is always in meV; before, it was read in the unit of the
+  energy axis. The factor kf/ki follows the mark in an NXspe file.
 
 ## 1.2.0 - unreleased
 

@@ -1,0 +1,13 @@
+{
+  "recipe": 1,
+  "title": "List of peak positions (zero field)",
+  "description": "For a table of text or a spreadsheet with one observed line per row: a column energy (or wavenumber, wavelength, position) with its unit in the header, e.g. energy (cm^-1); if there is none, give energy_unit=. Optional columns: error (same unit), intensity (kept, not fitted), assignment (two level numbers such as 0-3). Wavelengths in nm are taken as vacuum wavelengths (write the unit nm_air for air). Give per file: T (K). Lines are absorption lines unless kind=emission and upper= (the emitting multiplet) are given. Each line without an assignment is compared with the nearest calculated one. A column of fields is refused unless it is 0 throughout: for lines measured in a field use zeeman_lines.",
+  "kind": "lines",
+  "columns": {"energy": ["energy", "Energy", "wavenumber", "Wavenumber", "wavelength", "Wavelength", "position", "Position"],
+              "sigma": ["error", "Error", "err", "Err", "sigma", "std", "uncertainty", "Uncertainty", "energy error", "dE", ""],
+              "intensity": ["intensity", "Intensity", ""],
+              "assignment": ["assignment", "Assignment", "transition", ""]},
+  "units": {"@energy": "ask?:energy_unit"},
+  "steps": [{"step": "drop_missing"}],
+  "options": {"T": "ask:T", "kind": "ask?:kind", "upper": "ask?:upper"}
+}

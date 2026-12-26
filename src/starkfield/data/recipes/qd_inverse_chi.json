@@ -1,0 +1,16 @@
+{
+  "recipe": 1,
+  "title": "Quantum Design MPMS or MPMS3, 1/chi or chi(T), diamagnetism subtracted",
+  "description": "M(T) at one field from a MultiVu .dat file, as 1/(M/H - chi0) in mol/emu or as M/H - chi0 in emu/mol, per magnetic ion. Give per sample: mass (mg), molar_mass (g per mole of formula units), ions (magnetic ions per formula unit), chi0 (diamagnetic susceptibility in emu/mol of magnetic ion, a negative number; 0 for none) and quantity: chi or inverse. Take chi to fit: the noise of a magnetometer is mostly that of the moment, and sigma, estimated from the residuals, is taken as the same at every point of the quantity chosen; with inverse the cold points, which say most about the crystal field, then count for too little and the errors are many times larger and less reliable. For a single crystal add direction (x, y, z). The moment is Moment (VSM), else DC Moment Fixed Ctr, else DC Moment Free Ctr, else Long Moment. The holder is not corrected.",
+  "format": "quantum-design",
+  "kind": "susceptibility",
+  "columns": {"T": "Temperature", "chi": ["Moment", "DC Moment Fixed Ctr", "DC Moment Free Ctr", "Long Moment"], "_H": ["Magnetic Field", "Field"]},
+  "steps": [
+    {"step": "drop_missing"},
+    {"step": "molar", "column": "@chi", "mass": "ask:mass", "mass_unit": "mg",
+     "molar_mass": "ask:molar_mass", "ions": "ask:ions"},
+    {"step": "susceptibility", "column": "@chi", "field": "@_H"},
+    {"step": "diamagnetic", "column": "@chi", "chi0": "ask:chi0", "chi0_unit": "emu/mol"}
+  ],
+  "options": {"field": "column:@_H", "quantity": "ask:quantity"}
+}
