@@ -83,6 +83,42 @@ print({name: round(value, 6) for name, value in rotate({"B20": 100.0}, (0, pi / 
 {'B20': -50.0, 'B22': 61.237244}
 ```
 
+### Settings that the name does not state
+
+`D2d`, `D3h`, `D3`, `C3v` and `D3d` have two settings, which allow different intensity parameters `A^lambda_tp`.
+Where these are used and the name does not state the setting, a warning says which one is taken, for `D2d`:
+
+> Site group D2d without its axis setting: x is taken along a two-fold axis ("-42m"). If x lies in a mirror
+> plane in your axes, give "-4m2". Levels and g values are the same either way; polarised intensities and
+> directions in the xy plane are not.
+
+A published case: the crystal field of Nd3+ in YVO4 of F. G. Anderson et al., Phys. Rev. B 50, 14802 (1994),
+Table IV, has x in a mirror plane. The ratio `R` of the two pi lines from the split ground doublet, at
+0.31 T and 45 degrees to c, is printed as 0.270 and measured as 0.29(2) (arXiv:1002.2917, p. 4; computed there
+from another parameter set). J mixing leaves a weak dependence on the values of `A^lambda_tp`: for 300 random sets
+the middle value is 0.270 and nine in ten lie between 0.269 and 0.273. With the wrong setting the middle value is 0.83:
+
+```python
+import numpy as np
+from starkfield import Hamiltonian, Ion, free_ion
+from starkfield.optical import Transitions, expand_intensity, intensity_basis
+
+field_cm = {"B20": -141, "B40": 616, "B60": -1158, "B44": 1008, "B64": -285}
+nd = Hamiltonian(Ion("Nd3+"), "D2d").solve({**free_ion("Nd3+"), **field_cm})
+y1 = int(nd.degeneracy[:nd.multiplet("4F3/2").indices[0]].sum())        # first state of Y1
+B = 0.31 * np.array([np.sin(np.pi / 4), 0, np.cos(np.pi / 4)])          # tesla
+rng = np.random.default_rng(0)
+for symbol in ("-4m2", "D2d"):
+    A = expand_intensity({n: 1e-11 * rng.normal() for n in intensity_basis(symbol)}, symbol)
+    pi = Transitions(nd, A=A, group=symbol).zeeman(B).ed[2, y1]         # E along c
+    print(f"{symbol:5} R = {abs(pi[1] / pi[0])**2:.3f}")
+```
+
+```text
+-4m2  R = 0.270
+D2d   R = 0.825
+```
+
 ## Units
 
 | Quantity | Unit |

@@ -667,6 +667,7 @@ where $\mathbf N$ is the operator of the field that the electrons produce at the
 In the example the methods agree to a few kHz. The tensors alone deviate by about 1\,MHz at 0.1\,T, which is the price of a form with constant tensors.
 
 Three quantities are not calculated. The core polarisation \code{kappa}, the shielding \code{R\_Q} and the antishielding \code{gamma\_inf} are zero or absent by default. Without \code{gamma\_inf} there is no quadrupole term from the lattice.
+For rare earths that term usually has the opposite sign to the one of the open shell and is as large or larger. The default $Q$ of a nucleus with $I\ge1$ can therefore have the wrong sign: for $^{167}$Er in CaWO$_4$ the measured $Q_{zz}$ is $-3.36$\,MHz (arXiv:2601.16362), and the open shell and second-order terms alone give a positive value. A warning says so, unless $B^2_q$ vanishes, as in a cubic field, and the printed tensors mark $Q$ as \code{open shell only}.
 These quantities limit the accuracy of a calculated $A$ or $Q$. Compare with a measured value before you rely on one.
 
 \section{Resonance fields and EPR spectra}

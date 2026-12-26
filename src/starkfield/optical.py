@@ -383,6 +383,30 @@ def fit_judd_ofelt(nu, f_exp, u2, g_lower, n=1.0, s_md=0.0, sigma=None,
 
 # ---------------------------------------------------------------- intensity parameters
 
+# groups with two axis settings that allow different A^lambda_tp: (the default, how to say the other)
+_NORMAL_Y = ("the two-fold axis or mirror normal is taken along y",
+             'If it is along x in your axes, give the setting "x".')
+_SETTINGS = {
+    "D2d": ('x is taken along a two-fold axis ("-42m")',
+            'If x lies in a mirror plane in your axes, give "-4m2".'),
+    "D3h": ('the two-fold axis is taken along x ("-62m")',
+            'If it is along y in your axes, give "-6m2".'),
+    "D3": _NORMAL_Y, "C3v": _NORMAL_Y, "D3d": _NORMAL_Y,
+}
+
+
+def _site(group) -> PointGroup:
+    """The point group; says once per group object which axis setting was taken, if not stated."""
+    group = PointGroup(group) if isinstance(group, str) else group
+    if (group.name in _SETTINGS and not getattr(group, "setting_stated", True)
+            and not getattr(group, "_setting_said", False)):
+        group._setting_said = True
+        log.warning("Site group %s without its axis setting: %s. %s Levels and g values are the "
+                    "same either way; polarised intensities and directions in the xy plane are "
+                    "not.", group.name, *_SETTINGS[group.name])
+    return group
+
+
 def intensity_basis(group, l: int = 3) -> dict[str, dict[str, float]]:
     """Independent A^lambda_tp allowed by a point group: {free name: {name: coefficient}}.
 
@@ -390,10 +414,14 @@ def intensity_basis(group, l: int = 3) -> dict[str, dict[str, float]]:
     the site, so A^lambda_tp is invariant like a rank-t field with an extra det(g)^(t+1); for even
     t it is i times such a real-structured field (hermiticity).
 
+    The allowed set of D2d, D3h, D3, C3v and D3d depends on the axis setting. If the name does not
+    state it, a warning says which one is taken: D2d means "-42m" (x along a two-fold axis), and
+    "-4m2" puts x in a mirror plane.
+
     >>> sorted(intensity_basis("D2d"))
     ['A222i', 'A232i', 'A432i', 'A442i', 'A452i', 'A652i', 'A662i', 'A666i', 'A672i', 'A676i']
     """
-    group = PointGroup(group) if isinstance(group, str) else group
+    group = _site(group)
     out: dict[str, dict[str, float]] = {}
     for lam in range(2, min(2 * l, 6) + 1, 2):
         for t in (lam - 1, lam, lam + 1):
@@ -417,7 +445,7 @@ def intensity_basis(group, l: int = 3) -> dict[str, dict[str, float]]:
 def expand_intensity(free: Mapping[str, float], group, l: int = 3) -> dict[str, float]:
     """All A^lambda_tp that follow from the independent ones (see :func:`intensity_basis`)."""
     _check_values(free)
-    basis = intensity_basis(group, l)
+    basis = intensity_basis(_site(group), l)
     unknown = sorted(set(free) - set(basis))
     if unknown:
         raise ValueError(f"{unknown} are not independent parameters of this group; "
@@ -435,6 +463,7 @@ def check_intensity(A: Mapping[str, float], group, l: int = 3) -> None:
     _check_values(A)
     for name in A:
         _parse_intensity(name, l)
+    group = _site(group)                                       # one object: one warning
     basis = intensity_basis(group, l)
     allowed = expand_intensity({name: A.get(name, 0.0) for name in basis}, group, l)
     scale = max((abs(v) for v in A.values()), default=0.0)

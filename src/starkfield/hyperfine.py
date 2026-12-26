@@ -13,6 +13,11 @@ kappa > 0 is the core polarisation (a contact field opposite to that of a bare s
 A. Abragam and B. Bleaney, *Electron Paramagnetic Resonance of Transition Ions* (1970). The
 diamagnetic term is left out.
 
+The default has no lattice term (no gamma_inf, no lattice). Its Q then comes from the open shell
+and the second-order terms alone and can have the wrong sign: for 167Er3+ in CaWO4 the measured
+Q_zz is -3.36 MHz (arXiv:2601.16362, p. 4), while the default with a published crystal field gives
+a positive value several times as large. A warning says so.
+
 The lattice term follows from H_CF: B^2_q is the energy of an electron (charge -e) in the potential
 of the surroundings, so a nucleus of positive charge sees the opposite sign. It assumes that B^2_q
 is purely electrostatic, which measured parameters are only roughly.
@@ -399,12 +404,23 @@ def hyperfine_levels(scheme, isotope, levels: Sequence[int] = (0,), B=(0.0, 0.0,
     gamma_inf : antishielding factor (negative for antishielding); the lattice quadrupole term
         then follows from B20, B21, B22. Without it there is no lattice term, unless
     lattice : gives it as a tensor P (GHz), H = I.P.I.
+
+    With neither ``gamma_inf`` nor ``lattice``, the quadrupole coupling of a nucleus with I >= 1
+    holds the open shell (and the second-order part) only. The lattice part, for rare earths
+    usually of opposite sign and as large or larger, is missing, so the default can have the wrong
+    sign (167Er3+ in CaWO4: measured Q_zz = -3.36 MHz, arXiv:2601.16362). A warning is logged, once
+    per call, unless B20, B21 and B22 are zero, as in a cubic field.
     """
     options = dict(r3=r3, kappa=kappa, R_Q=R_Q, gamma_inf=gamma_inf, lattice=lattice)
-    if not isinstance(isotope, (str, Isotope)):
-        results = [hyperfine_levels(scheme, one, levels, B, method, extra, **options)
-                   for one in isotope]
-        return {result.isotope.name: result for result in results}
+    single = isinstance(isotope, (str, Isotope))
+    results = [_levels_of(scheme, one, levels, B, method, extra, options)
+               for one in ([isotope] if single else isotope)]
+    _warn_open_shell(scheme, [result.isotope for result in results], options)
+    return results[0] if single else {result.isotope.name: result for result in results}
+
+
+def _levels_of(scheme, isotope, levels, B, method, extra, options) -> HyperfineLevels:
+    """:func:`hyperfine_levels` of one isotope."""
     if method not in ("second-order", "truncated", "full"):
         raise ValueError("method must be 'second-order', 'truncated' or 'full'")
     nucleus, couplings = _prepare(scheme, isotope, options)
@@ -426,6 +442,26 @@ def hyperfine_levels(scheme, isotope, levels: Sequence[int] = (0,), B=(0.0, 0.0,
             growth = _spread(_in_space(scheme, group, larger, couplings, fields)[1] - energies)
     return HyperfineLevels(nucleus, tuple(group), method, np.asarray(B, float),
                            energies if np.ndim(B) == 2 else energies[0], system, growth, remainder)
+
+
+def _open_shell_only(scheme, nucleus: Isotope, options) -> bool:
+    """The nucleus has a quadrupole coupling and the lattice part that the field gives is left out."""
+    if options["gamma_inf"] is not None or options["lattice"] is not None:
+        return False
+    if nucleus.I < 1 or not nucleus.Q:
+        return False
+    field = {name: abs(x) for name, x in scheme.params.items() if name.startswith("B")}
+    rank2 = max(field.get(name, 0.0) for name in ("B20", "B21", "B21i", "B22", "B22i"))
+    return rank2 > 1e-8 * max(field.values(), default=0.0)         # not rounding of a cubic field
+
+
+def _warn_open_shell(scheme, nuclei, options) -> None:
+    names = [n.name for n in nuclei if _open_shell_only(scheme, n, options)]
+    if names:
+        log.warning("%s: the quadrupole tensor holds only the open shell and the second-order part. "
+                    "The lattice part is missing. For rare earths it usually has the opposite sign "
+                    "and is as large or larger, so even the sign can be wrong. Compare with a "
+                    "measured splitting, or give gamma_inf (and R_Q).", ", ".join(names))
 
 
 def _prepare(scheme, name, options) -> tuple[Isotope, _Couplings]:
@@ -594,6 +630,9 @@ class SpinHamiltonian:
     largest eigenvalue at B = 0 (GHz), per tesla (GHz/T) and per tesla squared (GHz/T^2), the last
     two for the worst field components. For an even number of electrons the first two include terms
     like S_x I_a I_b and B_a I_b S_x, which have no place in the tensors above.
+
+    ``open_shell_only`` : Q lacks the lattice part (neither ``gamma_inf`` nor ``lattice`` was
+    given) and can have the wrong sign, see :func:`hyperfine_levels`.
     """
 
     I: float
@@ -605,6 +644,7 @@ class SpinHamiltonian:
     quadratic: np.ndarray
     quadratic_spin: np.ndarray | None
     residual: tuple[float, float, float]
+    open_shell_only: bool = False
 
     def __repr__(self) -> str:
         def text(tensor, scale=1.0):
@@ -615,7 +655,8 @@ class SpinHamiltonian:
         if self.g is not None:
             lines += [f"  g = {text(self.g)}", f"  A = {text(self.A, 1e3)} MHz",
                       f"  D = {text([self.splitting], 1e3)} MHz"]
-        lines += [f"  Q = {text(self.Q, 1e3)} MHz", f"  g_n = {text(self.g_n)}",
+        note = " (open shell only)" if self.open_shell_only else ""
+        lines += [f"  Q = {text(self.Q, 1e3)} MHz{note}", f"  g_n = {text(self.g_n)}",
                   f"  X = {text(self.quadratic, 1e3)} MHz/T^2"]
         if self.g is not None and np.abs(self.quadratic_spin).max() > 1e-9:
             lines += ["  Y = " + ", ".join(f"S{c} {text(self.quadratic_spin[:, :, i], 1e3)}"
@@ -640,6 +681,9 @@ def spin_hamiltonian(scheme, level: int | tuple[int, int], isotope, *, r3: float
     pseudo-quadrupole term and g_n the enhancement by the second-order hyperfine-Zeeman term.
     X and Y are the quadratic Zeeman shift and splitting.
 
+    Without ``gamma_inf`` or ``lattice``, Q of a nucleus with I >= 1 has no lattice part and can
+    have the wrong sign: a warning is logged and the result says ``open_shell_only``.
+
     Conventions. H as in :class:`SpinHamiltonian`; D is zero except for two singlets. The
     axes of S are not observable: only g g^T, A g^T, A A^T and, for Kramers doublets, det g are.
     They are fixed as follows.
@@ -661,7 +705,8 @@ def spin_hamiltonian(scheme, level: int | tuple[int, int], isotope, *, r3: float
         fitted = replace(fitted, g=fitted.g @ frame, A=fitted.A @ frame,
                          splitting=frame.T @ fitted.splitting,
                          quadratic_spin=fitted.quadratic_spin @ frame)
-    return fitted
+    _warn_open_shell(scheme, [nucleus], options)
+    return replace(fitted, open_shell_only=_open_shell_only(scheme, nucleus, options))
 
 
 def _project(system: SpinSystem, size: int, I: float) -> SpinHamiltonian:

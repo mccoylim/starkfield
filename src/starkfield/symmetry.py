@@ -326,6 +326,8 @@ class PointGroup:
     def __init__(self, name: str, setting: str | None = None):
         self.name = canonical_name(name)
         self.setting = setting = _setting(name, setting)
+        # whether the caller said which way x points (a setting, or a symbol such as "-42m")
+        self.setting_stated = setting is not None or _name_key(name) in _ORIENTED
         self.hm = {("D2d", "mirror"): "-4m2", ("D3h", "y"): "-6m2"}.get(
             (self.name, setting), HERMANN_MAUGUIN[self.name])
         gens, self._principal, self._secondary = _generators(self.name, setting)

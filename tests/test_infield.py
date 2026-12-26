@@ -1,5 +1,6 @@
 """Fits of field maps: the forward model against the full product space, the elimination of the
 intensities, and recovery of planted parameters. All parameters are invented."""
+import logging
 from dataclasses import replace
 
 import numpy as np
@@ -1753,3 +1754,14 @@ def test_gradient_with_a_rule_and_degenerate_levels(group, ion, rule):
     start = p | {n: p[n] + d for n, d in zip(names, (1.0, -1.0, 0.02, 0.1))}
     j, k = chi2_slopes(InFieldFit(h, data, start, free=names), [2e-2, 2e-2, 2e-4, 2e-3])
     assert j == pytest.approx(k, rel=5e-3, abs=1e-3 * np.abs(k).max())
+
+
+def test_a_fit_of_a_quadrupolar_isotope_does_not_flood_the_log(yb, caplog):
+    """173Yb has a quadrupole moment; a fit that evaluates the model many times stays quiet."""
+    data = blank(field=FIELDS[:3])
+    params = {**YB, **SHAPE}
+    with caplog.at_level(logging.WARNING, "starkfield"):
+        fit = InFieldFit(yb, data, params, free=["B20"], isotopes=["173Yb"])
+        for _ in range(3):
+            fit.simulate(operators=channels(yb.ion, 1))
+    assert not [r for r in caplog.records if "quadrupole" in r.getMessage()]

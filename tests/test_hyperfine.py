@@ -1,6 +1,8 @@
 """Hyperfine module: determinants, closed forms, classical electrostatics and published data."""
+import json
 import logging
 from itertools import combinations
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -717,3 +719,54 @@ def test_zefoz_partner():
             for p in find_zefoz(offset, lower, upper, 3 * b0, [[0, 0, 1]], starts=3):
                 assert np.linalg.norm(offset.transition(lower, upper, p.B).gradient) < 1e-6
     assert np.abs(np.array(seen) - b0).min() < 1e-6 * b0
+
+
+# ---------------------------------------------------------------- the missing lattice part
+
+def er_cawo4():
+    """Er3+:CaWO4 with the published crystal field of Gualtieri and de Lhery (examples/05)."""
+    path = Path(__file__).parents[1] / "examples" / "literature" / "er_cawo4_gualtieri1971.json"
+    field = json.loads(path.read_text(encoding="utf-8"))["parameters"]["values"]
+    return Hamiltonian(Ion("Er3+"), "S4").solve({**free_ion("Er3+"), **field})
+
+
+def test_quadrupole_without_lattice_part_is_reported(caplog):
+    """167Er3+ in CaWO4: Q_zz = -3.36 MHz measured (arXiv:2601.16362, p. 4). The default has the
+    wrong sign and is several times too large, so it must not pass without a word."""
+    scheme = er_cawo4()
+    with caplog.at_level(logging.WARNING, "starkfield"):
+        tensors = spin_hamiltonian(scheme, 0, "167Er")
+    assert 1e3 * tensors.Q[2, 2] > 3 * 3.36
+    assert tensors.open_shell_only and "MHz (open shell only)" in repr(tensors)
+    assert len(caplog.records) == 1
+    for said in ("167Er", "lattice part is missing", "sign", "gamma_inf", "R_Q"):
+        assert said in caplog.text
+    for options in ({"gamma_inf": 0.0}, {"gamma_inf": -80.0}, {"lattice": np.zeros((3, 3))}):
+        caplog.clear()
+        with caplog.at_level(logging.WARNING, "starkfield"):
+            given = spin_hamiltonian(scheme, 0, "167Er", **options)
+            hyperfine_levels(scheme, "167Er", **options)
+        assert not caplog.records and not given.open_shell_only
+        assert "open shell" not in repr(given)
+
+
+def test_quadrupole_is_reported_once_per_call(caplog):
+    scheme = scheme_of("Nd3+", "multiplet")
+    fields = np.outer(np.linspace(0, 0.1, 5), [0, 0, 1])
+    with caplog.at_level(logging.WARNING, "starkfield"):
+        both = hyperfine_levels(scheme, ["143Nd", "145Nd"], B=fields, method="truncated")
+    assert list(both) == ["143Nd", "145Nd"] and len(caplog.records) == 1
+    assert "143Nd, 145Nd:" in caplog.text
+
+
+@pytest.mark.parametrize("ion, nucleus, group, params", [
+    ("Yb3+", "171Yb", "D2d", {"B20": 500.0}),                               # I = 1/2
+    ("Er3+", "167Er", "Oh", {"B40": 200.0, "B60": 30.0}),                   # cubic
+    ("Er3+", "167Er", None, {"B40": 200.0, "B44": 119.5, "B60": 30.0, "B64": -56.1}),
+    ("Er3+", "167Er", None, {"B20": 1e-12, "B40": 200.0, "B44": 119.5}),    # rounding
+])
+def test_quadrupole_is_not_reported_without_cause(caplog, ion, nucleus, group, params):
+    scheme = scheme_of(ion, "multiplet", params, group)
+    with caplog.at_level(logging.WARNING, "starkfield"):
+        hyperfine_levels(scheme, nucleus, method="full")           # no level is singled out
+    assert not caplog.records

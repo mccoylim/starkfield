@@ -14,6 +14,10 @@
 - Eight more shipped recipes: emission, peak list, Zeeman lines, EPR spectrum, EPR resonance fields, triple-axis scan, NXspe or
   SPE cut, Quantum Design chi or 1/chi. A recipe can have optional columns, ask for the unit of a column and leave one out
   (`ignore`).
+- A warning says when a quadrupole tensor lacks the lattice part (neither `gamma_inf` nor `lattice`): its sign can be wrong.
+  `SpinHamiltonian` marks such a Q as "open shell only".
+- A warning says which axis setting is taken for D2d, D3h, D3, C3v and D3d when intensity parameters are used and the name
+  does not state it. `docs/conventions.md` describes the settings, with Nd3+ in YVO4 as the published case.
 
 ### Changed
 

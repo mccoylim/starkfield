@@ -17,6 +17,8 @@ from scipy import constants as sc
 from starkfield import Hamiltonian, Ion, PointGroup, free_ion
 from starkfield._rotations import block_diagonal, su2_from_rotation, wigner_d_su2
 from starkfield.constants import G_S, K_B, MU_B
+from starkfield.fit import datasets as ds
+from starkfield.fit.data import DataFit
 from starkfield.optical import (
     Transitions,
     absorption_spectrum,
@@ -590,3 +592,92 @@ def test_emission_per_unit_of_the_axis(yb_scheme, unit):
     assert np.trapezoid(y, x) == pytest.approx(lines.weighted(100.0).sum(), rel=1e-6)
     with pytest.raises(ValueError, match="per"):
         emission_spectrum(lines, x, 100.0, per="nm")
+
+
+# ---------------------------------------------------------------- the axis setting
+
+#: Nd3+:YVO4, F. G. Anderson et al., Phys. Rev. B 50, 14802 (1994), Table IV (cm^-1); their x lies
+#: in a mirror plane (p. 14807).
+ND_YVO4 = {"B20": -141, "B40": 616, "B60": -1158, "B44": 1008, "B64": -285}
+
+
+@pytest.fixture(scope="module")
+def nd_yvo4():
+    return Hamiltonian(Ion("Nd3+"), "D2d").solve({**free_ion("Nd3+"), **ND_YVO4})
+
+
+@pytest.mark.parametrize("symbol, ratio, spread", [("-4m2", 0.270, 1e-3), ("D2d", 0.82, 0.01)])
+def test_branching_ratio_needs_the_right_setting(nd_yvo4, symbol, ratio, spread):
+    """R of the two pi lines into the lower Y1 state at 0.31 T, 45 degrees from c: 0.270 printed,
+    0.29(2) measured (arXiv:1002.2917, p. 4). J mixing leaves a weak dependence on the intensity
+    parameters, so the median over random sets is compared."""
+    y1 = int(nd_yvo4.degeneracy[:nd_yvo4.multiplet("4F3/2").indices[0]].sum())
+    field = 0.31 * np.array([np.sin(np.pi / 4), 0, np.cos(np.pi / 4)])
+    found = []
+    for seed in range(21):
+        A = random_intensity(symbol, seed)
+        lines = Transitions(nd_yvo4, A=A, group=symbol).zeeman(field)
+        lower, upper = lines.ed[2, y1, :2]
+        found.append(abs(upper / lower) ** 2)
+    assert np.median(found) == pytest.approx(ratio, abs=spread)
+
+
+def settings_said(caplog, call):
+    caplog.clear()
+    with caplog.at_level(logging.WARNING, "starkfield"):
+        call()
+    return [r.getMessage() for r in caplog.records if "axis setting" in r.getMessage()]
+
+
+@pytest.mark.parametrize("group, other", [("D2d", '"-4m2"'), ("d3h", '"-6m2"'), ("D3", '"x"'),
+                                          ("3m", '"x"'), ("D3d", '"x"')])
+def test_unstated_setting_is_said_once_per_call(caplog, group, other):
+    basis = intensity_basis(group)
+    free = {name: 1e-10 for name in basis}
+    A = expand_intensity(free, group)
+    ion = Ion("Yb3+")
+    calls = [lambda: intensity_basis(group), lambda: expand_intensity(free, group),
+             lambda: check_intensity(A, group), lambda: dipole_operator(ion, A, group)]
+    if A:                                                    # D3d has inversion: no A
+        calls.append(lambda: Transitions(ion, np.zeros(ion.dim), np.eye(ion.dim), A=A,
+                                         group=group))
+    for call in calls:
+        said = settings_said(caplog, call)
+        assert len(said) == 1 and other in said[0]
+    # one group object, as a fit holds it: once, however often it is used
+    site = PointGroup(group)
+    assert len(settings_said(caplog, lambda: [intensity_basis(site) for _ in range(3)])) == 1
+    assert not settings_said(caplog, lambda: dipole_operator(ion, A, site))
+
+
+@pytest.mark.parametrize("name, setting", [("-42m", None), ("-4m2", None), ("D2d", "mirror"),
+                                           ("-62m", None), ("-6m2", None), ("D3", "x"),
+                                           ("C3v", "x"), ("C4v", None), ("S4", None)])
+def test_stated_or_single_setting_is_not_said(caplog, name, setting):
+    assert not settings_said(caplog, lambda: intensity_basis(PointGroup(name, setting)))
+
+
+def test_no_setting_to_say_without_electric_dipole(caplog, nd_yvo4):
+    assert not settings_said(caplog, lambda: Transitions(nd_yvo4, group="D2d"))
+
+
+def test_fit_with_optical_spectra_says_the_setting_once(caplog):
+    ion, params = Ion("Yb3+"), {"B20": 250.0, "B40": -400.0, "B44": 600.0}
+    fixed = {"zeta": 2900.0}
+    truth = Hamiltonian(ion, "-42m")
+    A = expand_intensity({name: 1e-10 for name in intensity_basis("-42m")}, "-42m")
+    lines = Transitions(truth.solve(params | fixed), A=A, group=truth.group)
+    nu = np.arange(9500.0, 11500.0, 2.0)
+
+    def fit():
+        h = Hamiltonian(ion, "D2d")
+        data = []
+        for pol in ("pi", "sigma"):
+            y = absorption_spectrum(lines, nu, 100.0, fwhm=10.0, pol=pol)
+            data.append(ds.OpticalSpectrum(nu, y, 100.0, 1e-3 * y.max(), A=A, pol=pol, fwhm=10.0,
+                                           name=pol))
+        start = {name: 1.02 * value for name, value in params.items()}
+        result = DataFit(h, data, start | fixed, free=list(params)).fit("lm")
+        assert result.values["B20"] == pytest.approx(250.0, rel=1e-3)
+
+    assert len(settings_said(caplog, fit)) == 1
