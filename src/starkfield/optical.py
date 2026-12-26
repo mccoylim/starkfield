@@ -391,14 +391,17 @@ def fit_judd_ofelt(nu, f_exp, u2, g_lower, n=1.0, s_md=0.0, sigma=None,
 # ---------------------------------------------------------------- intensity parameters
 
 # groups with two axis settings that allow different A^lambda_tp: (the default, how to say the other)
-_NORMAL_Y = ("the two-fold axis or mirror normal is taken along y",
-             'If it is along x in your axes, give the setting "x".')
 _SETTINGS = {
     "D2d": ('x is taken along a two-fold axis ("-42m")',
             'If x lies in a mirror plane in your axes, give "-4m2".'),
     "D3h": ('the two-fold axis is taken along x ("-62m")',
             'If it is along y in your axes, give "-6m2".'),
-    "D3": _NORMAL_Y, "C3v": _NORMAL_Y, "D3d": _NORMAL_Y,
+    "D3": ('the two-fold axis is taken along y ("312")',
+           'If it is along x in your axes, give "321" (the setting "x").'),
+    "C3v": ('the mirror normal is taken along y ("31m")',
+            'If it is along x in your axes, give "3m1" (the setting "x").'),
+    "D3d": ('the mirror normal is taken along y ("-31m")',
+            'If it is along x in your axes, give "-3m1" (the setting "x").'),
 }
 
 

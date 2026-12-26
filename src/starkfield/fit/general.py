@@ -16,6 +16,7 @@ from collections.abc import Callable, Mapping, Sequence
 
 import numpy as np
 
+from ..hyperfine import _say_once
 from ._core import Problem, search
 from .result import FitResult, analyse
 
@@ -113,6 +114,7 @@ def joint(*residuals: Residual, **named: Residual) -> Residual:
     return _Joint(parts)
 
 
+@_say_once()
 def fit(residual: Residual, names: Sequence[str], start: Mapping[str, float],
         bounds: Mapping[str, tuple[float, float]] | None = None, method: str = "lm",
         jac: Callable[[dict], np.ndarray] | None = None, seed: int = 0, n_starts: int = 50,

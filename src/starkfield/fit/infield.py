@@ -104,7 +104,7 @@ from scipy.special import wofz
 from ..constants import K_B
 from ..field import unit_factor
 from ..hamiltonian import Hamiltonian
-from ..hyperfine import Isotope, isotope
+from ..hyperfine import _NO_LATTICE, Isotope, _open_shell_only, isotope
 from ..optical import to_wavenumber
 from ..radial import radial_integrals
 from ._core import Problem, search
@@ -1148,6 +1148,11 @@ class _Problem(Problem):
     def warnings(self, x, match=None):
         values, zero, solved = self.evaluate(x)
         out = [] if self.levels is None else self.levels.warnings(self._level_x(x), match)
+        options = {"gamma_inf": None, "lattice": None}
+        if names := [n.name for n in self.no_lattice
+                     if _open_shell_only(zero.scheme, n, options)]:
+            out.append(_NO_LATTICE % ", ".join(names) + "give or free the lattice tensor "
+                       "(Pxx, Pyy, Pzz, ...) of the isotope.")
         for m, (sides, s) in zip(self.maps, solved):
             name, rho = m.map.name, _neighbour_correlation(s.residual, m.valid)
             if m.map.doubtful_sigma:
@@ -1331,6 +1336,10 @@ class InFieldFit:
             level_problem = self._level_problem(levels, sigma, offset, vary, constant)
         self.problem = _Problem(self._ion, [_MapModel(self._ion, m, cutoff) for m in maps],
                                 level_problem, g_values, gaps, names, constant, vary, base, matrix)
+        # nuclei whose lattice quadrupole tensor is neither given nor free: it stays 0
+        named = {*params, *names, *self._ties}
+        self.problem.no_lattice = [n for n in species
+                                   if not any(f"{n.name}.{p}" in named for p in _TENSOR)]
         self._set_bounds(dict(bounds or {}))
         self._check_rules()
 

@@ -25,6 +25,9 @@
   `SpinHamiltonian` marks such a Q as "open shell only".
 - A warning says which axis setting is taken for D2d, D3h, D3, C3v and D3d when intensity parameters are used and the name
   does not state it. `docs/conventions.md` describes the settings, with Nd3+ in YVO4 as the published case.
+- `InFieldFit` warns when the lattice part of a nuclear quadrupole coupling is neither given nor free. That warning comes
+  once per fit and once per `transition_response`.
+- Point groups can be named 321 or 312, 3m1 or 31m, -3m1 or -31m, which states where x is; `starkfield new` keeps it.
 
 ### Fixed
 

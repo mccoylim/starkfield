@@ -1765,3 +1765,16 @@ def test_a_fit_of_a_quadrupolar_isotope_does_not_flood_the_log(yb, caplog):
         for _ in range(3):
             fit.simulate(operators=channels(yb.ion, 1))
     assert not [r for r in caplog.records if "quadrupole" in r.getMessage()]
+
+
+@pytest.mark.parametrize("nucleus, extra, free, said", [
+    ("173Yb", {}, [], 1), ("171Yb", {}, [], 0),                              # I = 5/2, 1/2
+    ("173Yb", {"173Yb.Pzz": 0.0}, [], 0), ("173Yb", {}, ["173Yb.Pzz"], 0)])
+def test_fit_says_that_the_lattice_quadrupole_is_missing(yb, nucleus, extra, free, said):
+    params = {**YB, **SHAPE, **extra}
+    data = InFieldFit(yb, blank(field=FIELDS[:3]), params, free=["B20"], isotopes=[nucleus]
+                      ).simulate(noise=0.01, operators=channels(yb.ion, 1))
+    result = InFieldFit(yb, data, params, free=["B20", *free], isotopes=[nucleus]).fit("lm")
+    found = [w for w in result.warnings if "lattice part is missing" in w]
+    assert len(found) == said
+    assert all(nucleus in w and "Pzz" in w for w in found)

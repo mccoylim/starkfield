@@ -13,9 +13,11 @@ from starkfield.angular import wigner3j
 from starkfield.constants import C_SI, E_SI, G_S, GHZ, H_SI, MU_0, MU_B, MU_N
 from starkfield.environment import Environment
 from starkfield.freeion import crystal_field
+from starkfield.fit.general import fit
 from starkfield.hyperfine import (SpinSystem, find_zefoz, hyperfine_levels, isotope,
                                   spin_hamiltonian)
 from starkfield.ligand_field import point_charge_field
+from starkfield.response import transition_response
 
 LANTHANIDES = "Ce3+ Pr3+ Nd3+ Pm3+ Sm3+ Tb3+ Dy3+ Ho3+ Er3+ Tm3+ Yb3+".split()
 LOW_SYMMETRY = {"B20": 200.0, "B21": 80.0, "B22i": -60.0, "B40": -300.0, "B43": 120.0,
@@ -770,3 +772,40 @@ def test_quadrupole_is_not_reported_without_cause(caplog, ion, nucleus, group, p
     with caplog.at_level(logging.WARNING, "starkfield"):
         hyperfine_levels(scheme, nucleus, method="full")           # no level is singled out
     assert not caplog.records
+
+
+def test_quadrupole_is_said_once_for_a_response(caplog):
+    """transition_response solves the hyperfine problem several times."""
+    hamiltonian = Hamiltonian(Ion("Er3+"), "S4")
+    field = {"B20": 100.0, "B40": -100.0, "B44": 100.0}
+    params = {**free_ion("Er3+"), **field}
+    for _ in range(2):                                              # once for each call
+        caplog.clear()
+        with caplog.at_level(logging.WARNING, "starkfield"):
+            transition_response(hamiltonian, params, {"B20": 1.0}, "167Er", [0], 0, 2,
+                                B=(0.0, 0.0, 0.1))
+        assert [r for r in caplog.records if "lattice" in r.getMessage()] == caplog.records
+        assert len(caplog.records) == 1
+
+
+def test_quadrupole_is_said_once_for_a_fit_of_a_model(caplog):
+    scheme = er_cawo4()
+
+    def residual(p):
+        return np.array([p["a"] * spin_hamiltonian(scheme, 0, "167Er").Q[2, 2] - 0.01])
+
+    for _ in range(2):
+        caplog.clear()
+        with caplog.at_level(logging.WARNING, "starkfield"):
+            fit(residual, ["a"], start={"a": 1.0})
+        assert len(caplog.records) == 1
+    caplog.clear()
+    with caplog.at_level(logging.WARNING, "starkfield"):          # outside a fit: every call
+        residual({"a": 1.0})
+        residual({"a": 1.0})
+    assert len(caplog.records) == 2
+
+
+def test_docstring_says_that_k_is_not_in_the_hyperfine_term():
+    text = " ".join(hyperfine_levels.__doc__.split())
+    assert "``r3``; k is not applied to it" in text

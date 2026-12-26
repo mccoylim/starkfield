@@ -34,6 +34,8 @@ from __future__ import annotations
 
 import json
 import logging
+from contextlib import contextmanager
+from contextvars import ContextVar
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from functools import lru_cache
@@ -415,6 +417,10 @@ def hyperfine_levels(scheme, isotope, levels: Sequence[int] = (0,), B=(0.0, 0.0,
     usually of opposite sign and as large or larger, is missing, so the default can have the wrong
     sign (167Er3+ in CaWO4: measured Q_zz = -3.36 MHz, arXiv:2601.16362). A warning is logged, once
     per call, unless B20, B21 and B22 are zero, as in a cubic field.
+
+    The orbital reduction factor ``scheme.k`` multiplies L in the magnetic moment only. The
+    orbital hyperfine term has its own radial factor <r^-3>, set with ``r3``; k is not applied
+    to it.
     """
     options = dict(r3=r3, kappa=kappa, R_Q=R_Q, gamma_inf=gamma_inf, lattice=lattice)
     single = isinstance(isotope, (str, Isotope))
@@ -460,13 +466,34 @@ def _open_shell_only(scheme, nucleus: Isotope, options) -> bool:
     return rank2 > 1e-8 * max(field.values(), default=0.0)         # not rounding of a cubic field
 
 
+#: Start of the warning about a quadrupole tensor without its lattice part; the remedy follows.
+_NO_LATTICE = ("%s: the quadrupole tensor holds only the open shell and the second-order part. "
+               "The lattice part is missing. For rare earths it usually has the opposite sign "
+               "and is as large or larger, so even the sign can be wrong. Compare with a "
+               "measured splitting, or ")
+#: Nuclei already warned about inside :func:`_say_once`, None outside.
+_said: ContextVar[set | None] = ContextVar("starkfield_said", default=None)
+
+
+@contextmanager
+def _say_once():
+    """Inside, the quadrupole warning is logged once for each nucleus (also as a decorator)."""
+    token = _said.set(set()) if _said.get() is None else None
+    try:
+        yield
+    finally:
+        if token is not None:
+            _said.reset(token)
+
+
 def _warn_open_shell(scheme, nuclei, options) -> None:
-    names = [n.name for n in nuclei if _open_shell_only(scheme, n, options)]
+    said = _said.get()
+    names = [n.name for n in nuclei
+             if _open_shell_only(scheme, n, options) and n.name not in (said or ())]
     if names:
-        log.warning("%s: the quadrupole tensor holds only the open shell and the second-order part. "
-                    "The lattice part is missing. For rare earths it usually has the opposite sign "
-                    "and is as large or larger, so even the sign can be wrong. Compare with a "
-                    "measured splitting, or give gamma_inf (and R_Q).", ", ".join(names))
+        if said is not None:
+            said.update(names)
+        log.warning(_NO_LATTICE + "give gamma_inf (and R_Q).", ", ".join(names))
 
 
 def _prepare(scheme, name, options) -> tuple[Isotope, _Couplings]:

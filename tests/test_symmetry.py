@@ -540,3 +540,22 @@ def test_f7_basis():
         assert sum(b.size * b.dim for b in basis.blocks) == 3432
         u = basis.unitary()
         assert np.abs((u.conj().T @ u - np.eye(3432))).max() < 1e-12
+
+
+@pytest.mark.parametrize("symbol, name, axis", [
+    ("321", "D3", 0), ("312", "D3", 1), ("3m1", "C3v", 0), ("31m", "C3v", 1),
+    ("-3m1", "D3d", 0), ("-31m", "D3d", 1)])
+def test_trigonal_symbols_say_where_x_is(symbol, name, axis):
+    """The second position of the symbol is the x direction: a two-fold axis along x, or (3m) a
+    mirror with its normal along x."""
+    group = PointGroup(symbol)
+    assert group.name == name and group.setting_stated
+    turn = 2 * np.outer(np.eye(3)[axis], np.eye(3)[axis]) - np.eye(3)
+    operation = -turn if name == "C3v" else turn
+    assert np.abs(group.operations - operation).max(axis=(1, 2)).min() < 1e-8
+
+
+@pytest.mark.parametrize("symbol, setting", [("312", "x"), ("31m", "x"), ("-31m", "x")])
+def test_symbol_and_setting_must_agree(symbol, setting):
+    with pytest.raises(ValueError, match="contradicts"):
+        PointGroup(symbol, setting)

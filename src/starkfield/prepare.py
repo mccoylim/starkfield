@@ -29,7 +29,7 @@ from .freeion import ions as free_ion_sets
 from .io import Problem, _scaled_level, _translator
 from .ion import SUPPORTED_IONS, Ion, electron_configuration, ion_name
 from .ligand_field import point_charge_field
-from .symmetry import _ORIENTED, HERMANN_MAUGUIN, PointGroup, parse_param
+from .symmetry import _ORIENTED, HERMANN_MAUGUIN, PointGroup, _name_key, parse_param
 
 __all__ = ["Prepared", "from_cif", "from_parameters", "from_levels", "candidate_sites"]
 
@@ -76,7 +76,7 @@ def _asked(group) -> tuple[PointGroup, ...]:
         first = PointGroup(group)
     except (ValueError, AttributeError):
         raise ValueError(f"unknown point group {group!r}: write it like D2d or -42m") from None
-    if group.replace(" ", "").lower() in _ORIENTED:     # "-4m2" says where x is
+    if _name_key(group) in _ORIENTED:                    # "-4m2" says where x is
         return (first,)
     return _variants(first.name)
 
@@ -102,6 +102,14 @@ def _free_ion(ion: str, basis: str, given: dict) -> tuple[str | None, str]:
                          f"other operators (M0_cw ...): give the whole set, with {', '.join(missing)}")
     note = f"Free-ion parameters: the {SET} set (Carnall et al. 1989), held fixed"
     return SET, note + (f", except {', '.join(given)} as given." if given else ".")
+
+
+def _kept(group: str | None, chosen: PointGroup) -> str:
+    """The name of the group for the project. A symbol such as "-42m" or "312" states the default
+    setting, which has no value of ``setting``, so it is kept as written."""
+    if chosen.setting is None and group is not None and _name_key(group) in _ORIENTED:
+        return group.replace(" ", "")
+    return chosen.name
 
 
 # ---------------------------------------------------------------- from a crystal structure
@@ -559,7 +567,7 @@ def from_parameters(ion: str, params: Mapping[str, float], *, convention: str, u
         notes.append(f"Some free values ({', '.join(turning)}) only fix axes that symmetry "
                      "leaves open: levels and powder data cannot determine all the free values.")
     source, note = _free_ion(ion, basis, free_values)
-    problem = Problem(ion=ion, basis=basis, group=chosen.name, setting=chosen.setting,
+    problem = Problem(ion=ion, basis=basis, group=_kept(group, chosen), setting=chosen.setting,
                       free_ion=source, free=list(free),
                       parameters={**free_values, **{n: float(field.get(n, 0.0)) for n in free}})
     return Prepared(problem, [*notes, *([note] if note else [])])
@@ -714,7 +722,7 @@ def from_levels(ion: str, levels, *, group: str | None = None, unit: str) -> Pre
     chosen = _asked(group)[0] if group is not None else None
     free = (chosen or PointGroup("C1")).free_parameters(_kmax(ion))
     source, note = _free_ion(ion, "full", {})
-    problem = Problem(ion=ion, group=chosen and chosen.name, setting=chosen and chosen.setting,
+    problem = Problem(ion=ion, group=chosen and _kept(group, chosen), setting=chosen and chosen.setting,
                       free_ion=source, parameters=dict.fromkeys(free), free=list(free))
     count, notes = _add_levels(problem, levels, unit)
     if chosen is None:

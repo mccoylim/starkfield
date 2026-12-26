@@ -65,9 +65,11 @@ HERMANN_MAUGUIN = {
 _ALIASES = {
     "s2": "Ci", "c1h": "Cs", "c1v": "Cs", "s6": "C3i", "v": "D2", "vh": "D2h", "vd": "D2d",
     "-4m2": "D2d", "-6m2": "D3h", "m3": "Th", "m3m": "Oh",
+    "321": "D3", "312": "D3", "3m1": "C3v", "31m": "C3v", "-3m1": "D3d", "-31m": "D3d",
 }
 # Hermann-Mauguin symbols that fix the direction of x: symbol -> setting
-_ORIENTED = {"-42m": None, "-4m2": "mirror", "-62m": None, "-6m2": "y"}
+_ORIENTED = {"-42m": None, "-4m2": "mirror", "-62m": None, "-6m2": "y",
+             "321": "x", "312": None, "3m1": "x", "31m": None, "-3m1": "x", "-31m": None}
 _CUBIC = ("T", "Th", "O", "Td", "Oh")
 _MAX_DENSE = 2000                    # largest dimension for which dense matrices are built
 _BETHE = {"A1": 1, "A2": 2, "E": 3, "T1": 4, "T2": 5, "E1/2": 6, "E5/2": 7, "F3/2": 8}

@@ -681,3 +681,12 @@ def test_fit_with_optical_spectra_says_the_setting_once(caplog):
         assert result.values["B20"] == pytest.approx(250.0, rel=1e-3)
 
     assert len(settings_said(caplog, fit)) == 1
+
+
+@pytest.mark.parametrize("group, names", [("D3", ("312", "321")), ("C3v", ("31m", "3m1")),
+                                          ("D3d", ("-31m", "-3m1"))])
+def test_the_setting_warning_names_both_symbols(caplog, group, names):
+    said, = settings_said(caplog, lambda: intensity_basis(group))
+    assert all(f'"{name}"' in said for name in names)
+    for name in names:
+        assert not settings_said(caplog, lambda: intensity_basis(name))

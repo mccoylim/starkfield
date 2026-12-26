@@ -97,6 +97,10 @@ Where these are used and the name does not state the setting, a warning says whi
 > plane in your axes, give "-4m2". Levels and g values are the same either way; polarised intensities and
 > directions in the xy plane are not.
 
+The setting is stated by the symbol: the second position is the x direction. `-42m`, `-4m2`; `-62m`, `-6m2`;
+and for the trigonal groups `312` or `321` (D3), `31m` or `3m1` (C3v), `-31m` or `-3m1` (D3d), of which the first
+of each pair is the default (two-fold axis or mirror normal along y).
+
 A published case: the crystal field of Nd3+ in YVO4 of F. G. Anderson et al., Phys. Rev. B 50, 14802 (1994),
 Table IV, has x in a mirror plane. The ratio `R` of the two pi lines from the split ground doublet, at
 0.31 T and 45 degrees to c, is printed as 0.270 and measured as 0.29(2) (arXiv:1002.2917, p. 4; computed there

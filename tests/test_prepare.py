@@ -733,3 +733,15 @@ def test_a_ligand_that_is_not_negative(types, charges, asked, tmp_path):
     path = cif_text(tmp_path, ATOMS, types=types)
     notes = from_cif(path, "Y1", "Er3+", charges=charges).notes
     assert any(n.startswith("Check the charge of O1") for n in notes) == asked
+
+
+@pytest.mark.parametrize("stated, group, setting", [
+    ("-42m", "D2d", None), ("-4m2", "D2d", "mirror"), ("312", "D3", None), ("321", "D3", "x"),
+    ("31m", "C3v", None), ("3m1", "C3v", "x"), ("-31m", "D3d", None), ("-3m1", "D3d", "x")])
+def test_a_stated_setting_is_kept(stated, group, setting):
+    params = {"B20": 100.0, "B40": -200.0}
+    for start in (from_parameters("Er3+", params, group=stated, convention="starkfield",
+                                  unit="cm^-1"),
+                  from_levels("Er3+", {"4I15/2": [0, 20, 50]}, group=stated, unit="cm^-1")):
+        site = start.problem.hamiltonian.group
+        assert (site.name, site.setting, site.setting_stated) == (group, setting, True)

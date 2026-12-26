@@ -26,7 +26,7 @@ from .constants import C_SI, E_SI, GHZ, H_SI
 from .environment import Environment
 from .field import CrystalField
 from .hamiltonian import Hamiltonian
-from .hyperfine import hyperfine_levels
+from .hyperfine import _say_once, hyperfine_levels
 from .levels import LevelScheme, equal_groups, finite_vector, rounding
 from .magnetism import zeeman_operators
 from .optical import dipole_operator
@@ -293,6 +293,7 @@ def g_response(scheme: LevelScheme, V, level: int, level2: int | None = None) ->
     return half + half.T
 
 
+@_say_once()
 def transition_response(hamiltonian: Hamiltonian, params, V, isotope, levels: Sequence[int],
                         lower: int, upper: int, B=(0.0, 0.0, 0.0), step: float = 1e-2,
                         *, k: float = 1.0, **options) -> float:
