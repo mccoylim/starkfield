@@ -1196,8 +1196,14 @@ def test_a_trial_that_leaves_a_set_unexplained_does_not_count(bulk, part, good, 
 
 
 def test_nothing_is_claimed_of_a_failed_fit():
-    failed = SimpleNamespace(state="failed", dof=0)
-    assert check.claims(None, failed, None) == ([], [])
+    """No sentence about what its numbers can bear; only a set that no rule judges is named."""
+    one = SimpleNamespace(name="a")
+    failed = SimpleNamespace(state="failed", dof=0, x=None, match=None, chi2=16.0)
+    problem = SimpleNamespace(_spare_rows=lambda x, match: [(one, np.array([4.0]), 0.0)])
+    assert check.claims(problem, failed, None) == ([], [])
+    failed.chi2, problem._spare_rows = 36.0, lambda x, match: [(one, np.array([6.0]), 0.0)]
+    (said,), notes = check.claims(problem, failed, None)
+    assert said.startswith("a: chi2 = 36") and "such a set is not judged" in said and not notes
 
 
 # ------------------------------------------------------------------ round four
