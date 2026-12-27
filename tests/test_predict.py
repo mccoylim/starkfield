@@ -867,6 +867,42 @@ def test_the_time_limit_holds_inside_a_fit_and_its_end_is_kept(s4, monkeypatch):
     assert fit.to_dict()["band"]["x_why"] == why and len(calls) == 1         # not done again
 
 
+def test_max_seconds_limits_the_check_of_x_after_the_fit(s4, monkeypatch):
+    """The check of the angle about z gets what the fit left of max_seconds, not 120 s of its
+    own: here its first refit takes 100 s of a clock that only it moves."""
+    h, _ = s4
+    module = sys.modules["starkfield.fit.data"]
+    fit = DataFit(h, two_directions(h), free=[*S4_FREE, "B44i"]).fit(n_starts=12,
+                                                                     max_seconds=3600.0)
+    assert 3000 < fit.check_seconds <= 3600             # what the fit left of the hour
+    now, jump, solve = [0.0], [100.0], module.least_squares
+    monkeypatch.setattr(module.time, "monotonic", lambda: now[0])
+
+    def slow(*args, **kwargs):
+        now[0] = max(now[0], jump[0])
+        return solve(*args, **kwargs)
+
+    monkeypatch.setattr(module, "least_squares", slow)
+    fit.check_seconds = 50.0                            # as if the fit had left 50 s
+    band = fit.to_dict()["band"]
+    assert not band["x_fixed"] and "could not be finished (it took too long)" in band["x_why"]
+    del fit._profile
+    now[0], fit.check_seconds = 0.0, None               # a fit without max_seconds: 120 s
+    assert fit.to_dict()["band"]["x_fixed"]
+    del fit._profile
+    now[0], jump[0], fit.check_seconds = 0.0, 500.0, 1000.0             # never more than 120 s
+    assert "it took too long" in fit.to_dict()["band"]["x_why"]
+
+
+def test_the_check_of_x_gets_at_least_five_seconds(s4):
+    h, _ = s4
+    start = {n: 1.001 * v for n, v in S4.items()}
+    fit = DataFit(h, two_directions(h), start, free=[*S4_FREE, "B44i"]).fit(n_starts=1,
+                                                                            max_seconds=0.01)
+    assert fit.check_seconds == 5.0
+    assert fit.solution(0).check_seconds == 5.0
+
+
 @pytest.mark.parametrize("held", [True, False])
 def test_a_better_fit_at_a_turned_angle_is_said(s4, monkeypatch, held):
     """The point handed in is not a minimum (B20 5 % off), so fits at turned angles end below it:

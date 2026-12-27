@@ -59,6 +59,20 @@
   of 1 to 20 s). Before, it could run more than twice as long. A refinement that the limit cut returns the chi2 of its
   own level assignment; a note says how many points as good as the best one were left out unrefined; a fit that only
   the limit stopped short of a minimum says so and judges nothing about the model.
+- After a fit with `max_seconds`, `to_dict()` and `predict` give the check of the angle about z (sites that leave x open)
+  only what the fit left of that time, at least 5 s; before, up to 120 s more. A check that does not finish is said as
+  before, and the angle counts as unknown.
+- `max_seconds` of level fits and general fits also ends the screening of the start points; before, all of them
+  (1024) were calculated whatever the limit. A warning says how many were looked at.
+- A model without a value near the solution (a general fit whose residual raises ValueError) no longer ends the error
+  analysis, nor a basin hop, with that error. With more unknowns than data and a parameter at a bound the result no
+  longer asks for "at least 0 more" data. `summary()` shows a small parameter or error with three significant digits,
+  not as 0.0000.
+- A parameter with a curved effect is named as such also where another parameter has no effect at all; before, neither
+  was named.
+- A data set with less than one spare point is not judged for a misfit; if its chi2 is above 25, a warning now says so,
+  and a fit with as many unknowns as data whose total chi2 is above 25 names the set with the largest part of it
+  (before, a fit with a chi2 of 1e8 could come without a word about it). The state of the result is as before.
 - With a truncated basis and a free free-ion parameter, the slopes of every data set (g values, magnetisation, spectra,
   lines, ...) missed the change of the retained basis and were wrong, mostly zero: errors and fits of such parameters
   were unreliable. They are now differences, as for level energies.

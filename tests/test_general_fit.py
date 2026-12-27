@@ -1,5 +1,6 @@
 """Fits of user residuals: point charges, orbital reduction, joint data sets, linear closed
 forms."""
+import math
 import os
 from itertools import count
 from types import SimpleNamespace
@@ -10,8 +11,8 @@ import pytest
 from starkfield import Hamiltonian, Ion, LevelFit
 from starkfield.environment import Environment
 from starkfield.fit import _core
-from starkfield.fit.general import fit, joint
-from starkfield.fit.result import covariance_matrix, identify
+from starkfield.fit.general import _GeneralProblem, fit, joint
+from starkfield.fit.result import _nonlinear, covariance_matrix, identify
 from starkfield.freeion import crystal_field, free_ion, from_orthogonal, to_orthogonal
 from starkfield.ligand_field import point_charge_matrix
 from starkfield.magnetism import susceptibility
@@ -309,3 +310,123 @@ def test_model_without_any_value_in_the_box(method):
     problem = _GeneralProblem(model, ["w"], np.array([0.0]), np.array([20.0]), None, 0, 2)
     with pytest.raises(ValueError, match="no value at any point tried.*w is not 5"):
         search(problem, method, None, 0, 4)
+
+
+def test_a_parameter_without_effect_does_not_hide_the_curved_one():
+    """_nonlinear divided 0 by 0 where any other column is zero, and then named nothing."""
+    problem = _GeneralProblem(None, ["unused", "curved"], np.full(2, -10.0), np.full(2, 10.0),
+                              None, 0, 3)
+    raw = np.array([[0.0, 1.0], [0.0, 0.0], [0.0, 0.0]])
+    assert _nonlinear(problem, raw, np.zeros_like(raw)) == ["curved"]
+
+
+def test_a_model_without_a_value_beside_the_solution_still_gets_its_errors():
+    """a is held below 1 by the model itself; the curvature is then taken one-sided. b has two
+    data of error 0.1 and no correlation with a."""
+    def residual(p):
+        if p["a"] > 1.0:
+            raise ValueError("no value above 1")
+        return np.array([(p["a"] - 2.0) / 0.1, (p["b"] - 1.0) / 0.1, (p["b"] - 1.2) / 0.1])
+
+    def jac(p):
+        return np.array([[10.0, 0.0], [0.0, 10.0], [0.0, 10.0]])
+
+    result = fit(residual, ["a", "b"], {"a": 0.5, "b": 0.0}, jac=jac)
+    assert result.values["a"] == pytest.approx(1.0, abs=1e-3)
+    assert result.errors["b"] == pytest.approx(0.1 / math.sqrt(2))
+
+
+def test_a_basin_hop_to_a_point_without_a_value_is_left_out():
+    def residual(p):
+        if p["a"] > 0.5:
+            raise ValueError("no value above 0.5")
+        return np.array([(p["a"] - 0.2) / 0.1, (p["a"] - 0.3) / 0.1])
+
+    result = fit(residual, ["a"], {"a": 0.4}, {"a": (0.0, 1.0)}, method="basinhopping",
+                 n_starts=15, stepsize=0.5)
+    assert result.values["a"] == pytest.approx(0.25)
+
+
+def test_more_unknowns_than_data_with_all_at_a_bound_asks_for_data():
+    result = fit(lambda p: np.array([p["a"] + p["b"] - 5.0]), ["a", "b"], {"a": 0.5, "b": 0.5},
+                 {"a": (0.0, 1.0), "b": (0.0, 1.0)})
+    assert result.dof == -1 and result.optimality.active == ["a", "b"]
+    said = result.statements()["parameters"]
+    assert "At least 1 more independent datum is needed" in said and ".  " not in said
+
+
+def test_the_summary_shows_small_values():
+    t = np.arange(1.0, 6.0)
+    result = fit(lambda p: (p["A"] * t - 3e-6 * t) / 1e-7, ["A"], {"A": 1e-6})
+    line = next(s for s in result.summary().splitlines() if s.startswith("A "))
+    assert line.split()[1:3] == ["3e-06", f"{1e-7 / math.sqrt(55):.3g}"]
+
+
+def test_max_seconds_ends_the_screening_of_start_points(monkeypatch):
+    """With a clock on which every evaluation takes a second, 1024 start points and a limit of
+    100 s."""
+    now = [0.0]
+    monkeypatch.setattr(_core, "monotonic", lambda: now[0], raising=False)
+
+    def residual(p):
+        now[0] += 1.0
+        return np.array([p["a"] - 1.0, p["a"] - 1.1])
+
+    result = fit(residual, ["a"], {"a": 0.0}, {"a": (-3.0, 3.0)}, method="multistart",
+                 max_seconds=100.0)
+    assert any("ended the screening of the start points after 112 of 1024" in w
+               for w in result.warnings)        # parts of 16; the first evaluation is the check
+    assert result.values["a"] == pytest.approx(1.05)
+
+
+def test_a_minimum_just_beside_a_bound_is_not_taken_for_one_at_the_bound():
+    """chi2 falls from 25 at c = 0 to 0 at c = 3e-4. The slope at the start is zero, so "lm" stays
+    there: no minimum, and no error bars."""
+    result = fit(lambda p: np.r_[5.0 * (p["c"] / 3e-4) ** 2 - 5.0, np.full(4, p["b"])], ["b", "c"],
+                 {"b": 0.0, "c": 0.0}, {"c": (0.0, np.inf)})
+    assert result.chi2 == pytest.approx(25.0) and not result.optimality.is_minimum()
+    assert all(math.isnan(e) for e in result.errors.values())
+
+
+def test_a_curved_parameter_near_zero_leaves_the_errors_open():
+    """b + 1e-3 (c^2 - 400) (1 + t) with data that want c^2 < 0: the fit ends at c = 0, where the
+    slope says nothing. The error of b with c held there would be 0.316; over noisy data with
+    c = 20 the true scatter is more than twice that, so none is quoted."""
+    t = np.linspace(0.0, 1.0, 10)
+
+    def jac(p):
+        return np.c_[np.ones(10), 2e-3 * p["c"] * (1 + t)]
+
+    result = fit(lambda p: p["b"] + 1e-3 * (p["c"] ** 2 - 400.0) * (1 + t) + 0.45 * (1 + t),
+                 ["b", "c"], {"b": 0.0, "c": 0.5}, {"c": (-2.0, 500.0)}, jac=jac)
+    assert abs(result.values["c"]) < 5.0
+    assert all(math.isnan(e) for e in result.errors.values())
+
+
+def test_basin_hopping_without_a_value_at_any_hop_says_the_error_of_the_model():
+    def residual(p):
+        if p["a"] != 0.4:
+            raise ValueError("no value beside the start")
+        return np.array([p["a"] - 0.2])
+
+    with pytest.raises(ValueError, match="no value beside the start"):
+        fit(residual, ["a"], {"a": 0.4}, {"a": (0.0, 1.0)}, method="basinhopping", n_starts=3)
+
+
+def test_the_screening_goes_on_after_the_time_limit_until_a_point_has_a_value(monkeypatch):
+    """The model has values in 0.5 % of the box, and the time is over after the first 16 points:
+    the search needs a point to start from, so it looks on until it has one."""
+    clock = iter([0.0])
+    monkeypatch.setattr(_core, "monotonic", lambda: next(clock, 1e9))
+
+    def residual(p):
+        if p["a"] < 2.97:
+            raise ValueError("no value below 2.97")
+        return np.array([p["a"] - 2.98, p["a"] - 2.99])
+
+    result = fit(residual, ["a"], {"a": 2.99}, {"a": (-3.0, 3.0)}, method="multistart",
+                 max_seconds=1.0)
+    (note,) = [w for w in result.warnings if "screening of the start points" in w]
+    done = int(note.split(" after ")[1].split()[0])
+    assert 16 < done < 1024 and done % 16 == 0
+    assert result.values["a"] == pytest.approx(2.985)

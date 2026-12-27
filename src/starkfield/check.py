@@ -31,6 +31,7 @@ from .field import unit_factor
 from .fit.datasets import (EPR_GHZ, DataSet, EPRSpectrum, GValues, HeatCapacity, Levels, Lines,
                            Magnetization, NeutronSpectrum, OpticalSpectrum, ResonanceFields,
                            Susceptibility, _EMU_PER_MOL, _Spectrum)
+from .fit.result import chi2_text
 from .ion import Ion
 from .optical import from_wavenumber
 
@@ -1489,12 +1490,39 @@ def _grows(problem, result) -> list[str]:
     return out
 
 
+_UNJUDGED = 25.0              # chi2 of data that no rule judges from which on a result says it
+
+
+def _unjudged(problem, result) -> list[str]:
+    """Warnings of a large chi2 that no rule judges: of each set with less than one spare point
+    and a chi2 above ``_UNJUDGED``; else, in a fit with as many unknowns as data and a total above
+    it, of the set with the largest part of that total."""
+    rows = [(s.name, len(r), spare, float(r @ r))
+            for s, r, spare in problem._spare_rows(result.x, result.match)]
+
+    def said(name, n, chi2):
+        return f"{name}: chi2 = {chi2_text(chi2, 3)} for {n} {'datum' if n == 1 else 'data'}"
+
+    check = "values, their errors and units, the ion, the point group and the bounds."
+    out = [f"{said(name, n, chi2)}, but the parameters leave {max(spare, 0.0):.2g} spare points "
+           f"of {'it' if n == 1 else 'them'}, and below one such a set is not judged. The model "
+           f"may not describe it: check its {check}"
+           for name, n, spare, chi2 in rows
+           if spare < 1 and chi2 > _UNJUDGED]        # misfit() and explained() pass it over
+    if not out and result.dof == 0 and result.chi2 > _UNJUDGED:
+        name, n, _, chi2 = max(rows, key=lambda row: row[3])
+        out = [f"{said(name, n, chi2)}, the largest part of the total "
+               f"{chi2_text(result.chi2, 3)} of a fit with as many unknowns as data. The model may "
+               f"not describe the data: check their {check}"]
+    return out
+
+
 def claims(problem, result, jacobian: np.ndarray) -> tuple[list[str], list[str]]:
     """(warnings, notes) about what the numbers of a result can bear; used by the fit."""
-    warnings, notes = [], []
+    warnings, notes = _unjudged(problem, result), []
     if result.state == "failed":
         return warnings, notes
-    if result.dof == 0:
+    if result.dof == 0 and result.chi2 <= _UNJUDGED:          # above: _unjudged says it
         warnings.append("There are as many unknowns as data: the fit reproduces them by "
                         "construction, nothing tests the model, and the errors say only how the "
                         "errors of the data carry over.")

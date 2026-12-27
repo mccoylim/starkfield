@@ -16,6 +16,7 @@ from concurrent.futures.process import BrokenProcessPool
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from multiprocessing import get_context
+from time import monotonic
 
 import numpy as np
 from scipy.optimize import (OptimizeResult, basinhopping, differential_evolution, dual_annealing,
@@ -394,10 +395,15 @@ def search(problem: Problem, method: str, start: np.ndarray | None, seed: int, n
         return _stages(problem, start, stage, seed, n_starts, callback, max_seconds=max_seconds,
                        workers=workers, **options)
     if method == "multistart":
-        points = _screened(problem, seed, n_starts, **options)
+        end = np.inf if max_seconds is None else monotonic() + max_seconds
+        points, done, total = _screened(problem, seed, n_starts, end=end, **options)
         if start is not None:
             points = np.vstack([start, points])
-        return _collect(problem, points, method, callback, begin, max_seconds, int(workers))
+        found = _collect(problem, points, method, callback, begin, max_seconds, int(workers))
+        if done < total:
+            found.notes.append(f"The time limit of {max_seconds:g} s ended the screening of the "
+                               f"start points after {done} of {total}.")
+        return found
     if method == "basinhopping":
         return _hop(problem, start, seed, n_starts, callback, **options)
 
@@ -448,17 +454,26 @@ class _Screen:
                              f"{self.failure}") from self.failure
 
 
-def _screened(problem: Problem, seed: int, n_starts: int, n_screen: int = 1024) -> np.ndarray:
+def _screened(problem: Problem, seed: int, n_starts: int, n_screen: int = 1024,
+              end: float = np.inf) -> tuple[np.ndarray, int, int]:
+    """(the best ``n_starts`` of the Sobol points, points looked at, points in all). After ``end``
+    (time.monotonic()) no further points are looked at, once one has a value."""
     from scipy.stats import qmc
 
     power = int(np.ceil(np.log2(max(n_screen, n_starts))))
     unit = qmc.Sobol(len(problem.names), scramble=True, seed=seed).random_base2(power)
     points = problem.lo + unit * (problem.hi - problem.lo)
     screen = _Screen(problem)
-    chi2 = screen(points)
+    part = len(points) if end == np.inf else 16       # in parts, to look at the clock
+    chi2, done = np.full(len(points), np.inf), 0
+    while done < len(points):
+        chi2[done:done + part] = screen(points[done:done + part])
+        done = min(done + part, len(points))
+        if monotonic() > end and np.isfinite(chi2[:done]).any():
+            break
     screen.check()
     best = np.argsort(chi2, kind="stable")[:n_starts]
-    return points[best[chi2[best] != np.inf]]
+    return points[best[chi2[best] != np.inf]], done, len(points)
 
 
 def _collect(problem: Problem, points, method: str, callback, begin: float = 0.0,
@@ -591,10 +606,16 @@ def _hop(problem: Problem, start, seed, n_starts, callback, **options) -> Search
     """scipy's basin hopping in the unit cube, with :func:`refine` as the local minimiser."""
     width = problem.hi - problem.lo
     solutions: list[Local] = []
+    failures: list[ValueError] = []
 
     def local(fun, z0, args=(), **_):
-        solutions.append(refine(problem, problem.lo + np.clip(z0, 0, 1) * width, coarse=True))
-        s = solutions[-1]
+        try:
+            s = refine(problem, problem.lo + np.clip(z0, 0, 1) * width, coarse=True)
+        except ValueError as error:                 # no value there: a hop that fails
+            failures.append(error)
+            log.info("hop failed: %s", error)
+            return OptimizeResult(x=z0, fun=np.inf, success=False)
+        solutions.append(s)
         if callback is not None:
             callback("basinhopping", len(solutions), n_starts, min(t.chi2 for t in solutions))
         return OptimizeResult(x=(s.x - problem.lo) / width, fun=s.chi2, success=True)
@@ -603,6 +624,8 @@ def _hop(problem: Problem, start, seed, n_starts, callback, **options) -> Search
     settings = {"stepsize": 0.2, "T": 1.0} | options
     basinhopping(lambda z: 0.0, z0, niter=max(n_starts - 1, 0), seed=seed,
                  minimizer_kwargs={"method": local}, **settings)
+    if not solutions:
+        raise failures[0]
     return _sorted(problem, solutions, "basinhopping")
 
 

@@ -91,8 +91,8 @@ from ._model import Model
 from .datasets import (DataSet, EPRSpectrum, GValues, Levels, Lines, NeutronSpectrum,
                        OpticalSpectrum, _Spectrum)
 from .levels import Level, LevelFit, _default_bounds, _LevelProblem, _moves_basis
-from .result import (FitResult, _number, _plain, analyse, covariance_matrix, first_order,
-                     scaled_svd)
+from .result import (FitResult, _plain, analyse, covariance_matrix, first_order, scaled_svd,
+                     _shown)
 
 log = logging.getLogger(__name__)
 
@@ -929,6 +929,7 @@ class DataResult(FitResult):
 
     advice: list = None
     stopped: bool = False
+    check_seconds: float | None = None    # limit of the check of the angle of x, after max_seconds
     information: dict = None
     sigmas: dict = None
     linear: dict = None
@@ -996,7 +997,9 @@ class DataResult(FitResult):
         found, searched, rivals, best = self.context
         i = range(len(rivals))[i]
         order = [rivals[i], *rivals[:i], *rivals[i + 1:]]
-        return _result(self.problem._copy(), replace(found, best=rivals[i]), searched, order, best)
+        out = _result(self.problem._copy(), replace(found, best=rivals[i]), searched, order, best)
+        out.check_seconds = self.check_seconds
+        return out
 
     def scheme(self):
         """The calculated level scheme."""
@@ -1087,7 +1090,7 @@ class DataResult(FitResult):
         for name, errors in self.information.items():
             lines.append(f"  {name:<16s} " + ", ".join(
                 f"{'all data' if k == 'all' else 'without ' + k}: "
-                f"{_number(e) if np.isfinite(e) else 'not determined'}"
+                f"{_shown(e) if np.isfinite(e) else 'not determined'}"
                 for k, e in errors.items()))
         lines += [f"Note: {t}" for t in self.notes]
         return "\n".join(lines)
@@ -1227,6 +1230,7 @@ def _scan(problem: _DataProblem, x: np.ndarray, about: np.ndarray, one_axis: boo
 
 
 _PROFILE_SECONDS = 120.0      # for the refits at turned angles; a check not finished does not pass
+_LEAST_CHECK = 5.0            # what that check gets when max_seconds has less than this left
 # A fit at a turned angle that ends this far below the solutions found has found a better one: a
 # tenth of the step of one standard error, far above what the optimiser and the powder grid leave.
 _BETTER = 0.1
@@ -1265,7 +1269,8 @@ def _x_profile(result: DataResult, solutions: list, points: list, spreads: list)
     known = [(x[:n], one["covariance"]) for (x, _, _), one in zip(points, solutions)]
     known += [(np.array([other[m] for m in problem.ham_names]), one["covariance"])
               for one in solutions for other in one["equivalents"]]
-    work.stop_at = time.monotonic() + _PROFILE_SECONDS       # holds inside every fit
+    limit = min(_PROFILE_SECONDS, getattr(result, "check_seconds", None) or _PROFILE_SECONDS)
+    work.stop_at = time.monotonic() + limit                   # holds inside every fit
     period = 360 / order
     angles = np.arange(0.0, period if axis is not None else 360.0, 0.5)
 
@@ -1634,7 +1639,11 @@ class DataFit:
             in time; then the errors are calculated, which is not cut short and takes a few
             seconds for a whole basis (Er3+ in the whole basis with magnetisation data returned
             2 to 5 s after limits of 1 to 20 s). The result says what the limit cut short; a
-            point that is no minimum gets no error bars.
+            point that is no minimum gets no error bars. The check of the angle about z, which
+            ``to_dict()`` and ``predict`` make where the site group leaves x open, gets what is
+            then left of max_seconds, at least 5 s (without max_seconds 120 s); if that is not
+            enough, the angle is treated as unknown and the result says that the check was not
+            finished.
         """
         begin = time.perf_counter()
         if method == "multistart":
@@ -1715,7 +1724,10 @@ class DataFit:
                                "point was refined to the end: give a larger max_seconds.")
         elif cut and not any("time limit" in note for note in found.notes):
             found.notes.append(f"The time limit of {max_seconds:g} s ended the search early.")
-        return _result(problem, found, searched, refits=not (cut or short))
+        out = _result(problem, found, searched, refits=not (cut or short))
+        if max_seconds is not None:             # the check in to_dict() and predict gets the rest
+            out.check_seconds = max(_LEAST_CHECK, max_seconds - (time.perf_counter() - begin))
+        return out
 
     def _reweight_best(self, problem: _DataProblem, found: Search) -> Search:
         """:meth:`_reweight` for the best solution alone; the others, which a time limit left as

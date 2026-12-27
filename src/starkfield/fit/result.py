@@ -279,12 +279,13 @@ class FitResult:
                          "values.")
             return text.rstrip()
         ident = self.identifiability
-        open_ = len(ident.undetermined)
+        open_ = max(len(ident.undetermined), -self.dof)        # a held one needs data too
         count = (f"{self.n_data} independent data for {len(self.x) + self.n_offsets} unknowns. "
                  if self.dof < 0 else "")
         if self.dof >= 0 and all(ident.acts):               # more data are not what is missing
             return f"no error bars. {' '.join(ident.sentences())}"
-        return (f"not determined, no error bars. {count}{' '.join(ident.sentences())} "
+        said = "".join(f"{s} " for s in ident.sentences())
+        return (f"not determined, no error bars. {count}{said}"
                 f"At least {open_} more independent {'datum is' if open_ == 1 else 'data are'} "
                 "needed. "
                 f"{ident.advice}")
@@ -303,14 +304,17 @@ class FitResult:
         for name, value in self.values.items():
             lo, hi = self.bounds[name]
             at = "  at bound" if name in self.optimality.active else ""
-            lines.append(f"{name:<10s} {value:12.4f} {_number(errors[name]):>10s} "
-                         f"{_number(scaled[name]):>10s}  {f'[{lo:.5g}, {hi:.5g}]':>22s}{at}")
+            lines.append(f"{name:<10s} {_shown(value):>12s} {_shown(errors[name]):>10s} "
+                         f"{_shown(scaled[name]):>10s}  {f'[{lo:.5g}, {hi:.5g}]':>22s}{at}")
         lines += [key, "",
                   f"{'datum':<24s} {'observed':>12s} {'calculated':>12s} {'calc-obs':>10s}  irrep"]
         for row in self.table():
-            lines.append(f"{row['label']:<24s} {_number(row['observed'], 3):>12s} "
-                         f"{_number(row['calculated'], 3):>12s} "
-                         f"{_number(row['difference'], 3):>10s}  {row['irrep'] or ''}".rstrip())
+            size = row["difference"] if row["observed"] is None else row["observed"]
+            few = bool(size) and abs(size) < 5e-4              # three decimals would show 0.000
+            values = [f"{v:.3g}" if few and v is not None else _number(v, 3)
+                      for v in (row["observed"], row["calculated"], row["difference"])]
+            lines.append(f"{row['label']:<24s} {values[0]:>12s} {values[1]:>12s} "
+                         f"{values[2]:>10s}  {row['irrep'] or ''}".rstrip())
         for name, (chi2, n) in self.sets.items():
             lines.append(f"{name}: chi2 = {chi2:.4g} for {n} data")
         if self.equivalents:
@@ -362,6 +366,14 @@ def chi2_text(value: float, digits: int = 6) -> str:
 
 def _number(value, digits: int = 4) -> str:
     return "-" if value is None or not np.isfinite(value) else f"{value:.{digits}f}"
+
+
+def _shown(value, digits: int = 4) -> str:
+    """:func:`_number` in a printed report, with three significant digits for a value of which
+    ``digits`` decimals would leave fewer than two (0.000012 is not 0.0000)."""
+    if value is not None and np.isfinite(value) and 0 < abs(value) < 10.0 ** (1 - digits):
+        return f"{value:.3g}"
+    return _number(value, digits)
 
 
 def _plain(value):
@@ -557,15 +569,24 @@ def optimality(problem: Problem, x: np.ndarray, match, r: np.ndarray, jacobian: 
     if not len(inside):
         return Optimality(0.0, np.inf, names, 0.0), active
 
-    def slope(y):
-        return 2 * (problem.jacobian(y, match).T @ problem.residual(y, match))[inside]
+    def slope(j, value):
+        """(value, slopes of chi2 there with x_j = value), or those at x where the model has no
+        value: the difference is then one-sided."""
+        y = x.copy()
+        for y[j] in (value, x[j]):
+            try:
+                return y[j], 2 * (problem.jacobian(y, match).T @ problem.residual(y, match))[inside]
+            except ValueError:
+                if y[j] == x[j]:
+                    raise
 
     hessian = np.empty((len(inside), len(inside)))
     for column, j in enumerate(inside):
         h = 1e-4 * max(abs(x[j]), min(1.0, 1 / length[j]))
-        up, down = x.copy(), x.copy()
-        up[j], down[j] = min(x[j] + h, problem.hi[j]), max(x[j] - h, problem.lo[j])
-        hessian[:, column] = (slope(up) - slope(down)) / (up[j] - down[j])
+        up, above = slope(j, min(x[j] + h, problem.hi[j]))
+        down, below = slope(j, max(x[j] - h, problem.lo[j]))
+        hessian[:, column] = ((above - below) / (up - down) if up != down
+                              else 2 * jacobian[:, inside].T @ jacobian[:, j])
     hessian = (hessian + hessian.T) / 2 / np.outer(length[inside], length[inside])
     u, s, _ = np.linalg.svd(jacobian[:, inside] / length[inside], full_matrices=False)
     decrease = float(np.sum((u[:, s > 1e-6 * s.max(initial=0.0)].T @ r) ** 2))
@@ -605,9 +626,13 @@ def _nonlinear(problem: Problem, raw: np.ndarray, jacobian: np.ndarray) -> list[
     zeroed = np.flatnonzero(np.any(raw != jacobian, axis=0))
     if not len(zeroed):
         return []
+    length = np.linalg.norm(raw, axis=0)
+    seen = length > 1e-12 * length.max(initial=0.0)         # no effect: no part in any error
+    error = np.full(raw.shape[1], np.inf)
     with np.errstate(all="ignore"):
-        length, s, vt, _ = scaled_svd(raw)
-        error = np.sqrt((vt.T**2 / s**2).sum(axis=1)) / length
+        length, s, vt, _ = scaled_svd(raw[:, seen])
+        parts = np.where(np.abs(vt.T) > 1e-8, vt.T**2 / s**2, 0.0)     # not 0/0 for the others
+        error[seen] = np.sqrt(parts.sum(axis=1)) / length
     half = (problem.hi - problem.lo) / 2
     return [problem.names[j] for j in zeroed if np.isfinite(half[j]) and error[j] <= half[j]]
 

@@ -2632,3 +2632,72 @@ def test_a_fit_that_the_time_limit_stopped_is_not_asked_for_causes(tmp_path, mon
     assert "no acceptable fit was found" not in text
     clock[0] = 0.0
     assert not load_problem(path).data_fit().fit().stopped
+
+
+def _levels_in_narrow_bounds(energies, free=("B20", "B40")):
+    """A fit of level energies with the field held to 1e-6 cm^-1 by its bounds."""
+    h = Hamiltonian(Ion("Yb3+", basis="multiplet"), "D3d")
+    at = {"B20": 500.0, "B40": 200.0}
+    data = [ds.Levels([0.0, float(e)], 1.0, offset="ground", name=name)
+            for name, e in energies.items()]
+    return DataFit(h, data, at, free=list(free),
+                   bounds={n: (at[n] - 1e-6, at[n] + 1e-6) for n in free})
+
+
+def _excited():
+    h = Hamiltonian(Ion("Yb3+", basis="multiplet"), "D3d")
+    levels = h.solve({"B20": 500.0, "B40": 200.0}).energies
+    return sorted(set(np.round(levels - min(levels), 6)))[1:3]
+
+
+def _about_chi2(result):
+    return [w for w in result.warnings if ": chi2 = " in w or "by construction" in w]
+
+
+@pytest.mark.parametrize("off, named", [((3.6, 3.5), True), ((3.4, 3.4), False),
+                                        ((10.0, 0.0), True)])
+def test_a_fit_without_spare_points_has_one_sentence_about_its_chi2(off, named):
+    """Two level energies for two parameters, each a set of its own, off the field by ``off``
+    sigma. A set above chi2 25 is named; so is the worst one where only the total is above 25;
+    below that the fit reproduces them by construction, as far as the errors tell."""
+    first, second = _excited()
+    result = _levels_in_narrow_bounds({"a": first + off[0], "b": second + off[1]}).fit("lm")
+    assert result.dof == 0 and not result.misfit and result.state != "failed"
+    assert result.chi2 == pytest.approx(off[0] ** 2 + off[1] ** 2, rel=1e-3)
+    (said,) = _about_chi2(result)
+    if not named:
+        assert "by construction" in said and result.chi2 < 25
+    else:
+        assert said.startswith("a: chi2 = ") and "for 1 datum" in said
+        assert ("largest part of the total" in said) is (off[0] ** 2 < 25)
+        assert ("below one such a set is not judged" in said) is (off[0] ** 2 > 25)
+
+
+def test_a_set_with_a_spare_point_is_not_said_to_have_none():
+    """One parameter for two level energies of one set: it has a spare point, and the rules for a
+    misfit judge it."""
+    first, second = _excited()
+    h = Hamiltonian(Ion("Yb3+", basis="multiplet"), "D3d")
+    data = ds.Levels([0.0, float(first) + 100.0, float(second) + 100.0], 1.0, offset="ground")
+    result = DataFit(h, data, {"B20": 500.0, "B40": 200.0}, free=["B20"],
+                     bounds={"B20": (500.0 - 1e-6, 500.0 + 1e-6)}).fit("lm")
+    assert result.dof == 1 and result.chi2 > 100
+    assert not [w for w in result.warnings if "not judged" in w or "largest part" in w]
+
+
+def test_a_fit_that_was_stopped_says_nothing_about_its_chi2(monkeypatch):
+    """The point of a fit that only the clock stopped says nothing about the model."""
+    first, second = _excited()
+    monkeypatch.setattr(_claims, "stopped", lambda *_: True)
+    result = _levels_in_narrow_bounds({"a": first + 100.0, "b": second}).fit("lm")
+    assert result.stopped and result.chi2 > 25
+    assert not _about_chi2(result)
+
+
+def test_the_table_of_the_summary_shows_small_values():
+    """A level 0.000321 cm^-1 above the ground state: three decimals would show 0.000."""
+    h = Hamiltonian(Ion("Yb3+", basis="multiplet"), "D3d")
+    data = ds.Levels([0.0, 3.21e-4, 500.0], 1e-4, offset="ground")
+    fit = DataFit(h, data, {"B20": 500.0, "B40": 200.0}, free=["B20", "B40"]).fit("lm")
+    (row,) = [line for line in fit.summary().splitlines() if line.startswith("levels: 0.000321 ")]
+    assert row.split()[2:4] == ["0.000321", "0.000321"]          # observed, calculated
