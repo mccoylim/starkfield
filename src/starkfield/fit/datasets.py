@@ -34,24 +34,26 @@ import re
 import threading
 from collections.abc import Callable, Sized
 from dataclasses import dataclass, field, replace
+from functools import lru_cache
 from importlib import metadata
 
 import numpy as np
 from scipy import sparse
 from scipy.optimize import linear_sum_assignment
 
+from .._rotations import block_diagonal, time_reversal_matrix, wigner_d_su2
 from ..constants import FIELD_MOST, G_S, K_B, K_B_SI, MEV, GHZ, MU_0, MU_B, MU_B_SI, N_A
-from ..epr import field_swept_spectrum, rotation_pattern
+from ..epr import _Sweep, rotation_pattern
 from ..field import unit_factor
 from ..hyperfine import SpinSystem
 from ..magnetism import zeeman_operators
+from ..symmetry import PointGroup
 from ..levels import equal_groups, finite_vector
 from ..magnetism import _merged_grid, _powder_axis, _refined_grid, sphere_quadrature
 from ..neutron import SIGMA_0, Neutron, _moment_and_orbital
 from ..optical import (_MD_LENGTH_CM, _geometry, dipole_operator, from_wavenumber, local_field,
                        to_wavenumber, voigt)
 from .infield import _profile
-from ._model import Model
 from .levels import OFFSETS, _auto_offset, _read_levels
 
 log = logging.getLogger(__name__)
@@ -1849,8 +1851,15 @@ class EPRSpectrum(DataSet):
     as Er-167 or Yb-171 and Yb-173), interactions between the ions, saturation, a width that
     differs from line to line.
 
-    A powder takes much longer than a single crystal (2 points^2 directions; about 10 ms each for
-    16 states).
+    A powder takes longer than a single crystal. It has 2 points^2 directions, and of those that
+    the site symmetry makes equal one is calculated (one of four at S4 and D2, fewer are saved
+    where the grid does not have the symmetry). A calculated direction takes about 0.7 ms for 8
+    states and 6 to 8 ms for 16. With the default points=40, fits of three crystal-field
+    parameters to 60 fields and four level energies, on one core of a server processor, took
+    40 s for Yb3+ (8 states) at S4 and D2 sites, 5 min for Er3+ (16 states) at an S4 site and
+    11 min at a C2 site. Fewer points are faster, about in proportion to points^2, but can end
+    far from the best values; the result warns where the lines move too far with direction for
+    the grid.
     """
 
     _left_out = ("hyperfine structure (the satellite lines of isotopes with a nuclear spin), "
@@ -1939,48 +1948,50 @@ class EPRSpectrum(DataSet):
                         f"points, not {self.points}; do not trust the errors of the parameters.")
         self._say("powder average not converged", text)
 
-    def _spectrum(self, model, width: float) -> np.ndarray:
-        system = _spin_system(model.low(3000.0))
+    def _sweep(self, model, width: float) -> _Sweep:
+        """The lines of the spectrum at the parameters of ``model``."""
+        low = model.low(3000.0)
+        system = _spin_system(low)
+        if self.direction is None:
+            system.symmetry = _symmetry(low)
         keywords = {"width_mT" if self.width_unit == "mT" else "width_GHz": width}
         direction = (0.0, 0.0, 1.0) if self.direction is None else self.direction
-        return field_swept_spectrum(system, self.frequency, self.axis, direction, T=self.T,
-                                    shape=self.shape_name, eta=self.eta,
-                                    derivative=self.derivative, b1=self.b1,
-                                    powder=self.points if self.direction is None else None,
-                                    **keywords)
+        return _Sweep(system, self.frequency, self.axis, direction, T=self.T,
+                      shape=self.shape_name, eta=self.eta, derivative=self.derivative, b1=self.b1,
+                      powder=self.points if self.direction is None else None, **keywords)
 
-    def physics(self, model, values):
-        name = f"{self.name}.width"
-        width = values.get(name, self.width)
+    def _calculated(self, model, values) -> tuple[_Sweep, np.ndarray]:
+        """(the lines, the spectrum), with the notes about them."""
+        width = values.get(f"{self.name}.width", self.width)
         if self.direction is None:
             self._check_powder(_spin_system(model.low(3000.0)), width)
-        value = self._spectrum(model, width)
+        sweep = self._sweep(model, width)
+        value = sweep.spectrum()
         self._say("level: no resonance", None if np.any(value) else
                   " of these parameters lies within the fields of the spectrum.")
-        return value, None
+        return sweep, value
+
+    def physics(self, model, values):
+        return self._calculated(model, values)[1], None
 
     def curve(self, model, values: dict) -> Curve:
         self._off_degeneracy(model)
-        y, _ = self.physics(model, values)
+        sweep, y = self._calculated(model, values)
         extra = self.background()
         columns = np.array([y, *(c for _, c, _ in extra)]).T
         name = f"{self.name}.width"
 
         def derivative(c):
-            # central differences with fixed steps: the signal is in any unit
+            # the width does not move the lines; the parameters move them by perturbation theory
             out = np.zeros((len(y), len(model.names)))
-            width = values.get(name, self.width)
-            for j, p in enumerate(model.names):
-                h = 1e-5 * max(abs(model.params.get(p, 0.0)), 1.0)
-                up, down = (self._spectrum(Model(model.hamiltonian,
-                                                 model.params | {p: model.params.get(p, 0.0) + s},
-                                                 model.names, model.k), width) for s in (h, -h))
-                out[:, j] = c[0] * (up - down) / (2 * h)
+            if len(model.names) and c[0]:
+                steps = [1e-5 * max(abs(model.params.get(p, 0.0)), 1.0) for p in model.names]
+                out = c[0] * sweep.slopes(_changes(model.low(3000.0)), steps)
             own = {}
             if name in self.parameters:
-                h = 1e-5 * width
-                own[name] = c[0] * (self._spectrum(model, width + h)
-                                    - self._spectrum(model, width - h)) / (2 * h)
+                h = 1e-5 * sweep.width
+                own[name] = c[0] * (sweep.spectrum(sweep.width + h)
+                                    - sweep.spectrum(sweep.width - h)) / (2 * h)
             return out, own
 
         return Curve(np.zeros(len(y)), columns, ["scale", *(t for t, _, _ in extra)],
@@ -1992,6 +2003,37 @@ def _spin_system(low) -> SpinSystem:
     symmetric = (low.T + low.T.swapaxes(0, 1)) / 2
     return SpinSystem(np.diag(low.E) / GHZ, [MU_B * z / GHZ for z in low.Z],
                       None if low.complete else -MU_B**2 * symmetric / GHZ)
+
+
+def _changes(low) -> list:
+    """(dH0, dH1, dH2) of :func:`_spin_system` for every parameter of the model of ``low``."""
+    second = None if low.complete else -MU_B**2 * (low.dT + low.dT.swapaxes(1, 2)) / (2 * GHZ)
+    return [(np.diag(low.dE[p]) / GHZ, MU_B * low.dZ[p] / GHZ,
+             None if second is None else second[p]) for p in range(len(low.model.names))]
+
+
+@lru_cache(maxsize=16)
+def _operations(group, ion) -> list:
+    """(R, D, conjugated) on the states of the ion, for time reversal and the operations of the
+    site group: the field turns as R, the states with D (on their conjugates if ``conjugated``).
+    A field is an axial vector, so R is the proper part of the operation."""
+    js = [level.J for level in ion.levels]
+    theta = block_diagonal([time_reversal_matrix(j) for j in js])
+    out = [(-np.eye(3), theta, True)]
+    for g in () if group is None else group.operations:
+        u, sign = PointGroup._lift(g)
+        D = block_diagonal([wigner_d_su2(j, u) for j in js])
+        out += [(sign * g, D, False), (-sign * g, D @ theta, True)]
+    return out
+
+
+def _symmetry(low) -> list:
+    """``symmetry`` of the spin system of ``low`` (see :func:`~starkfield.epr._equivalent`, which
+    tests every entry on the matrices)."""
+    model = low.model
+    states = model.vectors[:, low.index]
+    return [(R, states.conj().T @ (D @ (states.conj() if conjugated else states)), conjugated)
+            for R, D, conjugated in _operations(model.hamiltonian.group, model.ion)]
 
 
 # ------------------------------------------------------------------------------ input

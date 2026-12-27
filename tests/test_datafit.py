@@ -1063,8 +1063,6 @@ def test_g_values_without_a_group_ask_for_one():
         data.curve(Model(h, {"B20": 300.0}, ["B20"]), {})
 
 
-
-
 def test_a_start_at_an_exact_degeneracy(two_level):
     """At zero crystal field all derivatives were exactly 0 and a fit stayed there."""
     h, truth = two_level
@@ -2396,6 +2394,44 @@ def test_a_flipped_field_that_gives_the_same_data_is_an_equivalent():
     # nothing measured at an angle, or an axis fixed by the group: no such search
     for other, group in ((data[:1], "S4"), (data, "D2d")):
         assert fitdata._flipped(DataFit(Hamiltonian(h.ion, group), other).problem, x) == []
+
+
+def test_the_scan_for_a_flipped_field_leaves_out_an_epr_powder(monkeypatch):
+    """A powder spectrum does not change when the axes turn: nothing of it is calculated to look
+    for a turned field."""
+    h = Hamiltonian(Ion("Yb3+", basis="multiplet"), "S4")
+    true = {"B20": 140.0, "B40": -580.0, "B44": 370.0, "B60": -30.0, "B64": 200.0, "B64i": 60.0}
+    B = np.linspace(0.05, 1.0, 60)
+    epr = ds.EPRSpectrum(B, np.gradient(np.exp(-((B - 0.3) / 0.05) ** 2)), 9.5, 5.0, 0.05,
+                         width=60.0, points=4)
+    levels = ds.Levels(h.solve(true).relative[[1, 2, 3]], 2.0)
+    count, sweep = [], ds.EPRSpectrum._sweep
+
+    def counted(self, *args):
+        count.append(1)
+        return sweep(self, *args)
+
+    monkeypatch.setattr(ds.EPRSpectrum, "_sweep", counted)
+    problem = DataFit(h, [levels, epr], true, free=list(true)).problem
+    x = np.array([true[n] for n in problem.names])
+    assert fitdata._turnable(problem, True) == {"levels"}
+    assert fitdata._flipped(problem, x) == [] and not count
+
+    # with M along x there is a scan, and it calculates M and the levels only
+    M = ds.Magnetization(np.linspace(0.5, 7.0, 8), np.linspace(0.2, 1.4, 8), 2.0, 0.03,
+                         direction="x")
+    problem = DataFit(h, [levels, M, epr], true, free=list(true)).problem
+    scan, during = fitdata._scan, []
+
+    def watched(*args, **keywords):
+        before = len(count)
+        out = scan(*args, **keywords)
+        during.append(len(count) - before)
+        return out
+
+    monkeypatch.setattr(fitdata, "_scan", watched)
+    fitdata._flipped(problem, x)
+    assert during == [0]
 
 
 def test_the_time_limit_holds(ytterbium, monkeypatch):

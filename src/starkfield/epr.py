@@ -49,9 +49,9 @@ import numpy as np
 from scipy import sparse
 
 from .constants import GHZ, K_B
+from .hyperfine import SpinSystem
 from .levels import finite_vector
 from .magnetism import _half_sphere, _powder_axis, _thermal_weight
-from .optical import lineshape
 
 __all__ = ["Resonance", "RotationPattern", "resonance_fields", "rotation_pattern",
            "field_swept_spectrum"]
@@ -144,12 +144,14 @@ class _Problem:
 
     def values(self, k, i, j, B):
         """f of the level pairs (i, j) of directions k at the fields B (all 1-D)."""
-        f = np.zeros(len(B))
-        for part in _parts(len(B)):
-            energies = np.linalg.eigvalsh(self.hamiltonian(k[part], B[part]))
-            rows = np.arange(len(energies))
-            f[part] = energies[rows, j[part]] - energies[rows, i[part]] - self.nu
-        return f
+        # many pairs end at the same field: one diagonalisation for all of them
+        points, which = np.unique(np.stack([k, B], axis=1), axis=0, return_inverse=True)
+        at, fields = points[:, 0].astype(int), points[:, 1]
+        energies = np.zeros((len(points), self.dim))
+        for part in _parts(len(points)):
+            energies[part] = np.linalg.eigvalsh(self.hamiltonian(at[part], fields[part]))
+        which = which.ravel()
+        return energies[which, j] - energies[which, i] - self.nu
 
     def evaluate(self, k, i, j, B):
         """f and f' of the level pairs (i, j) of directions k at the fields B (all 1-D)."""
@@ -169,7 +171,7 @@ class _Problem:
         R on the change of f, M on |f''| and whether both levels stay isolated (bound M valid)."""
         energies, vectors = np.linalg.eigh(self.hamiltonian(k, m))
         d = self.derivative(k, m)
-        slopes = np.einsum("nia,nij,nja->na", vectors.conj(), d, vectors, optimize=True).real
+        slopes = np.sum(vectors.conj() * (d @ vectors), axis=1).real
         steepness = self.s1[k] + 2 * m * self.s2[k]
         R = r * steepness + r**2 * self.s2[k] + self.noise
         gaps = np.diff(energies, axis=1)
@@ -287,7 +289,7 @@ def _roots(p: _Problem):
     I, J = np.triu_indices(p.dim, 1)
     (k, pair, a, b), terminal = _search(p)
     i, j = I[pair], J[pair]
-    fa, fb = p.values(k, i, j, a), p.values(k, i, j, b)
+    fa, fb = np.split(p.values(*(np.tile(x, 2) for x in (k, i, j)), np.concatenate([a, b])), 2)
     sign = fa * fb < 0
     at_end, B = _end_root(p, a, b, fa, fb)
     B[sign] = _bracketed(p, k[sign], i[sign], j[sign], a[sign], b[sign], fa[sign])
@@ -357,22 +359,24 @@ def _slope_groups(vectors, derivative, tolerance):
     return [(s.mean(), v) for s, v in zip(np.split(slopes, cuts), np.split(vectors, cuts, axis=1))]
 
 
-def _microwave(b1, n):
-    """Rows b such that the probability is the mean of |<j|b.D|i>|^2 over them."""
+def _microwave(b1, n, across=None):
+    """(directions, m, 3): rows b such that the probability is the mean of |<j|b.D|i>|^2 over them,
+    for the field directions n (directions, 3). across: the directions that choose the pair of rows
+    for "perpendicular" (default n)."""
     if isinstance(b1, str):
         if b1 == "parallel":
-            return n[None]
+            return n[:, None]
         if b1 != "perpendicular":
             raise ValueError("b1 must be 'perpendicular', 'parallel' or a vector")
-        u = np.cross(n, np.eye(3)[np.argmin(np.abs(n))])
-        u /= np.linalg.norm(u)
-        return np.array([u, np.cross(n, u)])
+        u = np.cross(n, np.eye(3)[np.argmin(np.abs(n if across is None else across), axis=1)])
+        u /= np.linalg.norm(u, axis=1, keepdims=True)
+        return np.stack([u, np.cross(n, u)], axis=1)
     if np.iscomplexobj(b1):
         raise ValueError("b1 must be real")
     b = finite_vector(b1, "b1")
     if not np.any(b):
         raise ValueError("b1 must not be zero")
-    return (b / np.linalg.norm(b))[None]
+    return np.broadcast_to(b / np.linalg.norm(b), (len(n), 1, 3))
 
 
 def _one_field(k, B, loose, size):
@@ -424,7 +428,7 @@ def _lines(p: _Problem, b1, T) -> list[list[Resonance]]:
     vectors = np.zeros((len(k), p.dim, p.dim), complex)
     for part in _parts(len(k)):
         energies[part], vectors[part] = np.linalg.eigh(p.hamiltonian(k[part], B[part]))
-    drive = [_microwave(b1, n) for n in p.n]
+    drive = _microwave(b1, p.n)
     best = lambda r: (tangent[r], size[r])
     pairs = {}
     for r in np.argsort(B, kind="stable"):
@@ -435,7 +439,7 @@ def _lines(p: _Problem, b1, T) -> list[list[Resonance]]:
             key = (direction, _degenerate(energies[r], low, dtol)[0],
                    _degenerate(energies[r], high, dtol)[0])
             groups.setdefault(key, []).append(r)
-    out = [[] for _ in p.n]
+    chosen = []
     for (direction, _, _), members in groups.items():
         members.sort(key=lambda r: B[r])
         kept = [members[0]]
@@ -444,12 +448,56 @@ def _lines(p: _Problem, b1, T) -> list[list[Resonance]]:
                 kept[-1] = min(kept[-1], r, key=best)
             else:
                 kept.append(r)
-        for r in kept:
-            out[direction] += _at_root(p, direction, i[r], j[r], B[r], bool(tangent[r]),
-                                       (energies[r], vectors[r]), drive[direction], T, dtol)
+        chosen += kept
+    rows = np.array(chosen, int)
+    out = [[] for _ in p.n]
+    apart = _apart(energies[rows], i[rows], dtol) & _apart(energies[rows], j[rows], dtol)
+    single = iter(_single(p, k[rows][apart], i[rows][apart], j[rows][apart], B[rows][apart],
+                          tangent[rows][apart], (energies[rows][apart], vectors[rows][apart]),
+                          drive, T))
+    for r, alone in zip(chosen, apart):
+        out[k[r]] += [next(single)] if alone else _at_root(
+            p, k[r], i[r], j[r], B[r], bool(tangent[r]), (energies[r], vectors[r]), drive[k[r]], T,
+            dtol)
     for lines in out:
         lines.sort(key=lambda line: (line.B, line.lower, line.upper))
     return out
+
+
+def _apart(energies, level, tolerance):
+    """Where the level of each row (energies (L, dim), ascending) is degenerate with no other."""
+    gaps = np.diff(energies, axis=1) > tolerance
+    ends = np.ones((len(energies), 1), bool)
+    rows = np.arange(len(energies))
+    return np.hstack([ends, gaps])[rows, level] & np.hstack([gaps, ends])[rows, level]
+
+
+def _single(p, k, i, j, B, tangent, states, drive, T) -> list[Resonance]:
+    """:func:`_at_root` for many lines at once, between levels that are not degenerate."""
+    if not len(B):
+        return []
+    energies, vectors = states
+    rows = np.arange(len(B))
+    u, v = vectors[rows, :, i], vectors[rows, :, j]
+    components = np.broadcast_to(p.H1, (len(B), *p.H1.shape))
+    if p.H2 is not None:
+        components = p.H1 + 2 * B[:, None, None, None] * np.einsum("lb,abij->laij", p.n[k], p.H2,
+                                                                  optimize=True)
+    images = (components @ u[:, None, :, None])[..., 0]                     # dH/dB_a |i>
+    elements = np.einsum("lj,laj->la", v.conj(), images, optimize=True)
+    probability = np.mean(np.abs(np.einsum("lma,la->lm", drive[k], elements)) ** 2, axis=1)
+    along = p.n[k]
+    own = (components @ v[:, None, :, None])[..., 0]
+    slope = (np.einsum("la,lj,laj->l", along, v.conj(), own, optimize=True)
+             - np.einsum("la,lj,laj->l", along, u.conj(), images, optimize=True)).real
+    population = np.full(len(B), 1 / p.dim)
+    if T is not None:
+        weight = np.exp(-(energies - energies[:, :1]) * GHZ / (K_B * T))
+        weight /= weight.sum(axis=1, keepdims=True)
+        population = weight[rows, i] - weight[rows, j]
+    columns = (B, i, j, slope, probability, population, tangent)
+    return [Resonance(b, low, high, s, w, n, (1, 1), t)
+            for b, low, high, s, w, n, t in zip(*(column.tolist() for column in columns))]
 
 
 def _at_root(p, k, i, j, B, tangent, states, drive, T, dtol) -> list[Resonance]:
@@ -494,6 +542,355 @@ def _many(system, frequency, directions, b_max, b1, T, tolerance) -> list[list[R
         p = _Problem(system, frequency, directions[start:start + 128], b_max, tolerance)
         out += _lines(p, b1, T)
     return out
+
+
+# ---------------------------------------------------------------- what need not be calculated
+
+def _is_symmetry(system, R, U, conjugated) -> bool:
+    """Is U H(n B) U^+ = H(R n B) (with H* on the left if ``conjugated``) for all n and B?"""
+    if np.abs(U.conj().T @ U - np.eye(len(U))).max() > 1e-10:
+        return False
+
+    def turns(matrices, expected):
+        image = U @ (matrices.conj() if conjugated else matrices) @ U.conj().T
+        return np.abs(image - expected).max() <= 1e-11 * np.abs(expected).max()
+
+    H0 = _dense(system.H0)
+    H1 = np.array([_dense(h) for h in system.H1])
+    if not (turns(H0, H0) and turns(H1, np.tensordot(R.T, H1, 1))):
+        return False
+    if system.H2 is None:
+        return True
+    H2 = np.asarray(system.H2)
+    return turns(H2, np.einsum("ca,db,cdij->abij", R, R, H2, optimize=True))
+
+
+def _equivalent(system, n, weights):
+    """(first, weights, counts): the number of one direction of every set of ``n`` that a symmetry of the
+    system makes equal, with the sum of their weights and their number. ``system.symmetry``, if
+    there is one, holds (R, U, conjugated) as in :func:`_is_symmetry`; every one is tested on the
+    matrices before it is used. Such directions have the same resonance fields, slopes,
+    populations and probabilities (b1 "perpendicular" or "parallel")."""
+    label, images = np.arange(len(n)), []
+    for R, U, conjugated in getattr(system, "symmetry", ()):
+        turned = n @ R.T
+        nearest = np.argmax(turned @ n.T, axis=1)
+        same = np.linalg.norm(turned - n[nearest], axis=1) < 1e-9
+        if (same & (nearest != label)).any() and _is_symmetry(system, R, U, conjugated):
+            images.append(np.where(same, nearest, label))
+    member = label.copy()
+    while True:
+        before = member.copy()
+        for image in images:
+            np.minimum.at(member, image, member.copy())
+            member = np.minimum(member, member[image])
+        if np.array_equal(member, before):
+            break
+    first, member, counts = np.unique(member, return_inverse=True, return_counts=True)
+    return first, np.bincount(member.ravel(), weights), counts
+
+
+def _line_slopes(system, changes, turns, n, B, i, j, drive, T):
+    """First-order perturbation theory of the lines between the levels i and j at the fields B
+    along the directions n (L, 3), with the microwave directions drive (L, m, 3).
+
+    changes : (dH0, dH1, dH2 or None) for every parameter; turns : (dn, ddrive) for every parameter,
+    the change of n and of drive with it (a powder grid turns with its axis). Returns the derivatives of the
+    resonance field, of d(E_j - E_i)/dB, of the probability and of the population difference,
+    each (L, parameters), and a mask of the lines whose two levels are apart from all others,
+    without which the first order does not hold.
+    """
+    H1 = np.array([_dense(h) for h in system.H1])
+    d, L = H1.shape[1], len(B)
+    rows = np.arange(L)
+    H2 = np.zeros((3, 3, d, d)) if system.H2 is None else np.asarray(system.H2)
+
+    def along(h1, h2):
+        """(d(H(B n) - H0)/dB_a for every a, (H(B n) - H0))."""
+        half = np.einsum("la,abij->lbij", n, h2, optimize=True)
+        linear = np.einsum("la,aij->lij", n, h1, optimize=True)
+        square = np.einsum("lb,lbij->lij", n, half, optimize=True)
+        components = h1 + 2 * B[:, None, None, None] * half
+        return components, B[:, None, None] * linear + (B**2)[:, None, None] * square
+
+    components, moved = along(H1, H2)
+    E, V = np.linalg.eigh(_dense(system.H0) + moved)
+    dagger = V.conj().swapaxes(1, 2)
+    u, v = V[rows, :, i], V[rows, :, j]
+
+    def column(h, state):
+        """<m|h|state> for every m; h (L, d, d) or (L, k, d, d)."""
+        if h.ndim == 3:
+            return (dagger @ (h @ state[:, :, None]))[..., 0]
+        return (dagger[:, None] @ (h @ state[:, None, :, None]))[..., 0]
+
+    D = np.einsum("la,laij->lij", n, components, optimize=True)
+    Di, Dj = column(D, u), column(D, v)
+    diagonal = np.sum(V.conj() * (D @ V), axis=1).real
+    slope = diagonal[rows, j] - diagonal[rows, i]
+    F = np.einsum("lka,laij->lkij", drive, components, optimize=True)
+    Ci, Cj = column(F, u), column(F, v)                                        # (L, m, d)
+    element = Ci[rows, :, j]
+
+    apart = np.ones(L, bool)
+    inverse = []
+    for level in (i, j):
+        gap = E[rows, level][:, None] - E
+        gap[rows, level] = np.inf
+        apart &= np.abs(gap).min(axis=1) > 1e-4
+        inverse.append(np.divide(1.0, gap, out=np.zeros_like(gap), where=gap != 0))
+    if T is not None:
+        beta = GHZ / (K_B * T)
+        p = np.exp(-(E - E[:, :1]) * beta)
+        p /= p.sum(axis=1, keepdims=True)
+
+    out = [np.zeros((L, len(changes))) for _ in range(4)]
+    for k, ((d0, d1, d2), (dn, ddrive)) in enumerate(zip(changes, turns)):
+        d2 = np.zeros_like(H2) if d2 is None else d2
+        dcomponents, dmoved = along(d1, d2)
+        dH = d0 + dmoved + B[:, None, None] * np.einsum("la,laij->lij", dn, components, optimize=True)
+        dcomponents = dcomponents + 2 * B[:, None, None, None] * np.einsum("lb,abij->laij", dn, H2,
+                                                                         optimize=True)
+        Ti, Tj = column(dH, u), column(dH, v)
+        dB = -(Tj[rows, j] - Ti[rows, i]).real / np.where(slope == 0, np.inf, slope)
+        Xi = (Ti + dB[:, None] * Di) * inverse[0]                  # <m|d i>
+        Xj = (Tj + dB[:, None] * Dj) * inverse[1]
+        # the change of dH/dB_a: with the parameter, and with the field of the resonance
+        dcomponents = dcomponents + 2 * dB[:, None, None, None] * np.einsum("la,abij->lbij", n, H2,
+                                                                          optimize=True)
+        dD = (np.einsum("la,laij->lij", n, dcomponents, optimize=True)
+              + np.einsum("la,laij->lij", dn, components, optimize=True))
+        ds = (2 * np.sum(Xj.conj() * Dj - Xi.conj() * Di, axis=1).real
+              + np.einsum("li,lij,lj->l", v.conj(), dD, v, optimize=True).real
+              - np.einsum("li,lij,lj->l", u.conj(), dD, u, optimize=True).real)
+        dF = (np.einsum("lka,laij->lkij", drive, dcomponents, optimize=True)
+              + np.einsum("lka,laij->lkij", ddrive, components, optimize=True))
+        delement = (np.einsum("lm,lkm->lk", Xj.conj(), Ci) + np.einsum("lkm,lm->lk", Cj.conj(), Xi)
+                    + np.einsum("li,lkij,lj->lk", v.conj(), dF, u, optimize=True))
+        out[0][:, k], out[1][:, k] = dB, ds
+        out[2][:, k] = 2 * np.mean((element.conj() * delement).real, axis=1)
+        if T is None:
+            continue
+        dE = np.sum(V.conj() * (dH @ V), axis=1).real + dB[:, None] * diagonal
+        dp = -beta * p * (dE - np.sum(p * dE, axis=1, keepdims=True))
+        out[3][:, k] = dp[rows, i] - dp[rows, j]
+    return (*out, apart)
+
+
+# ---------------------------------------------------------------- the lines of a field sweep
+
+def _table(lines, weights, counts) -> dict:
+    """The lines of all directions as arrays; d is the number of the direction."""
+    rows = [(d, r.B, r.lower, r.upper, r.slope, r.probability, r.population, weights[d],
+             counts[d], r.states != (1, 1) or r.tangent)
+            for d, found in enumerate(lines) for r in found]
+    names = ("d", "B", "i", "j", "slope", "probability", "population", "weight", "count", "odd")
+    kinds = (int, float, int, int, float, float, float, float, int, bool)
+    columns = list(zip(*rows)) if rows else [()] * len(names)
+    return {name: np.array(column, kind)
+            for name, kind, column in zip(names, kinds, columns)}
+
+
+def _shape(x, w, shape, eta):
+    """:func:`~starkfield.optical.lineshape` with a width ``w`` for every column of x."""
+    if shape != "lorentzian":
+        sigma = w / np.sqrt(8 * np.log(2))
+        gauss = np.exp(-(x / (sigma * np.sqrt(2))) ** 2) / (sigma * np.sqrt(2 * np.pi))
+        if shape == "gaussian":
+            return gauss
+    lorentz = w / 2 / np.pi / (x**2 + (w / 2) ** 2)
+    return lorentz if shape == "lorentzian" else eta * lorentz + (1 - eta) * gauss
+
+
+class _Sweep:
+    """The lines of one field sweep, found once: its spectrum at any width, and the derivative of
+    the spectrum with respect to parameters of the spin system. The arguments are those of
+    :func:`field_swept_spectrum`.
+
+    Of the directions of a powder that a symmetry of the system makes equal, one is calculated
+    (:func:`_equivalent`).
+    """
+
+    def __init__(self, system, frequency, fields, direction=(0.0, 0.0, 1.0), *, width_mT=None,
+                 width_GHz=None, shape="gaussian", eta=0.5, derivative=False, b1="perpendicular",
+                 T=None, powder=None, tolerance=1e-6):
+        fields = np.asarray(fields, float)
+        if fields.ndim != 1 or not len(fields) or not np.isfinite(fields).all() or fields.min() < 0:
+            raise ValueError("fields must be a list of fields >= 0 (tesla)")
+        if (width_mT is None) == (width_GHz is None):
+            raise ValueError("give exactly one of width_mT and width_GHz")
+        width = width_mT if width_GHz is None else width_GHz
+        if not (np.isfinite(width) and width > 0):
+            raise ValueError("the width must be positive")
+        if shape not in ("gaussian", "lorentzian", "pseudo-voigt"):
+            raise ValueError("shape must be 'gaussian', 'lorentzian' or 'pseudo-voigt'")
+        if powder is None:
+            n, weights = _unit(direction), np.ones(1)
+        else:
+            if not isinstance(b1, str):
+                raise ValueError("in a powder b1 is 'perpendicular' or 'parallel'")
+        species = [(system, 1.0)] if hasattr(system, "H0") else list(system)
+        top = fields.max()
+        b_max = top + 5e-3 * width if width_GHz is None else 1.25 * top
+        if not b_max > 0:
+            raise ValueError("need a field above zero")
+        if T is not None and not (np.isfinite(T) and T > 0):
+            raise ValueError("T must be positive (K) or None")
+        if powder is not None:
+            n, weights = _powder_grid(species[0][0], powder, b_max, T)
+        self.fields, self.width, self.in_GHz = fields, width, width_GHz is not None
+        self.shape, self.eta, self.derivative = shape, eta, derivative
+        self.frequency, self.b_max, self.b1 = frequency, b_max, b1
+        self.T, self.tolerance = T, tolerance
+        self.powder, self.grid = powder, n
+
+        self.parts = []
+        for one, abundance in species:
+            some = (np.arange(len(n)), weights, np.ones(len(n), int)) if powder is None else \
+                _equivalent(one, n, weights)
+            lines = _many(one, frequency, n[some[0]], b_max, b1, T, tolerance)
+            self.parts.append((one, abundance, some, _table(lines, *some[1:])))
+        flat = sum(int(t["count"][(np.abs(t["slope"]) < _FLAT) & (t["probability"] > 1e-12)].sum())
+                   for *_, t in self.parts)
+        if flat:
+            log.warning("%d lines flatter than %g GHz/T are left out of the spectrum", flat, _FLAT)
+
+    def _profiles(self, B, slope, width) -> np.ndarray:
+        """(fields, lines): the profile of unit area of every line, or its derivative."""
+        w = width / slope if self.in_GHz else np.full(len(B), 1e-3 * width)
+        x = self.fields[:, None] - B
+        if not self.derivative:
+            return _shape(x, w, self.shape, self.eta)
+        h = 1e-5 * w
+        return (_shape(x + h, w, self.shape, self.eta)
+                - _shape(x - h, w, self.shape, self.eta)) / (2 * h)
+
+    def _sum(self, table: dict, width) -> np.ndarray:
+        keep = np.flatnonzero(np.abs(table["slope"]) >= _FLAT)
+        out = np.zeros(len(self.fields))
+        for part in _parts(len(keep)):
+            rows = keep[part]
+            slope = np.abs(table["slope"][rows])
+            area = table["probability"][rows] * table["population"][rows] / slope
+            out += self._profiles(table["B"][rows], slope, width) @ (table["weight"][rows] * area)
+        return out
+
+    def spectrum(self, width: float | None = None) -> np.ndarray:
+        """The spectrum, by default with the width the lines were searched for."""
+        width = self.width if width is None else width
+        return sum((abundance * self._sum(table, width)
+                    for _, abundance, _, table in self.parts), np.zeros(len(self.fields)))
+
+    def slopes(self, changes, steps) -> np.ndarray:
+        """d spectrum/dp, shape (fields, parameters). changes : (dH0, dH1, dH2 or None) of the
+        spin system for every parameter.
+
+        From first-order perturbation theory on the lines found, :func:`_line_slopes`. A
+        direction with a line for which that does not hold (two resonances about to meet, a level
+        not apart from the others, a slope near the limit of the flat lines) is instead searched
+        again at parameters moved by +- ``steps``.
+
+        The same holds for the grid of a powder, which turns with the parameters. Where it jumps
+        instead (the sign of its axis, another principal axis, half or whole sphere), neither the
+        rate of turning nor the pairing of merged directions holds: for that parameter the two
+        whole spectra are calculated (:meth:`_anew`).
+        """
+        out = np.zeros((len(self.fields), len(changes)))
+        grids = [self._grids(change, step) for change, step in zip(changes, steps)]
+        jumps = [k for k, (up, down) in enumerate(grids)
+                 if not len(up) == len(down) == len(self.grid) or np.abs(up - down).max() > 1e-3]
+        for k in jumps:
+            grids[k] = self.grid, self.grid            # its column is replaced below
+        for system, abundance, (first, weights, counts), table in self.parts:
+            n = self.grid[first]
+            turns = [((up[first] - down[first]) / (2 * step),
+                      (_microwave(self.b1, up[first], n) - _microwave(self.b1, down[first], n))
+                      / (2 * step)) for (up, down), step in zip(grids, steps)]
+            drive = _microwave(self.b1, n)
+            slope = np.abs(table["slope"])
+            seen = table["probability"] > 1e-12
+            bad = seen & (table["odd"] | (slope < 10 * _FLAT))
+            keep = np.flatnonzero((slope >= _FLAT) & ~bad)
+            found = []
+            for start in range(0, len(keep), 512):
+                rows = keep[start:start + 512]
+                of = table["d"][rows]
+                found.append(_line_slopes(
+                    system, changes, [(dn[of], dd[of]) for dn, dd in turns], n[of], table["B"][rows],
+                    table["i"][rows], table["j"][rows], drive[of], self.T))
+            if found:
+                dB, ds, dP, dp, apart = (np.concatenate(column) for column in zip(*found))
+                bad[keep[~apart]] = seen[keep[~apart]]
+            again = np.zeros(len(n), bool)
+            again[table["d"][bad]] = True
+            if found:
+                good = ~again[table["d"][keep]] & apart
+                rows = keep[good]
+                dB, ds, dP, dp = (x[good] for x in (dB, ds, dP, dp))
+                ds = ds * np.sign(table["slope"][rows])[:, None]          # of the absolute value
+                B, s = table["B"][rows], slope[rows]
+                P, p = table["probability"][rows], table["population"][rows]
+                w = self.width / s if self.in_GHz else 1e-3 * self.width
+                for k in range(len(changes) if len(rows) else 0):
+                    # central differences of every line along its first-order change, with a
+                    # step that moves it by 1e-4 of its width or changes its slope by 1e-4
+                    rate = np.maximum(np.abs(dB[:, k]) / w, np.abs(ds[:, k]) / s)
+                    e = 1e-4 / np.maximum(rate, 1e-4)
+                    for sign in (1, -1):
+                        at, steep = B + sign * e * dB[:, k], s + sign * e * ds[:, k]
+                        area = (P + sign * e * dP[:, k]) * (p + sign * e * dp[:, k]) / steep
+                        weight = sign * abundance * table["weight"][rows] * area / (2 * e)
+                        for part in _parts(len(rows)):
+                            out[:, k] += self._profiles(at[part], steep[part], self.width) \
+                                @ weight[part]
+            if again.any():
+                out += abundance * self._searched(
+                    system, changes, steps, [(up[first][again], down[first][again])
+                                             for up, down in grids], weights[again], counts[again])
+        for k in jumps:
+            h = steps[k]
+            out[:, k] = (self._anew(changes[k], h) - self._anew(changes[k], -h)) / (2 * h)
+        return out
+
+    def _moved(self, system, change, h) -> SpinSystem:
+        """``system`` with its matrices moved by h times ``change``."""
+        d0, d1, d2 = change
+        H2 = system.H2 if d2 is None else np.asarray(system.H2) + h * d2
+        H1 = np.array([_dense(one) for one in system.H1])
+        return SpinSystem(_dense(system.H0) + h * d0, H1 + h * d1, H2)
+
+    def _anew(self, change, h) -> np.ndarray:
+        """The spectrum at parameters moved by h times ``change``, with the grid and the merged
+        directions of those parameters."""
+        species = []
+        for system, abundance, *_ in self.parts:
+            moved = self._moved(system, change, h)
+            if hasattr(system, "symmetry"):
+                moved.symmetry = system.symmetry               # tested on the matrices again
+            species.append((moved, abundance))
+        width = {"width_GHz" if self.in_GHz else "width_mT": self.width}
+        return _Sweep(species, self.frequency, self.fields, shape=self.shape, eta=self.eta,
+                      derivative=self.derivative, b1=self.b1, T=self.T, powder=self.powder,
+                      tolerance=self.tolerance, **width).spectrum()
+
+    def _grids(self, change, step):
+        """The directions at parameters moved by +-step: the grid of a powder turns with the
+        axis of the susceptibility, where the site does not fix that axis."""
+        if self.powder is None:
+            return self.grid, self.grid
+        return [_powder_grid(self._moved(self.parts[0][0], change, h), self.powder, self.b_max,
+                            self.T)[0] for h in (step, -step)]
+
+    def _searched(self, system, changes, steps, directions, weights, counts) -> np.ndarray:
+        """Central differences of the spectrum of some directions, searched anew; directions: those
+        of every parameter moved up and down."""
+        out = np.zeros((len(self.fields), len(changes)))
+        for k, (change, step, moved) in enumerate(zip(changes, steps, directions)):
+            for h, n in zip((step, -step), moved):
+                lines = _many(self._moved(system, change, h), self.frequency, n, self.b_max,
+                              self.b1, self.T, self.tolerance)
+                out[:, k] += self._sum(_table(lines, weights, counts), self.width) / (2 * h)
+        return out
 
 
 def _powder_grid(system, n: int, b_max: float, T: float | None):
@@ -603,53 +1000,14 @@ def field_swept_spectrum(system, frequency: float, fields, direction=(0.0, 0.0, 
         fastest lie where the points are dense. The lines of neighbouring directions must
         overlap: for a resonance field that runs over a range W, take powder of 3 W / width or
         more (for an axial spin 1/2 with W / width = 21 the largest error is 22 % with 20, 2 %
-        with 40 and below 0.001 % with 80). Compare two values. A direction takes about 10 ms
-        for 16 states.
+        with 40 and below 0.001 % with 80). Compare two values. A direction takes about 0.7 ms
+        for 8 states and 6 to 8 ms for 16 (one core of a server processor).
     Resonances are searched up to the largest field plus 5 widths (``width_mT``) or a quarter
     more (``width_GHz``). Lines flatter than 1e-3 GHz/T (turning points) have no finite area in
     this approximation; they are left out, with a warning.
 
     The other arguments are those of :func:`resonance_fields`.
     """
-    fields = np.asarray(fields, float)
-    if fields.ndim != 1 or not len(fields) or not np.isfinite(fields).all() or fields.min() < 0:
-        raise ValueError("fields must be a list of fields >= 0 (tesla)")
-    if (width_mT is None) == (width_GHz is None):
-        raise ValueError("give exactly one of width_mT and width_GHz")
-    width = width_mT if width_GHz is None else width_GHz
-    if not (np.isfinite(width) and width > 0):
-        raise ValueError("the width must be positive")
-    if shape not in ("gaussian", "lorentzian", "pseudo-voigt"):
-        raise ValueError("shape must be 'gaussian', 'lorentzian' or 'pseudo-voigt'")
-    if powder is None:
-        n, weights = _unit(direction), np.ones(1)
-    else:
-        if not isinstance(b1, str):
-            raise ValueError("in a powder b1 is 'perpendicular' or 'parallel'")
-    species = [(system, 1.0)] if hasattr(system, "H0") else list(system)
-    top = fields.max()
-    b_max = top + 5e-3 * width if width_GHz is None else 1.25 * top
-    if not b_max > 0:
-        raise ValueError("need a field above zero")
-    if powder is not None:
-        n, weights = _powder_grid(species[0][0], powder, b_max, T)
-    spectrum, flat = np.zeros(len(fields)), 0
-    for one, abundance in species:
-        for lines, weight in zip(_many(one, frequency, n, b_max, b1, T, tolerance), weights):
-            for line in lines:
-                slope = abs(line.slope)
-                if slope < _FLAT:
-                    flat += line.probability > 1e-12
-                    continue
-                w = 1e-3 * width if width_GHz is None else width / slope
-                x = fields - line.B
-                if derivative:
-                    h = 1e-5 * w
-                    profile = (lineshape(x + h, w, shape, eta)
-                               - lineshape(x - h, w, shape, eta)) / (2 * h)
-                else:
-                    profile = lineshape(x, w, shape, eta)
-                spectrum += abundance * weight * line.area * profile
-    if flat:
-        log.warning("%d lines flatter than %g GHz/T are left out of the spectrum", flat, _FLAT)
-    return spectrum
+    return _Sweep(system, frequency, fields, direction, width_mT=width_mT, width_GHz=width_GHz,
+                  shape=shape, eta=eta, derivative=derivative, b1=b1, T=T, powder=powder,
+                  tolerance=tolerance).spectrum()

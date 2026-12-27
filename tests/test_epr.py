@@ -1,5 +1,6 @@
 """Resonance fields and spectra against closed forms, dense field scans and sum rules."""
 import logging
+import math
 
 import numpy as np
 import pytest
@@ -7,11 +8,17 @@ from scipy import constants as sc
 from scipy.integrate import quad
 from scipy.optimize import brentq, minimize_scalar
 
-from starkfield import Hamiltonian, Ion
+from starkfield import Hamiltonian, Ion, epr
 from starkfield.constants import GHZ, MU_B, MU_N
-from starkfield.epr import field_swept_spectrum, resonance_fields, rotation_pattern
+from starkfield.epr import (_equivalent, _powder_grid, _Sweep, field_swept_spectrum,
+                            resonance_fields, rotation_pattern)
 from starkfield.field import euler_matrix
+from starkfield.fit import datasets as ds
+from starkfield.fit._model import Model
+from starkfield.fit.data import DataFit
+from starkfield.fit.datasets import _changes, _spin_system, _symmetry
 from starkfield.hyperfine import SpinSystem, _spin, hyperfine_levels
+from starkfield.magnetism import _half_sphere
 
 GAMMA, GAMMA_N = MU_B / GHZ, MU_N / GHZ                        # GHz/T
 Z = (0.0, 0.0, 1.0)
@@ -731,3 +738,369 @@ def test_powder_of_a_system_without_time_reversal():
     expected = sum(weight / 2 * line.area * np.exp(-((fields - line.B) / sigma) ** 2 / 2)
                    for weight, at in zip(w, lines) for line in at) / sigma / np.sqrt(2 * np.pi)
     assert np.abs(out - expected).max() < 0.02 * expected.max()
+
+
+# ---------------------------------------------------------------- shortcuts of the spectrum
+
+QUARTER = np.array([[0.0, -1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]])   # 90 degrees about z
+QUARTER_SPIN = np.diag(np.exp([0.25j * np.pi, -0.25j * np.pi]))            # and on S = 1/2
+
+
+def spin_half(g, **terms):
+    return SpinSystem.from_tensors(g=np.diag(g), **terms)
+
+
+@pytest.mark.parametrize("system, U, symmetric", [
+    (spin_half([G_PERP, G_PERP, G_PAR]), QUARTER_SPIN, True),
+    (spin_half([2.0, 3.0, G_PAR]), QUARTER_SPIN, False),                  # rhombic
+    (spin_half([G_PERP, G_PERP, G_PAR]), np.eye(2), False),               # wrong states
+    (spin_half([G_PERP, G_PERP, G_PAR], quadratic=np.diag([0.01, 0.02, 0.03])), QUARTER_SPIN,
+     False)])                                                             # only the field^2 breaks it
+def test_a_symmetry_is_used_only_where_the_matrices_have_it(system, U, symmetric):
+    grid, weights = _half_sphere(np.array(Z), 8, 16)
+    fields = np.linspace(0.12, 0.40, 71)
+    keywords = dict(width_mT=15.0, powder=8, derivative=True, T=5.0)
+    expected = field_swept_spectrum(system, NU, fields, **keywords)
+    system.symmetry = [(QUARTER, U, False)]
+    first, w, counts = _equivalent(system, grid, weights)
+    assert len(first) == (32 if symmetric else 128)
+    assert w.sum() == pytest.approx(1) and counts.sum() == 128
+    out = field_swept_spectrum(system, NU, fields, **keywords)
+    np.testing.assert_allclose(out, expected, rtol=0, atol=1e-10 * np.abs(expected).max())
+
+
+def site_model(group, ion="Yb3+", names=(), seed=3, **options):
+    """A model at random parameters that the site group allows."""
+    draw = np.random.default_rng(seed)
+    h = Hamiltonian(Ion(ion, **options), group)
+    params = {n: float(draw.normal(0, 300)) for n in h.group.free_parameters()
+              if n[0] == "B" and n[1] in "246"}
+    if options.get("basis") != "multiplet":
+        params["zeta"] = 2900.0
+    return Model(h, params, list(names), 1.0)
+
+
+@pytest.mark.parametrize("group, ion, options, fewer", [
+    ("S4", "Yb3+", {}, 4), ("D2", "Yb3+", {}, 4), ("C2", "Yb3+", {}, 2),
+    ("D2d", "Er3+", dict(basis="multiplet"), 8), ("D3d", "Yb3+", {}, 2),
+    ("S4", "Pr3+", dict(basis="multiplet"), 4), ("C1", "Yb3+", {}, 1)])
+def test_powder_of_a_site_with_and_without_its_symmetry(group, ion, options, fewer):
+    low = site_model(group, ion, **options).low(3000.0)
+    system = _spin_system(low)
+    plain = _spin_system(low)
+    system.symmetry = _symmetry(low)
+    grid, weights = _powder_grid(system, 8, 1.2, 5.0)
+    assert len(_equivalent(system, grid, weights)[0]) == len(grid) // fewer
+    fields = np.linspace(0.05, 6.0, 120)
+    largest = 0.0        # parallel to the field a Kramers doublet has no line: judge by the other
+    for b1 in ("perpendicular", "parallel"):
+        keywords = dict(width_mT=150.0, powder=8, T=100.0, b1=b1)
+        expected = field_swept_spectrum(plain, NU, fields, **keywords)
+        out = field_swept_spectrum(system, NU, fields, **keywords)
+        largest = max(largest, np.abs(expected).max())
+        assert largest > 1e-3
+        np.testing.assert_allclose(out, expected, rtol=0, atol=1e-9 * largest)
+
+
+def differences(system, changes, h, fields, **keywords):
+    """d spectrum/dp by searching the spectrum anew at parameters moved by +- h."""
+    out = []
+    for d0, d1, d2 in changes:
+        up, down = (field_swept_spectrum(
+            SpinSystem(system.H0 + s * d0, [a + s * b for a, b in zip(system.H1, d1)],
+                       system.H2 if d2 is None else system.H2 + s * d2), NU, fields, **keywords)
+                    for s in (h, -h))
+        out.append((up - down) / (2 * h))
+    return np.array(out).T
+
+
+def assert_slopes(system, changes, fields, h=1e-6, rel=1e-5, steps=None, **keywords):
+    slopes = _Sweep(system, NU, fields, **keywords).slopes(
+        changes, [h] * len(changes) if steps is None else steps)
+    expected = differences(system, changes, h, fields, **keywords)
+    assert np.abs(expected).max(axis=0).min() > 0
+    assert np.abs(slopes - expected).max() <= rel * np.abs(expected).max()
+
+
+@pytest.mark.parametrize("quadratic, keywords", [
+    (False, dict(width_mT=20.0, T=2.0)),
+    (True, dict(width_mT=20.0, T=5.0, derivative=True, shape="pseudo-voigt")),
+    (True, dict(width_GHz=0.6, b1="parallel")),
+    (False, dict(width_mT=60.0, powder=5, T=2.0))])
+def test_slopes_of_a_spectrum_against_differences(quadratic, keywords):
+    """First-order perturbation theory of the positions, slopes, probabilities and populations,
+    for changes of g, A and the quadratic term (they keep time reversal)."""
+    draw = np.random.default_rng(7)
+
+    def tensors(size):
+        return draw.normal(0, size, (3, 3))
+
+    system = SpinSystem.from_tensors(g=2 * np.eye(3) + tensors(0.5), I=0.5, A=tensors(1.0),
+                                     quadratic=np.diag([0.02, -0.01, 0.03]) if quadratic else None)
+    changes = []
+    for _ in range(2):
+        x = tensors(0.01)
+        one = SpinSystem.from_tensors(g=tensors(0.3), I=0.5, A=tensors(0.3),
+                                      quadratic=x + x.T if quadratic else None)
+        changes.append((one.H0, np.array(one.H1), one.H2))
+    assert_slopes(system, changes, np.linspace(0.05, 0.7, 101), **keywords)
+
+
+@pytest.mark.parametrize("offset", [4e-6, 1e-3, 0.05])
+def test_slopes_at_a_turning_point(offset):
+    """Two resonances of one pair about to meet: nu just above the minimum of E_2 - E_1."""
+    def gap(B):
+        e = quartet_across(np.array([B]))[0]
+        return e[2] - e[1]
+
+    low = minimize_scalar(gap, bounds=(0, 1), method="bounded", options={"xatol": 1e-12})
+    nu = low.fun + offset
+    system = quartet()
+    fields = np.linspace(low.x - 0.05, low.x + 0.05, 101)
+    width = 1e3 * max(np.sqrt(offset) * 0.05, 1e-3)
+    twice = [r for r in resonance_fields(system, nu, (1, 0, 0), 1.5) if (r.lower, r.upper) == (1, 2)]
+    assert len(twice) == 2
+    change = (system.H0 / D, np.zeros((3, 4, 4)), None)                    # d/dD
+    h = 1e-2 * offset
+    keywords = dict(direction=(1, 0, 0), width_mT=width)
+    slopes = _Sweep(system, nu, fields, **keywords).slopes([change], [h])[:, 0]
+    up, down = (field_swept_spectrum(SpinSystem(system.H0 * (1 + s / D), system.H1), nu, fields,
+                                     **keywords) for s in (h, -h))
+    expected = (up - down) / (2 * h)
+    np.testing.assert_allclose(slopes, expected, rtol=0, atol=1e-3 * np.abs(expected).max())
+
+
+def test_slopes_with_degenerate_levels():
+    """A second spin that does not couple doubles every level: no first order for one of the two
+    states, so the direction is searched again."""
+    spin = SpinSystem.from_tensors(g=np.diag([2.0, 2.0, 4.0]))
+    system = SpinSystem(np.kron(spin.H0, np.eye(2)), [np.kron(h, np.eye(2)) for h in spin.H1])
+    change = (np.zeros((4, 4)), np.array([0.1 * h for h in system.H1]), None)
+    assert_slopes(system, [change], np.linspace(0.2, 0.5, 101), h=1e-6, rel=1e-6,
+                  direction=(0.6, 0, 0.8), width_mT=10.0)
+
+
+def powder_set(points=10, **keywords):
+    B = np.linspace(0.05, 1.0, 60)
+    return ds.EPRSpectrum(B, np.gradient(np.exp(-((B - 0.3) / 0.05) ** 2)), NU, 5.0, 0.05,
+                          width=30.0, points=points, **keywords)
+
+
+@pytest.mark.parametrize("group, fit_width", [("S4", False), ("S4", True), ("C1", False)])
+def test_a_curve_keeps_the_lines_of_its_own_parameters(group, fit_width):
+    """The derivative uses the resonances of its curve; a curve at other parameters in between
+    must not change it, and it must agree with differences of the calculated values. At a C1
+    site the powder grid turns with the parameters."""
+    model = site_model(group, names=["B20", "B40"])
+    points = 6
+    data = powder_set(points)
+    if fit_width:
+        data = ds.EPRSpectrum(data.axis, data.y, NU, 5.0, 0.05, points=points)
+    values = {"epr_spectrum.width": 30.0} if fit_width else {}
+
+    def at(step, name="B20"):
+        return Model(model.hamiltonian, model.params | {name: model.params[name] + step},
+                     model.names, 1.0)
+
+    first = data.curve(model, values)
+    other = data.curve(at(20.0), values)
+    assert np.abs(other.columns - first.columns).max() > 1e-2 * np.abs(first.columns).max()
+    out, own = first.derivative(np.array([2.0]))
+    for j, name in enumerate(model.names):
+        h = 1e-5 * abs(model.params[name])
+        expected = 2.0 * (data.curve(at(h, name), values).columns
+                          - data.curve(at(-h, name), values).columns)[:, 0] / (2 * h)
+        np.testing.assert_allclose(out[:, j], expected, rtol=0, atol=1e-5 * np.abs(expected).max())
+    assert list(own) == (["epr_spectrum.width"] if fit_width else [])
+
+
+def test_an_epr_powder_costs_few_eigenvalue_problems(monkeypatch):
+    """A tetragonal site, 200 directions, 3 parameters. One direction of four is calculated, and
+    the derivative needs one diagonalisation per line, not 6 more spectra: together below 5000
+    matrices, where 7 spectra of all directions took about 80000."""
+    model = site_model("S4", names=["B20", "B40", "B44"])
+    data = powder_set()
+    count = []
+    for name in ("eigh", "eigvalsh"):
+        real = getattr(np.linalg, name)
+
+        def counted(a, *args, _real=real, **keywords):
+            count.append(int(np.prod(np.shape(a)[:-2])))
+            return _real(a, *args, **keywords)
+
+        monkeypatch.setattr(np.linalg, name, counted)
+    curve = data.curve(model, {})
+    value = sum(count)
+    curve.derivative(np.array([1.0]))
+    assert 1000 < value < 4500
+    assert sum(count) - value < 500
+
+
+def test_slopes_of_a_powder_whose_grid_jumps_to_another_axis():
+    """g_y^2 midway between g_x^2 and g_z^2: the axis of the grid goes from z to x."""
+    system = SpinSystem.from_tensors(g=np.diag([1.0, math.sqrt(2.5), 2.0]))
+    change = (np.zeros((2, 2)), np.array(spin_half([0.0, 1.0, 0.0]).H1), None)
+    assert_slopes(system, [change], np.linspace(0.12, 0.75, 101), width_mT=20.0, powder=6, T=2.0)
+
+
+def test_slopes_of_a_powder_whose_grid_tilts():
+    """The grid is about z and has directions with |n_x| = |n_y|, where a small tilt changes
+    which unit vector is the least parallel to the direction: the pair of microwave vectors of
+    the derivative must turn with the direction and not jump. The system has a threefold axis
+    and no twofold one, which would cancel the error between two directions."""
+    s = _spin(2.0)
+    cube = np.linalg.matrix_power(s[0] + 1j * s[1], 3)
+    term = cube @ s[2] + s[2] @ cube
+    system = SpinSystem(3.0 * (s[2] @ s[2] - 2 * np.eye(5)) + 0.1 * (term + term.conj().T),
+                        GAMMA * 2 * s)
+    # g_xz tilts the grid; g_zz gives a derivative that the average does not take to 0
+    change = (np.zeros((5, 5)), 0.1 * GAMMA * np.array([s[2], 0 * s[2], s[0] + s[2]]), None)
+    assert_slopes(system, [change], np.linspace(0.05, 0.75, 101), width_mT=20.0, powder=6, T=2.0)
+
+
+def test_slopes_where_the_axis_of_the_grid_passes_0_9_along_x():
+    """There the grid starts from y instead of x. The abundances of two species count, too."""
+    theta = math.acos(0.9)
+    turn = euler_matrix(theta, 0.0, 0.0)
+    g = turn @ np.diag([3.0, 2.0, 1.8]) @ turn.T
+    generator = np.array([[0.0, -1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 0.0]])
+    system = SpinSystem.from_tensors(g=g)
+    change = (np.zeros((2, 2)),
+              np.array(SpinSystem.from_tensors(g=generator @ g - g @ generator).H1), None)
+    fields, keywords = np.linspace(0.18, 0.44, 101), dict(width_mT=10.0, powder=5, T=2.0)
+    species = [(system, 0.7), (system, 0.2)]
+    slopes = _Sweep(species, NU, fields, **keywords).slopes([change], [1e-6])[:, 0]
+    expected = 0.9 * differences(system, [change], 1e-6, fields, **keywords)[:, 0]
+    assert np.abs(expected).max() > 0
+    np.testing.assert_allclose(slopes, expected, rtol=0, atol=1e-5 * np.abs(expected).max())
+
+
+def test_slopes_count_the_abundance_of_every_species():
+    """One species by perturbation theory, one with degenerate levels searched anew."""
+    spin = spin_half([2.0, 2.5, 4.0])
+    twice = SpinSystem(np.kron(spin.H0, np.eye(2)), [np.kron(h, np.eye(2)) for h in spin.H1])
+    fields, direction = np.linspace(0.16, 0.45, 101), (0.6, 0, 0.8)
+    for system in (spin, twice):
+        change = (np.zeros_like(system.H0), 0.1 * np.array(system.H1), None)
+        slopes = _Sweep([(system, 0.3)], NU, fields, direction, width_mT=10.0).slopes(
+            [change], [1e-6])[:, 0]
+        expected = 0.3 * differences(system, [change], 1e-6, fields, direction=direction,
+                                     width_mT=10.0)[:, 0]
+        np.testing.assert_allclose(slopes, expected, rtol=0, atol=1e-5 * np.abs(expected).max())
+
+
+@pytest.mark.parametrize("split", [0.0, 1e-11])         # GHz
+def test_slopes_where_a_change_lifts_a_degeneracy(split):
+    """Every level of one spin twice, or nearly so, in states that rounding mixes, and a change
+    that splits them: first order with the gap in the denominator would be wrong by orders of
+    magnitude."""
+    spin = spin_half([2.0, 2.5, 4.0])
+    draw = np.random.default_rng(2)
+    U = np.linalg.qr(draw.normal(size=(4, 4)) + 1j * draw.normal(size=(4, 4)))[0]
+
+    def rotated(a):
+        return U.conj().T @ a @ U
+
+    system = SpinSystem(rotated(np.kron(spin.H0, np.eye(2))
+                                + split * np.kron(np.eye(2), np.diag([0.0, 1.0]))),
+                        [rotated(np.kron(h, np.eye(2))) for h in spin.H1])
+    # one partner state gains more g than the other, and their energies part
+    change = (rotated(np.kron(np.eye(2), np.diag([0.0, 0.5]))),
+              np.array([rotated(np.kron(0.1 * h, np.diag([1.0, 0.3]))) for h in spin.H1]), None)
+    assert_slopes(system, [change], np.linspace(0.16, 0.45, 101), rel=1e-6,
+                  direction=(0.6, 0, 0.8), width_mT=10.0)
+
+
+def test_slopes_of_a_line_that_crosses_the_limit_of_flat_lines(monkeypatch):
+    """Lines flatter than the limit are left out. The limit is put just below the slope of one
+    line: a change that lowers the slope takes the line out, and the derivative says so."""
+    system = spin_half([2.0, 2.5, 4.0])
+    direction = (0.6, 0, 0.8)
+    line, = resonance_fields(system, NU, direction, 1.0)
+    monkeypatch.setattr(epr, "_FLAT", abs(line.slope) * (1 - 1e-9))
+    change = (np.zeros((2, 2)), -0.1 * np.array(system.H1), None)
+    assert_slopes(system, [change], np.linspace(line.B - 0.05, line.B + 0.05, 101),
+                  direction=direction, width_mT=10.0)
+
+
+def test_flat_lines_of_merged_directions_are_all_counted(monkeypatch, caplog):
+    """With the limit among the slopes, the warning counts as many lines with the site symmetry
+    as without it."""
+    low = site_model("S4").low(3000.0)
+    plain, system = _spin_system(low), _spin_system(low)
+    system.symmetry = _symmetry(low)
+    fields = np.linspace(0.05, 2.0, 40)
+    keywords = dict(width_mT=50.0, powder=6, T=20.0)
+    slopes = []
+    for one in _powder_grid(plain, 6, 2.0, 20.0)[0]:
+        slopes += [abs(r.slope) for r in resonance_fields(plain, NU, one, 2.25, T=20.0)]
+    s = np.sort(slopes)[len(slopes) // 4: 3 * len(slopes) // 4]
+    k = int(np.argmax(np.diff(s)))                    # a limit between two slopes, not on one
+    monkeypatch.setattr(epr, "_FLAT", float(s[k] + s[k + 1]) / 2)
+    messages = []
+    for one in (plain, system):
+        caplog.clear()
+        with caplog.at_level(logging.WARNING, logger="starkfield"):
+            field_swept_spectrum(one, NU, fields, **keywords)
+        messages.append(caplog.messages)
+    assert len(messages[0]) == 1 and messages[0] == messages[1]
+
+
+def test_second_derivative_of_the_field_is_in_the_changes_of_a_spin_system():
+    """A truncated basis: the levels have a term in B^2, and it moves with the crystal field."""
+    model = site_model("S4", names=["B20", "B44"])
+    low = model.low(3000.0)
+    assert not low.complete
+    n, B = np.array([0.6, 0.0, 0.8]), 50.0      # without the term the slopes are off by 5e-5 or more
+    system = _spin_system(low)
+    vectors = np.linalg.eigh(system.H0 + B * np.tensordot(n, system.H1, 1)
+                             + B**2 * np.einsum("a,b,abij->ij", n, n, system.H2))[1]
+
+    def levels(name, step):
+        moved = Model(model.hamiltonian, model.params | {name: model.params[name] + step},
+                      model.names, 1.0).low(3000.0)
+        return _spin_system(moved).levels(B * n)
+
+    for name, (d0, d1, d2) in zip(model.names, _changes(low)):
+        change = d0 + B * np.tensordot(n, d1, 1) + B**2 * np.einsum("a,b,abij->ij", n, n, d2)
+        slopes = np.einsum("in,ij,jn->n", vectors.conj(), change, vectors).real
+        expected = (levels(name, 1e-4) - levels(name, -1e-4)) / 2e-4
+        # the models count their energies from their own zero: compare the transitions
+        np.testing.assert_allclose(np.diff(slopes), np.diff(expected), rtol=0,
+                                   atol=5e-6)
+
+
+def test_the_derivative_of_a_powder_at_a_c2_site_where_the_grid_jumps():
+    """B22 near 0: the axis of the susceptibility is at 45 degrees between x and y, and its sign
+    changes within one step of the derivative. The data are even in B22 (a mirror), so B22 is
+    found up to its sign."""
+    true = dict(B20=140.0, B22=-30.0, B22i=370.0, B40=-580.0, B44=370.0, B60=-30.0, B64=10.0)
+    h = Hamiltonian(Ion("Yb3+", basis="multiplet"), "C2")
+    names = ["B20", "B22", "B22i"]
+    B = np.linspace(0.05, 1.0, 60)
+
+    def spectrum(signal):
+        return ds.EPRSpectrum(B, signal, NU, 5.0, 0.02, width=60.0, points=4)
+
+    empty = spectrum(np.gradient(np.exp(-((B - 0.3) / 0.05) ** 2)))
+    near = true | {"B22": 1e-6}
+
+    def at(name=None, step=0.0):
+        return Model(h, near | ({name: near[name] + step} if name else {}), names, 1.0)
+
+    out, _ = empty.curve(at(), {}).derivative(np.array([1.0]))
+    for k, name in enumerate(names):
+        step = 1e-5 * max(abs(near[name]), 1.0)
+        expected = (empty.physics(at(name, step), {})[0]
+                    - empty.physics(at(name, -step), {})[0]) / (2 * step)
+        np.testing.assert_allclose(out[:, k], expected, rtol=0, atol=1e-4)
+        assert name == "B22" or np.abs(expected).max() > 0.1
+
+    signal = empty.physics(Model(h, true, names, 1.0), {})[0]
+    signal = signal / np.abs(signal).max() + np.random.default_rng(5).normal(0, 0.02, len(B))
+    E = h.solve(true).relative
+    fit = DataFit(h, [ds.Levels(E[[1, 2, 3]], 2.0), spectrum(signal)], true, free=names)
+    result = fit.fit("lm", start=dict(B20=141.0, B22=1e-6, B22i=372.0))
+    at_truth = fit.problem.residual(np.array([true[n] for n in fit.problem.names]))
+    assert result.chi2 <= at_truth @ at_truth
+    assert abs(abs(result.params["B22"]) - 30.0) < 4 * result.errors["B22"] < 8

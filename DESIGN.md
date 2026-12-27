@@ -220,7 +220,8 @@ from code with an incompatible licence, and its docstring names that source and 
   the calculated transitions, anew at every evaluation. The search also tries the solutions with all crystal-field parameters
   reversed. Lines without assignment are "single" only if at least 5 searches end in the solution and the lines are not too
   dense to tell apart (`Lines.crowding` below 0.2);
-- `EPRSpectrum` : one field-swept curve by `epr.field_swept_spectrum`, without hyperfine structure.
+- `EPRSpectrum` : one field-swept curve as by `epr.field_swept_spectrum` (both use `epr._Sweep`, which also gives the
+  derivative by perturbation theory), without hyperfine structure.
 A `DataSet` has a `name`, `sigma`, its own nonlinear parameters (`<name>.fwhm` ...) with start and bounds, and linear terms (scale,
 backgrounds, a lattice heat capacity) that are eliminated inside each evaluation, each with an optional prior (value, sigma).
 `kind` registers the class under a name (entry-point group `starkfield.datasets`), so that a laboratory can add its own.

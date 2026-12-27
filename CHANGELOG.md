@@ -83,6 +83,10 @@
 
 ### Changed
 
+- Powder EPR spectra of crystal sites are faster in fits, with the same values: directions that the site symmetry makes
+  equal are calculated once (tested on the matrices first), and the derivative of a spectrum comes from perturbation
+  theory on its resonances. At the default `points=40`, a fit of three parameters on one core takes 40 s (Yb3+ at S4 and
+  D2), 5 min (Er3+ at S4) or 11 min (Er3+ at C2).
 - A wrong input that cannot be meant is refused in words: fields, frequencies and temperatures outside their limits, an
   empty or full shell, a free ion without spin-orbit coupling.
 - `k` of `Hamiltonian.matrix`, `energies` and `solve`, and `vectors` of `solve`, are given by name: `solve(params, B, 0.8)`
