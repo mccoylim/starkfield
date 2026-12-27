@@ -760,7 +760,7 @@ This map was simulated, with noise. Four of the five fitted values lie within 1.
 \bottomrule
 \end{tabular}
 
-A data set that the model misses by more than its errors is named in \code{result.misfit}. The error bars are then enlarged, but they still do not contain the error of the model. \code{result.determined} is true only for \code{single} without a misfit. \code{result.information} gives the error of each parameter with all data and without each data set.
+A data set that the model misses by more than its errors is named in \code{result.misfit}. The error bars are then enlarged, but they still do not contain the error of the model. After a smooth misfit those of parameters from a magnetisation curve, and those of constant offsets, can still be up to three times too small (\code{docs/data\_fit\_checks.md}). \code{result.determined} is true only for \code{single} without a misfit. \code{result.information} gives the error of each parameter with all data and without each data set.
 
 \code{result.equivalents} lists other parameter sets that match the data equally well: the sets that the group turns into each other, and at sites where one axis is left open ($S_4$, $C_4$, $C_6$, $C_3$, $C_2$ and their centred forms) also the field turned upside down and about that axis, if all calculated values then agree within 0.1\,$\sigma$. Such a set has other signs of some parameters, for example of $B^6_4$.
 

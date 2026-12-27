@@ -144,6 +144,24 @@ An error of the model that is the same in every repetition stays. Over repetitio
 error, 7 to 30 % of the parameters are almost never within their error bar, and nothing in the
 residuals can tell which.
 
+### Enlarged errors when the residuals go together
+
+One factor for a whole data set cannot be right for every parameter. Noise with an exponential
+correlation over 2 to 30 % of the curve, 2 % of the maximum in size, 300 draws per case (Er3+ in D2d,
+one true field, sigma given). The table has the true scatter of a parameter divided by its quoted error:
+below 1 the quoted error is too large, **above 1 it is too small**.
+
+| | crystal-field parameters | constant offset (chi0 for M) | line width |
+|---|---|---|---|
+| neutron spectrum | 0.35 to 0.63 | 1.2 to 2.8 | 0.39 to 0.59 |
+| optical spectrum | 0.19 to 0.60 | 1.6 to 3.3 | 0.61 to 0.76 |
+| M(B) | 1.3 to 3.0 | 1.4 to 2.6 | - |
+
+White noise gives 0.95 to 1.14 everywhere. So for a smooth misfit the errors from the lines of a spectrum are
+on the safe side, but **those from a magnetisation curve can be three times too small**: a smooth error
+looks like a change of the field there. Take the difference between two independent measurements as the
+error then, if you have them.
+
 ## Does the search find the best solution?
 
 - Yb3+ neutron data in D3d without start values (96 fits, before the rules above were final): in 14 the
