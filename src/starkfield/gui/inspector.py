@@ -252,7 +252,7 @@ class Inspector(QScrollArea):
         self.add(w.section("Files", first=True),
                  w.muted("A recipe says how to read a file: which column is what, the units, and "
                          "steps such as cropping. Recipes that you save are kept in:"),
-                 w.label(str(state.user_folder()), "muted", selectable=True))
+                 w.path(str(state.user_folder()), "folder of the saved recipes"))
 
     def _levels(self) -> None:
         session = self.session
@@ -284,7 +284,7 @@ class Inspector(QScrollArea):
         form.addRow("Name", self.field(("name", name), "name of the data set", name,
                                        window.rename_set))
         form.addRow("Kind", w.label(state.KIND_TITLES.get(recipe["kind"], (recipe["kind"],))[0]))
-        file = w.label(Path(entry["file"]).name, selectable=True)
+        file = w.path(Path(entry["file"]).name, "file of the data set")
         file.setToolTip(entry["file"])
         form.addRow("File", file)
         self.add(form, w.row(w.button("Remove data set", lambda: self.attempt(

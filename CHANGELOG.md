@@ -46,6 +46,8 @@
 
 ### Fixed
 
+- Window on Windows: menus and tables no longer start in the small system font, the title bar follows the theme, a long folder
+  path no longer pushes text out of the side panel, and a plot keeps its height when its legend needs several rows.
 - `DataFit`: a set with one spare point (e.g. three levels and two parameters) could be left unjudged because of a rounding
   error, so that a fit with a very large chi2 got error bars instead of "no acceptable fit".
 - The orbital reduction factor k now applies to neutron and magnetic-dipole intensities as it does to g values and

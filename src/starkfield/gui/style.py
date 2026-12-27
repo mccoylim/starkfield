@@ -347,9 +347,14 @@ def style_sheet(c: dict) -> str:
 
 def apply(app: QApplication, name: str) -> dict:
     """Set the style of the application; returns the colours."""
+    hints = app.styleHints()
+    if hasattr(hints, "setColorScheme"):    # the title bar follows it, not the palette
+        hints.setColorScheme({"light": Qt.ColorScheme.Light, "dark": Qt.ColorScheme.Dark}.get(
+            name, Qt.ColorScheme.Unknown))
     c = theme.colours(name)
     app.setStyle(_Look(c))
-    app.setFont(font())
     app.setPalette(palette(c))
     app.setStyleSheet(style_sheet(c))
+    # last: a new style brings back the system's own fonts for menus, tables and lists (Windows)
+    app.setFont(font())
     return c

@@ -278,6 +278,7 @@ class DataPlot(QWidget):
             Qt.SizeHint.PreferredSize).width() + theme.S)
         for limit in (self.legend.setMinimumHeight, self.legend.setMaximumHeight):
             limit(-1 if named else 0)    # -1: its own; else a hidden legend keeps its band
+        _legend_room(self.canvas, self.legend, named)
 
     def _model(self, lines: list) -> None:
         """The calculated curve on its fine grid, one item with breaks between curves and
@@ -443,6 +444,13 @@ def write_csv(path: Path, series: dict, fit: dict | None) -> None:
             writer.writerow([v if isinstance(v, str) else repr(float(v)) for v in values])
 
 
+def _legend_room(canvas, legend, shown: bool) -> None:
+    """Make the canvas higher by what a legend takes beyond one row: the plot keeps its height."""
+    rows = -(-len(legend.items) // legend.columnCount) if shown else 0
+    high = legend.layout.effectiveSizeHint(Qt.SizeHint.PreferredSize).height()
+    canvas.setMinimumHeight(theme.PLOT_MIN + (round(high * (rows - 1) / rows) if rows > 1 else 0))
+
+
 class PredictionPlot(QWidget):
     """One table of a prediction: a curve per solution and column, its band shaded; points where
     the axis is a number in a list and not a quantity. Nothing is calculated here."""
@@ -522,6 +530,7 @@ class PredictionPlot(QWidget):
             Qt.SizeHint.PreferredSize).width() + theme.S)
         for limit in (self.legend.setMinimumHeight, self.legend.setMaximumHeight):
             limit(-1 if named else 0)
+        _legend_room(self.canvas, self.legend, named)
         self.canvas.ci.layout.setRowMaximumHeight(0, QWIDGETSIZE_MAX if named else 0)
         unit = f" ({q.axis_unit})" if q.axis_unit else ""
         _label(self.plot, "bottom", w.symbols(q.axis_name + unit), c)

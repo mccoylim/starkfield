@@ -527,6 +527,46 @@ def test_the_font_is_the_bundled_one_everywhere(app, window, tmp_path):
         assert len({metrics.horizontalAdvance(c) for c in "0123456789\u2212+"}) == 1, role
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="the fonts and title bar of Windows")
+def test_windows_does_not_bring_its_own_fonts_and_title_bar(tmp_path):
+    """Seen on a real screen only: menus and tables in Segoe UI 9 until the theme was changed, a
+    dark title bar over a light window. The offscreen platform of the other tests has neither."""
+    code = """if 1:
+        import sys
+        from starkfield.gui import load_icu
+        load_icu()
+        from PySide6.QtCore import QSettings
+        from PySide6.QtWidgets import (QApplication, QHeaderView, QListView, QMenu, QMenuBar,
+                                       QStatusBar)
+        from starkfield.gui.window import MainWindow
+        app = QApplication([])
+        for name in ("dark", "light"):
+            win = MainWindow(name, QSettings(sys.argv[1], QSettings.Format.IniFormat))
+            for kind in (QMenuBar, QMenu, QHeaderView, QStatusBar, QListView):
+                print(*{f"{w.font().family()} {w.font().pointSizeF()}"
+                        for w in win.findChildren(kind)}, sep="\\n")
+            hints = app.styleHints()
+            if hasattr(hints, "setColorScheme"):
+                assert hints.colorScheme().name.lower() == name
+        """
+    done = subprocess.run([sys.executable, "-c", code, str(tmp_path / "s.ini")], text=True,
+                          capture_output=True, env=os.environ | {"QT_QPA_PLATFORM": "windows"})
+    assert done.returncode == 0, done.stderr
+    assert set(done.stdout.splitlines()) == {f"{theme.FAMILY} {theme.BODY_PT}"}
+
+
+def test_a_long_path_does_not_widen_the_panel(app, window, monkeypatch):
+    monkeypatch.setattr(state, "user_folder", lambda: "C:\\" + "a_long_folder_name" * 12)
+    window.new_project("neutron")
+    go(app, window, "data")
+    shown = next(e for e in window.inspector.findChildren(QLineEdit)
+                 if e.accessibleName() == "folder of the saved recipes")
+    assert shown.text() == state.user_folder() == shown.toolTip()
+    assert shown.isReadOnly() and shown.width() <= window.inspector.width()
+    for label in window.inspector.findChildren(QLabel):
+        assert label.mapTo(window.inspector, label.rect().topRight()).x() < window.inspector.width()
+
+
 def test_names_of_the_code_are_shown_as_words(app, window, tmp_path):
     win = window
     win.new_project("neutron")
@@ -837,6 +877,13 @@ def test_the_legend_of_a_plot_takes_its_room_only_when_it_is_shown(app, window):
     assert plot.canvas.minimumHeight() == theme.PLOT_MIN
     assert draw(plot, one) < theme.XL < named           # no band over one series
     assert draw(plot, two) == named                     # and the legend comes back whole
+    high = plot.top.sceneBoundingRect().height()        # two rows of names: the canvas grows
+    plot.resize(670, 500 + round(draw(plot, np.repeat(np.arange(5.0), 4)) - named))
+    draw(plot, np.repeat(np.arange(5.0), 4))
+    assert plot.canvas.minimumHeight() > theme.PLOT_MIN + theme.L
+    assert plot.top.sceneBoundingRect().height() > 0.95 * high
+    draw(plot, one)
+    assert plot.canvas.minimumHeight() == theme.PLOT_MIN
     plot.close()
     fresh.close()
 

@@ -184,6 +184,17 @@ def label(text: str = "", role: str = "", wrap: bool = True, selectable: bool = 
     return out
 
 
+def path(text: str, name: str) -> QLineEdit:
+    """A path or file name to read and copy: it scrolls, where a label cannot break it and would
+    make its panel wider. ``name``: what it is, for a screen reader."""
+    out = QLineEdit(text)
+    out.setReadOnly(True)
+    out.setCursorPosition(0)
+    out.setToolTip(text)
+    out.setAccessibleName(name)
+    return out
+
+
 def title(text: str) -> Text:
     return label(text, "title")
 
