@@ -447,6 +447,84 @@ def test_field_that_brings_levels_close(caplog):
         assert "second order does not hold there" in caplog.text
 
 
+def spoken(caplog, call):
+    """(what ``call`` returns, the warnings about levels left out)."""
+    caplog.clear()
+    with caplog.at_level(logging.WARNING, "starkfield"):
+        out = call()
+    return out, [t for r in caplog.records if "second order" in (t := r.getMessage())
+                 and "quadrupole tensor" not in t]
+
+
+def test_an_error_that_matters_is_told_far_from_the_limit(caplog):
+    """Pr3+ in D3: coupling/gap is 0.03 only, but the levels of the singlet span 0.09 MHz, and
+    second order is 2.9 MHz off."""
+    field = {"B20": 326.82, "B40": -376.02, "B43": -281.83, "B60": -138.81, "B63": -321.64,
+             "B66": -65.67}
+    scheme = Hamiltonian(Ion("Pr3+", basis="multiplet"), "D3").solve(field)
+    second, said = spoken(caplog, lambda: hyperfine_levels(scheme, "141Pr", 2, gamma_inf=-80.0))
+    full = hyperfine_levels(scheme, "141Pr", 2, gamma_inf=-80.0, method="full")
+    assert hf._spread(second.energies - full.energies) == pytest.approx(2.87e-3, abs=2e-5)
+    assert np.ptp(full.energies) < 1e-4
+    assert len(said) == 1 and "coupling/gap 0.031" in said[0] and "the levels span" in said[0]
+    assert "to the group, or use hyperfine_levels with method='truncated'" in said[0]
+    assert len(spoken(caplog, lambda: spin_hamiltonian(scheme, 2, "141Pr", gamma_inf=-80.0))[1]) == 1
+
+
+def test_a_field_makes_the_error_matter_once_per_call(caplog):
+    """167Er: the error grows as the third power of the field, far below coupling/gap 0.1."""
+    scheme = scheme_of("Er3+")
+    axis = np.array([0.6, 0.3, 0.74])
+
+    def levels(b, method="second-order"):
+        return hyperfine_levels(scheme, "167Er", 0, np.multiply.outer(b, axis), method=method,
+                                gamma_inf=-60.0, extra=20)
+
+    fields = np.array([0.01, 0.1, 0.2, 0.3, 0.5])
+    second, exact = levels(fields), levels(fields, "truncated")
+    error = [hf._spread(a - b) for a, b in zip(second.energies, exact.energies)]
+    near = second.system._near
+    for b, e in zip(fields, error):
+        (_, said), (ratio, estimate) = spoken(caplog, lambda b=b: levels(b)), near.judge(b * axis)
+        assert ratio.max() < hf._CLOSE and estimate > 0.5 * e
+        assert len(said) == (estimate > 0.010) and (said or e < 0.010)
+    assert error[0] < 1e-3 and error[-1] > 0.02
+    # one message for many fields, about the worst; a system speaks again when it is ten times worse
+    _, said = spoken(caplog, lambda: levels(fields))
+    assert len(said) == 1 and "at B = [0.3, 0.15, 0.37] T" in said[0]
+    system = spin_hamiltonian(scheme, 0, "167Er", gamma_inf=-60.0).system()
+    _, said = spoken(caplog, lambda: [system.levels(b * axis) for b in np.linspace(0, 1, 101)])
+    assert 2 <= len(said) <= 3
+    # a search visits many fields and speaks of the points that it returns
+    points, said = spoken(caplog, lambda: find_zefoz(
+        spin_hamiltonian(scheme, 0, "167Er", gamma_inf=-60.0).system(), 3, 5, 1.0, starts=5))
+    assert len(said) <= 1
+    if not said:
+        assert all(np.linalg.norm(p.B) < 1 for p in points)
+
+
+def test_safe_is_safe_in_every_direction():
+    """Below ``within(limit)`` no direction reaches the limit."""
+    rng = np.random.default_rng(0)
+    for name, nucleus in (("Er3+", "167Er"), ("Nd3+", "143Nd"), ("Yb3+", "171Yb")):
+        near = spin_hamiltonian(scheme_of(name, "multiplet"), 0, nucleus, gamma_inf=-60.0).near
+        for limit in (1e-4, 0.010, 1.0):
+            b = near.within(limit)
+            assert b < 100
+            for axis in rng.normal(size=(20, 3)) if b > 0 else ():
+                ratio, error = near.judge(b * axis / np.linalg.norm(axis))
+                assert error < limit and ratio.max(initial=0) < hf._CLOSE
+        assert near.safe == near.within(0.010)
+
+
+def test_equal_levels_are_no_error(caplog):
+    """The two states of 169Tm in a singlet stay equal without a field, whatever second order
+    does to both."""
+    scheme = Hamiltonian(Ion("Tm3+", basis="multiplet"), "D2").solve(D2)
+    second, said = spoken(caplog, lambda: hyperfine_levels(scheme, "169Tm", 0))
+    assert np.ptp(second.energies) < 1e-9 and not said
+
+
 # ---------------------------------------------------------------- spin Hamiltonian
 
 @pytest.mark.parametrize("name, nucleus", [("Er3+", "167Er"), ("Yb3+", "173Yb"), ("Nd3+", "143Nd")])

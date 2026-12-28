@@ -257,7 +257,7 @@ class SpinSystem:
 
     def __init__(self, H0, H1, H2=None, near=None):
         self.H0, self.H1, self.H2 = H0, list(H1), H2
-        self._near, self._told = near, _CLOSE / 2      # levels left out that come close
+        self._near, self._told = near, 0.0            # levels left out, error already told (GHz)
         self.dim = H0.shape[0]
         if len(self.H1) != 3 or any(h.shape != (self.dim, self.dim) for h in (H0, *self.H1)):
             raise ValueError("need H0 and three H1 matrices of the same size")
@@ -304,13 +304,15 @@ class SpinSystem:
             h2 = (h2 + h2.transpose(1, 0, 2, 3)) / 2
         return cls(h0, h1, h2)
 
-    def _check(self, B) -> None:
-        """Warn if B brings the levels left out too close; again only when it is twice as bad."""
-        if self._near is None or np.linalg.norm(B) <= self._near.safe > 0:
+    def _check(self, fields, energies) -> None:
+        """Say what the levels left out can do at the worst of these fields, with the energies there;
+        again only where it is ten times as much, or where second order does not hold."""
+        if self._near is None:
             return
-        ratio, doubt = self._near.doubt(B)
-        if ratio > 2 * self._told:
-            self._told = ratio
+        error, doubt = max((self._near.doubt(b, np.ptp(e)) for b, e in zip(fields, energies)),
+                           key=lambda one: one[0], default=(0.0, ""))
+        if doubt and error > 10 * self._told:
+            self._told = error
             _tell(doubt)
 
     def hamiltonian(self, B=(0.0, 0.0, 0.0)) -> np.ndarray:
@@ -322,7 +324,11 @@ class SpinSystem:
 
     def levels(self, B=(0.0, 0.0, 0.0)) -> np.ndarray:
         """Energies in GHz, ascending."""
-        self._check(B)
+        energies = self._energies(B)
+        self._check([B], [energies])
+        return energies
+
+    def _energies(self, B) -> np.ndarray:
         return eigh(self.hamiltonian(B), eigvals_only=True, overwrite_a=True)
 
     def transition(self, lower: int, upper: int, B=(0.0, 0.0, 0.0)) -> Transition:
@@ -333,13 +339,17 @@ class SpinSystem:
         + 2 Re sum_m <n|D_a|m><m|D_b|n>/(E_n - E_m). ``ValueError`` if a level is degenerate at B,
         where these derivatives do not exist.
         """
-        B = _field(B)
-        self._check(B)
+        out, energies = self._transition(lower, upper, _field(B))
+        self._check([out.B], [energies])
+        return out
+
+    def _transition(self, lower, upper, B) -> tuple[Transition, np.ndarray]:
+        """(the transition, all energies at B), without a word about the levels left out."""
         lower, upper = (range(self.dim)[n] for n in (lower, upper))
         energies, vectors = eigh(self.hamiltonian(B), overwrite_a=True)
         (g0, c0), (g1, c1) = (self._derivatives(n, B, energies, vectors) for n in (lower, upper))
         frequency = float(energies[upper] - energies[lower])
-        return Transition(lower, upper, B, frequency, g1 - g0, c1 - c0)
+        return Transition(lower, upper, B, frequency, g1 - g0, c1 - c0), energies
 
     def _derivatives(self, n, B, energies, vectors):
         gap = energies[n] - energies
@@ -432,11 +442,13 @@ def hyperfine_levels(scheme, isotope, levels: Sequence[int] = (0,), B=(0.0, 0.0,
 
     Second order needs a coupling to the levels outside the group (hyperfine and, at the field, the
     Zeeman terms) that is small against the gap. ``ValueError`` names the levels to add if
-    coupling/gap exceeds 0.3, and a warning gives the estimated error from 0.1 on. In 1900
-    comparisons with method="full" (singlets of Pr, Tb, Ho and Tm at 0 to 0.3 T, 0.02 to 8 cm^-1 from
-    the next level) the error was below 51 MHz under 0.1, typically 0.4 % of the spread of the levels,
-    1 to 5 % between 0.1 and 0.3, 7 % just above 0.3 and as large as the spread itself above 1.
-    Between 0.1 and 0.3 the estimate was 0.5 times the error or more, typically three times.
+    coupling/gap exceeds 0.3. A warning gives the estimated error, once per call for the worst of the
+    fields, if coupling/gap is above 0.1, or if the error is above 10 MHz or 5 % of the spread of the
+    levels. In 7459 comparisons with method="full" (the three lowest levels of Pr, Nd, Eu, Tb, Ho, Er,
+    Tm and Yb in random fields of five site groups, one multiplet, 0 to 1 T, coupling/gap below 0.3)
+    the largest error without a warning was 14 MHz, and 5 % of the spread. The estimate was 0.35
+    times the error or more, typically four times. The error grows as the third power of a field:
+    167Er:Y2SiO5 passes 10 MHz between 0.3 and 0.5 T.
 
     The orbital reduction factor ``scheme.k`` multiplies L in the magnetic moment only. The
     orbital hyperfine term has its own radial factor <r^-3>, set with ``r3``; k is not applied
@@ -461,9 +473,9 @@ def _levels_of(scheme, isotope, levels, B, method, extra, options) -> HyperfineL
     if method == "second-order":
         system = _second_order_system(scheme, group, couplings)
         for b in fields:
-            if np.linalg.norm(b) > system._near.safe:
-                system._near.refuse(b)
-        energies = np.array([system.levels(b) for b in fields])
+            system._near.refuse(b)
+        energies = np.array([system._energies(b) for b in fields])
+        system._check(fields, energies)
     else:
         count = len(scheme) if method == "full" else len(group) + max(int(extra), 0)
         space = _nearest(scheme, group, count)
@@ -648,8 +660,11 @@ def _spread(change: np.ndarray) -> float:
 
 
 #: Second order asks for a coupling much smaller than the gap. Largest coupling/gap that is accepted,
-#: and the one from which a warning gives the estimated error (see :class:`_Near`).
+#: and the one from which a warning always gives the estimated error (see :class:`_Near`).
 _TOO_CLOSE, _CLOSE = 0.3, 0.1
+#: Below _CLOSE an estimated error is told from here on (GHz), and from this part of the spread of the
+#: levels on. A spread below _ONE_LEVEL (GHz) is a degeneracy, which second order keeps.
+_WRONG, _WRONG_PART, _ONE_LEVEL = 0.010, 0.05, 1e-6
 _REMEDY = "add {} to the group, or use hyperfine_levels with method='truncated'"
 
 
@@ -710,6 +725,11 @@ class _Near:
 
     def judge(self, B=(0.0, 0.0, 0.0)) -> tuple[np.ndarray, float]:
         """(coupling/gap of each of ``levels``, estimated error in GHz) at a field."""
+        ratio, error = self._judge(B)
+        return ratio, float(error.max(initial=0.0))
+
+    def _judge(self, B) -> tuple[np.ndarray, np.ndarray]:
+        """The same with the error for each level."""
         v, w, w_group = self.v, self.w, self.w_group
         if np.any(B):
             v = v + _norm(np.tensordot(B, self.across, 1))
@@ -717,9 +737,9 @@ class _Near:
             w_group = w_group + _norm(np.tensordot(B, self.group, 1))
         return self._judged(v, w, w_group)
 
-    def _judged(self, v, w, w_group) -> tuple[np.ndarray, float]:
+    def _judged(self, v, w, w_group) -> tuple[np.ndarray, np.ndarray]:
         if not len(v):
-            return np.zeros(0), 0.0
+            return np.zeros(0), np.zeros(0)
         apart = np.abs(self.energy[:, None] - self.energy)
         closing = w**2 / np.maximum(np.maximum(apart, w), 1e-30)      # a repulsion, at most w
         own = np.diag(closing).copy()
@@ -729,25 +749,39 @@ class _Near:
         with np.errstate(all="ignore"):
             ratio = np.where(seen, v / d, 0.0)
             error = np.where(seen, v**2 * (1 / d - 1 / self.gap) + v**4 / d**3, 0.0)
-        return ratio, float(error.max())
+        return ratio, error
 
     @cached_property
-    def safe(self) -> float:
-        """|B| in tesla up to which coupling/gap stays below ``_CLOSE`` in every direction."""
+    def _worst(self) -> np.ndarray:
+        """Rows (|B| in tesla, coupling/gap, error in GHz), bounds for every direction."""
         def per_tesla(m):                                      # of (3, ..., p, r) stacked in a
             m = np.moveaxis(m, 0, -3)
             return _norm(m.reshape(*m.shape[:-3], 3 * m.shape[-2], m.shape[-1]))
 
         v, w, w_group = (per_tesla(m) for m in (self.across, self.outside, self.group))
-        low, high = 0.0, 100.0
-        for _ in range(30):
-            b = (low + high) / 2
-            ratio, _ = self._judged(self.v + b * v, self.w + b * w, self.w_group + b * w_group)
-            low, high = (b, high) if ratio.max(initial=0.0) < _CLOSE else (low, b)
-        return low
+        rows = []
+        for b in (0.0, *np.geomspace(1e-3, 100, 60)):
+            found = self._judged(self.v + b * v, self.w + b * w, self.w_group + b * w_group)
+            rows.append((b, *(x.max(initial=0.0) for x in found)))
+        return np.array(rows)
+
+    def within(self, error: float, ratio: float = _CLOSE) -> float:
+        """|B| in tesla up to which, in every direction, the estimated error stays below ``error``
+        (GHz) and coupling/gap below ``ratio``; -1 if they do not without a field."""
+        b, ratios, errors = self._worst.T
+        bad = np.flatnonzero((ratios >= ratio) | (errors >= error))
+        return -1.0 if len(bad) and bad[0] == 0 else float(b[bad[0] - 1] if len(bad) else b[-1])
+
+    @property
+    def safe(self) -> float:
+        """|B| in tesla up to which :meth:`doubt` says nothing, if the levels are not closer together
+        than 20 times the error."""
+        return self.within(_WRONG)
 
     def refuse(self, B=(0.0, 0.0, 0.0), remedy=_REMEDY) -> None:
         """``ValueError`` if second order does not hold at this field."""
+        if np.any(B) and np.linalg.norm(B) <= self.within(np.inf, _TOO_CLOSE):
+            return
         ratio, _ = self.judge(B)
         if len(ratio) and ratio.max() > _TOO_CLOSE:
             bad = ratio > _TOO_CLOSE
@@ -755,16 +789,26 @@ class _Near:
                              f"{_at(B)} for second order (coupling/gap {ratio.max():.2g}, limit "
                              f"{_TOO_CLOSE:g}); {remedy.format(_plural(self.levels[bad]))}")
 
-    def doubt(self, B=(0.0, 0.0, 0.0)) -> tuple[float, str]:
-        """(largest coupling/gap, sentence about the error of second order; "" if it is small)."""
-        ratio, error = self.judge(B)
-        worst = float(ratio.max(initial=0.0))
-        if worst < _CLOSE:
-            return worst, ""
-        near = f"{self._named(ratio >= _CLOSE)} close to the group{_at(B)} (coupling/gap {worst:.2g})"
+    def doubt(self, B, spread: float, remedy=_REMEDY) -> tuple[float, str]:
+        """(error in GHz, sentence about it) if second order can be wrong by an amount that matters
+        for levels that span ``spread`` GHz, else (0.0, "")."""
+        limit = min(_WRONG, _WRONG_PART * spread) if spread > _ONE_LEVEL else _WRONG
+        if np.any(B) and np.linalg.norm(B) <= self.within(limit):
+            return 0.0, ""
+        ratio, errors = self._judge(B)
+        worst, error = (float(x.max(initial=0.0)) for x in (ratio, errors))
+        if worst < _CLOSE and (error < limit or spread <= _ONE_LEVEL):
+            return 0.0, ""
+        named = ratio >= _CLOSE if worst >= _CLOSE else errors >= error / 2
+        text = (f"{self._named(named)} {'close' if worst >= _CLOSE else 'coupled'} to the group"
+                f"{_at(B)} (coupling/gap {worst:.2g}): second order ")
         if worst > _TOO_CLOSE:
-            return worst, near + ": second order does not hold there, and the levels are wrong"
-        return worst, near + f": second order can be wrong by about {1e3 * error:.2g} MHz"
+            error, text = np.inf, text + "does not hold there, and the levels are wrong"
+        else:
+            text += f"can be wrong by about {1e3 * error:.2g} MHz"
+            if error > _WRONG_PART * spread > _WRONG_PART * _ONE_LEVEL:
+                text += f", and the levels span {1e3 * spread:.2g} MHz"
+        return error, f"{text}; {remedy.format(_plural(self.levels[named]))}"
 
     def _named(self, which) -> str:
         gaps = ", ".join(f"{x * GHZ:.2g}" for x in self.gap[which])
@@ -912,7 +956,7 @@ def spin_hamiltonian(scheme, level: int | tuple[int, int], isotope, *, r3: float
         raise ValueError(f"need one doublet or at most two singlets, got {size} states")
     system = _second_order_system(scheme, group, couplings)
     fitted = replace(_project(system, size, nucleus.I), near=system._near)
-    _tell(system._near.doubt()[1])
+    system._check([np.zeros(3)], [system._energies(np.zeros(3))])
     if size == 2:
         frame = _spin_frame(fitted.g, fitted.splitting, scheme.ion.n % 2 == 1)
         fitted = replace(fitted, g=fitted.g @ frame, A=fitted.A @ frame,
@@ -1006,7 +1050,7 @@ def find_zefoz(system: SpinSystem, lower: int, upper: int, b_max: float, directi
     axes = np.eye(3) if directions is None else np.atleast_2d(np.asarray(directions, float))
     axes = axes / np.linalg.norm(axes, axis=1, keepdims=True)
     points = np.random.default_rng(seed).uniform(-b_max, b_max, (starts, len(axes)))
-    at = lru_cache(maxsize=4)(lambda x: system.transition(lower, upper, np.array(x) @ axes))
+    at = lru_cache(maxsize=4)(lambda x: system._transition(lower, upper, np.array(x) @ axes)[0])
     found: list[Transition] = []
     for x0 in (np.zeros(len(axes)), *points):
         try:
@@ -1023,4 +1067,6 @@ def find_zefoz(system: SpinSystem, lower: int, upper: int, b_max: float, directi
             new = all(np.linalg.norm(point.B - p.B) > 1e-6 * b_max for p in found)
             if new and np.linalg.norm(point.gradient) < tolerance:
                 found.append(point)
+    # said once, for the worst of the points, and not for every field that the search has tried
+    system._check([p.B for p in found], [system._energies(p.B) for p in found])
     return sorted(found, key=lambda p: np.abs(np.linalg.eigvalsh(p.curvature)).max())
