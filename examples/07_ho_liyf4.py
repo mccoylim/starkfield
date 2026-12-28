@@ -45,7 +45,9 @@ def main(plot=None):
             same = [i for i in scheme.multiplet(name).indices
                     if scheme.irreps[i] == irreps[index]]
             level = same[irreps[:index].count(irreps[index])]
-            states = hyperfine_levels(scheme, "165Ho", levels=[level]).energies
+            # the 12 nearest levels exactly: in 5I6 and 5I5 one is only 0.07 and 0.23 cm^-1 away
+            states = hyperfine_levels(scheme, "165Ho", levels=[level], method="truncated",
+                                      extra=12).energies
             # eight hyperfine components of a doublet: seven equal steps from end to end
             ours = float(np.ptp(states)) * GHZ / 7 if scheme.degeneracy[level] == 2 else 0.0
             if measured is not None:

@@ -103,6 +103,9 @@
 - Recipes name every column of the file that they do not use, and refuse an unused column of fields or of errors of the
   fitted quantity. The incident energy Ei of a neutron recipe is always in meV; before, it was read in the unit of the
   energy axis. The factor kf/ki follows the mark in an NXspe file.
+- Hyperfine levels in second order: a crystal-field level too close to the group is now an error that names it
+  (coupling/gap above 0.3), or a warning with the estimated error (from 0.1). Before, only a gap below 0.001 cm^-1 was
+  refused, and lines could be wrong by orders of magnitude without a warning.
 
 ## 1.2.0 - unreleased
 
