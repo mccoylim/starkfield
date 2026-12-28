@@ -198,6 +198,42 @@ for name in ("171Yb", "173Yb"):
 173Yb g_n = -0.2712  g_z = 1.143  A_z = -0.235 GHz
 ```
 
+### Spin Hamiltonians from a paper
+
+`SpinHamiltonian.from_tensors` takes GHz and GHz/T; papers print MHz and MHz/T.
+
+| Item | Convention |
+|---|---|
+| `M` | for papers with `H = B.M.I + I.Q.I`: GHz/T, first index the field; `g_n = -M/mu_N` |
+| `g`, `A` | first index of `g` the field, of `A` the nuclear spin; `S.A.I` papers print the transposed `A` |
+| `principal(values, angles)` | `R diag(values) R^T`, degrees, `R = Rz(a) Ry(b) Rz(c)` active; `passive=True` for `R^T` |
+| `rotated(R)` | turns the ion, `r -> R r`, as `field.rotate` (which takes radians); `S` keeps its axes |
+| `image(axis)` | the other site of a pair made by a twofold axis; the levels differ for a general field |
+| `branching(lower, upper, B)` | rows the lower, columns the upper levels, ascending energy; both of the same site |
+
+A paper prints one of the two subsites, not always the one of its field: compare a printed splitting at a
+printed field with `image`. For an electronic singlet, `M` and `Q` are fixed by the levels only up to 8
+solutions, `M O` and `O^T Q O` with `O` a sign change along principal axes of `M` (`equivalents`). All have the
+same levels at every field and different optical branching ratios. Tensors from a paper are therefore taken
+as `signs_known=False`; `match_branching` chooses among the solutions from a measured table. The common sign of
+`M` of two states stays open: no level and no branching ratio depends on it.
+
+```python
+from starkfield.hyperfine import SpinHamiltonian, principal
+
+M = principal([0.0118, 0.00475, -0.00583], [-153.2, -68.3, 10.1])        # GHz/T
+Q = principal([2.736e-3, -2.736e-3, -12.382e-3], [-171.7, -51.2, 49.4])  # GHz
+eu = SpinHamiltonian.from_tensors(I=2.5, Q=Q, M=M)
+others = eu.equivalents()
+B = (0.3, -0.2, 0.5)
+print(len(others), "solutions, largest difference of a level (kHz):",
+      round(1e6 * max(abs(o.system().levels(B) - eu.system().levels(B)).max() for o in others), 3))
+```
+
+```text
+8 solutions, largest difference of a level (kHz): 0.0
+```
+
 ## Scattering
 
 - Form factors use `s = Q/(4 pi)` with `Q` in 1/angstrom, and `<j_n>` for `n > 0` carries the factor `s^2`.

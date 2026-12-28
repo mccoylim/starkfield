@@ -695,6 +695,19 @@ These quantities limit the accuracy of a calculated $A$ or $Q$. Compare with a m
 
 \listing{quadrupole}
 
+\subsection{Tensors from a paper}
+\label{sec:published}
+
+Papers on Eu$^{3+}$ and Pr$^{3+}$ give an electronic singlet as $H=\mathbf B\cdot M\cdot\mathbf I+\mathbf I\cdot Q\cdot\mathbf I$, each tensor as three principal values and three Euler angles. \code{principal} builds the tensor and \code{SpinHamiltonian.from\_tensors} takes it, in GHz and GHz/T. Two things in such a table do not follow from any level.
+
+\textbf{The subsite.} A crystal with a twofold axis, such as Y$_2$SiO$_5$, holds two copies of a site, turned into each other by it. A table prints one of them, and a field in a general direction tells them apart. \code{image} gives the other.
+
+\textbf{The signs.} Change the signs of $\mathbf I$ along principal axes of $M$, $M'=MO$ and $Q'=O^{\mathrm T}QO$: all levels stay, at every field, and $M'$ is still symmetric. There are eight such solutions for each state~\cite{cruzeiro2018}. The strengths of the optical lines between two states differ among them. \code{branching} warns when it does not know the signs, and \code{match\_branching} chooses them from a measured table.
+
+\listing{published}
+
+The tensors of Ma et al.~\cite{ma2018} give 12.457\,MHz at their clock field only after the turn about $b$. As printed, their branching ratios differ from a table published for that clock transition~\cite{lv2025} by up to 85 points. One of the solutions agrees with all 36 entries to 1.1 points, and the next has an rms of 12 points. The table chose the solution, so two other sources check it. It matches 21 ratios measured at another field~\cite{chen2025} with an rms of 1.5 points and at most 2.4. Its $M$ of the ground state is also the closest to the one of an independent fit that chose with a zero-field table~\cite{cruzeiro2018}. The field of the listing is the one that the tensors give: the direction printed with the table of~\cite{lv2025} does not reproduce it in the axes of~\cite{ma2018}.
+
 \section{Resonance fields and EPR spectra}
 \label{sec:epr}
 
@@ -995,8 +1008,10 @@ quoted value. This is no claim that they were read. Remarks say where a value wa
 \bibitem{chang1978} * T. Chang, D. Foster and A. H. Kahn, NBS Special Publication 260-59 (National Bureau of Standards, 1978).
 \bibitem{chang1982} N. C. Chang, J. B. Gruber, R. P. Leavitt and C. A. Morrison, J. Chem. Phys. 76, 3877 (1982). \doi{10.1063/1.443530}
 \bibitem{chen2008} X. Y. Chen, G. K. Liu, J. Margerie and M. F. Reid, J. Lumin. 128, 421 (2008). \doi{10.1016/j.jlumin.2007.09.011}
+\bibitem{chen2025} * J. Chen and M. Afzelius, arXiv:2507.05140v1 (2025). Preprint.
 \bibitem{cheng2016} * J. Cheng, J. Wen, Y. Chen, M. Yin and C.-K. Duan, J. Rare Earths 34, 1048 (2016). \doi{10.1016/S1002-0721(16)60133-3}.
 \bibitem{chibotaru2012} L. F. Chibotaru and L. Ungur, J. Chem. Phys. 137, 064112 (2012). \doi{10.1063/1.4739763}
+\bibitem{cruzeiro2018} * E. Zambrini Cruzeiro et al., Phys. Rev. B 97, 094416 (2018). Values from the preprint arXiv:1710.07591v2.
 \bibitem{gaudet2015} * J. Gaudet et al., Phys. Rev. B 92, 134420 (2015). \doi{10.1103/PhysRevB.92.134420}. Values from the preprint arXiv:1507.08200v1.
 \bibitem{goodman2010} J. Goodman and J. Weare, Commun. Appl. Math. Comput. Sci. 5, 65 (2010). \doi{10.2140/camcos.2010.5.65}
 \bibitem{gualtieri1971} * J. G. Gualtieri and G. P. de Lhery, J. Chem. Phys. 55, 1541 (1971). \doi{10.1063/1.1676277}
@@ -1011,6 +1026,8 @@ quoted value. This is no claim that they were read. Remarks say where a value wa
 \bibitem{kiss1962} * Z. J. Kiss, Phys. Rev. 127, 718 (1962). \doi{10.1103/PhysRev.127.718}
 \bibitem{kulpa1975} * S. M. Kulpa, J. Phys. Chem. Solids 36, 1317 (1975). \doi{10.1016/0022-3697(75)90210-3}
 \bibitem{lovesey1984} S. W. Lovesey, \emph{Theory of Neutron Scattering from Condensed Matter}, Vol. 2 (Clarendon Press, Oxford, 1984).
+\bibitem{lv2025} * Y.-C. Lv, Y.-J. Zhu, Z.-Q. Zhou, C.-F. Li and G.-C. Guo, arXiv:2511.12537v2 (2025). Preprint.
+\bibitem{ma2018} * Y. Ma et al., J. Lumin. 202, 32 (2018). Values from the preprint arXiv:1711.01814v2.
 \bibitem{matmon2016} * G. Matmon et al., Phys. Rev. B 94, 205132 (2016). \doi{10.1103/PhysRevB.94.205132}
 \bibitem{moull2024} * M. D. Moull et al., arXiv:2409.15622v2 (2024). \doi{10.48550/arXiv.2409.15622}. Preprint.
 \bibitem{newman1989} D. J. Newman and B. Ng, Rep. Prog. Phys. 52, 699 (1989). \doi{10.1088/0034-4885/52/6/002}
