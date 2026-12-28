@@ -1,0 +1,74 @@
+{
+ "id": "pr141-y2sio5-2-1d2-xiao2020",
+ "ion": "Pr3+",
+ "isotope": "141Pr",
+ "host": "Y2SiO5",
+ "site": "2",
+ "point_group": null,
+ "level": "1D2",
+ "kind": "spin_hamiltonian",
+ "values": {
+  "alpha_M": {"value": 142.73, "error": 0.12, "unit": "deg"},
+  "beta_M": {"value": 87.00, "error": 0.21, "unit": "deg"},
+  "gamma_M": {"value": -139.07, "error": 0.11, "unit": "deg"},
+  "g1": {"value": 1.732704, "error": 0.000060, "unit": "kHz/G"},
+  "g2": {"value": 1.351342, "error": 0.000050, "unit": "kHz/G"},
+  "g3": {"value": 1.559799, "error": 0.000028, "unit": "kHz/G"},
+  "alpha_Q": {"value": 42.2215, "error": 0.0095, "unit": "deg"},
+  "beta_Q": {"value": -60.7753, "error": 0.0072, "unit": "deg"},
+  "gamma_Q": {"value": -19.1996, "error": 0.0016, "unit": "deg"},
+  "E": {"value": 0.216943, "error": 0.000020, "unit": "MHz"},
+  "D": {"value": -0.65140, "error": 0.00032, "unit": "MHz"},
+  "theta_C2": {"value": 2.169, "error": 0.092, "unit": "deg"},
+  "phi_C2": {"value": 15.99, "error": 0.42, "unit": "deg"},
+  "theta_D1": {"value": 92.0859, "error": null, "unit": "deg"},
+  "phi_D1": {"value": -0.0218, "error": null, "unit": "deg"},
+  "theta_D2": {"value": 90.5980, "error": null, "unit": "deg"},
+  "phi_D2": {"value": 90.0000, "error": null, "unit": "deg"}
+ },
+ "error_kind": "the 'Uncertainty' columns of Table 1, estimated from the covariance matrix of the non-linear fit (p. 10); they leave out the calibration of the coils, expected below 2 %",
+ "fixed": {
+  "theta_D1": "not fitted: D1 from the polarisation of strongest absorption, projected normal to C2 (p. 10)",
+  "phi_D1": "not fitted: D1 from the polarisation of strongest absorption, projected normal to C2 (p. 10)",
+  "theta_D2": "not fitted: D2 is perpendicular to D1 and C2 (p. 10)",
+  "phi_D2": "not fitted: D2 is perpendicular to D1 and C2 (p. 10)"
+ },
+ "convention": "H = B.M.I + I.Q.I (Eq. 8, p. 9; the quadratic Zeeman term B.Z.B of Eq. 2 is left out), I = 5/2. Q = R(alpha_Q, beta_Q, gamma_Q) diag(-E, E, D) R^T (Eq. 4, p. 7) and M = R(alpha_M, beta_M, gamma_M) diag(g1, g2, g3) R^T (Eq. 6, p. 9) with R(a, b, c) = Rz(a) Ry(b) Rz(c), active matrices, ZYZ (Eq. 5, p. 8).",
+ "angles": "Euler angles (alpha, beta, gamma) of Eq. 5, in that order. C2, D1 and D2 are directions (theta, phi): theta from z, phi from x (p. 9).",
+ "frame": "The laboratory frame of the XYZ field coils (Table 1, p. 23); D1, D2 and b lie close to x, y and z (p. 6). Their directions are theta and phi of Table 1.",
+ "temperature_K": 4.3,
+ "source": {
+  "doi": "10.1016/j.jlumin.2020.117402",
+  "arxiv": "2005.11543",
+  "table": "Table 1",
+  "page": 23,
+  "version": "arXiv v1 (23 May 2020); the DOI is from the arXiv listing, the journal version was not opened"
+ },
+ "status": "recomputed",
+ "check": "The zero-field splittings 2.29 MHz (Fig. 1, two equal ones) follow to 0.01 MHz. Table 1 turned by the transpose of record.crystal_axes() gives Q and M of Eq. 9 (p. 11) to 0.0003 MHz and 0.0025 kHz/G (see the notes). No measured frequency in a field is printed for this state.",
+ "notes": [
+  "C2, D1 and D2 are one set for both levels; Table 1 prints them in the column of the ground state.",
+  "The other magnetic subsite is a turn by 180 degrees about C2: record.spin_hamiltonian().image(record.axis('C2')).",
+  "The paper prints M and Q also in (D1, D2, b) (Eq. 9, p. 11). Eq. 9 is Table 1 turned by the transpose of record.crystal_axes() (to 0.0003 MHz and 0.0025 kHz/G), which lies 4.34 degrees, twice theta_C2, from the turn by record.crystal_axes() (that one misses by 0.021 MHz and 0.025 kHz/G): Eq. 9 was turned with the tilt of C2 reversed (computed). The record's axes follow the paper's definitions: its C2 and D1 are at right angles as printed, D1 having been taken normal to C2 (p. 10), and with the tilt reversed they would be 4.2 degrees off. That the slip is in Eq. 9 and not in the angles of Table 1 is our inference.",
+  "The order of the excited levels is unclear: the signs of the diagonal elements of Q are not determined (p. 9-10).",
+  "Raman heterodyne spectra do not say that these tensors belong to the same subsite as those of the ground state (p. 10): the other one is image(axis C2).",
+  "The paper does not state the point group of the site."
+ ],
+ "second_reader": true,
+ "recipe": {
+  "M": {"principal": ["g1", "g2", "g3"], "angles": ["alpha_M", "beta_M", "gamma_M"]},
+  "Q": {"principal": ["-E", "E", "D"], "angles": ["alpha_Q", "beta_Q", "gamma_Q"]},
+  "convention": "zyz",
+  "passive": false,
+  "axes": {
+   "C2": {"polar": ["theta_C2", "phi_C2"]},
+   "D1": {"polar": ["theta_D1", "phi_D1"]},
+   "D2": {"polar": ["theta_D2", "phi_D2"]}
+  },
+  "axis_warnings": {
+   "D1": "the paper's matrices in (D1, D2, b) (Eq. 9) were turned with the tilt of C2 reversed, 4.34 degrees from what these axes give (that the slip is there is our inference)",
+   "D2": "the paper's matrices in (D1, D2, b) (Eq. 9) were turned with the tilt of C2 reversed, 4.34 degrees from what these axes give (that the slip is there is our inference)"
+  },
+  "warning": "the paper does not know whether these tensors belong to the same magnetic subsite as those of the ground state, nor the signs of Q; optical strengths between the two states need both"
+ }
+}

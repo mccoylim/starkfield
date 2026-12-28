@@ -40,5 +40,11 @@
   "The paper does not state the point group of the site, and prints no uncertainties.",
   "The miss is small: at 783 G along the principal y axis the line is at 8.649 MHz with a slope of 0.13 kHz/G (computed; the paper prints 8.63 MHz)."
  ],
- "second_reader": true
+ "second_reader": true,
+ "recipe": {
+  "M": {"principal": ["gx", "gy", "gz"]},
+  "Q": {"principal": ["-E", "E", "D"]},
+  "no_axes": "the paper puts C2 along y of its laboratory, but the tensors are built in their principal axes",
+  "warning": "built in the principal axes of M and Q, which they share, because the paper does not define its Euler angles: levels at zero field, frequencies and sizes of field hold, a direction of the laboratory does not"
+ }
 }

@@ -1,0 +1,58 @@
+{
+ "id": "pr141-la2wo43-1d2-lovric2011",
+ "ion": "Pr3+",
+ "isotope": "141Pr",
+ "host": "La2(WO4)3",
+ "site": "La",
+ "point_group": "C1",
+ "level": "1D2",
+ "kind": "spin_hamiltonian",
+ "values": {
+  "D": {"value": 1.90705, "error": 0.00023, "unit": "MHz"},
+  "E": {"value": 0.35665, "error": 0.00014, "unit": "MHz"},
+  "alpha_Q": {"value": -18.51, "error": 0.71, "unit": "deg"},
+  "beta_Q": {"value": 73.83, "error": 0.48, "unit": "deg"},
+  "gamma_Q": {"value": -84.22, "error": 0.37, "unit": "deg"},
+  "gx": {"value": -17.22, "error": 0.27, "unit": "MHz/T"},
+  "gy": {"value": -14.39, "error": 0.10, "unit": "MHz/T"},
+  "gz": {"value": -18.37, "error": 0.14, "unit": "MHz/T"},
+  "alpha_M": {"value": -23.7, "error": 2.4, "unit": "deg"},
+  "beta_M": {"value": 88.5, "error": 4.1, "unit": "deg"},
+  "gamma_M": {"value": -80.1, "error": 1.8, "unit": "deg"},
+  "alpha_C2": {"value": 88.63, "error": 0.25, "unit": "deg"},
+  "beta_C2": {"value": 92.69, "error": 0.24, "unit": "deg"}
+ },
+ "error_kind": "'fit error': one standard width of the accepted values of an annealing run at low temperature (p. 7); the calibration of the field, about 0.65 % of gx, gy and gz, is not included (p. 7)",
+ "fixed": {},
+ "convention": "H = B.M.I + I.Q.I (Eq. 4, p. 2), I = 5/2. M = R(alpha_M, beta_M, gamma_M) diag(gx, gy, gz) R^T and Q = R(alpha_Q, beta_Q, gamma_Q) diag(E - D/3, -E - D/3, 2D/3) R^T (Eqs. 5, 6, p. 2), R = C B A with the passive matrices of Eq. A.1 (p. 13), zyz. The record builds Q from diag(E, -E, D), which is D/3 more on the diagonal: it shifts all levels together and changes no frequency.",
+ "angles": "Euler angles (alpha, beta, gamma) of Eq. A.1: the transpose of the active Rz(alpha) Ry(beta) Rz(gamma). C2 is a direction with azimuth alpha_C2 and polar angle beta_C2 (p. 6).",
+ "frame": "The laboratory frame (x, y, z) of the field coils; z is the direction of the laser, and the b axis lies close to y (p. 3).",
+ "temperature_K": 2.4,
+ "source": {
+  "doi": "10.1103/PhysRevB.84.104417",
+  "arxiv": "1107.2274",
+  "table": "Table II",
+  "page": 9,
+  "version": "arXiv v1 (12 Jul 2011); the DOI is from the arXiv listing, the journal version was not opened"
+ },
+ "status": "transcribed",
+ "check": "The zero-field splittings 4.94 and 7.23 MHz (Fig. 1) follow to 0.005 MHz. They depend on D and E only and are blind to M and to all angles; no field-dependent number of this state is printed.",
+ "notes": [
+  "The other magnetic subsite is a turn by 180 degrees about C2: record.spin_hamiltonian().image(record.axis('C2')).",
+  "The spectra do not depend on the signs of D, E, gx, gy and gz (p. 7); the negative g come from the paper's crystal-field analysis.",
+  "The paper does not say which subsite of this state goes with which of the other state.",
+  "Measured with the cold finger at 2.4 K (caption of Fig. 2, p. 4).",
+  "The crystal was mounted anew between the experiments on 3H4 and on this state (p. 7): the laboratory frames of the two records are not one. Only the C2 axes are shown to agree, within 1 degree.",
+  "gx, gy and gz are nearly equal, so the orientation of M against that of the ground-state tensors is not fully determined (p. 7)."
+ ],
+ "second_reader": true,
+ "recipe": {
+  "M": {"principal": ["gx", "gy", "gz"], "angles": ["alpha_M", "beta_M", "gamma_M"]},
+  "Q": {"principal": ["E", "-E", "D"], "angles": ["alpha_Q", "beta_Q", "gamma_Q"]},
+  "convention": "zyz",
+  "passive": true,
+  "axes": {"C2": {"polar": ["beta_C2", "alpha_C2"]}},
+  "no_axes": "the paper gives only the b axis in its laboratory frame",
+  "warning": "for optical lines between 3H4 and this state: the crystal was mounted anew between the two experiments, so the two records are not in one frame (only their C2 axes agree, within 1 degree); the paper says that the orientation of the nearly isotropic M of this state against the ground-state tensors is not fully determined, and it does not relate the subsites of the two states"
+ }
+}

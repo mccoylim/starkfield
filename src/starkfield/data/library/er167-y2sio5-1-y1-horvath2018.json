@@ -1,0 +1,61 @@
+{
+ "id": "er167-y2sio5-1-y1-horvath2018",
+ "ion": "Er3+",
+ "isotope": "167Er",
+ "host": "Y2SiO5",
+ "site": "1",
+ "point_group": "C1",
+ "level": "4I13/2 Y1",
+ "kind": "spin_hamiltonian",
+ "values": {
+  "g_xx": {"value": 2.04, "error": null, "unit": "1"},
+  "g_yy": {"value": 4.44, "error": null, "unit": "1"},
+  "g_zz": {"value": 7.94, "error": null, "unit": "1"},
+  "g_xy": {"value": -2.24, "error": null, "unit": "1"},
+  "g_xz": {"value": -3.40, "error": null, "unit": "1"},
+  "g_yz": {"value": 5.15, "error": null, "unit": "1"},
+  "A_xx": {"value": 271.96, "error": null, "unit": "MHz"},
+  "A_yy": {"value": 583.12, "error": null, "unit": "MHz"},
+  "A_zz": {"value": 1058.43, "error": null, "unit": "MHz"},
+  "A_xy": {"value": -293.37, "error": null, "unit": "MHz"},
+  "A_xz": {"value": -447.76, "error": null, "unit": "MHz"},
+  "A_yz": {"value": 684.97, "error": null, "unit": "MHz"},
+  "Q_xx": {"value": 7.47, "error": null, "unit": "MHz"},
+  "Q_yy": {"value": 0.93, "error": null, "unit": "MHz"},
+  "Q_zz": {"value": -6.50, "error": null, "unit": "MHz"},
+  "Q_xy": {"value": 3.62, "error": null, "unit": "MHz"},
+  "Q_xz": {"value": 5.54, "error": null, "unit": "MHz"},
+  "Q_yz": {"value": -9.27, "error": null, "unit": "MHz"}
+ },
+ "error_kind": null,
+ "fixed": {},
+ "convention": "H = beta_e B.g.S + I.A.S + I.Q.I - beta_n g_n B.I (Eq. 3, p. 2), S = 1/2, I = 7/2; six components of each tensor are printed, so each is read as symmetric. The paper makes the tensors symmetric by a singular-value decomposition that fixes the phase of S (p. 2-3).",
+ "angles": null,
+ "frame": "x = D1, y = D2, z = b (p. 2).",
+ "temperature_K": null,
+ "source": {
+  "doi": "10.1103/PhysRevLett.123.057401",
+  "arxiv": "1809.01058",
+  "table": "Supplemental Table I, rows 'CF'",
+  "page": 7,
+  "version": "arXiv v2 (1 Aug 2019); the DOI is from the arXiv listing, the journal version was not opened"
+ },
+ "status": "recomputed",
+ "check": "The six zero-field lines of Table V (supplement, PDF p. 11) follow to 6.8 MHz measured (rms 4.1 MHz) and to 6.5 MHz against the paper's crystal-field column.",
+ "notes": [
+  "Calculated from the paper's crystal-field fit, with A and Q then refitted to frequencies of that model (supplement p. 7): not a tensor fitted to measured data. The paper puts the difference between the two routes at 10 to 20 MHz.",
+  "The other magnetic subsite is a turn by 180 degrees about b (supplement Eq. 1).",
+  "The paper neglects the nuclear Zeeman term (p. 2); spin_hamiltonian(g_n=0) builds its Hamiltonian, and by default the g_n of 167Er is added.",
+  "The paper prints no uncertainties here.",
+  "The sign of A. A is printed positive although g_n of 167Er is negative (the paper's coupling constant is positive too). Reversing A and Q together keeps every interval at every field and inverts the order of the levels, so no printed frequency tells that from the printed set (computed).",
+  "arXiv:2206.09080 quotes another excited-state Q from this paper (6.84, 0.30, -7.13 on the diagonal)."
+ ],
+ "second_reader": true,
+ "recipe": {
+  "g": ["g_xx", "g_yy", "g_zz", "g_xy", "g_xz", "g_yz"],
+  "A": ["A_xx", "A_yy", "A_zz", "A_xy", "A_xz", "A_yz"],
+  "Q": ["Q_xx", "Q_yy", "Q_zz", "Q_xy", "Q_xz", "Q_yz"],
+  "axes": {"D1": {"vector": [1, 0, 0]}, "D2": {"vector": [0, 1, 0]}, "C2": {"vector": [0, 0, 1]}},
+  "warning": "calculated by the paper, not measured; A is positive although g_n of 167Er is negative (reversing A and Q together keeps all intervals and inverts the order of the levels); the six measured zero-field lines are met to 4 MHz rms"
+ }
+}

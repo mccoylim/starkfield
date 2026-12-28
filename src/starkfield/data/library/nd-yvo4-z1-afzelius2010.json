@@ -31,5 +31,9 @@
   "The paper prints magnitudes and says that, to agree with its Eqs. 4 and 5, the g values must be negative.",
   "The paper prints no uncertainties and no temperature for these values."
  ],
- "second_reader": true
+ "second_reader": true,
+ "recipe": {
+  "g": ["g_perp", "g_perp", "g_par"],
+  "warning": "g is built from the printed magnitudes; the paper says that its Eqs. 4 and 5 need the g values negative (no level depends on their common sign)"
+ }
 }

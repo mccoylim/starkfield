@@ -10,8 +10,13 @@
 - `branching`: relative strengths of the optical lines between the hyperfine levels of two singlets. It warns by how much
   they can change when the signs of the tensors are not known; `match_branching` chooses the signs from a measured table
   and says when the table does not decide.
-- `starkfield.library`: 15 published parameter sets (Eu, Pr and Er in Y2SiO5, Er in CaWO4, Nd in YVO4) with the numbers as
-  printed, source, conventions, status and notes. `search` finds them, `load` returns one.
+- `starkfield.library`: 30 published parameter sets (Eu, Pr, Er and Yb in Y2SiO5, Er in CaWO4, Nd and Yb in YVO4, Pr in
+  Y3Al5O12 and La2(WO4)3) with the numbers as printed, source, conventions, status and notes. `search` finds them and
+  `load` returns one. `Record.spin_hamiltonian`, `parameters`, `axis` and `crystal_axes` build the objects; a warning
+  names every choice that the paper does not make.
+- `HyperfineLines`: strengths, frequencies, branching, Lambda ratio and cyclicity of the optical lines between the
+  hyperfine levels of two crystal-field levels at any field, from a crystal field with intensity parameters or from two
+  spin Hamiltonians of a paper with their dipole matrices.
 
 ## 1.3.0 - unreleased
 

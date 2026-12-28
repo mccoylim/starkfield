@@ -54,7 +54,23 @@
   "Spectra do not fix the relative signs of g1, g2, g3 between the two levels (arXiv:1710.07591, Appendix B, not a statement of this paper). With both levels as printed, the zero-field overlaps differ by up to 15 percentage points from the measured relative strengths in Table II of arXiv:1710.07591.",
   "The two levels refer to the same subsite (hole burning, p. 10-11).",
   "The uncertainties leave out the calibration of the coils, expected to be below 5 % (p. 9).",
-  "The paper does not state the point group of the site."
+  "The paper does not state the point group of the site.",
+  "Subsites: in the (D1, D2, b) that each paper prints, this set and that of arXiv:1710.07591 (the zambrini2017 record) are the two different subsites (or the papers choose opposite senses of D1 and D2): at 1 T a line differs between them by up to 41 MHz as printed, and by up to 4.6 MHz once D1 and D2 of one are both reversed (computed with crystal_axes())."
  ],
- "second_reader": true
+ "second_reader": true,
+ "recipe": {
+  "M": {"principal": ["g1", "g2", "g3"], "angles": ["alpha_M", "beta_M", "gamma_M"]},
+  "Q": {"principal": ["-E", "E", "D"], "angles": ["alpha_Q", "beta_Q", "gamma_Q"]},
+  "convention": "zyz",
+  "passive": false,
+  "axes": {
+   "C2": {"polar": ["theta_C2", "phi_C2"]},
+   "D1": {"polar": ["theta_D1", "phi_D1"]},
+   "D2": {"polar": ["theta_D2", "phi_D2"]}
+  },
+  "axis_warnings": {
+   "D1": "the paper's own field vector in [D1, D2, b] (p. 12) does not follow from the D1, D2 and C2 angles that it prints",
+   "D2": "the paper's own field vector in [D1, D2, b] (p. 12) does not follow from the D1, D2 and C2 angles that it prints"
+  }
+ }
 }

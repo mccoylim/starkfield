@@ -708,6 +708,28 @@ Papers on Eu$^{3+}$ and Pr$^{3+}$ give an electronic singlet as $H=\mathbf B\cdo
 
 The tensors of Ma et al.~\cite{ma2018} give 12.457\,MHz at their clock field only after the turn about $b$. The measured table of the listing is from~\cite{chen2025}. Its authors fitted the 36 ratios to 21 measured Rabi frequencies, with four weak elements set to zero and start values from spin Hamiltonians. The listing uses only the 21 measured elements. They pick one pair of solutions with an rms of 1.4 points and at most 2.4, and the next pair has 11.4. The second table is for the clock transition~\cite{lv2025}. The tensors as printed differ from it by up to 85 points, and the chosen pair agrees with all 36 entries to 1.1 points. That table is calculated from the tensors of~\cite{ma2018}. The agreement therefore recovers the sign choice of its authors and is no measurement. The $M$ of the ground state of the chosen pair is also the closest to the one of an independent fit that chose with a zero-field table~\cite{cruzeiro2018}. The field of the clock transition is the one that the tensors give: the direction printed with the table of~\cite{lv2025} does not reproduce it in the axes of~\cite{ma2018}.
 
+\subsection{Records of published parameters}
+\label{sec:library}
+
+\code{library} holds published parameter sets, one record per set, with the numbers as printed and their source. \code{library.search} lists them by ion, host and kind, and \code{library.load} returns one. You need not turn its numbers into tensors yourself. \code{spin\_hamiltonian()} builds the \code{SpinHamiltonian} of a record in GHz and GHz/T, \code{parameters()} the crystal-field parameters in cm$^{-1}$ that \code{Hamiltonian.solve} takes, and \code{axis("C2")} the twofold axis that the paper prints, in the same frame, so that \code{record.spin\_hamiltonian().image(record.axis("C2"))} is the other subsite. Some papers also give \code{D1} and \code{D2}. These are axes of polarisation, so their sense is the choice of each paper, and reversing both is the other subsite.
+
+What a paper does not give is not filled in silently. A warning says which $g_n$ was taken from the isotope table, which free-ion parameters follow from ratios, and where a record is open to doubt. Three cases deserve care. The paper of the praseodymium record does not define its Euler angles, so the tensors are built in their principal axes: levels at zero field and sizes of fields hold, directions of the laboratory do not. The paper that calculates the $^{167}$Er tensors in Y$_2$SiO$_5$ takes its magnetic hyperfine constant positive, although the nuclear moment of $^{167}$Er is negative. Reversing $A$ alone moves zero-field lines, and reversing $A$ and $Q$ together keeps every interval and inverts the order of the levels, so printed frequencies do not decide. The warning of each record gives the numbers. The two fits of $^{151}$Eu$^{3+}$ describe one site. In the axes $(D_1,D_2,b)$ and for the same subsite, a transition frequency at 1\,T differs between them by up to 4.4\,MHz for $^7$F$_0$ and 4.6\,MHz for $^5$D$_0$. \code{crystal\_axes()} gives the rotation to these axes, so that \code{record.spin\_hamiltonian().rotated(record.crystal\_axes())} is the ion in them. Where the printed directions are not quite orthogonal, as those of Ma et al., it takes the nearest rotation and says so.
+
+\listing{library}
+
+\subsection{Optical lines between hyperfine levels}
+\label{sec:hflines}
+
+\code{HyperfineLines} gives the strength of every line between the hyperfine levels of two crystal-field levels, at any field. It takes a level scheme with the intensity parameters of Section~\ref{sec:optical}, or two spin Hamiltonians from a paper with the dipole matrices between their states (\code{from\_tensors}). Light acts on the electrons only, so the dipole is $D\otimes1$ (and $\mu\otimes1$) between states of electron and nucleus. A line that the nucleus forbids is weak, and it needs these states accurately. Each of the two levels therefore gets a model space: the levels of its $J$ multiplet and every level closer than 500\,cm$^{-1}$ to one in the space. Inside it the hyperfine and Zeeman terms $V$ act to all orders. The levels outside are folded into the Hamiltonian in second order and enter a state to first order,
+\[|\Psi\rangle=|p\rangle+\sum_r|r\rangle\frac{\langle r|V|p\rangle}{E_p-E_r},\]
+with $p$ in the space and $r$ outside, so that the dipole between two states is linear in the field. \code{method="full"} diagonalises all levels instead. Up to 7\,T the two agreed to $10^{-4}$ of a strength, for lines above $10^{-3}$ of the strongest, and to 10\,kHz in the line positions. This was tested for $^{167}$Er and Er without a nucleus in CaF$_2$ and for $^{171}$Yb, $^{141}$Pr and $^{151}$Eu in crystal fields without symmetry. A warning is logged when the levels outside have a weight above $10^{-5}$ in a state. For $^{167}$Er, with $128\times112$ states in the two spaces, a field costs about 3\,ms, and about 7\,s with \code{"full"}.
+
+A table is indexed by the upper and then the lower state, both by ascending energy. \code{strength} takes the polarisation and direction of \code{Transitions.intensity} and describes a travelling wave. \code{branching} is the fraction of the decay of an upper state that ends in each lower state, of all light or of one polarisation and direction. \code{lambda\_ratio} compares the two legs of a $\Lambda$ system. \code{cyclicity} is the mean number of cycles $1/(1-\beta)$, with $\beta$ the fraction of the decay that returns to the starting state. Only decay within the two crystal-field levels is counted. Degenerate states share their strengths evenly.
+
+With tensors from a paper the strengths depend on the signs of $g$ and on the axes of $S$ in which the dipole matrices are given. Papers often print magnitudes. A warning says so until both tensors have \code{signs\_known=True}. The $g$ tensors of the two doublets of Nd$^{3+}$:YVO$_4$, both negative, give the branching ratios 0.270 and 0.278 that are printed for them~\cite{afzelius2010}.
+
+\listing{hflines}
+
 \section{Resonance fields and EPR spectra}
 \label{sec:epr}
 
@@ -998,6 +1020,7 @@ quoted value. This is no claim that they were read. Remarks say where a value wa
 
 \bibitem{aasa1975} R. Aasa and T. V\"anng\aa rd, J. Magn. Reson. 19, 308 (1975).
 \bibitem{abragam1970} A. Abragam and B. Bleaney, \emph{Electron Paramagnetic Resonance of Transition Ions} (Clarendon Press, Oxford, 1970).
+\bibitem{afzelius2010} * M. Afzelius et al., J. Lumin. 130, 1566 (2010). Values from the preprint arXiv:1002.2917.
 \bibitem{auzel1983} F. Auzel and O. L. Malta, J. Physique 44, 201 (1983). \doi{10.1051/jphys:01983004402020100}
 \bibitem{brown2004} P. J. Brown, in \emph{International Tables for Crystallography}, Vol. C, Sec. 4.4.5 (2004). Not read. The coefficients come from the web tables of the Institut Laue-Langevin.
 \bibitem{buchanan1967} * R. A. Buchanan, K. A. Wickersheim, J. J. Pearson and G. F. Herrmann, Phys. Rev. 159, 245 (1967). \doi{10.1103/PhysRev.159.245}

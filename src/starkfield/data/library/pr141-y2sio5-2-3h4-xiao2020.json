@@ -1,0 +1,73 @@
+{
+ "id": "pr141-y2sio5-2-3h4-xiao2020",
+ "ion": "Pr3+",
+ "isotope": "141Pr",
+ "host": "Y2SiO5",
+ "site": "2",
+ "point_group": null,
+ "level": "3H4",
+ "kind": "spin_hamiltonian",
+ "values": {
+  "alpha_M": {"value": 16.0761, "error": 0.0048, "unit": "deg"},
+  "beta_M": {"value": -72.572, "error": 0.042, "unit": "deg"},
+  "gamma_M": {"value": -80.549, "error": 0.020, "unit": "deg"},
+  "g1": {"value": 4.6459, "error": 0.0039, "unit": "kHz/G"},
+  "g2": {"value": 2.1125, "error": 0.0011, "unit": "kHz/G"},
+  "g3": {"value": 3.1497, "error": 0.0020, "unit": "kHz/G"},
+  "alpha_Q": {"value": 111.94258, "error": 0.00047, "unit": "deg"},
+  "beta_Q": {"value": 73.2580, "error": 0.0076, "unit": "deg"},
+  "gamma_Q": {"value": -45.794, "error": 0.057, "unit": "deg"},
+  "E": {"value": -0.305891, "error": 0.000076, "unit": "MHz"},
+  "D": {"value": -1.32776, "error": 0.00034, "unit": "MHz"},
+  "theta_C2": {"value": 2.169, "error": 0.092, "unit": "deg"},
+  "phi_C2": {"value": 15.99, "error": 0.42, "unit": "deg"},
+  "theta_D1": {"value": 92.0859, "error": null, "unit": "deg"},
+  "phi_D1": {"value": -0.0218, "error": null, "unit": "deg"},
+  "theta_D2": {"value": 90.5980, "error": null, "unit": "deg"},
+  "phi_D2": {"value": 90.0000, "error": null, "unit": "deg"}
+ },
+ "error_kind": "the 'Uncertainty' columns of Table 1, estimated from the covariance matrix of the non-linear fit (p. 10); they leave out the calibration of the coils, expected below 2 %",
+ "fixed": {
+  "theta_D1": "not fitted: D1 from the polarisation of strongest absorption, projected normal to C2 (p. 10)",
+  "phi_D1": "not fitted: D1 from the polarisation of strongest absorption, projected normal to C2 (p. 10)",
+  "theta_D2": "not fitted: D2 is perpendicular to D1 and C2 (p. 10)",
+  "phi_D2": "not fitted: D2 is perpendicular to D1 and C2 (p. 10)"
+ },
+ "convention": "H = B.M.I + I.Q.I (Eq. 8, p. 9; the quadratic Zeeman term B.Z.B of Eq. 2 is left out), I = 5/2. Q = R(alpha_Q, beta_Q, gamma_Q) diag(-E, E, D) R^T (Eq. 4, p. 7) and M = R(alpha_M, beta_M, gamma_M) diag(g1, g2, g3) R^T (Eq. 6, p. 9) with R(a, b, c) = Rz(a) Ry(b) Rz(c), active matrices, ZYZ (Eq. 5, p. 8).",
+ "angles": "Euler angles (alpha, beta, gamma) of Eq. 5, in that order. C2, D1 and D2 are directions (theta, phi): theta from z, phi from x (p. 9).",
+ "frame": "The laboratory frame of the XYZ field coils (Table 1, p. 23); D1, D2 and b lie close to x, y and z (p. 6). Their directions are theta and phi of Table 1.",
+ "temperature_K": 4.3,
+ "source": {
+  "doi": "10.1016/j.jlumin.2020.117402",
+  "arxiv": "2005.11543",
+  "table": "Table 1",
+  "page": 23,
+  "version": "arXiv v1 (23 May 2020); the DOI is from the arXiv listing, the journal version was not opened"
+ },
+ "status": "recomputed",
+ "check": "The zero-field splittings 3.78 and 4.93 MHz (Fig. 1) follow to 0.002 MHz. At the printed critical field [255.60, 80.55, 341.05] G of the laboratory frame a line at 3.126 MHz (printed 3.13) has a gradient of 0.21 Hz/G, zero within the rounding of the field. The printed curvature S2 = 19.5 Hz/G^2 is not reproduced by a defined quantity: the eigenvalues of the second derivative there are -99, -13 and 5.7 Hz/G^2. Table 1 turned by the transpose of record.crystal_axes() gives Q and M of Eq. 9 (p. 11) to 0.0005 MHz and 0.0033 kHz/G (see the notes).",
+ "notes": [
+  "C2, D1 and D2 are one set for both levels; Table 1 prints them in the column of the ground state.",
+  "The other magnetic subsite is a turn by 180 degrees about C2: record.spin_hamiltonian().image(record.axis('C2')).",
+  "The paper prints M and Q also in (D1, D2, b) (Eq. 9, p. 11). Eq. 9 is Table 1 turned by the transpose of record.crystal_axes() (to 0.0005 MHz and 0.0033 kHz/G), which lies 4.34 degrees, twice theta_C2, from the turn by record.crystal_axes() (that one misses by 0.038 MHz and 0.061 kHz/G): Eq. 9 was turned with the tilt of C2 reversed (computed). The record's axes follow the paper's definitions: its C2 and D1 are at right angles as printed, D1 having been taken normal to C2 (p. 10), and with the tilt reversed they would be 4.2 degrees off. That the slip is in Eq. 9 and not in the angles of Table 1 is our inference.",
+  "The paper prints S1 = 0.36 Hz/G and S2 = 19.5 Hz/G^2 for that point without defining how a tensor gives one number.",
+  "The signs of the principal values of M and Q are not determined; those of Q for this state could be fixed by the order of the zero-field levels (p. 10).",
+  "The paper does not state the point group of the site."
+ ],
+ "second_reader": true,
+ "recipe": {
+  "M": {"principal": ["g1", "g2", "g3"], "angles": ["alpha_M", "beta_M", "gamma_M"]},
+  "Q": {"principal": ["-E", "E", "D"], "angles": ["alpha_Q", "beta_Q", "gamma_Q"]},
+  "convention": "zyz",
+  "passive": false,
+  "axes": {
+   "C2": {"polar": ["theta_C2", "phi_C2"]},
+   "D1": {"polar": ["theta_D1", "phi_D1"]},
+   "D2": {"polar": ["theta_D2", "phi_D2"]}
+  },
+  "axis_warnings": {
+   "D1": "the paper's matrices in (D1, D2, b) (Eq. 9) were turned with the tilt of C2 reversed, 4.34 degrees from what these axes give (that the slip is there is our inference)",
+   "D2": "the paper's matrices in (D1, D2, b) (Eq. 9) were turned with the tilt of C2 reversed, 4.34 degrees from what these axes give (that the slip is there is our inference)"
+  }
+ }
+}

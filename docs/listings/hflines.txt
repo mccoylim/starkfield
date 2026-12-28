@@ -1,0 +1,14 @@
+Nd, field 45 deg from c: R = 0.270
+Nd, field 51 deg from c: R = 0.278
+lower upper         GHz         pi      sigma  branching
+    1     0    -11.7313   5.06e-24   5.22e-24      0.192
+    1     1     -1.2261   3.36e-23   1.61e-22      0.807
+    0     0      1.2209   3.51e-23   1.61e-22      0.808
+    0     1     11.7261   5.02e-24   5.32e-24      0.193
+field from c   cyclicity   R(sigma)
+      10 deg        3.36      0.034
+      30 deg        4.71      0.033
+      60 deg        5.44      0.032
+      80 deg        5.56      0.032
+LinesAtField(B = [0.1 0.  0.1] T: 16 lower and 16 upper states, lines from -14.7332 to 14.7972 GHz from 6574.85 cm^-1, admixture 2.6e-10)
+upper state 0: strongest sigma line to lower state 0, cyclicity 5.29

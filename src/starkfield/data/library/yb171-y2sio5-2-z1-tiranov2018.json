@@ -1,0 +1,65 @@
+{
+ "id": "yb171-y2sio5-2-z1-tiranov2018",
+ "ion": "Yb3+",
+ "isotope": "171Yb",
+ "host": "Y2SiO5",
+ "site": "II",
+ "point_group": "C1",
+ "level": "2F7/2(0)",
+ "kind": "spin_hamiltonian",
+ "values": {
+  "g_xx": {"value": 0.999, "error": null, "unit": "1"},
+  "g_yy": {"value": 0.825, "error": null, "unit": "1"},
+  "g_zz": {"value": 5.867, "error": null, "unit": "1"},
+  "g_xy": {"value": -0.766, "error": null, "unit": "1"},
+  "g_xz": {"value": 0.825, "error": null, "unit": "1"},
+  "g_yz": {"value": -0.424, "error": null, "unit": "1"},
+  "A_xx": {"value": 0.686, "error": null, "unit": "GHz"},
+  "A_yy": {"value": 0.509, "error": null, "unit": "GHz"},
+  "A_zz": {"value": 4.729, "error": null, "unit": "GHz"},
+  "A_xy": {"value": -0.718, "error": null, "unit": "GHz"},
+  "A_xz": {"value": 0.492, "error": null, "unit": "GHz"},
+  "A_yz": {"value": -0.496, "error": null, "unit": "GHz"},
+  "g_n": {"value": 0.987, "error": null, "unit": "1"}
+ },
+ "error_kind": null,
+ "fixed": {
+  "g_xx": "second hand: the g tensors are taken from the paper's ref. [33] (p. 2, 7, 11)",
+  "g_yy": "second hand: ref. [33]",
+  "g_zz": "second hand: ref. [33]",
+  "g_xy": "second hand: ref. [33]",
+  "g_xz": "second hand: ref. [33]",
+  "g_yz": "second hand: ref. [33]",
+  "g_n": "not fitted: the value that the paper prints (p. 2)"
+ },
+ "convention": "H = I.A.S + mu_B B.g.S - mu_n B.g_n.I (Eq. 1, p. 2), S = I = 1/2, g_n = 0.987 isotropic. A = R diag(A1, A2, A3) R^T with R = Rz(alpha) Rx(beta) Rz(gamma), zxz, active matrices (Eqs. A1-A4, p. 11); g likewise.",
+ "angles": "The record takes the matrices of the appendix; Table I (p. 7) gives principal values and zxz Euler angles of the same tensors.",
+ "frame": "(D1, D2, b) (p. 11): x = D1, y = D2, z = b.",
+ "temperature_K": 3,
+ "source": {
+  "doi": "10.1103/PhysRevB.98.195110",
+  "arxiv": "1712.08616",
+  "table": "the matrices of Appendix A (the second, gII(e), on p. 12)",
+  "page": 11,
+  "version": "arXiv v2 (8 Nov 2018); the DOI is from the arXiv listing, the journal version was not opened"
+ },
+ "status": "recomputed",
+ "check": "The zero-field resonances 528, 655, 2370, 2496 and 3025 MHz (p. 5) follow to 0.8 MHz, and the matrix of A follows from Table I to 0.001 GHz.",
+ "notes": [
+  "The other magnetic subsite is a turn by 180 degrees about b (Eqs. A5, A6).",
+  "The relative signs of the principal values of A follow from the order of the levels; reversing two of them together keeps that order (p. 7). The signs of g are not measured.",
+  "The orientation of D1 and D2 may be off by up to 10 degrees (p. 11).",
+  "The paper prints no uncertainties.",
+  "A1 of this state is negative (Table I), so the sign of det A is negative.",
+  "The paper gives only the sizes of the principal values of g (Table I), and its matrix takes all three positive although A1 < 0: A/g is then -0.97, 0.79 and 0.80 GHz, against 'nearly constant' for each component (p. 8). With g1 negative instead, the gaps between neighbouring levels at 0.1 T change by up to 217 MHz (median over field directions 6 MHz; computed).",
+  "The paper does not say that the excited-state and ground-state matrices belong to the same magnetic subsite. The axes of the largest g lie 11.3 degrees apart as printed and 3.6 with the excited state turned to the other subsite (A: 3.2 and 6.1); over all three axes the printed pair agrees far better (within 12 degrees for g and 4 for A, against 87 to 88 degrees for two axes of the other), which speaks for it without proving it (computed)."
+ ],
+ "second_reader": true,
+ "recipe": {
+  "g": ["g_xx", "g_yy", "g_zz", "g_xy", "g_xz", "g_yz"],
+  "A": ["A_xx", "A_yy", "A_zz", "A_xy", "A_xz", "A_yz"],
+  "g_n": "g_n",
+  "axes": {"D1": {"vector": [1, 0, 0]}, "D2": {"vector": [0, 1, 0]}, "C2": {"vector": [0, 0, 1]}},
+  "warning": "the signs of g are not measured: the matrix takes all three positive although A1 < 0, and reversing g1 changes gaps at 0.1 T by up to 217 MHz; the paper does not say that the ground and excited matrices are of the same magnetic subsite (the axes of the largest values do not decide, all three together favour the pair as printed)"
+ }
+}

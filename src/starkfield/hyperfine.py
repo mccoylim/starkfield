@@ -1006,9 +1006,15 @@ def _nuclear_states(h: SpinHamiltonian, B) -> tuple[np.ndarray, np.ndarray]:
     """(eigenvectors, average) of a singlet at B: ``average`` @ x takes the mean of x over the
     levels of the same energy (closer than 1e-9 of the largest energy)."""
     energies, vectors = eigh(h.system().hamiltonian(B))
-    group = np.cumsum(np.diff(energies, prepend=energies[0]) > 1e-9 * np.abs(energies).max())
+    return vectors, _shared(energies, 1e-9 * np.abs(energies).max())
+
+
+def _shared(energies: np.ndarray, resolution: float) -> np.ndarray:
+    """The matrix that takes the mean over the states of one level: ascending ``energies`` closer
+    than ``resolution`` to their neighbour are one level."""
+    group = np.cumsum(np.diff(energies, prepend=energies[0]) > resolution)
     same = group[:, None] == group
-    return vectors, same / same.sum(axis=1, keepdims=True)
+    return same / same.sum(axis=1, keepdims=True)
 
 
 def _strengths(lower, upper) -> np.ndarray:

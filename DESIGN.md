@@ -124,9 +124,13 @@ nuclear Zeeman, lattice and open-shell quadrupole), `spin_hamiltonian` (g, A, Q,
 Published tensors: principal values with Euler angles, subsite image, the 8 sign solutions of a singlet, branching ratios
 between two singlets and the choice of the solution from a measured table.
 
+`hyperfine_lines.py` : `HyperfineLines` (two crystal-field levels, or two published spin Hamiltonians) and `LinesAtField`. A model
+space of whole J multiplets and every level within 500 cm^-1; levels outside in second order in the energies and first order in
+the states, so that the dipole is linear in B. Degenerate states share their strengths evenly.
+
 `library.py` : published parameter records (`data/library/*.json`), `search` and `load`. Numbers as printed, nothing
-converted; a missing statement is null with a note; status transcribed, recomputed or disputed; loading a disputed record
-logs one warning.
+converted; `recipe` (data) says how they make a SpinHamiltonian or a parameter dict; a missing statement is null with a note;
+status transcribed, recomputed or disputed; loading a disputed record logs one warning.
 
 `optical.py` : `Transitions(scheme, A=None)`: magnetic-dipole line and oscillator strengths, A rates, branching ratios; Judd-Ofelt
 (Omega_2,4,6; U^2

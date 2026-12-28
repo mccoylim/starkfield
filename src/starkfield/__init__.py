@@ -16,6 +16,7 @@ _EXPORTS = {
     "PointGroup": "symmetry",
     "CrystalField": "field",
     "Hamiltonian": "hamiltonian",
+    "HyperfineLines": "hyperfine_lines",
     "LevelScheme": "levels",
     "LevelFit": "fit.levels",
 }

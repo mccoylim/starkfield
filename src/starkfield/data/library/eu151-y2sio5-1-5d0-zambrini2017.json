@@ -46,7 +46,19 @@
   "The printed (D1, D2, b) matrices equal R M_lab R^T with R = R(alpha_C2, beta_C2, gamma). With the integer C2 angles as printed they differ by up to 0.15 MHz or MHz/T; alpha_C2 and beta_C2 within their rounding close the difference.",
   "All three g are taken positive by assumption (p. 7-8): the spectra fix only their sizes (Appendix B).",
   "The error of D1, D2 is at most a few degrees, mostly in the D1-D2 plane (p. 8).",
-  "p. 11 calls R(alpha_C2, beta_C2, gamma) the total rotation from the crystal (D1, D2, b) frame to the laboratory frame, which would give crystal-frame tensors R^T M_lab R; the printed matrices are R M_lab R^T, so that wording contradicts them."
+  "p. 11 calls R(alpha_C2, beta_C2, gamma) the total rotation from the crystal (D1, D2, b) frame to the laboratory frame, which would give crystal-frame tensors R^T M_lab R; the printed matrices are R M_lab R^T, so that wording contradicts them.",
+  "Subsites: in the (D1, D2, b) that each paper prints, this set and that of arXiv:1711.01814 (the ma2017 record) are the two different subsites (or the papers choose opposite senses of D1 and D2): at 1 T a line differs between them by up to 41 MHz as printed, and by up to 4.6 MHz once D1 and D2 of one are both reversed (computed with crystal_axes())."
  ],
- "second_reader": true
+ "second_reader": true,
+ "recipe": {
+  "M": {"principal": ["g1", "g2", "g3"], "angles": ["alpha_M", "beta_M", "gamma_M"]},
+  "Q": {"principal": ["-E", "E", "D"], "angles": ["alpha_Q", "beta_Q", "gamma_Q"]},
+  "convention": "zyz",
+  "passive": true,
+  "axes": {
+   "C2": {"row": 2, "angles": ["alpha_C2", "beta_C2", "gamma"]},
+   "D1": {"row": 0, "angles": ["alpha_C2", "beta_C2", "gamma"]},
+   "D2": {"row": 1, "angles": ["alpha_C2", "beta_C2", "gamma"]}
+  }
+ }
 }

@@ -1,0 +1,50 @@
+{
+ "id": "pr141-y3al5o12-1d2-mcauslan2012",
+ "ion": "Pr3+",
+ "isotope": "141Pr",
+ "host": "Y3Al5O12",
+ "site": "c (site 1 of six orientations)",
+ "point_group": "D2",
+ "level": "1D2",
+ "kind": "spin_hamiltonian",
+ "values": {
+  "gamma_x": {"value": 1.39, "error": null, "unit": "kHz/G"},
+  "gamma_y": {"value": 1.68, "error": null, "unit": "kHz/G"},
+  "gamma_z": {"value": 1.62, "error": null, "unit": "kHz/G"},
+  "D": {"value": 2.24, "error": null, "unit": "MHz"},
+  "E": {"value": 0.520, "error": null, "unit": "MHz"}
+ },
+ "error_kind": null,
+ "fixed": {
+  "D": "second hand: Table I, p. 3, quotes Wang (the paper's ref. [15], not opened)",
+  "E": "second hand: Table I, p. 3, quotes Wang (ref. [15], not opened)"
+ },
+ "convention": "H = B.Z.B + B.M.I + I.Q.I (Eq. 3, p. 2), I = 5/2; M = diag(gamma_x, gamma_y, gamma_z) includes the nuclear Zeeman effect; for this state Q = diag(D, E, -E) (p. 4), in the axes x, y, z of the site. The second-order term B.Z.B is left out of the record.",
+ "angles": null,
+ "frame": "Local axes of site 1: x, y, z along [1,1,0], [1,-1,0] and [0,0,1] of the crystal (p. 3); the other five orientations follow from turning these.",
+ "temperature_K": null,
+ "source": {
+  "doi": "10.1103/PhysRevA.85.032339",
+  "arxiv": "1201.4610",
+  "table": "Table II (gamma); D and E from Table I",
+  "page": 5,
+  "version": "arXiv v2 (22 Mar 2012); the DOI is from the arXiv listing, the journal version was not opened"
+ },
+ "status": "transcribed",
+ "check": "D and E give zero-field splittings of 6.40 and 8.31 MHz against the 6.41 and 8.32 MHz of Table I (both from the same quoted work); no printed number of the field dependence exists to test gamma.",
+ "notes": [
+  "Only the gamma values are measured in this paper. The ground state is not in the library from this paper: all its values in Table I are quoted.",
+  "The signs of gamma are not measured; the paper chooses them positive by an argument (p. 5).",
+  "The paper took the axes of Q of the excited state to lie along the site axes (p. 4).",
+  "The signs of D and E, that is the order of the levels, are quoted and not checked by this paper.",
+  "Table III (p. 5) gives Z of this state (1.15e-5, 5.03e-5, 4.37e-5 kHz/G^2), calculated, not measured: it shifts all levels of the state together and matters only for optical frequencies.",
+  "Spectra were taken below 2.2 K (p. 3), so no single temperature.",
+  "The paper prints no uncertainties."
+ ],
+ "second_reader": true,
+ "recipe": {
+  "M": {"principal": ["gamma_x", "gamma_y", "gamma_z"]},
+  "Q": {"principal": ["D", "E", "-E"]},
+  "warning": "D and E are quoted from another work, and the second-order Zeeman term (which shifts all levels of this state together) is not included"
+ }
+}

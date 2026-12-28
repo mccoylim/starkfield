@@ -1,0 +1,49 @@
+{
+ "id": "yb171-yvo4-z1-ruskuc2021",
+ "ion": "Yb3+",
+ "isotope": "171Yb",
+ "host": "YVO4",
+ "site": "Y",
+ "point_group": null,
+ "level": "2F7/2(0)",
+ "kind": "spin_hamiltonian",
+ "values": {
+  "g_perp": {"value": 0.85, "error": null, "unit": "1"},
+  "g_par": {"value": -6.08, "error": null, "unit": "1"},
+  "A_perp": {"value": 0.675, "error": null, "unit": "GHz"},
+  "A_par": {"value": -4.82, "error": null, "unit": "GHz"}
+ },
+ "error_kind": null,
+ "fixed": {
+  "g_perp": "second hand: quoted from the paper's ref. [31] (arXiv:1805.01068)",
+  "g_par": "second hand: quoted from ref. [31]",
+  "A_perp": "second hand: quoted from ref. [31]",
+  "A_par": "second hand: quoted from ref. [31]"
+ },
+ "convention": "H = mu_B B.g.S + I.A.S (Eq. S1, p. 22), S = I = 1/2, g = diag(g_perp, g_perp, g_par) (Eq. S2), A = 2 pi x diag(A_perp, A_perp, A_par) GHz with hbar = 1 (Eq. S3), that is A/h as given here; the nuclear Zeeman term is neglected.",
+ "angles": null,
+ "frame": "z along the c axis, x and y along the two a axes (p. 22).",
+ "temperature_K": null,
+ "source": {
+  "doi": "10.1038/s41586-021-04293-6",
+  "arxiv": "2108.12723",
+  "table": "no table: Eqs. S2 and S3 of the supplement",
+  "page": 22,
+  "version": "arXiv v1 (29 Aug 2021); the DOI is from the arXiv listing, the journal version was not opened"
+ },
+ "status": "recomputed",
+ "check": "The zero-field intervals 2.0725 and 0.675 GHz follow (printed: 675 MHz, main text; 2.073 and 0.675 GHz in Fig. 1 of arXiv:1805.01068) and the slope along c, 85.1 GHz/T, is its printed 85 GHz/T. A measured line that none of the four numbers was taken from: the nuclear-spin line of this state at 440 mT along c, 2410.8 MHz (arXiv:1805.01068, Fig. 6, p. 16, read from the figure; width 250 kHz). The record gives 2410.3 MHz, and rounding A_par to 0.01 GHz allows 2407.8 to 2412.8 MHz; without the nuclear Zeeman term it gives 2407.0 MHz, and 2404.5 to 2409.5, which misses the line.",
+ "notes": [
+  "The paper does not state the point group; arXiv:1805.01068 (p. 3) gives D2d for the Y site.",
+  "These are quoted values; arXiv:1805.01068 (p. 10) prints the same A and says that it agrees with the EPR data of Ranon (1968).",
+  "The paper prints no uncertainties and no temperature here.",
+  "The paper neglects the nuclear Zeeman term and prints no g_n. arXiv:1805.01068 (p. 5), the source of g, says that it puts the term into g, but no g can carry it for a line that flips the nuclear spin: spin_hamiltonian() adds it with the g_n of starkfield.hyperfine.isotope('171Yb').",
+  "Signs: arXiv:1805.01068 (p. 5) states A_par < 0, A_perp > 0 and g_par < 0 for this state and does not fix the sign of g_perp; with I = 1/2 and these axial tensors the zero-field levels do not depend on the sign of A_perp."
+ ],
+ "second_reader": true,
+ "recipe": {
+  "g": ["g_perp", "g_perp", "g_par"],
+  "A": ["A_perp", "A_perp", "A_par"],
+  "g_n_note": "the paper neglects the nuclear Zeeman term (spin_hamiltonian(g_n=0) is its Hamiltonian), but without it the nuclear-spin line of this state at 0.44 T along c comes out 3.3 MHz lower, at 2407.0 MHz, where 2410.8 MHz was measured (arXiv:1805.01068, Fig. 6)"
+ }
+}

@@ -236,6 +236,46 @@ print(len(others), "solutions, largest difference of a level (kHz):",
 8 solutions, largest difference of a level (kHz): 0.0
 ```
 
+### Records of the library
+
+`library.load(id)` returns numbers as printed. The record builds the objects from them by its field `recipe`, so
+that no rotation, sign or unit is written by hand. A warning names every choice that the paper does not make.
+
+| Call | Result |
+|---|---|
+| `spin_hamiltonian(g_n=None)` | `SpinHamiltonian`, GHz and GHz/T, axes of `record.frame`; `g_n`: the printed value, else from `isotope` (also where the paper neglects the term); none where the paper prints M |
+| `parameters()` | dict in cm^-1 for `Hamiltonian(Ion(record.ion), record.point_group).solve`; M2, M4, P4, P6 from the LaF3 ratios |
+| `axis("C2")`, `axis("D1")`, `axis("D2")` | unit vector in the frame of what is built; only what the paper prints |
+| `crystal_axes()` | rotation with rows D1, D2, b (the nearest rotation of the printed directions): `spin_hamiltonian().rotated(crystal_axes())` |
+
+- D1 and D2 are axes: two papers may choose opposite senses, and both reversed is the other subsite.
+- The D1, D2, C2 of arXiv:1711.01814 are orthogonal only to 5e-5, which `rotated` refuses. `crystal_axes()` takes
+  the nearest rotation and the log says how far off the printed ones are.
+- A recipe is checked when it is used: a wrong name, key or unit raises a `ValueError` with the id of the record.
+- A praseodymium record with undefined Euler angles is built in its principal axes and has no `axis`.
+- A crystal-field record of Er3+:Y2SiO5 gives g tensors with xz and yz opposite to the tables of its paper; multiply
+  the odd-q parameters by -1 for their orientation.
+
+### Optical lines between hyperfine levels
+
+`HyperfineLines` of two crystal-field levels, or of two spin Hamiltonians.
+
+| Item | Convention |
+|---|---|
+| Tables | `[upper, lower]`, states of each group by ascending energy from 0; `branching` has the upper level as row |
+| `ed`, `md` | `<u|-D|l>` in cm and `<u|mu|l>/mu_B` of the electrons, as in `Transitions`; the nucleus does not couple to light |
+| `from_tensors` | doublets in the states `m_S = -1/2, +1/2` of each tensor's `S`; two singlets take one vector `(3,)` |
+| Time reversal | between Kramers doublets: electric `a0 + i a.sigma`, magnetic `i m0 + m.sigma`, real `a0, a, m0, m`, one common phase |
+| `frequency` | GHz from `centre`, the crystal-field energy between the lowest levels of the two groups |
+| Degeneracy | states closer than 1 kHz (or than rounding) share their strengths evenly |
+| `pol`, `k` | a travelling wave; in a standing wave, as in a cavity, `E.d` and `mu.B` add differently |
+| Signs | tensors with `signs_known=False` log that the strengths depend on the signs of `g` and the axes of `S` |
+| `cyclicity` | `1/(1 - beta)`, `beta` the fraction of the decays of the upper state that returns to the lower level; decay inside the two groups only |
+| Reversed field | `strength(E, k, -B)` of a line `i -> f` is `strength(conj(E), -k, B)` of the line of the time-reversed states |
+
+With electric dipole alone, or magnetic alone, `-B` leaves the strengths of linearly polarised light unchanged. With
+both they interfere, and only reversing `k` as well restores them.
+
 ## Scattering
 
 - Form factors use `s = Q/(4 pi)` with `Q` in 1/angstrom, and `<j_n>` for `n > 0` carries the factor `s^2`.

@@ -88,6 +88,7 @@ There is also a command line: `starkfield template --out yb.txt`, then `starkfie
 | Strain, stress and electric fields | `response` |
 | EPR: resonance fields, field-swept and powder spectra | `epr` |
 | Hyperfine levels, spin Hamiltonians (calculated or from a paper), clock transitions | `hyperfine` |
+| Strengths, branching and cyclicity of the optical lines between hyperfine levels | `hyperfine_lines` |
 | Published parameter sets with source and status | `library` |
 | Structures: CIF files, ligands, point charges, superposition model | `cif`, `environment`, `ligand_field` |
 | Coupling to phonons, nuclear diffraction | `phonon`, `diffraction` |

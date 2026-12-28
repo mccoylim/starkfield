@@ -92,5 +92,12 @@
   "Data: Zeeman spectra at 4.2 K, temperature-dependent absorption up to 100 K and literature values (p. 3-5), so no single temperature.",
   "A field built from these parameters with starkfield has the xz and yz elements of g g^T opposite in sign to those of the g tensors of Table V (p. 9): a turn by 180 degrees about z (b). Multiply the parameters with odd q by -1 to compare with them."
  ],
- "second_reader": true
+ "second_reader": true,
+ "recipe": {
+  "rename": {"Eavg": "E0", "M0": "M0_cw", "P2": "P2_cw"},
+  "ratios": "LaF3",
+  "leave_out": ["a_l", "a_Q"],
+  "axes": {"C2": {"vector": [0, 0, 1]}},
+  "warning": "B(k,-q) = (-1)^q B(k,q)* is assumed (the paper does not state it); the paper's g tables have xz and yz of the sign opposite to this field, a turn by 180 degrees about b: multiply the odd-q parameters by -1 for their orientation"
+ }
 }
