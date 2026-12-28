@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.4.0 - unreleased
+
+### Added
+
+- Spin Hamiltonians from papers (`starkfield.hyperfine`): `principal` builds a tensor from principal values and Euler
+  angles, `SpinHamiltonian.from_tensors` takes published tensors, `rotated` and `image` give turned axes and the other
+  site of a pair, and `equivalents` lists the sign solutions that have the same levels at every field.
+- `branching`: relative strengths of the optical lines between the hyperfine levels of two singlets. It warns by how much
+  they can change when the signs of the tensors are not known; `match_branching` chooses the signs from a measured table
+  and says when the table does not decide.
+- `starkfield.library`: 15 published parameter sets (Eu, Pr and Er in Y2SiO5, Er in CaWO4, Nd in YVO4) with the numbers as
+  printed, source, conventions, status and notes. `search` finds them, `load` returns one.
+
 ## 1.3.0 - unreleased
 
 ### Added

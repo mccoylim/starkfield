@@ -121,6 +121,12 @@ at zero field or in the field `B` (tesla), and `inverse_susceptibility`.
 `hyperfine.py` : `isotope` (sourced table), `hyperfine_levels` (second order, truncated with error estimate, or all states;
 nuclear Zeeman, lattice and open-shell quadrupole), `spin_hamiltonian` (g, A, Q, g_n tensors of a doublet, pair or singlet),
 `SpinSystem` (levels and field derivatives of transitions), `find_zefoz`. Energies in GHz.
+Published tensors: principal values with Euler angles, subsite image, the 8 sign solutions of a singlet, branching ratios
+between two singlets and the choice of the solution from a measured table.
+
+`library.py` : published parameter records (`data/library/*.json`), `search` and `load`. Numbers as printed, nothing
+converted; a missing statement is null with a note; status transcribed, recomputed or disputed; loading a disputed record
+logs one warning.
 
 `optical.py` : `Transitions(scheme, A=None)`: magnetic-dipole line and oscillator strengths, A rates, branching ratios; Judd-Ofelt
 (Omega_2,4,6; U^2

@@ -1,0 +1,52 @@
+{
+ "id": "er167-y2sio5-2-y1-jobbitt2022",
+ "ion": "Er3+",
+ "isotope": "167Er",
+ "host": "Y2SiO5",
+ "site": "2",
+ "point_group": "C1",
+ "level": "4I13/2 Y1",
+ "kind": "spin_hamiltonian",
+ "values": {
+  "g_xx": {"value": 11.58, "error": null, "unit": "1"},
+  "g_yy": {"value": 0.31, "error": null, "unit": "1"},
+  "g_zz": {"value": 2.13, "error": null, "unit": "1"},
+  "g_xy": {"value": -0.69, "error": null, "unit": "1"},
+  "g_xz": {"value": 4.44, "error": null, "unit": "1"},
+  "g_yz": {"value": -0.26, "error": null, "unit": "1"},
+  "A_xx": {"value": 1504.47, "error": null, "unit": "MHz"},
+  "A_yy": {"value": 40.73, "error": null, "unit": "MHz"},
+  "A_zz": {"value": 276.53, "error": null, "unit": "MHz"},
+  "A_xy": {"value": -90.45, "error": null, "unit": "MHz"},
+  "A_xz": {"value": 577.51, "error": null, "unit": "MHz"},
+  "A_yz": {"value": -34.26, "error": null, "unit": "MHz"},
+  "Q_xx": {"value": -4.16, "error": null, "unit": "MHz"},
+  "Q_yy": {"value": 3.03, "error": null, "unit": "MHz"},
+  "Q_zz": {"value": 1.13, "error": null, "unit": "MHz"},
+  "Q_xy": {"value": 0.44, "error": null, "unit": "MHz"},
+  "Q_xz": {"value": -2.73, "error": null, "unit": "MHz"},
+  "Q_yz": {"value": -0.42, "error": null, "unit": "MHz"}
+ },
+ "error_kind": null,
+ "fixed": {},
+ "convention": "H = mu_B B.g.S + I.A.S + I.Q.I - mu_n g_n B.I (Eq. 3, p. 5), S = 1/2, I = 7/2. Six components of each tensor are printed, so each is read as symmetric.",
+ "angles": null,
+ "frame": "That of the paper's crystal-field parameters: z is the crystallographic b axis ('our z axis', p. 9); field directions are listed with the axes [D1 D2 b] (p. 5). The paper does not say in words that x = D1 and y = D2.",
+ "temperature_K": null,
+ "source": {
+  "doi": "10.1103/PhysRevB.104.155121",
+  "arxiv": "2206.09080",
+  "table": "Table V, rows 'This study'",
+  "page": 9,
+  "version": "arXiv v1 (18 Jun 2022); the DOI is from the arXiv listing, the journal version was not opened"
+ },
+ "status": "transcribed",
+ "check": "g g^T from the paper's crystal-field parameters, computed with starkfield, agrees with this g to 2 % of its largest element after a pi rotation about z, and A g^T with starkfield's hyperfine estimate to 2 % after one common negative factor; all six Q have the signs of its open-shell estimate. None of this is to rounding.",
+ "notes": [
+  "Calculated from the paper's crystal-field fit: not a measured tensor.",
+  "The overall sign of A is opposite to the one starkfield computes for 167Er, whose nuclear moment is negative; the er167-cawo4 record prints a negative A.",
+  "g g^T computed with starkfield from the paper's crystal-field parameters has xz and yz of the opposite sign to this g (a turn by 180 degrees about z). Either the tensor is that of the other subsite, or the authors' operators carry a phase (-1)^q that starkfield's do not; the cause is not known.",
+  "The paper prints no uncertainties here."
+ ],
+ "second_reader": true
+}
