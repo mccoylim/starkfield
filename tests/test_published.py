@@ -5,14 +5,17 @@ excited 5D0:
 
 - MA: Y. Ma et al., arXiv:1711.01814: Table 1 (tensors), Fig. 1 (zero-field splittings), Fig. 5
   (the clock field, 1.261 T, and the splittings there).
-- LV: arXiv:2511.12537, Table I: branching ratios at the clock field, calculated from MA.
-- CHEN: arXiv:2507.05140: Table II (from measured Rabi frequencies, the 21 bold entries were
-  measured) and Table III (calculated), both at (-30.8, 227.0, 0.0) mT in the D1, D2, b frame.
+- LV: arXiv:2511.12537, Table I: branching ratios at the clock field. CALCULATED from MA, so a
+  match with it recovers the sign choice of those authors and is no measurement.
+- CHEN: arXiv:2507.05140: Table II, the experimental evidence (ratios fitted to 21 measured Rabi
+  frequencies, the bold entries; four other elements set to zero, the rest follow from the sums)
+  and Table III (calculated), both at (-30.8, 227.0, 0.0) mT in the D1, D2, b frame.
 - CRUZEIRO: E. Zambrini Cruzeiro et al., arXiv:1710.07591: Table I (tensors, an independent fit),
   Table II (zero-field branching, calculated and measured), Table IV (the sign solutions) and
   App. A (the tensors in the D1, D2, b frame).
 """
 import logging
+from dataclasses import replace
 
 import numpy as np
 import pytest
@@ -119,7 +122,12 @@ def test_from_tensors_refuses_and_asks(caplog):
         SpinHamiltonian.from_tensors(2.3)
     with caplog.at_level(logging.WARNING):
         SpinHamiltonian.from_tensors(2.5, M=np.diag([11.8, 4.75, -5.8]))        # MHz/T
-    assert "divided by 1000" in caplog.text
+    assert "divide by 1000" in caplog.text and "kHz/G" in caplog.text
+    for how in ({"M": np.diag([4.5, 5.0, 5.6])}, {"Q": np.diag([-2.7, 2.7, -12.4])}):     # MHz
+        caplog.clear()
+        with caplog.at_level(logging.WARNING):
+            SpinHamiltonian.from_tensors(2.5, **how)
+        assert "is that so" in caplog.text
 
 
 # ---------------------------------------------------------------- 151Eu:Y2SiO5
@@ -165,7 +173,7 @@ def test_eu_splittings_and_subsite(site):
     assert mhz(excited, CLOCK) == pytest.approx([23.94, 56.09, 23.86, 79.86, 20.87], abs=0.01)
     # the printed tensors belong to the other subsite
     assert mhz(printed[0], CLOCK)[2] == pytest.approx(17.0, abs=0.05)
-    assert 100 * np.linalg.norm(printed[0].system().transition(2, 3, CLOCK).gradient) > 1  # kHz/mT
+    assert 1000 * np.linalg.norm(printed[0].system().transition(2, 3, CLOCK).gradient) > 1  # kHz/mT
     assert np.linalg.norm(point.B) == pytest.approx(1.261, abs=0.002)
     assert point.B == pytest.approx(CLOCK, abs=0.003)
     assert 1e3 * point.frequency == pytest.approx(12.46, abs=0.005)
@@ -199,7 +207,7 @@ def test_eu_branching_chooses_the_signs(site, caplog):
     with caplog.at_level(logging.WARNING):
         given = branching(ground, excited, point.B)
     assert "signs of these tensors are not known" in caplog.text
-    assert np.abs(given - LV_TABLE_I).max() > 0.8            # as printed: 84 points wrong
+    assert np.abs(given - LV_TABLE_I).max() > 0.8            # as printed: 85 points wrong
     caplog.clear()
     with caplog.at_level(logging.WARNING):
         matches = match_branching(ground, excited, [(point.B, LV_TABLE_I)])
@@ -263,6 +271,104 @@ def test_two_published_fits_agree_on_the_signs(site):
     assert len(others) == 7
     assert distance(best.lower) < 1.0                   # the fits differ by this much
     assert min(others) > 6
+
+
+def same_pair(found, lower, upper):
+    """The pair of a match, up to -M of both states."""
+    return any(np.abs(found.lower.g_n - s * lower.g_n).max() < 1e-9
+               and np.abs(found.upper.g_n - s * upper.g_n).max() < 1e-9 for s in (1, -1))
+
+
+def test_match_branching_without_quadrupole(caplog):
+    """Q = 0, I = 1/2: along z two sign solutions give one table, off z they do not. Both stay,
+    and the table is said not to decide."""
+    def state(*values):
+        return SpinHamiltonian.from_tensors(0.5, M=np.diag(values) / 1e3)
+
+    lower, truth, given = state(10, 5, 3), state(-20, 4, 6), state(20, 4, 6)
+    B = (0.0, 0.0, 0.3)
+    table = branching(lower, truth, B)
+    with caplog.at_level(logging.WARNING):
+        matches = match_branching(lower, given, [(B, table)])
+    assert "does not decide" in caplog.text
+    tied = [m for m in matches if m.rms < 1e-9]
+    assert len(tied) > 1
+    off_axis = (0.3, 0.1, 0.2)
+    want = branching(lower, truth, off_axis)
+    assert np.abs(want - branching(lower, given, off_axis)).max() > 0.1
+    assert any(np.abs(branching(m.lower, m.upper, off_axis) - want).max() < 1e-9 for m in tied)
+
+
+@pytest.mark.parametrize("noise", [0.03, 0.1])
+@pytest.mark.parametrize("given", [False, True])
+def test_noise_does_not_give_a_silent_wrong_pair(site, caplog, noise, given):
+    """Four entries with noise: a wrong pair without a warning stays rare."""
+    ground, excited, point = site
+    truth = match_branching(ground, excited, [(point.B, LV_TABLE_I)])[0]
+    exact = branching(truth.lower, truth.upper, point.B).ravel()
+    rng = np.random.default_rng(20261228)
+    silent = 0
+    for _ in range(200):
+        table = np.full(36, NAN)
+        some = rng.choice(36, 4, replace=False)
+        table[some] = np.clip(exact[some] + rng.normal(0, noise, 4), 0, 1)
+        caplog.clear()
+        with caplog.at_level(logging.WARNING):
+            best = match_branching(ground, excited, [(point.B, table.reshape(6, 6))],
+                                   error=noise if given else None)[0]
+        silent += not caplog.text and not same_pair(best, truth.lower, truth.upper)
+    assert silent <= 2
+
+
+@pytest.mark.parametrize("noise, without", [(0.03, ""), (0.1, "noise of that size")])
+def test_match_branching_with_and_without_error(site, caplog, noise, without):
+    ground, excited, point = site
+    truth = match_branching(ground, excited, [(point.B, LV_TABLE_I)])[0]
+    exact = branching(truth.lower, truth.upper, point.B)
+    noisy = np.clip(exact + np.random.default_rng(1).normal(0, noise, (6, 6)), 0, 1)
+
+    def said(**how):
+        caplog.clear()
+        with caplog.at_level(logging.WARNING):
+            best = match_branching(ground, excited, [(point.B, noisy)], **how)[0]
+        assert same_pair(best, truth.lower, truth.upper)
+        return caplog.text
+
+    assert without in said() and bool(said()) == bool(without)
+    assert not said(error=noise)
+    assert "within its error" in said(error=noise / 3)
+    for bad in (3, 0, -0.1, np.nan, "3%"):
+        with pytest.raises(ValueError, match="fraction"):
+            match_branching(ground, excited, [(point.B, noisy)], error=bad)
+
+
+@pytest.mark.parametrize("case", ["no Q", "no M in one state", "no Q in one state",
+                                  "small Q in one state", "large Q in one state", "spin 1/2"])
+def test_match_branching_merges_no_different_pairs(case, caplog):
+    """Every pair of sign solutions has its tables, at any field, among the entries."""
+    I = 0.5 if case == "spin 1/2" else 1
+    lower, upper = random_singlet(I, 3), random_singlet(I, 4, values=(0.004, 0.009, -0.013))
+    if case == "no Q":
+        lower, upper = (replace(h, Q=0 * h.Q) for h in (lower, upper))
+    if case == "no M in one state":
+        lower = replace(lower, g_n=0 * lower.g_n)
+    factor = {"no Q in one state": 0, "small Q in one state": 1e-3,
+              "large Q in one state": 1e3}.get(case, 1)
+    upper = replace(upper, Q=factor * upper.Q)
+    lower, upper = (replace(h, signs_known=True) for h in (lower, upper))
+    B = (0.3, -0.5, 0.6)
+    matches = match_branching(lower, upper, [(B, branching(lower, upper, B))])
+    assert matches[0].rms < 1e-10
+
+    def all_pairs(h):
+        return [h] if I < 1 else h.equivalents()
+
+    for a in all_pairs(lower):
+        for b in all_pairs(upper):
+            a, b = (replace(h, signs_known=True) for h in (a, b))
+            want = [branching(a, b, f) for f in fields(8, 1.0, 3)]
+            assert any(all(np.abs(branching(m.lower, m.upper, f) - w).max() < 1e-8
+                           for f, w in zip(fields(8, 1.0, 3), want)) for m in matches)
 
 
 def test_match_branching_refuses_and_asks(site, caplog):
@@ -435,6 +541,60 @@ def test_equivalents_leave_out_copies_and_warn_about_equal_values(caplog):
         SpinHamiltonian.from_tensors(2.5, g_n=[[1, 0.5, 0], [0, 2, 0], [0, 0, 3]],
                                      Q=Q).equivalents()
     assert "not symmetric" in caplog.text
+
+
+def rf_strengths(h, B, b):
+    """|<m|b.M I|n>|^2 between the levels at B, for a complex RF direction b. M I = dH/dB."""
+    zero = h.system().hamiltonian()
+    V = sum(c * (h.system().hamiltonian(e) - zero) for c, e in zip(b, np.eye(3)))
+    _, v = np.linalg.eigh(h.system().hamiltonian(B))
+    return np.abs(v.conj().T @ V @ v) ** 2
+
+
+def test_linear_rf_is_the_same_and_circular_rf_reverses_with_det_M():
+    h = eu(*MA_GROUND)
+    B = (0.3, -0.2, 0.5)
+    circular = np.array([1.0, 1j, 0.0]) / np.sqrt(2)
+    linear = fields(3, 1.0, 1)[0]
+    want = {key: rf_strengths(h, B, b)
+            for key, b in (("linear", linear), ("plus", circular), ("minus", circular.conj()))}
+    assert np.abs(want["plus"] - want["minus"]).max() > 0.1 * want["plus"].max()
+    signs = []
+    for other in h.equivalents():
+        sign = np.sign(np.linalg.det(other.g_n) / np.linalg.det(h.g_n))
+        signs.append(sign)
+        tolerance = 1e-9 * want["plus"].max()
+        assert rf_strengths(other, B, linear) == pytest.approx(want["linear"], abs=tolerance)
+        assert rf_strengths(other, B, circular) == pytest.approx(
+            want["plus" if sign > 0 else "minus"], abs=tolerance)
+    assert sorted(signs) == [-1] * 4 + [1] * 4
+
+
+def test_nearly_equal_values_of_M_leave_Q_open(caplog):
+    """CRUZEIRO's 5D0, sizes 9.11, 9.158 and 9.069 MHz/T: a half-turn of the nuclear spin about
+    any axis, with M' made symmetric again, moves the levels by almost nothing."""
+    h = eu(*CRUZEIRO_EXCITED, passive=True)
+    with caplog.at_level(logging.WARNING):
+        h.equivalents()
+    assert "differ by only" in caplog.text
+    levels, quadrupole = [], []
+    for seed in range(20):
+        n = random_rotation(seed)[0]
+        turn = 2 * np.outer(n, n) - np.eye(3)
+        other = replace(h, g_n=(h.g_n @ turn + turn @ h.g_n) / 2, Q=turn @ h.Q @ turn)
+        for B in fields(seed, 1.0, 5):
+            B = 0.2 * B / np.linalg.norm(B)
+            levels.append(np.abs(other.system().levels(B) - h.system().levels(B)).max())
+        quadrupole.append(np.abs(other.Q - h.Q).max())
+    assert max(levels) < 4e-5 and np.median(quadrupole) > 0.01              # GHz
+
+
+def test_opposite_values_of_one_size_stay_symmetric():
+    turn = random_rotation(5)
+    h = SpinHamiltonian.from_tensors(2.5, M=turn @ np.diag([0.01, -0.01, 0.004]) @ turn.T,
+                                     Q=random_singlet(2.5, 4).Q)
+    for other in h.equivalents():
+        assert np.abs(other.g_n - other.g_n.T).max() < 1e-9 * np.abs(other.g_n).max()
 
 
 def test_equivalents_refuses():
