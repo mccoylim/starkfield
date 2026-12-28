@@ -1,6 +1,6 @@
 # Third-party notices
 
-starkfield is distributed under the GNU General Public License, version 3 (see `LICENSE`). It contains
+Copyright (C) 2026 McCoy Lim. starkfield is distributed under the GNU General Public License, version 3 (see `LICENSE`). It contains
 or derives from the work below.
 
 ## dieke (GPL-3.0)

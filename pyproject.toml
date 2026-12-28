@@ -30,6 +30,10 @@ gui = ["PySide6-Essentials>=6.6", "pyqtgraph>=0.13.4", "matplotlib>=3.8.4", "h5p
 test = ["pytest>=7", "matplotlib>=3.8.4"]
 crosscheck = ["dieke", "PyCrystalField"]
 
+[project.urls]
+Repository = "https://github.com/mccoylim/starkfield"
+Changelog = "https://github.com/mccoylim/starkfield/blob/main/CHANGELOG.md"
+
 [project.scripts]
 starkfield = "starkfield.cli:main"
 

@@ -9,6 +9,7 @@ authors:
     given-names: McCoy
 version: 1.3.0
 license: GPL-3.0-only
+repository-code: "https://github.com/mccoylim/starkfield"
 abstract: >-
   Python package for the crystal-field theory of open-shell (4f, 5f, 3d, 4d, 5d) ions: levels,
   spectra, magnetic properties, and fits with uncertainties and, for few parameters, certificates of

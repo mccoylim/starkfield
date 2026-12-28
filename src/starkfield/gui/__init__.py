@@ -1,5 +1,5 @@
-"""The desktop program: ``starkfield gui [project.json]``. Install it from the sources with
-``pip install ".[gui]"``.
+"""The desktop program: ``starkfield gui [project.json]``. Install it with
+``pip install "starkfield[gui]"``.
 
 :mod:`.state` and :mod:`.job` hold everything that is not drawing and import no Qt; the other
 modules need PySide6 and pyqtgraph. ``import starkfield`` loads none of this.
@@ -13,7 +13,7 @@ import sys
 __all__ = ["run"]
 
 INSTALL = ("the desktop program needs PySide6 and pyqtgraph; install them with: "
-           "pip install \".[gui]\" in the folder of the starkfield sources")
+           "pip install \"starkfield[gui]\"")
 
 
 def load_icu() -> None:

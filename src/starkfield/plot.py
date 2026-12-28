@@ -4,7 +4,7 @@ maps.
 Every function draws into ``ax`` (a new figure if None) and returns the Axes; nothing is shown or
 saved. The text is 9 pt. Colours are those of M. Okabe and K. Ito (colour-blind safe), and line
 style, marker or a printed number always carries the same information. Needs matplotlib
-(``pip install ".[plot]"``).
+(``pip install "starkfield[plot]"``).
 """
 from __future__ import annotations
 

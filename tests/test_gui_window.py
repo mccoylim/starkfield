@@ -83,7 +83,7 @@ def window(app, tmp_path, monkeypatch):
     app.processEvents()
 
 
-#: the fit of the whole way (two data sets, 6 starts) took 82 s and 96 s on trx50 with 8 cores
+#: the fit of the whole way (two data sets, 6 starts) took 82 s and 96 s on 8 cores of a workstation
 FIT_SECONDS = 300
 
 
