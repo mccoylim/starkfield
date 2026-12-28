@@ -13,7 +13,8 @@ README = (ROOT / "README.md").read_text(encoding="utf-8")
 # written with the manual; a tree without it has nothing to link to
 MANUAL = ("docs/manual.tex", "docs/conventions.md", "docs/tutorial_levels.md",
           "docs/tutorial_fit.md")
-LINKS = re.findall(r"\]\(([^)#]+)\)", README)
+HOME = "https://github.com/mccoylim/starkfield/blob/main/"      # links that also work on PyPI
+LINKS = [link.removeprefix(HOME) for link in re.findall(r"\]\(([^)#]+)\)", README)]
 
 
 def block(marker, language=""):
@@ -95,7 +96,7 @@ def test_citation_file():
     data = yaml.safe_load((ROOT / "CITATION.cff").read_text(encoding="utf-8"))
     assert {"cff-version", "message", "title", "authors"} <= set(data)
     assert set(data) <= {"cff-version", "message", "title", "type", "authors", "version",
-                         "license", "abstract", "keywords"}
+                         "license", "repository-code", "abstract", "keywords"}
     assert data["cff-version"] == "1.2.0" and data["type"] in ("software", "dataset")
     # the citation names the licence of the program; the package adds those of the tables and fonts
     assert project_value("license").split(" AND ")[0] == data["license"]
@@ -123,3 +124,17 @@ def test_workflow():
     assert parts[-1] == ["tests", *(f"--ignore={f}" for f in named)]
     actions = [step["uses"] for job in jobs.values() for step in job["steps"] if "uses" in step]
     assert actions and all(re.fullmatch(r"[\w/-]+@[0-9a-f]{40}", a) for a in actions)
+
+
+def test_publish_workflow():
+    """Runs on a release only, every action is pinned, and one job alone may ask PyPI for access."""
+    yaml = pytest.importorskip("yaml")
+    path = ROOT / ".github" / "workflows" / "publish.yml"
+    if not path.exists():
+        pytest.skip("not in the source distribution")
+    flow = yaml.safe_load(path.read_text(encoding="utf-8"))
+    assert flow[True] == {"release": {"types": ["published"]}}      # YAML reads the key "on" as True
+    assert flow["permissions"] == {"contents": "read"}
+    assert [n for n, job in flow["jobs"].items() if "permissions" in job] == ["upload"]
+    actions = [s["uses"] for job in flow["jobs"].values() for s in job["steps"] if "uses" in s]
+    assert len(actions) == 5 and all(re.fullmatch(r"[\w/-]+@[0-9a-f]{40}", a) for a in actions)

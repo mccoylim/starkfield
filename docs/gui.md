@@ -1,7 +1,7 @@
 # The desktop program
 
 ```
-pip install ".[gui]"      # in the folder of the starkfield sources; it is not on PyPI
+pip install "starkfield[gui]"
 starkfield gui                    # or: starkfield gui project.json
 ```
 

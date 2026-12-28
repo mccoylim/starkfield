@@ -7,16 +7,15 @@ parameters it can also bound chi-square from below, which shows whether a fit is
 
 ## Install
 
-It needs Python 3.10, numpy 2.0 and scipy 1.15, or later ones. starkfield is not on PyPI; install it
-from a checkout:
+It needs Python 3.10, numpy 2.0 and scipy 1.15, or later ones:
 
 ```
-pip install .              # numpy and scipy only
-pip install ".[plot]"      # with matplotlib
-pip install ".[hdf5]"      # with h5py, for HDF5 files
-pip install ".[excel]"     # with openpyxl, for Excel files
-pip install ".[yaml]"      # with PyYAML, for phonopy files
-pip install ".[gui]"       # the desktop program
+pip install starkfield              # numpy and scipy only
+pip install "starkfield[plot]"      # with matplotlib
+pip install "starkfield[hdf5]"      # with h5py, for HDF5 files
+pip install "starkfield[excel]"     # with openpyxl, for Excel files
+pip install "starkfield[yaml]"      # with PyYAML, for phonopy files
+pip install "starkfield[gui]"       # the desktop program
 ```
 
 ## Example
@@ -61,18 +60,18 @@ There is also a command line: `starkfield template --out yb.txt`, then `starkfie
 - One fit to level energies, optical and neutron spectra, magnetisation, susceptibility, heat
   capacity, g values, line positions in a field (assigned or not), EPR fields and EPR spectra
   together. The result says what it determines, which data sets the model misses and what each set
-  fixes ([how far to trust that](docs/data_fit_checks.md)).
+  fixes ([how far to trust that](https://github.com/mccoylim/starkfield/blob/main/docs/data_fit_checks.md)).
 - Measurement files are read by format, and a recipe says what the columns mean. A project file lists
   them; `starkfield report project.json` fits it and writes an HTML report and the script that
-  repeats the fit ([tutorial for your own instrument](docs/tutorial_lab.md)).
+  repeats the fit ([tutorial for your own instrument](https://github.com/mccoylim/starkfield/blob/main/docs/tutorial_lab.md)).
 - `starkfield new` starts a project from a crystal structure file, published parameters or observed
   levels, and says what it assumed.
 - Before a fit, `starkfield fit` names data that look wrong for the ion. After a misfit, `--explain`
   tries the known mistakes of units, columns and amounts; it misses some.
 - `starkfield predict` shows what the next measurement would see, with a band for the uncertainty of
-  the parameters, and a range where nothing fixes x ([tutorial](docs/tutorial_predict.md)).
-- The same in a window: `pip install ".[gui]"`, then `starkfield gui`
-  ([the desktop program](docs/gui.md)).
+  the parameters, and a range where nothing fixes x ([tutorial](https://github.com/mccoylim/starkfield/blob/main/docs/tutorial_predict.md)).
+- The same in a window: `pip install "starkfield[gui]"`, then `starkfield gui`
+  ([the desktop program](https://github.com/mccoylim/starkfield/blob/main/docs/gui.md)).
 
 ## What is in it
 
@@ -97,14 +96,15 @@ There is also a command line: `starkfield template --out yb.txt`, then `starkfie
 
 ## Where to read on
 
-- [Manual](docs/manual.tex) (LaTeX source; its fonts are in TeX Live, collection fontsextra)
-- Tutorials: [levels](docs/tutorial_levels.md), [fits](docs/tutorial_fit.md),
-  [predictions](docs/tutorial_predict.md), [from a paper to a quantum memory](docs/tutorial_memory.md)
-- [Conventions](docs/conventions.md): units, operators, parameter names
-- [Published analyses repeated](docs/literature.md), with the scripts in `examples/`
-- [Comparison with PyCrystalField, qlanth and YouZhiSan](docs/parity.md), feature by feature
-- [What is proved to be optimal](docs/optimality.tex)
-- [Run time and memory](benchmarks/README.md), including where starkfield is slower
+- [Manual](https://github.com/mccoylim/starkfield/blob/main/docs/manual.tex) (LaTeX source; its fonts are in TeX Live, collection fontsextra)
+- Tutorials: [levels](https://github.com/mccoylim/starkfield/blob/main/docs/tutorial_levels.md), [fits](https://github.com/mccoylim/starkfield/blob/main/docs/tutorial_fit.md),
+  [predictions](https://github.com/mccoylim/starkfield/blob/main/docs/tutorial_predict.md),
+  [from a paper to a quantum memory](https://github.com/mccoylim/starkfield/blob/main/docs/tutorial_memory.md)
+- [Conventions](https://github.com/mccoylim/starkfield/blob/main/docs/conventions.md): units, operators, parameter names
+- [Published analyses repeated](https://github.com/mccoylim/starkfield/blob/main/docs/literature.md), with the scripts in `examples/`
+- [Comparison with PyCrystalField, qlanth and YouZhiSan](https://github.com/mccoylim/starkfield/blob/main/docs/parity.md), feature by feature
+- [What is proved to be optimal](https://github.com/mccoylim/starkfield/blob/main/docs/optimality.tex)
+- [Run time and memory](https://github.com/mccoylim/starkfield/blob/main/benchmarks/README.md), including where starkfield is slower
 
 ## How results are checked
 
@@ -140,6 +140,8 @@ tests.
 - Point-charge estimates give signs and orders of magnitude, not parameters to quote.
 
 ## Licence and citation
+
+Copyright (C) 2026 McCoy Lim.
 
 starkfield is distributed under the GNU General Public License, version 3 only (`LICENSE`). Code
 and tables from other projects are listed in `THIRD_PARTY_NOTICES.md`. To cite the software, use

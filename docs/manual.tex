@@ -76,11 +76,11 @@ inside the program.
 
 The package needs Python 3.10 or newer, numpy 2.0 and scipy 1.15, or later ones. In the folder that holds \code{pyproject.toml} type
 \begin{lstlisting}[style=output]
-python -m pip install .
-python -m pip install .[plot]      # with matplotlib, for the figures
-python -m pip install .[hdf5]      # with h5py, for HDF5 files
-python -m pip install .[excel]     # with openpyxl, to read Excel files
-python -m pip install .[gui]       # the desktop program
+python -m pip install starkfield
+python -m pip install starkfield[plot]      # with matplotlib, for the figures
+python -m pip install starkfield[hdf5]      # with h5py, for HDF5 files
+python -m pip install starkfield[excel]     # with openpyxl, to read Excel files
+python -m pip install starkfield[gui]       # the desktop program
 \end{lstlisting}
 
 The examples of this manual are files in \code{docs/listings}. They run from the top folder of the package. The grey
@@ -920,7 +920,7 @@ The data set of this example waits half a second in every evaluation and stands 
 \subsection{The window}
 
 \begin{lstlisting}[style=output]
-python -m pip install .[gui]
+python -m pip install starkfield[gui]
 starkfield gui                     # or: starkfield gui project.txt
 \end{lstlisting}
 The work runs through six pages: ion and site, parameters, data, fit, result and prediction. Data files can be dropped on the window; questions about units and amounts (Section~\ref{sec:checks}) stand beside the data. A fit, a prediction (Section~\ref{sec:predict}) and the search for the cause of a misfit each run in a process of their own and can be stopped. The window saves a problem file, and \code{starkfield fit} repeats its fit from that file; only a time limit is not kept. The orbital reduction $k$ is held at the value typed. \code{docs/gui.md} describes the window.
