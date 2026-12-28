@@ -212,11 +212,13 @@ for name in ("171Yb", "173Yb"):
 | `branching(lower, upper, B)` | rows the lower, columns the upper levels, ascending energy; both of the same site |
 
 A paper prints one of the two subsites, not always the one of its field: compare a printed splitting at a
-printed field with `image`. For an electronic singlet, `M` and `Q` are fixed by the levels only up to 8
-solutions, `M O` and `O^T Q O` with `O` a sign change along principal axes of `M` (`equivalents`). All have the
-same levels at every field and different optical branching ratios. Tensors from a paper are therefore taken
-as `signs_known=False`; `match_branching` chooses among the solutions from a measured table. The common sign of
-`M` of two states stays open: no level and no branching ratio depends on it.
+printed field with `image`. For an electronic singlet, the levels at every field fix a symmetric `M` and `Q` only
+up to 8 solutions, `M O` and `O^T Q O` with `O` a sign change along principal axes of `M` (`equivalents`). All have
+the same levels, and a linearly polarised RF field drives their lines with the same strengths; those with `det M`
+reversed exchange the two circular senses. Their optical branching ratios differ (at `B = 0` the sign of `M` as a
+whole does not matter). Tensors from a paper are therefore taken as `signs_known=False`; `match_branching` chooses
+among the solutions from a measured table. The common sign of `M` of two states does not show in levels, linear RF
+or branching ratios; circularly polarised RF would show it.
 
 ```python
 from starkfield.hyperfine import SpinHamiltonian, principal
