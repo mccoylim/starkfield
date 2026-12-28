@@ -936,11 +936,26 @@ def test_an_epr_powder_costs_few_eigenvalue_problems(monkeypatch):
     assert sum(count) - value < 500
 
 
+def assert_one_sided(slopes, at, middle, change, fields, **keywords):
+    """The slopes at a parameter where the powder grid jumps are those of one side of it, and not
+    the jump of the spectrum, an error of the grid, divided by the step."""
+    sides = [differences(at(middle + s), [change], 1e-6, fields, **keywords)
+             for s in (1e-5, -1e-5)]
+    size = max(np.abs(side).max() for side in sides)
+    assert min(np.abs(slopes - side).max() for side in sides) < 1e-3 * size
+    across = differences(at(middle), [change], 1e-6, fields, **keywords)
+    assert np.abs(across).max() > 100 * size                         # what it must not be
+
+
 def test_slopes_of_a_powder_whose_grid_jumps_to_another_axis():
     """g_y^2 midway between g_x^2 and g_z^2: the axis of the grid goes from z to x."""
-    system = SpinSystem.from_tensors(g=np.diag([1.0, math.sqrt(2.5), 2.0]))
+    def at(g_y):
+        return SpinSystem.from_tensors(g=np.diag([1.0, g_y, 2.0]))
+
     change = (np.zeros((2, 2)), np.array(spin_half([0.0, 1.0, 0.0]).H1), None)
-    assert_slopes(system, [change], np.linspace(0.12, 0.75, 101), width_mT=20.0, powder=6, T=2.0)
+    fields, keywords = np.linspace(0.12, 0.75, 101), dict(width_mT=20.0, powder=6, T=2.0)
+    slopes = _Sweep(at(math.sqrt(2.5)), NU, fields, **keywords).slopes([change], [1e-6])
+    assert_one_sided(slopes, at, math.sqrt(2.5), change, fields, **keywords)
 
 
 def test_slopes_of_a_powder_whose_grid_tilts():
@@ -959,20 +974,23 @@ def test_slopes_of_a_powder_whose_grid_tilts():
 
 
 def test_slopes_where_the_axis_of_the_grid_passes_0_9_along_x():
-    """There the grid starts from y instead of x. The abundances of two species count, too."""
-    theta = math.acos(0.9)
-    turn = euler_matrix(theta, 0.0, 0.0)
-    g = turn @ np.diag([3.0, 2.0, 1.8]) @ turn.T
-    generator = np.array([[0.0, -1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 0.0]])
-    system = SpinSystem.from_tensors(g=g)
-    change = (np.zeros((2, 2)),
-              np.array(SpinSystem.from_tensors(g=generator @ g - g @ generator).H1), None)
+    """There the grid starts from y instead of x. The parameter tilts g and makes it larger. The
+    abundances of two species count, too."""
+    def tensor(p):
+        n = np.array([0.9 + p, 0.3, math.sqrt(1 - (0.9 + p)**2 - 0.09)])
+        across = np.cross([0.0, 0.0, 1.0], n) / math.hypot(n[0], n[1])
+        axes = np.array([n, across, np.cross(n, across)])
+        return (1 + p) * axes.T @ np.diag([3.0, 2.0, 1.8]) @ axes
+
+    def at(p):
+        return SpinSystem.from_tensors(g=tensor(p))
+
+    slope = (tensor(1e-5) - tensor(-1e-5)) / 2e-5
+    change = np.zeros((2, 2)), np.array(SpinSystem.from_tensors(g=slope).H1), None
     fields, keywords = np.linspace(0.18, 0.44, 101), dict(width_mT=10.0, powder=5, T=2.0)
-    species = [(system, 0.7), (system, 0.2)]
-    slopes = _Sweep(species, NU, fields, **keywords).slopes([change], [1e-6])[:, 0]
-    expected = 0.9 * differences(system, [change], 1e-6, fields, **keywords)[:, 0]
-    assert np.abs(expected).max() > 0
-    np.testing.assert_allclose(slopes, expected, rtol=0, atol=1e-5 * np.abs(expected).max())
+    species = [(at(0.0), 0.7), (at(0.0), 0.2)]
+    slopes = _Sweep(species, NU, fields, **keywords).slopes([change], [1e-6])
+    assert_one_sided(slopes / 0.9, at, 0.0, change, fields, **keywords)
 
 
 def test_slopes_count_the_abundance_of_every_species():
@@ -1100,7 +1118,12 @@ def test_the_derivative_of_a_powder_at_a_c2_site_where_the_grid_jumps():
     signal = signal / np.abs(signal).max() + np.random.default_rng(5).normal(0, 0.02, len(B))
     E = h.solve(true).relative
     fit = DataFit(h, [ds.Levels(E[[1, 2, 3]], 2.0), spectrum(signal)], true, free=names)
-    result = fit.fit("lm", start=dict(B20=141.0, B22=1e-6, B22i=372.0))
     at_truth = fit.problem.residual(np.array([true[n] for n in fit.problem.names]))
+    # not from B22 = 0 itself, where the data have no slope. The second start is where the grid
+    # changes to another axis: a fit that takes the jump of the spectrum for a slope stays there
+    # (chi2 9049), and this one goes on to a minimum
+    result = fit.fit("lm", start=dict(B20=141.0, B22=0.01, B22i=372.0))
     assert result.chi2 <= at_truth @ at_truth
     assert abs(abs(result.params["B22"]) - 30.0) < 4 * result.errors["B22"] < 8
+    result = fit.fit("lm", start=dict(B20=135.62141, B22=14.05928, B22i=375.80035))
+    assert result.optimality.is_minimum() and result.chi2 < 1000

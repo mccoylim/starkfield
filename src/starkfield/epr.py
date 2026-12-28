@@ -790,17 +790,9 @@ class _Sweep:
         not apart from the others, a slope near the limit of the flat lines) is instead searched
         again at parameters moved by +- ``steps``.
 
-        The same holds for the grid of a powder, which turns with the parameters. Where it jumps
-        instead (the sign of its axis, another principal axis, half or whole sphere), neither the
-        rate of turning nor the pairing of merged directions holds: for that parameter the two
-        whole spectra are calculated (:meth:`_anew`).
         """
         out = np.zeros((len(self.fields), len(changes)))
         grids = [self._grids(change, step) for change, step in zip(changes, steps)]
-        jumps = [k for k, (up, down) in enumerate(grids)
-                 if not len(up) == len(down) == len(self.grid) or np.abs(up - down).max() > 1e-3]
-        for k in jumps:
-            grids[k] = self.grid, self.grid            # its column is replaced below
         for system, abundance, (first, weights, counts), table in self.parts:
             n = self.grid[first]
             turns = [((up[first] - down[first]) / (2 * step),
@@ -847,9 +839,6 @@ class _Sweep:
                 out += abundance * self._searched(
                     system, changes, steps, [(up[first][again], down[first][again])
                                              for up, down in grids], weights[again], counts[again])
-        for k in jumps:
-            h = steps[k]
-            out[:, k] = (self._anew(changes[k], h) - self._anew(changes[k], -h)) / (2 * h)
         return out
 
     def _moved(self, system, change, h) -> SpinSystem:
@@ -859,27 +848,24 @@ class _Sweep:
         H1 = np.array([_dense(one) for one in system.H1])
         return SpinSystem(_dense(system.H0) + h * d0, H1 + h * d1, H2)
 
-    def _anew(self, change, h) -> np.ndarray:
-        """The spectrum at parameters moved by h times ``change``, with the grid and the merged
-        directions of those parameters."""
-        species = []
-        for system, abundance, *_ in self.parts:
-            moved = self._moved(system, change, h)
-            if hasattr(system, "symmetry"):
-                moved.symmetry = system.symmetry               # tested on the matrices again
-            species.append((moved, abundance))
-        width = {"width_GHz" if self.in_GHz else "width_mT": self.width}
-        return _Sweep(species, self.frequency, self.fields, shape=self.shape, eta=self.eta,
-                      derivative=self.derivative, b1=self.b1, T=self.T, powder=self.powder,
-                      tolerance=self.tolerance, **width).spectrum()
-
     def _grids(self, change, step):
         """The directions at parameters moved by +-step: the grid of a powder turns with the
-        axis of the susceptibility, where the site does not fix that axis."""
+        axis of the susceptibility, where the site does not fix that axis. If it jumps on one
+        side instead (the sign of the axis, another principal axis, half or whole sphere), the
+        turn of the other side counts for both: a difference across the jump would divide the
+        error of the grid by the step. If it jumps on both, the grid is held."""
         if self.powder is None:
             return self.grid, self.grid
-        return [_powder_grid(self._moved(self.parts[0][0], change, h), self.powder, self.b_max,
-                            self.T)[0] for h in (step, -step)]
+        sides = [_powder_grid(self._moved(self.parts[0][0], change, h), self.powder, self.b_max,
+                              self.T)[0] for h in (step, -step)]
+        jumps = [len(one) != len(self.grid) or np.abs(one - self.grid).max() > 1e-3
+                 for one in sides]
+        if any(jumps):
+            smooth = self.grid if all(jumps) else sides[jumps.index(False)]
+            back = 2 * self.grid - smooth
+            back /= np.linalg.norm(back, axis=1, keepdims=True)
+            sides = [back if jump else one for jump, one in zip(jumps, sides)]
+        return sides
 
     def _searched(self, system, changes, steps, directions, weights, counts) -> np.ndarray:
         """Central differences of the spectrum of some directions, searched anew; directions: those
