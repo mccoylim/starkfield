@@ -29,7 +29,9 @@
   once per fit and once per `transition_response`.
 - Point groups can be named 321 or 312, 3m1 or 31m, -3m1 or -31m, which states where x is; `starkfield new` keeps it.
 - Before a fit, `starkfield fit` prints what looks wrong in the data: moment, field, energies, levels far from the free ion,
-  cut-off signals, an axis in nm read as cm^-1. Nothing is changed (`starkfield.check.advice`, `result.advice`).
+  cut-off signals, an axis or line list in another unit (nm read as cm^-1, for one), exchanged columns of M and B, a field
+  in another unit and a chi T that crystal fields do not give the ion. These are questions, and right data are sometimes
+  asked about too; nothing is changed (`starkfield.check.advice`, `result.advice`).
 - Window: a project can be started from a CIF file, published parameters or observed levels; line lists and EPR spectra can be
   imported, fitted and shown; a curve that cannot be drawn no longer stops a report. The shipped recipes for Zeeman lines
   and EPR ask for the unit of the field (`field_unit`) where the column does not state it.
@@ -40,12 +42,9 @@
   limit can be entered; other parameter sets that match the data equally well are listed beside the result.
 - Magnetic fields can be given in kOe and kG.
 - `starkfield fit --explain` (`starkfield.check.explain`) tries the known mistakes of units, columns and amounts after a
-  misfit. It names a change that removes the misfit or most of it, all of them where the data do not decide, and what a
-  time limit left untried. It often misses a wrong ion and exchanged columns of M and B; `docs/tutorial_lab.md` has the
-  counts.
-
-### Fixed
-
+  misfit, and up to four other rare-earth ions, each only with a crystal field that splits its ground multiplet by at most
+  1500 cm^-1. It names the change that removes the misfit or most of it, all of them where the data do not decide, and
+  what a time limit left untried. It can miss a wrong ion and exchanged columns; `docs/tutorial_lab.md` has the counts.
 - Window on Windows: menus and tables no longer start in the small system font, the title bar follows the theme, a long folder
   path no longer pushes text out of the side panel, and a plot keeps its height when its legend needs several rows.
 - `DataFit`: a set with one spare point (e.g. three levels and two parameters) could be left unjudged because of a rounding

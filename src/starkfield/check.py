@@ -1,9 +1,10 @@
 """What looks wrong before a fit, and which known mistake would explain a misfit.
 
 :func:`advice` compares data with what the free ion allows and looks for the traces of damaged
-files: a moment above saturation, a chi T above that of the free ion, a column that does not
-change, a flat top, data that are given twice. It costs nothing, changes nothing and is only a
-suggestion: a set that it names is fitted like any other. It is silent on data that are merely
+files: a moment above saturation, a chi T above that of the free ion or one that only another ion
+has, columns of M and B that look exchanged, a field or an axis in another unit, a column that does
+not change, a flat top, data that are given twice. It costs nothing, changes nothing and is only a
+question: a set that it names is fitted like any other. It is silent on data that are merely
 noisy, so each limit is wide.
 
 :func:`explain` takes a result that misses data and tries the usual mistakes (oersted as tesla,
@@ -30,10 +31,13 @@ from .constants import FIELD_USUAL, K_B, MEV, MU_B
 from .field import unit_factor
 from .fit.datasets import (EPR_GHZ, DataSet, EPRSpectrum, GValues, HeatCapacity, Levels, Lines,
                            Magnetization, NeutronSpectrum, OpticalSpectrum, ResonanceFields,
-                           Susceptibility, _EMU_PER_MOL, _Spectrum)
+                           Susceptibility, _EMU_PER_MOL, _MOLAR, _Spectrum)
 from .fit.result import chi2_text
+from .freeion import free_ion
+from .hamiltonian import Hamiltonian
 from .ion import Ion
 from .optical import from_wavenumber
+from .symmetry import PointGroup
 
 log = logging.getLogger(__name__)
 
@@ -57,6 +61,30 @@ _NEAR_MULTIPLET = 3000.0        # cm^-1 around a free-ion transition where its l
 _AIR = 1.000277                 # refractive index of air, visible to near infrared
 _NM_FLOOR, _NM_ASKED = 800.0, 600.0    # cm^-1 from which an axis may be nm: in advice, in explain
 _NM_SPREAD = 400.0              # cm^-1 about a free-ion transition where its lines are looked for
+_READ_MOST = 45000.0             # cm^-1: no axis or line list is read as an energy above this
+_STEP = 0.05                    # a scatter of the steps below this: the column was set
+_ROUND = 200                    # digits this coarse against its range: B may have been set too
+_SEGMENTS = 3                   # a sweep in up to this many runs of equal steps was set as well
+_BENDS = 1.15                   # M / B at the highest against the lowest fields: the curve bends up
+_SLOPE = 4.0                    # low-field M / B against chi of another set: a factor this large
+#: lowest chi T of a powder at 150, 200 and 300 K as a part of the free-ion value, over random
+#: crystal fields that split the ground multiplet by up to _CF_SPAN (3000 draws for each ion in
+#: twelve point groups; at most 1 above). The largest splitting in the example files is 940 cm^-1.
+_CF_SPAN = 1500.0
+_CHIT_T = (150.0, 200.0, 300.0)
+_CHIT_LOW = {"Ce3+": (0.344, 0.379, 0.450), "Pr3+": (0.238, 0.317, 0.469),
+             "Nd3+": (0.478, 0.533, 0.623), "Gd3+": (1.0, 1.0, 1.0), "Tb3+": (0.474, 0.590, 0.741),
+             "Dy3+": (0.683, 0.752, 0.840), "Ho3+": (0.742, 0.790, 0.857),
+             "Er3+": (0.683, 0.752, 0.840), "Tm3+": (0.472, 0.588, 0.740),
+             "Yb3+": (0.254, 0.303, 0.390)}
+_CHIT_HIGH = 350.0               # no limit is used above this: excited multiplets add to chi T
+_WEISS = 0.02                    # chi T still this much changed at the top: exchange is asked first
+_CHIT_MARGIN = 0.10             # mass, exchange of a few kelvin, mixing of multiplets
+_IONS_ASKED = 4                 # ions that are tried as the right one
+_SCATTER = 0.05                 # a set with errors estimated anew: rms at most this of its largest
+_ABSURD, _KNOWN = 10.0, 0.1     # a size beyond this, or below its inverse, is named for most of a
+#                                 misfit only within this of a factor that a unit or amount gives
+_ANGSTROM_AS_CM = "the energies are wavelengths in angstrom, not cm^-1"
 
 
 # ------------------------------------------------------------------------------ the ion
@@ -120,6 +148,187 @@ def _moment(s: Magnetization, free: _Free) -> list[str]:
                            "dilute crystal with the host's diamagnetism left in; or does this "
                            "direction carry hardly any moment?")
     return out
+
+
+def _stepped(values: np.ndarray) -> bool:
+    """Equal steps (or ratios) in one sweep, or in up to _SEGMENTS runs: a column that was set.
+    Round numbers are no sign of it, for measured values are rounded too."""
+    steps = np.diff(np.unique(values))
+    if len(steps) < 6 or len(steps) + 1 < 0.45 * len(values):    # one value often: nothing to see
+        return False
+    if _uneven(values) < _STEP:
+        return True
+    ends = np.flatnonzero(np.abs(np.diff(steps)) > 1e-3 * np.maximum(steps[1:], steps[:-1])) + 1
+    runs = np.diff([0, *ends, len(steps)])
+    return bool(len(steps) >= 8 and len(runs) <= _SEGMENTS
+                and runs[runs >= 3].sum() >= 0.9 * len(steps))
+
+
+def _set_like(values: np.ndarray) -> bool:
+    """A field column that may have been set: in steps, evenly, or in round numbers."""
+    if len(np.unique(values)) < 0.45 * len(values):
+        return False
+    step = _resolution(values)
+    return (_uneven(values) < _STEP or _stepped(values)
+            or bool(step) and step * _ROUND >= float(np.ptp(values)))
+
+
+def _exchanged_columns(s: Magnetization, free: _Free | None) -> list[str]:
+    """A field sweep whose columns of M and B may be the other way round, seen in the numbers.
+
+    A measured moment does not come in equal steps; a field that was set often does. A paramagnet
+    starts at the origin and mostly bends down (M / B falls), so the exchanged curve bends up.
+    And an ion carries at most g J mu_B. Neither sign is enough alone: a level crossing
+    or a metamagnet bends up, and pulsed fields are uneven. So a field column that was set is never
+    asked about, and two signs are needed."""
+    if s.chi0 or len(s) < 6 or np.ptp(s.T) != 0:
+        return []
+    B, moment = s.B, s.to_data(s.y)
+    if not np.ptp(moment) > 0 or not np.ptp(B) > 0 or _set_like(B):
+        return []
+    used = B != 0
+    order = np.argsort(np.abs(B[used]))
+    a, m = np.abs(B[used])[order], (s.y * np.sign(B))[used][order]
+    third = max(len(a) // 3, 2)
+    low, high = (float(np.median(m[part] / a[part])) for part in (slice(third), slice(-third, None)))
+    bends = len(a) >= 6 and low > 0 and high > _BENDS * low
+    limit = 0.0 if free is None or s.scale else free.moment
+    # within the ground multiplet a lanthanide carries g J (Sm and Eu mix in the next one)
+    if limit and free.ion.l == 3 and not free.name.startswith((*_ACTINIDES, "Sm", "Eu")) \
+            and free.name[-2:] != "2+":
+        limit = free.gJ
+    largest = float(np.abs(s.y).max())
+    above = bool(limit) and largest > _MARGIN * limit
+    evenly = _stepped(moment)
+    if not (evenly and (bends or above) or bends and above):
+        return []
+    found = []
+    if evenly:
+        found.append("the values read as the moment rise in even steps, as a set field does, "
+                     "and those read as the field do not")
+    if bends:
+        found.append("the moment per tesla grows from the lowest fields to the highest (that of a "
+                     "paramagnet mostly falls)")
+    if above:
+        found.append(f"the largest moment, {largest:.3g} mu_B, is above the {limit:.3g} that "
+                     f"{free.name} can carry")
+    return [f"{'; '.join(found)}. Are the columns of M and B exchanged?"]
+
+
+def _small_field(s: Magnetization, free: _Free) -> list[str]:
+    """More moment than the Curie law allows at these fields: chi of one multiplet is at most
+    (g J mu_B)^2 / (k T) (Bogoliubov's inequality), so M is at most that times B."""
+    if s.scale or s.chi0 or not free.moment:
+        return []
+    used = (s.B != 0) & (s.T > 0)
+    if used.sum() < 3 or np.abs(s.y).max() > _MARGIN * free.moment:
+        return []                                       # above saturation is said by _moment
+    bound = free.moment**2 * MU_B / K_B * np.abs(s.B[used]) / s.T[used]
+    signed = (s.y * np.sign(s.B))[used]
+    sigma = s.shape[used] if s.known else 0.0
+    if np.mean(signed - 5 * sigma > _MARGIN * bound) < 0.5:
+        return []
+    return [f"the moment is {float(np.median(signed / bound)):.3g} times the largest that "
+            f"{free.name} can have in fields this small (up to {float(np.abs(s.B).max()):.3g} T). "
+            "Are the numbers of the field in tesla although another unit was declared (mT, Oe, "
+            "kOe), is the moment in another unit, or is the sample magnetically ordered?"]
+
+
+def _slopes(data: list, said: set, free: _Free | None) -> list[str]:
+    """The low-field slope of a magnetisation against the susceptibility of another set."""
+    out = []
+    moment = free.moment if free is not None and free.moment else 10.0      # 10: no 4f ion more
+    chis = [c for c in data if isinstance(c, Susceptibility)
+            and not (c.scale or c.chi0) and abs(c.field) <= 1.0]
+    for s in data:
+        if (not isinstance(s, Magnetization) or s.scale or s.chi0 or s.name in said
+                or np.ptp(s.T) != 0):
+            continue
+        used = np.flatnonzero(s.B != 0)
+        used = used[np.argsort(np.abs(s.B[used]))][:3]
+        if len(used) < 3 or np.abs(s.B[used[-1]]) < 2 * np.abs(s.B[used[0]]):
+            continue
+        slopes = s.y[used] / s.B[used]
+        if not (slopes.min() > 0 and slopes.max() <= 1.2 * slopes.min()) or (
+                s.known and np.any(np.abs(s.y[used]) < 5 * s.shape[used])):
+            continue                                    # not the straight part of the curve
+        T = float(s.T[0])
+        for c in chis:
+            if not (c.T.min() <= T <= c.T.max()) or not np.array_equal(
+                    np.asarray(c.directions), np.asarray(s.directions)):
+                continue
+            if moment * MU_B * abs(c.field) > K_B * T:
+                continue                    # chi was taken at a field at which the ion saturates
+            order = np.argsort(c.T)
+            chi = float(np.interp(T, c.T[order], c.y[order])) / _MOLAR
+            if not chi > 0:
+                continue
+            ratio = float(np.median(slopes)) / chi
+            if not 1 / _SLOPE <= ratio <= _SLOPE:
+                times = f"{ratio:.3g} times" if ratio > 1 else f"1/{1 / ratio:.3g} of"
+                out.append(f"'{s.name}': at its lowest fields the moment per tesla at {T:g} K is "
+                           f"{times} what the susceptibility of '{c.name}' gives there. Is the "
+                           "field or the moment in another unit, or the susceptibility, or is "
+                           "the sample of one of them another?")
+                break
+    return out
+
+
+def _chi_t_ion(s: Susceptibility, free: _Free) -> list[str]:
+    """A question if chi T of a powder at high temperature is further from the free ion than its
+    crystal field can bring it, and another ion would have it."""
+    low = _CHIT_LOW.get(free.name)
+    hot = np.flatnonzero((s.T >= _CHIT_T[0]) & (s.T <= _CHIT_HIGH))
+    if low is None or s.directions is not None or s.scale or s.chi0 or not len(hot):
+        return []
+    hot = hot[np.argsort(s.T[hot])][-max(len(hot) // 3, 1):]
+    T = float(np.median(s.T[hot]))
+    chiT = s.y * s.T
+    value = float(np.median(chiT[hot]))
+    sigma = float(np.median((s.shape * s.T)[hot])) if s.known else 0.0
+    if not np.std(chiT[hot]) <= 0.1 * abs(value):
+        return []                                       # too noisy to say anything
+    # a crystal field takes chi T down on cooling; where it rises instead, exchange (up) or a
+    # diamagnetic host (the other way on warming) is at work and no ion need be asked about
+    half = (s.T > 0.35 * T) & (s.T < 0.65 * T)
+    if half.any() and float(np.median(chiT[half])) > 1.05 * value + 3 * sigma:
+        return []
+    own = _free_curie(free.name)
+    part = float(np.interp(T, _CHIT_T, low))           # above 300 K the limit of 300 K
+    least, most = ((1 - _CHIT_MARGIN) * part * own, (1 + _CHIT_MARGIN) * own)
+    if least - 3 * sigma <= value <= most + 3 * sigma:
+        return []
+    ions = []
+    for name, limits in _CHIT_LOW.items():
+        curie = _free_curie(name)
+        if name != free.name and (1 - _CHIT_MARGIN / 2) * np.interp(T, _CHIT_T, limits) * curie \
+                <= value <= (1 + _CHIT_MARGIN / 2) * curie:
+            ions.append((abs(np.log(value / curie)), f"{name} ({curie:.3g})"))
+    if not ions:
+        return []
+    named = " or ".join(text for _, text in sorted(ions)[:3])
+    # chi T that is still on its way to the free ion at the top, as a Weiss temperature leaves it:
+    # exchange is asked first, and for Gd3+, which no crystal field splits much, always
+    mid = (s.T >= 0.65 * T) & (s.T <= 0.85 * T)
+    change = 1 - float(np.median(chiT[mid])) / value if mid.any() else 0.0
+    exchange = free.name == "Gd3+" or (change if value < own else -change) > (
+        _WEISS + 3 * sigma / abs(value))
+    leaves = f"mostly leaves {part * own:.3g} to {own:.3g}" if part < 1 else f"leaves {own:.3g}"
+    head = (f"chi T is {value:.3g} emu K/mol at {T:.3g} K. A crystal field that splits the ground "
+            f"multiplet by up to {_CF_SPAN:g} cm^-1 {leaves} for {free.name} there. ")
+    if exchange:
+        kind = "antiferromagnetic" if value < own else "ferromagnetic"
+        return [f"{head}Is there {kind} exchange between the ions? Or is the ion {named} instead? "
+                "A wrong amount or unit, an impurity or the diamagnetism of a host left in could "
+                "do the same."]
+    return [f"{head}Is the ion {named} instead? A wrong amount or unit, an impurity, exchange or "
+            "the diamagnetism of a host left in could do the same."]
+
+
+def _free_curie(name: str) -> float:
+    ion = Ion(name, "multiplet")
+    g, J = ion.lande_g(ion.levels[0]), float(ion.levels[0].J)
+    return _CURIE * g * g * J * (J + 1)
 
 
 def _curie(s: Susceptibility, free: _Free) -> list[str]:
@@ -263,35 +472,90 @@ def _multiplets(hamiltonian, params) -> list[tuple[float, str]] | None:
     return [(e - low, label) for e, label in out]
 
 
-def _nm(s: OpticalSpectrum, hamiltonian, params, floor: float) -> str | None:
-    """A question if an axis taken as cm^-1 has no line to expect there, and as wavelengths in nm
-    has one. Not asked where the file states the unit, or of an axis of detunings."""
+#: unit: (what the numbers would be, cm^-1 from the numbers, what to do)
+_READINGS = {
+    "nm": ("wavelengths in nm", lambda v: 1e7 / v, "state that unit"),
+    "angstrom": ("wavelengths in angstrom", lambda v: 1e8 / v, "divide by 10 and state nm"),
+    "cm^-1": ("energies in cm^-1", lambda v: v, "state that unit"),
+    "eV": ("energies in eV", lambda v: v * 1000 * MEV, "multiply by 1000 and state meV"),
+    "meV": ("energies in meV", lambda v: v * MEV, "state that unit"),
+    "THz": ("frequencies in THz", lambda v: v * unit_factor("THz", "cm^-1"), "state that unit"),
+    "GHz": ("frequencies in GHz", lambda v: v * unit_factor("GHz", "cm^-1"), "state that unit"),
+}
+
+
+def _nm(s: OpticalSpectrum | Lines, hamiltonian, params, floor: float) -> str | None:
+    """A question if an axis, or a list of lines, has no line of the free ion to expect in the unit
+    declared, and has one with the numbers read in another. Not asked where the file states the
+    unit, or of an axis of detunings."""
     ion = hamiltonian.ion
-    if s.unit != "cm^-1" or s.unit_stated or f"{s.name}.shift" in s.parameters:
+    listed = isinstance(s, Lines)
+    unit = "cm^-1" if s.unit == "cm-1" else s.unit
+    if getattr(s, "unit_stated", False) or (f"{s.name}.shift" in s.parameters):
         return None
-    low, high = float(s.x.min()), float(s.x.max())
-    if low < (_INSIDE[5] if ion.name.startswith(_ACTINIDES) else floor):
-        return None
+    energies = s.y if listed else s.x                   # cm^-1
+    low, high = float(energies.min()), float(energies.max())
+    wavelengths = unit in ("nm", "nm_air")
+    actinide = ion.name.startswith(_ACTINIDES)
+    if low < (_INSIDE[5] if actinide else 0.0 if wavelengths else floor):
+        return None                                     # lines inside one multiplet lie there
     levels = _multiplets(hamiltonian, params)
-    if levels is None or s.window is not None and not isinstance(s.window, str):
+    window = (s.upper or s.initial) if listed else s.window
+    if levels is None or window is not None and not isinstance(window, str):
         return None
-    start = s.window if s.window is not None else min(levels)[1]
+    start = window if window is not None else min(levels)[1]
     origin = next((e for e, label in levels if label == start), None)
     if origin is None:
         return None
     sign = -1 if s.emission else 1
     ends = [(sign * (e - origin), label) for e, label in levels
             if label != start and sign * (e - origin) > 0]
+    warm = [start] if window is not None or listed and s.T is None else [
+        label for e, label in levels if e <= 3 * K_B * (s.T or 0) + _NEAR_MULTIPLET]
+    all_ends = [sign * (e - first) for first, a in levels if a in warm
+                for e, label in levels if label != a and sign * (e - first) > 0]
 
     def there(a, b):
         return [label for e, label in ends if a - _NM_SPREAD < e < b + _NM_SPREAD]
 
-    if there(low, high) or not (found := there(1e7 / high, 1e7 / low)):
+    if any(low - _NM_SPREAD < e < high + _NM_SPREAD for e in all_ends) or there(low, high):
         return None
-    return (f"the axis runs from {low:.6g} to {high:.6g} cm^-1, where {ion.name} has no line from "
-            f"{start} to another multiplet; as wavelengths in nm it would be {1e7 / high:.0f} to "
-            f"{1e7 / low:.0f} cm^-1, where {start} -> {found[0]} lies. Is the axis in nm? Then "
-            "state that unit.")
+    if unit in ("nm", "nm_air", "THz", "cm^-1"):
+        numbers = from_wavenumber(energies, unit)
+    else:
+        numbers = energies * unit_factor("cm^-1", unit)
+    found = []
+    for name, (words, to_cm, what) in _READINGS.items():
+        # numbers that may be lines inside one multiplet are only ever asked about as nm
+        if name == unit or (name == "nm" and wavelengths) or (
+                name != "nm" and low < _INSIDE[5 if actinide else 3]):
+            continue
+        read = to_cm(np.asarray(numbers, float))
+        a, b = float(read.min()), float(read.max())
+        if a >= floor and b <= _READ_MOST and (lines := there(a, b)):
+            found.append((name, f"as {words} {'they' if listed else 'it'} would be {a:.0f} to "
+                                f"{b:.0f} cm^-1, where {start} -> {lines[0]} lies", what))
+    if not found:
+        return None
+    given = f"{float(np.min(numbers)):.6g} to {float(np.max(numbers)):.6g} {s.unit}"
+    if unit != "cm^-1":
+        given += f" ({low:.6g} to {high:.6g} cm^-1)"
+    names = " or ".join(name for name, _, _ in found)
+    if not listed and any(name == "nm" for name, _, _ in found):
+        ask = f"Is the axis in {names}?"
+    else:
+        ask = f"Are the numbers in {names}?"
+    then = found[0][2]
+    if len(found) > 1:                              # each unit with what to do for it
+        then = "; ".join(f"for {name} {what}" for name, _, what in found)
+    other = ""
+    if window is None:                              # the file does not say where they start
+        other = (" Or do the lines start from an excited multiplet, or need two photons?"
+                 if listed else
+                 " Or does the spectrum start from an excited multiplet, or need two photons?")
+    return (f"the {'lines' if listed else 'axis'} {'run' if listed else 'runs'} from {given}, "
+            f"where {ion.name} has no line from {start} to another multiplet; "
+            f"{'; '.join(text for _, text, _ in found)}. {ask} Then {then}.{other}")
 
 
 def _window(s: OpticalSpectrum, hamiltonian, params) -> list[str]:
@@ -535,6 +799,12 @@ def _splitting(hamiltonian, params) -> list[str]:
               "another unit? They are read as cm^-1 unless a unit is given."]
 
 
+#: words of the questions that do not decide which set the trials of :func:`explain` take first
+_ADDED_QUESTIONS = ("columns of M and B exchanged", "can have in fields this small",
+                    "A crystal field that splits", "at its lowest fields the moment",
+                    "the lines run from")
+
+
 def advice(problem, data=None, params=None) -> list[str]:
     """Sentences about what looks wrong in data or in a problem, before a fit; [] if nothing does.
 
@@ -555,24 +825,30 @@ def advice(problem, data=None, params=None) -> list[str]:
             data = problem.data_sets()
     data = [data] if isinstance(data, DataSet) else list(data or [])
     free = None if hamiltonian is None else _Free(hamiltonian)
-    out = []
+    out, named = [], set()
     for s in data:
         said = _common(s) + _instrument(s)
+        swapped = _exchanged_columns(s, free) if isinstance(s, Magnetization) else []
+        said += swapped
         if free is not None:
             if isinstance(s, Magnetization):
-                said += _moment(s, free)
+                said += _moment(s, free) + ([] if swapped else _small_field(s, free))
             elif isinstance(s, Susceptibility):
-                said += _curie(s, free) + _quantity(s, free)
+                said += _curie(s, free) + _quantity(s, free) + _chi_t_ion(s, free)
             elif isinstance(s, GValues):
                 said += _g(s, hamiltonian.ion)
             elif isinstance(s, Levels):
                 said += _levels(s, hamiltonian, params)
             elif isinstance(s, OpticalSpectrum):
                 said += _window(s, hamiltonian, params)
+            elif isinstance(s, Lines) and (text := _nm(s, hamiltonian, params, _NM_FLOOR)):
+                said.append(text)
         if isinstance(s, HeatCapacity):
             said += _capacity(s)
         out += [f"'{s.name}': {t}" for t in said]
-    out += _twice(data)
+        if said:
+            named.add(s.name)
+    out += _slopes(data, named, free) + _twice(data)
     if hamiltonian is not None and params:
         try:
             out += _splitting(hamiltonian, params)
@@ -602,8 +878,9 @@ _CAUSES = ("Possible causes, in this order: a wrong amount (mass, molar mass, io
            "unit), another ion or an impurity, the unit, or exchange between the ions.")
 _CANNOT = ("These trials cannot recognise a small impurity, exchange between the ions, two sites, "
            "an offset common to all energies, a wrong point group, axis or temperature, or a "
-           "powder taken for a crystal, and they often miss a wrong ion and exchanged columns of "
-           "M and B.")
+           "powder taken for a crystal. A wrong ion is looked for among rare-earth ions only, "
+           "at most four and with susceptibility or magnetisation data; it and exchanged columns "
+           "of M and B can be missed.")
 _NONE = "No single mistake that was tried explains the misfit."
 _UNFINISHED = ("The time limit ended the fit before a minimum was reached, so no cause was looked "
                "for. Finish the fit first (give a larger max_seconds).")
@@ -657,8 +934,9 @@ def _exchanged(s: Magnetization) -> Magnetization:
     moment = s.B / per
     new = _scaled(s)
     new.B, new.y = s.to_data(s.y), moment
-    new.shape = s.shape * (np.std(moment) / np.std(s.y))
     new.axis = new.B
+    # the errors given belonged to the column that was read as the moment: estimated anew
+    new.known, new.shape = False, s.factor.copy()
     return new
 
 
@@ -733,7 +1011,8 @@ def _optical_units(s: OpticalSpectrum) -> list:
                 ("the energies were taken from vacuum wavelengths with an air correction",
                  by(_AIR)),
                 ("the energies are in meV, not cm^-1", by(MEV)),
-                ("the energies are wavelengths in nm, not cm^-1", lambda: _inverted(s))]
+                ("the energies are wavelengths in nm, not cm^-1", lambda: _inverted(s)),
+                (_ANGSTROM_AS_CM, lambda: _stretched(_inverted(s), 10.0))]
     if s.unit in ("nm", "nm_air"):
         air = (("the wavelengths are in air, not in vacuum (say the unit nm_air)", by(1 / _AIR))
                if s.unit == "nm" else
@@ -821,17 +1100,30 @@ def _left(s: DataSet, chi2: float, sigma: float) -> float:
     return chi2 if s.known else sigma / (float(np.std(s.to_data(s.y))) or 1.0)
 
 
-def _trial(result, sets: list, n_starts: int, starts: list = ()):
+def _scatter(s: DataSet, chi2: float, sigma: float) -> float:
+    """The rms of the residual of a set as a part of its largest value."""
+    rms = float(np.sqrt(chi2 / len(s)) * sigma * np.median(s.shape))
+    return rms / (float(np.abs(s.y).max()) or 1.0)
+
+
+def _trial(result, sets: list, n_starts: int, starts: list = (), *, other: tuple = None,
+           wide: bool = False, lost: set = frozenset(), physical=None):
     """The search of a fit with ``sets`` as the data, without errors and rivals:
     (no set is missed, {set: _left}, {set: fitted size}, cost, {set: (least, largest size)},
     {name: value}). cost: -2 ln of the likelihood up to a constant. The sizes range over the
-    solutions that are within _LIMIT of the best. starts: {name: value} of other trials."""
+    solutions that are within _LIMIT of the best. starts: {name: value} of other trials.
+    other: (Hamiltonian, arguments of DataFit) of another ion. wide: a screen of its own, four
+    times as wide, beside the solution of the result. lost: sets whose given errors the trial
+    could not keep; their _left is :func:`_scatter`, and they count in the cost as fitted within
+    their noise. physical: (values, names of those at a bound) -> bool; ValueError is raised if
+    it does not hold for the best solution."""
     from .fit._core import _collect
     from .fit.data import DataFit, _on_all_points, _reduced_problem
 
     old = result.problem
     sets = [copy.copy(s) for s in sets]     # their powder grids settle anew: not the caller's
-    fit = DataFit(old.hamiltonian, sets, **old.made)
+    hamiltonian, made = (old.hamiltonian, old.made) if other is None else other
+    fit = DataFit(hamiltonian, sets, **made)
     for s in sets:
         if hasattr(s, "floor"):
             s._grid, s.floor, s.rough = None, (0, 0), False
@@ -842,8 +1134,9 @@ def _trial(result, sets: list, n_starts: int, starts: list = ()):
                        on.lo, on.hi)
 
     work = _reduced_problem(problem)
-    points = fit._starts(work, point(problem, result.values)[:len(work.names)]
-                         if work is problem else point(work, result.values), 0, n_starts, 128)
+    x0 = (point(problem, result.values)[:len(work.names)]
+          if work is problem else point(work, result.values))
+    points = fit._starts(work, x0, 0, n_starts, 512 if wide else 128)
     if starts:
         points = np.vstack([*(point(work, v) for v in starts), points])
     found = fit._reweight(work, _collect(work, points, "multistart", None))
@@ -859,12 +1152,20 @@ def _trial(result, sets: list, n_starts: int, starts: list = ()):
         return out
 
     x, match = found.best.x, found.best.match
+    if physical is not None:
+        stuck = [n for n, v, a, b in zip(problem.names, x, problem.lo, problem.hi)
+                 if min(v - a, b - v) <= 1e-3 * (b - a)]
+        if not physical(dict(zip(problem.names, x)), stuck):
+            raise ValueError("fits only with a crystal field that no crystal has")
     good = not problem.misfit(x, match) and all(
         part >= 0.5 for part in problem.explained(x, match).values())
     residual, left, cost = problem.residual(x, match), {}, 0.0
     for s, part in zip(problem.data, problem.slices().values()):
         r = residual[part][:len(s)]
         chi2, scale = float(r @ r), float(problem.scales[s.name])
+        if s.name in lost:
+            left[s.name], cost = _scatter(s, chi2, scale), cost + len(s)
+            continue
         left[s.name] = _left(s, chi2, scale)
         cost += chi2 if s.known else len(s) * float(np.log(max(scale**2 * chi2 / len(s), 1e-300)))
     sizes = sizes_at(x)
@@ -892,6 +1193,84 @@ class _Cause:
     rough: bool = False         # the range of the sizes was not looked for
     most: list = field(default_factory=list)        # sets of which most of the misfit goes, not
     #                                                 all; empty: no set is missed with it
+    ion: tuple | None = None                        # (the ion that fits, the one given)
+    span: float = 0.0           # cm^-1: by which its crystal field splits the ground multiplet
+
+
+def _ion_candidates(data: list, free: _Free) -> list[str]:
+    """Up to _IONS_ASKED rare-earth ions that the sizes of the data allow, the likeliest first:
+    by chi T of a powder at high temperature and by the largest moment, the neighbours of the
+    given ion in the list among them."""
+    listed = [n for n in _CHIT_LOW]                 # in the order of the periodic table
+    chi = [s for s in data if isinstance(s, Susceptibility) and not (s.scale or s.chi0)]
+    mags = [s for s in data if isinstance(s, Magnetization) and not (s.scale or s.chi0)]
+    if not (chi or mags):
+        return []
+    largest = max((float(np.abs(s.y).max()) for s in mags), default=0.0)
+    scores = {}
+    for i, name in enumerate(listed):
+        if name == free.name:
+            continue
+        ion = Ion(name, "multiplet")
+        g, J = ion.lande_g(ion.levels[0]), float(ion.levels[0].J)
+        moment, curie = g * J, _free_curie(name)
+        if largest > (1 + _CHIT_MARGIN) * moment:
+            continue
+        misses, powder = [], False
+        for s in chi:
+            hot = np.flatnonzero((s.T >= _CHIT_T[0]) & (s.T <= _CHIT_HIGH))
+            if not len(hot):
+                continue
+            hot = hot[np.argsort(s.T[hot])][-max(len(hot) // 3, 1):]
+            value, T = float(np.median((s.y * s.T)[hot])), float(np.median(s.T[hot]))
+            if s.directions is not None:
+                if value > (1 + _CHIT_MARGIN) * max(_EASY * (g * J) ** 2, curie):
+                    misses.append(np.inf)
+                continue
+            least = float(np.interp(T, _CHIT_T, _CHIT_LOW[name]))
+            powder = True
+            misses.append(abs(np.log(value / curie)) if value > 0 and (
+                (1 - _CHIT_MARGIN) * least * curie <= value <= (1 + _CHIT_MARGIN) * curie)
+                else np.inf)
+        if np.inf in misses:
+            continue
+        if not powder:                              # the saturation alone
+            misses = [abs(np.log(moment / largest)) if largest > 0 else 0.0]
+        scores[name] = (max(misses), i)
+    near = [name for name in scores if free.name in listed
+            and abs(listed.index(name) - listed.index(free.name)) == 1]
+    chosen = near + [n for n in sorted(scores, key=scores.get) if n not in near]
+    return sorted(chosen[:_IONS_ASKED], key=scores.get)
+
+
+def _other_hamiltonian(old, name: str) -> tuple:
+    """(Hamiltonian, arguments of DataFit) with another ion on the same site: its crystal field
+    wholly free, its free ion from the tables where the basis needs one."""
+    h = old.hamiltonian
+    ion = Ion(name, h.ion.basis)
+    group = h.group or PointGroup("C1")
+    J = float(ion.levels[0].J) if ion.basis == "multiplet" else float(2 * ion.l)
+    other = [n for n in old.made["free"] if not n.startswith("B")]
+    made = {"params": {} if ion.basis == "multiplet" else free_ion(name),
+            "free": [*group.free_parameters(min(2 * ion.l, int(2 * J))), *other],
+            "bounds": {n: v for n, v in old.made["bounds"].items() if "." in n},
+            "k": old.made["k"]}
+    return Hamiltonian(ion, h.group, truncate=h.truncate), made
+
+
+def _crystal_span(hamiltonian, made: dict, values: dict) -> float:
+    """cm^-1 by which the fitted crystal field of a trial splits the ground multiplet."""
+    params = {**made["params"],
+              **{n: v for n, v in values.items() if n in made["free"] and "." not in n}}
+    return float(np.ptp(hamiltonian.solve(params).multiplets()[0].energies))
+
+
+def _crystal_ok(hamiltonian, made: dict, values: dict, stuck: list) -> bool:
+    """A crystal field that a crystal can have: it splits the ground multiplet by at most
+    _CF_SPAN, and none of its parameters ended at a bound (stuck: the names of those that did)."""
+    span = _crystal_span(hamiltonian, made, values)
+    return span <= _CF_SPAN and (span < 1 or not any(
+        n.startswith("B") and "." not in n for n in stuck))
 
 
 class _Search:
@@ -908,6 +1287,9 @@ class _Search:
         self.starts = []                        # solutions of the trials that repaired
         self.untried = None                     # trials that the time limit left
         self.withheld = False                   # a unit of the field repairs, but is not named
+        # sets whose columns advice asked about: the exchange is tried first, else after the sizes
+        self.swapped = {t.split("'")[1] for t in problem.checked
+                        if t.startswith("'") and "columns of M and B exchanged" in t}
 
     def removes_most(self, must: list, left: dict) -> bool:
         """Whether most of the misfit of each set of ``must`` is gone and no set is worse."""
@@ -926,18 +1308,32 @@ class _Search:
         were missed come at least twice as close; also, marked by ``most``, if a set is still
         missed but most of the misfit of those is gone and no set is worse; else None."""
         sets = [new.get(s.name, s) for s in self.data]
+        exchange = bool(unit) and "columns of M and B" in unit
+        lost = {s.name for s in self.data if s.known and not new.get(s.name, s).known}
         try:
-            good, left, sizes, cost, spread, values = _trial(self.result, sets,
-                                                             n_starts or self.n_starts,
-                                                             self.starts)
+            good, left, sizes, cost, spread, values = _trial(
+                self.result, sets, n_starts or (2 if exchange else 1) * self.n_starts,
+                self.starts, **({"wide": True} if exchange else {}),
+                **({"lost": lost} if lost else {}))
         except (ValueError, KeyError, ZeroDivisionError, np.linalg.LinAlgError) as error:
             log.info("trial on %s: %s", ", ".join(new), error)
             return None
         # a change of a set that is not missed must still bring the missed ones closer
         must = [n for n in new if n in self.missed] or self.missed
-        full = good and not any(left[n] > _GONE * self.old[n] for n in must)
-        if not full and (good or not self.removes_most(must, left)):
+
+        def closer(name):
+            if name not in lost:
+                return left[name] <= _GONE * self.old[name]
+            s = next(s for s in self.data if s.name == name)
+            before = _scatter(s, self.result.sets[name][0], self.result.sigmas[name][0])
+            return left[name] <= min(_GONE * before, _SCATTER)
+
+        full = good and all(closer(n) for n in must)
+        # where the errors had to be estimated, how much of the misfit goes cannot be told
+        if not full and (good or lost or not self.removes_most(must, left)):
             return None
+        if lost:
+            unit += ", with the errors of that set estimated anew"
         if full:
             self.starts.append(values)
         for s in self.data:                 # data put in other units: their density changes
@@ -956,6 +1352,27 @@ class _Search:
         return _Cause(cost, list(new), unit, off, {n: spread[n] for n in off},
                       most=[] if full else must)
 
+    def ion_repairs(self, name: str) -> _Cause | None:
+        """:meth:`repairs` for another ion with all the data as they are. Only with a crystal field
+        that a crystal can have: a free one can bend another ion to the data."""
+        old = self.result.problem
+        try:
+            hamiltonian, made = _other_hamiltonian(old, name)
+            good, left, _, cost, _, values = _trial(
+                self.result, self.data, self.n_starts, self.starts, other=(hamiltonian, made),
+                physical=lambda values, stuck: _crystal_ok(hamiltonian, made, values, stuck))
+            span = _crystal_span(hamiltonian, made, values)
+        except (ValueError, KeyError, ZeroDivisionError, np.linalg.LinAlgError) as error:
+            log.info("trial of %s: %s", name, error)
+            return None
+        full = good and all(left[n] <= _GONE * self.old[n] for n in self.missed)
+        if not full and (good or not self.removes_most(self.missed, left)):
+            return None
+        if full:
+            self.starts.append(values)
+        return _Cause(cost, list(self.missed), None, most=[] if full else list(self.missed),
+                      ion=(name, old.hamiltonian.ion.name), span=span)
+
     def candidates(self, sets: list) -> list:
         """(text, {name: set}) of the mistakes of units that all of ``sets`` can share, the
         likeliest first; those that make their sizes less likely are left out."""
@@ -967,9 +1384,10 @@ class _Search:
                        for n in new.values()):
                 continue
             after = sum(_score(n, self.free) for n in new.values())
-            if after <= before + 0.1:
-                out.append((after, len(out), trials[0][0], new))
-        return [(text, new) for _, _, text, new in sorted(out, key=lambda c: c[:2])]
+            asked = "columns of M and B" in trials[0][0] and set(new) <= self.swapped
+            if after <= before + 0.1 or asked:
+                out.append((not asked, after, len(out), trials[0][0], new))
+        return [(text, new) for *_, text, new in sorted(out, key=lambda c: c[:3])]
 
     def trials(self, first: list) -> list:
         """(what would be wrong with a unit or None for a size, {name: set}), in the order in
@@ -993,7 +1411,23 @@ class _Search:
             sizes.append({s.name: _free_scale(s) for s in bulk})
         sizes += [{s.name: _free_scale(s)} for s in missed
                   if isinstance(s, (*_BULK, NeutronSpectrum)) and not s.scale]
-        return out + [(None, new) for new in sizes]
+        # another ion, after the sizes: none is named where a size was not tried
+        ions = []
+        if any(isinstance(s, (Magnetization, Susceptibility)) for s in missed):
+            ions = [(f"ion:{name}", {s.name: s for s in missed})
+                    for name in _ion_candidates(self.data, self.free)]
+
+        def place(trial):
+            """0: exchanged columns that advice asked about, before all; 1: a unit; 3: angstrom
+            typed as cm^-1, and 4: exchanged columns not asked about, both after the sizes (2),
+            since they are slow or rarely the cause."""
+            text, new = trial
+            if "columns of M and B" in text:
+                return 0 if set(new) <= self.swapped else 4
+            return 3 if text == _ANGSTROM_AS_CM else 1
+
+        trials = out + [(None, new) for new in sizes]
+        return sorted(trials, key=lambda t: 2 if t[0] is None else place(t)) + ions
 
     def held(self, name: str, factor: float, free: list) -> _Cause | None:
         """The cause, if the fit is repaired with the values of ``name`` taken as ``factor`` times
@@ -1045,8 +1479,10 @@ class _Search:
         self.untried = trials
         try:
             for unit, new in trials:
-                if (cause := self.repairs(new, unit)) is not None:
-                    cause.rough = unit is None
+                cause = (self.ion_repairs(unit[4:]) if unit and unit.startswith("ion:")
+                         else self.repairs(new, unit))
+                if cause is not None:
+                    cause.rough = unit is None and not cause.ion
                     found.append(cause)
                 tried += 1
                 self.untried = trials[tried:]
@@ -1058,12 +1494,13 @@ class _Search:
                     if (cause := self.repairs(new, unit, 6 * self.n_starts)) is not None:
                         found.append(cause)
             for cause in _undecided([c for c in found if not c.most]):
-                if cause.unit is None:
+                if cause.unit is None and not cause.ion:
                     self.measure(cause, found)
                     cause.rough = False
         finally:
             # causes of most of the misfit count only if none repairs the fit
-            chosen = [c for c in found if not c.most] or _one_change(found)
+            chosen = [c for c in found if not c.most] or _one_change(
+                [c for c in found if not _absurd(c, self.data)])
             # a unit of the field is named only when every other one has been tried
             if any(u and u.startswith("the field is") for u, _ in trials[tried:]):
                 kept = [c for c in chosen
@@ -1078,7 +1515,9 @@ class _Search:
             out = [f"Not every known mistake was tried within {seconds:g} s."]
             left = {}
             for unit, new in self.untried or ():
-                left.setdefault(_named(new), []).append(unit or "the size of the values")
+                what = (f"the ion is {unit[4:]}" if unit and unit.startswith("ion:")
+                        else unit or "the size of the values")
+                left.setdefault(_named(new), []).append(what)
             out += [f"Left untried for {names}: {'; '.join(what)}." for names, what in left.items()]
         else:
             out = [f"Every known mistake was tried, but the {seconds:g} s ran out before the "
@@ -1088,6 +1527,21 @@ class _Search:
             out.append("A unit of the field that was tried removes the misfit, but it is not "
                        "named before every other one has been tried: allow more time.")
         return out
+
+
+def _absurd(cause: _Cause, data: list) -> bool:
+    """A size of more than _ABSURD times, or below its inverse, that takes away only most of a
+    misfit and is none that a wrong unit or amount gives: no hint that anyone can use."""
+    if not cause.most or cause.unit or cause.ion:
+        return False
+    by_name = {s.name: s for s in data}
+    for name, size in cause.sizes.items():
+        if 1 / _ABSURD <= abs(size) <= _ABSURD:
+            continue
+        table = next((t for kind, t in _FACTORS.items() if isinstance(by_name[name], kind)), ())
+        if not any(abs(abs(size) / factor - 1) <= _KNOWN for factor, _ in table):
+            return True
+    return False
 
 
 def _one_change(causes: list) -> list:
@@ -1105,13 +1559,14 @@ def _undecided(found: list) -> list:
     found = sorted(found, key=lambda c: c.cost)
     out = []
     for c in (c for c in found if c.cost <= found[0].cost + _LIMIT):
-        if c.unit is None:
+        if c.unit is None and not c.ion:
             # one more set left free must improve chi2 by more than noise does
-            if any(o.unit is None and set(o.sizes) < set(c.sizes) and o.cost <= c.cost + 9
-                   for o in found):
+            if any(o.unit is None and not o.ion and set(o.sizes) < set(c.sizes)
+                   and o.cost <= c.cost + 9 for o in found):
                 continue
             # the same sets with ranges that meet are one cause
-            if same := next((o for o in out if o.unit is None and set(o.sizes) == set(c.sizes)
+            if same := next((o for o in out if o.unit is None and not o.ion
+                             and set(o.sizes) == set(c.sizes)
                              and all(_meet(o, c, n) for n in o.sizes)), None):
                 for n in same.sizes:
                     (a, b), (low, high) = _range(same, n), _range(c, n)
@@ -1166,6 +1621,11 @@ def _alike(cause: _Cause) -> float | None:
 
 def _phrase(cause: _Cause) -> str:
     """One cause, as part of a sentence with several."""
+    if cause.ion:
+        split = (f" (the ground multiplet split by {cause.span:.0f} cm^-1)" if cause.span >= 1
+                 else "")
+        return (f"the ion is {cause.ion[0]}, not {cause.ion[1]}, with its crystal field fitted "
+                f"freely{split}")
     if cause.unit:
         return f"{cause.unit} (in {_named(cause.names)})"
     if not cause.sizes:
@@ -1198,6 +1658,8 @@ def _cause_texts(causes: list, data: list, stopped: bool) -> list[str]:
                 + (f" {_CAUSES}" if sized else "") + factors]
     cause = causes[0]
     head = f"{so_far}{'t' if so_far else 'T'}he misfit"
+    if cause.ion:
+        return [f"{head} goes away if {_phrase(cause)}. Check this; the data were not changed."]
     if cause.unit:
         where = (f" goes away if, in {_named(cause.names)}, {cause.unit}" if len(cause.names) > 1
                  else f" of {_named(cause.names)} goes away if {cause.unit}")
@@ -1321,6 +1783,14 @@ def explain(result, *, max_seconds: float = 120.0, n_starts: int = 4) -> list[st
     between them. After ``max_seconds`` the trials end, and those left are listed. Without a
     misfit no search is made, nor for a fit that the time limit stopped. Nothing is changed: the
     sentences say what to check.
+
+    With a misfit of a susceptibility or a magnetisation, other rare-earth ions are tried too: at
+    most four, chosen by chi T at high temperature and the largest moment, the neighbours in the
+    list first, each with the same point group and a crystal field fitted freely. Exchanged columns
+    of M and B are searched from more starts, with the errors of that set estimated anew (the
+    given ones belong to the other column): first of all where `advice` asked about the columns, and
+    else after the sizes, in what time is left. A size of more than 10 times (or below a tenth) that
+    would take away only most of a misfit, and is no factor of a unit or an amount, is not named.
     """
     from .fit._core import OutOfTime, time_limit
     from .fit.data import DataResult
@@ -1353,7 +1823,9 @@ def explain(result, *, max_seconds: float = 120.0, n_starts: int = 4) -> list[st
     if getattr(problem, "made", None) is not None:
         try:
             with time_limit(max_seconds):
-                named = [t.split("'")[1] for t in problem.checked if t.startswith("'")]
+                # these questions say little about the cause of a misfit: they move no set forward
+                named = [t.split("'")[1] for t in problem.checked
+                         if t.startswith("'") and not any(q in t for q in _ADDED_QUESTIONS)]
                 search = _Search(result, missed, n_starts)
                 search.causes(named, causes)
         except OutOfTime:
@@ -1365,6 +1837,8 @@ def explain(result, *, max_seconds: float = 120.0, n_starts: int = 4) -> list[st
     named_nm = [c for c in causes if "wavelengths in nm" in c]   # not asked a second time
     nm = [t for t in nm if not any(f"'{t.split(chr(39))[1]}'" in c for c in named_nm)]
     # a size or unit that fits without changing the ion comes before the question of the ion
+    if any("the ion is " in c and "fitted freely" in c for c in causes):
+        ions = []                                           # the question has its answer
     out += causes + ions + nm
     out.append(_CANNOT)
     return out

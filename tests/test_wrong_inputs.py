@@ -19,7 +19,7 @@ from starkfield.field import convert
 from starkfield.fit import datasets as ds
 from starkfield.fit.data import DataFit
 from starkfield.io import parse_problem
-from starkfield.magnetism import powder_magnetization, susceptibility
+from starkfield.magnetism import magnetization, powder_magnetization, susceptibility
 from starkfield.neutron import Neutron
 from starkfield.recipe import Recipe
 
@@ -614,10 +614,11 @@ def test_every_trial_applies_its_factor():
     for (_, make), factor in zip(check._units(levels), (MEV, K_B), strict=True):
         np.testing.assert_allclose(make().y, levels.y * factor)
     spectrum = ds.OpticalSpectrum(t + 10000, y, 10.0, 0.01)
-    *scaled, inverted = check._units(spectrum)
+    *scaled, inverted, angstrom = check._units(spectrum)
     for (_, make), factor in zip(scaled, (1 / 1.000277, 1.000277, MEV), strict=True):
         np.testing.assert_allclose(make().x, spectrum.x * factor)
     np.testing.assert_allclose(np.sort(inverted[1]().x), np.sort(1e7 / spectrum.x))
+    np.testing.assert_allclose(np.sort(angstrom[1]().x), np.sort(1e8 / spectrum.x))
     emu = 5584.94
     for kind, factors in ((ds.Magnetization, (emu, 1 / emu, 1e3, 1e-3, 2, 0.5)),
                           (ds.Susceptibility, (4e-6 * np.pi, 1 / (4e-6 * np.pi), 4 * np.pi,
@@ -1505,3 +1506,402 @@ def test_a_cause_of_most_of_the_misfit_gets_no_further_search(bulk, monkeypatch)
         assert [c[1] for c in calls] == [0, 0], calls      # no wider search, no range
         assert "removes most of the misfit" in out[1]
     assert "about 2 times" in out[1]                        # a size without its range
+
+
+# ------------------------------------------------------------ version 1.3: what still went unnamed
+
+YB_B = np.linspace(0.5, 7.0, 14)
+TM = Hamiltonian(Ion("Tm3+", "multiplet"), PointGroup("D2d"))
+DY = Hamiltonian(Ion("Dy3+", "multiplet"), PointGroup("D2d"))
+DY_P = {"B20": 120.0, "B40": -60.0, "B44": 40.0, "B60": 10.0, "B64": -20.0}
+
+
+def yb_moments(b=YB_B):
+    return np.array([powder_magnetization(YB, P, 2.0, v) for v in b])
+
+
+def asked(data, problem=YB, words="columns of M and B exchanged"):
+    return any(words in t for t in advice(problem, data, P))
+
+
+def test_exchanged_columns_of_m_and_b_are_asked_about_before_the_fit():
+    M = yb_moments()
+    swapped = ds.Magnetization(M, YB_B, 2.0, 0.02, name="mh")      # B := moments, M := fields
+    says(swapped, "rise in even steps", "grows from the lowest fields",
+         "Are the columns of M and B exchanged?")
+    assert asked(ds.Magnetization(M + 1e-3 * np.random.default_rng(4).normal(size=14),
+                                  YB_B + 2e-3 * np.random.default_rng(5).normal(size=14), 2.0,
+                                  0.02, name="mh"))           # a field read back, not exactly set
+    assert not asked(ds.Magnetization(YB_B, M, 2.0, 0.02))      # the right way round
+
+
+def test_one_sign_is_not_enough_to_ask_about_exchanged_columns():
+    b = np.sort(np.random.default_rng(6).uniform(0.3, 9.0, 40))     # a pulsed field
+    assert not asked(ds.Magnetization(b, yb_moments(b), 2.0, 0.01))
+    # a metamagnet along a set field: it bends up and is nothing else
+    meta = 0.05 * YB_B + 1.5 * (1 + np.tanh(3 * (YB_B - 4.0)))
+    assert not asked(ds.Magnetization(YB_B, meta, 2.0, 0.01))
+    # the same, along an uneven field: still one sign
+    assert not asked(ds.Magnetization(b, 0.05 * b + 1.5 * (1 + np.tanh(3 * (b - 4.0))), 2.0, 0.01))
+    # an evenly set column alone, on a straight line: not asked
+    assert not asked(ds.Magnetization(0.2 * YB_B + 0.01 * np.random.default_rng(7).normal(size=14),
+                                      0.3 * YB_B, 2.0, 0.01))
+    # several temperatures: not a field sweep
+    assert not asked(ds.Magnetization(yb_moments(), YB_B, np.linspace(2, 10, 14), 0.02))
+
+
+def test_a_field_read_a_thousand_times_too_small_is_asked_about():
+    M = yb_moments()
+    says(ds.Magnetization(1e-3 * YB_B, M, 2.0, 0.004, name="mh"), "fields this small",
+         "another unit was declared")
+    silent(ds.Magnetization(YB_B, M, 2.0, 0.004, name="mh"))
+    # a moment that the Curie law allows at low fields is silent
+    silent(ds.Magnetization(1e-3 * YB_B, 1e-3 * M, 2.0, 1e-6, name="mh"))
+
+
+def test_the_low_field_slope_is_compared_with_the_susceptibility():
+    t = np.linspace(2.0, 300.0, 40)
+    chi = np.trace(susceptibility(YB, P, t), axis1=1, axis2=2) / 3
+    b = np.linspace(0.5, 7.0, 14)
+    warm = np.array([powder_magnetization(YB, P, 20.0, v) for v in b])      # straight at 20 K
+    both = [ds.Magnetization(b, warm, 20.0, 1e-4, name="mh"),
+            ds.Susceptibility(t, chi, 1e-3 * chi, name="chi")]
+    silent(both)
+    both[0] = ds.Magnetization(10 * b, warm, 20.0, 1e-4, name="mh")            # kOe read as T
+    says(both, "lowest fields", "1/10", "susceptibility of 'chi'")
+    # along another direction the two cannot be compared
+    silent([ds.Magnetization(10 * b, warm, 20.0, 1e-4, name="mh", direction="z"), both[1]])
+
+
+def test_chi_t_far_from_the_free_ion_asks_about_the_ion():
+    t = np.linspace(4.0, 300.0, 30)
+    chi = np.trace(susceptibility(DY, DY_P, t), axis1=1, axis2=2) / 3
+    said = advice(TM, ds.Susceptibility(t, chi, 0.005 * chi, name="chi"), {})
+    assert any("Is the ion Dy3+ (14.2) or Ho3+" in s or "Is the ion Ho3+ (14.1) or Dy3+" in s
+               for s in said), said
+    assert not advice(DY, ds.Susceptibility(t, chi, 0.005 * chi), {})
+    # one direction of a crystal can have any chi T: no question
+    z = susceptibility(DY, DY_P, t)[:, 2, 2]
+    assert not any("instead" in s for s in
+                   advice(TM, ds.Susceptibility(t, z, 0.005 * z, direction="z"), {}))
+
+
+@pytest.mark.parametrize("name", ["Ce3+", "Nd3+", "Tb3+", "Er3+", "Yb3+"])
+def test_no_crystal_field_takes_chi_t_below_the_table(name):
+    ion = Ion(name, "multiplet")
+    rng = np.random.default_rng(12345)
+    free = check._free_curie(name)
+    for i in range(150):
+        group = PointGroup(["C1", "C2v", "D3d", "D4h"][i % 4])
+        h = Hamiltonian(ion, group)
+        names = group.free_parameters(min(6, int(2 * float(ion.levels[0].J))))
+        p = dict(zip(names, rng.normal(size=len(names)) * 100, strict=True))
+        span = np.ptp(h.solve(p).energies)
+        p = {k: v * check._CF_SPAN * rng.uniform(0.3, 1.0) / span for k, v in p.items()}
+        chi = susceptibility(h, p, np.array(check._CHIT_T))
+        ratio = np.trace(chi, axis1=1, axis2=2) / 3 * np.array(check._CHIT_T) / free
+        assert np.all(ratio >= (1 - 0.02) * np.array(check._CHIT_LOW[name])), (name, i, ratio)
+        assert np.all(ratio <= 1.01)
+
+
+def test_an_axis_in_angstrom_or_mev_is_asked_about():
+    says(line_at(9800.0), "wavelengths in angstrom", "Are the numbers in angstrom?",
+         "divide by 10 and state nm")
+    says(line_at(10300.0, unit="meV"), "Are the numbers in cm^-1?", "from")
+    lines = ds.Lines([9700.0, 9800.0], 1.0, name="lines")         # nm typed as cm^-1
+    out = advice(YB, lines, P)
+    assert any("the lines run from" in t and "nm" in t for t in out), out
+    silent(ds.Lines([10250.0, 10300.0], 1.0, name="lines"))
+
+
+def test_exchanged_columns_with_given_errors_are_named_after_the_misfit():
+    rng = np.random.default_rng(3)
+    M = yb_moments() + 0.004 * rng.normal(size=14)
+    chi = np.trace(susceptibility(YB, P, T), axis1=1, axis2=2) / 3
+    result = fit([ds.Magnetization(M, YB_B, 2.0, 0.02, name="mh"),
+                  ds.Susceptibility(T, chi * (1 + 0.003 * rng.normal(size=16)), 0.003 * chi,
+                                    name="chi")], start=False)
+    assert "mh" in result.misfit
+    out = explain(result, max_seconds=300)
+    assert any("columns of M and B are exchanged" in t and "estimated anew" in t
+               for t in out), out
+
+
+def test_another_ion_that_removes_the_misfit_is_named():
+    t = np.linspace(2.0, 300.0, 30)
+    b = np.linspace(0.5, 7.0, 14)
+    rng = np.random.default_rng(8)
+    chi = np.trace(susceptibility(DY, DY_P, t), axis1=1, axis2=2) / 3
+    M = magnetization(DY, DY_P, 2.0, b[:, None] * np.array([0.0, 0.0, 1.0]))[:, 2]      # a crystal
+    sets = [ds.Magnetization(b, M + 0.02 * rng.normal(size=14), 2.0, 0.02, name="mh", direction="z"),
+            ds.Susceptibility(t, chi * (1 + 0.005 * rng.normal(size=30)), 0.005 * chi,
+                              name="chi")]
+    model = DataFit(TM, sets, free=list(PointGroup("D2d").free_parameters(6)))
+    result = model.fit(method="lm", start={n: 100.0 for n in model.names})     # quick: misses
+    assert result.misfit
+    search = check._Search(result, list(result.misfit), 2)
+    assert "ion:Dy3+" in [unit for unit, _ in search.trials([])]     # it is among the trials
+    cause = search.ion_repairs("Dy3+")
+    assert cause is not None and not cause.most
+    out = check._cause_texts([cause], result.problem.data, False)
+    assert any("the ion is Dy3+, not Tm3+" in c and "fitted freely" in c for c in out), out
+
+
+def test_the_ions_that_are_tried_are_four_and_include_the_neighbours():
+    t = np.linspace(2.0, 300.0, 30)
+    chi = np.trace(susceptibility(DY, DY_P, t), axis1=1, axis2=2) / 3
+    data = [ds.Susceptibility(t, chi, 0.005 * chi)]
+    chosen = check._ion_candidates(data, check._Free(TM))
+    assert "Dy3+" in chosen and len(chosen) <= 4 and "Tm3+" not in chosen
+    # a neighbour of the given ion in the list is tried although others fit its saturation better
+    five = ds.Magnetization(np.array([1.0, 7.0]), [4.0, 5.0], 2.0, 0.1)
+    assert set(check._ion_candidates([five], check._Free(DY))) == {"Tb3+", "Ho3+", "Gd3+", "Tm3+"}
+    # a moment above that of an ion rules it out
+    M = ds.Magnetization(np.array([1.0, 7.0]), [8.0, 9.5], 2.0, 0.1)
+    assert not {"Ce3+", "Pr3+", "Nd3+", "Yb3+"} & set(
+        check._ion_candidates([M], check._Free(TM)))
+    assert check._ion_candidates([ds.HeatCapacity(t, t, 1.0)], check._Free(TM)) == []
+
+
+def test_a_size_and_an_ion_that_fit_as_well_are_both_named():
+    size = check._Cause(40.0, ["mh", "chi"], None, {"chi": 1.2}, {"chi": (1.19, 1.21)})
+    ion = check._Cause(45.0, ["mh", "chi"], None, ion=("Dy3+", "Tb3+"))
+    assert check._undecided([ion, size]) == [size, ion]
+    text = check._cause_texts([size, ion], [ds.Susceptibility([2.0, 4.0], [1, .5], name="chi")],
+                              False)[0]
+    assert "either (1)" in text and "(2) the ion is Dy3+, not Tb3+" in text
+    far = check._Cause(100.0, ["mh"], None, ion=("Dy3+", "Tb3+"))
+    assert check._undecided([size, far]) == [size]              # a size does it far better
+    (only,) = check._cause_texts([ion], [], False)
+    assert only.startswith("The misfit goes away if the ion is Dy3+, not Tb3+")
+
+
+def test_an_ion_left_untried_by_the_time_limit_is_listed():
+    search = object.__new__(check._Search)
+    search.untried, search.withheld = [("ion:Dy3+", {"mh": None, "chi": None})], False
+    assert "Left untried for 'mh' and 'chi': the ion is Dy3+." in search.time_up(5.0)
+
+
+# ---------------------------------------------------- version 1.3: the order, and sizes of no use
+
+def a_miss(bulk):
+    M, chi = bulk
+    return fit([mh(M, field_unit="mT", name="mh"),
+                ds.Susceptibility(T, chi, 0.003 * chi, name="chi")], start=False)
+
+
+def test_exchanged_columns_not_asked_about_are_tried_after_the_sizes(bulk):
+    search = check._Search(a_miss(bulk), ["mh", "chi"], 4)
+    swap = "the columns of M and B are exchanged"
+    units = [swap, check._ANGSTROM_AS_CM, "x"]
+    search.candidates = lambda sets: ([(u, {sets[0].name: sets[0]}) for u in units]
+                                      if len(sets) == 1 and sets[0].name == "mh" else [])
+    order = [unit for unit, _ in search.trials([])]
+    sizes = [i for i, unit in enumerate(order) if unit is None]
+    ion = next((i for i, unit in enumerate(order) if unit and unit.startswith("ion:")), len(order))
+    assert order[0] == "x" and sizes
+    assert sizes[-1] < order.index(check._ANGSTROM_AS_CM) < order.index(swap) < ion
+    search.swapped = {"mh"}                                 # asked about: before all others
+    assert [unit for unit, _ in search.trials([])][:2] == [swap, "x"]
+
+
+def test_a_question_added_since_does_not_change_which_set_is_tried_first(bulk, monkeypatch):
+    result = a_miss(bulk)
+    result.problem.checked = ["'chi': chi T is 1 emu K/mol at 300 K. A crystal field that splits",
+                              "'mh': the moment points against the field in most points."]
+    seen = []
+    monkeypatch.setattr(check._Search, "causes", lambda self, first, out: seen.append(first))
+    explain(result)
+    assert seen == [["mh"]]
+
+
+def test_each_question_added_since_is_known_by_its_words():
+    t = np.linspace(2.0, 300.0, 40)
+    chi = np.trace(susceptibility(YB, P, t), axis1=1, axis2=2) / 3
+    b = np.linspace(0.5, 7.0, 14)
+    warm = np.array([powder_magnetization(YB, P, 20.0, v) for v in b])
+    hot = np.trace(susceptibility(DY, DY_P, t), axis1=1, axis2=2) / 3
+    for problem, data in (
+            (YB, ds.Magnetization(yb_moments(), YB_B, 2.0, 0.02)),             # exchanged
+            (YB, ds.Magnetization(1e-3 * YB_B, yb_moments(), 2.0, 0.004)),     # field unit
+            (TM, ds.Susceptibility(t, hot, 0.005 * hot)),                      # ion
+            (YB, [ds.Magnetization(10 * b, warm, 20.0, 1e-4, name="mh"),       # slope
+                  ds.Susceptibility(t, chi, 1e-3 * chi, name="chi")]),
+            (YB, ds.Lines([9700.0, 9800.0], 1.0))):
+        said = advice(problem, data, P if problem is YB else {})
+        assert any(q in text for q in check._ADDED_QUESTIONS for text in said), said
+
+
+def test_an_absurd_size_is_not_named_for_most_of_a_misfit():
+    data = [ds.Magnetization([0.1, 0.2], [1.0, 2.0], 2.0, name="mh"),
+            ds.Susceptibility([2.0, 3.0], [0.2, 0.1], name="chi")]
+
+    def cause(name, size, most=True):
+        return check._Cause(1.0, [name], None, {name: size}, most=[name] if most else [])
+
+    for name, size in (("mh", 34.3), ("mh", 0.0469), ("chi", 896.0), ("chi", 0.057)):
+        assert check._absurd(cause(name, size), data), (name, size)
+        assert not check._absurd(cause(name, size, most=False), data)     # it repairs: named
+    # factors that a unit or an amount gives, within 10 %; and sizes up to 10 times
+    for name, size in (("mh", 1050.0), ("mh", 5585.0), ("chi", 12.0), ("chi", 1.26e-5),
+                       ("mh", 8.0), ("chi", 0.15)):
+        assert not check._absurd(cause(name, size), data), (name, size)
+
+    search = object.__new__(check._Search)
+    search.data, search.withheld, search.n_starts = data, False, 4
+    search.trials = lambda first: [(None, {"mh": data[0]})]
+    for size, named in ((34.3, False), (2.0, True)):
+        search.repairs, out = lambda new, unit, size=size: cause("mh", size), []
+        search.causes([], out)
+        assert bool(out) is named, out
+
+
+# ------------------------------------------------------ version 1.3: after a review of the checks
+
+def test_a_column_that_was_set_has_equal_steps_not_round_numbers():
+    b = np.r_[np.arange(1, 11) / 10, np.arange(1.5, 7.01, 0.5)]        # two runs of equal steps
+    assert check._stepped(b) and check._stepped(np.geomspace(0.01, 7.0, 14))
+    measured = np.round(np.sort(np.random.default_rng(6).uniform(0.1, 1.5, 30)), 2)
+    assert not check._stepped(measured) and check._set_like(measured)       # round, not in steps
+    says(ds.Magnetization(yb_moments(b), b, 2.0, 0.02, name="mh"), "columns of M and B exchanged")
+    # a spin flop, read off a figure to two decimals
+    field = np.round(np.sort(np.random.default_rng(9).uniform(0.1, 9.0, 30)), 2)
+    flop = np.round(0.02 * field + 0.7 * (1 + np.tanh((field - 4.0) / 0.3)), 2)
+    assert not asked(ds.Magnetization(field, flop, 2.0, 0.01))
+
+
+def test_a_field_column_that_was_set_is_never_asked_about():
+    b = np.linspace(1.0, 8.0, 12)
+    rising = np.geomspace(0.1, 4.0, 12)                 # in equal ratios, and M / B rises
+    assert not asked(ds.Magnetization(b, rising, 2.0, 0.01))
+    assert asked(ds.Magnetization(b + 0.3 * np.sin(7 * b), rising, 2.0, 0.01))      # B not set
+
+
+def test_an_ising_doublet_has_the_largest_moment_of_small_fields():
+    b = np.linspace(0.05, 0.5, 8)
+    moment = 10.0 * np.tanh(10.0 * MU_B * b / (K_B * 20.0))             # g J = 10 of Dy3+
+    for factor, named in ((1.0, False), (1.4, True)):
+        out = advice(DY, ds.Magnetization(b, factor * moment, 20.0, 1e-4, direction="z"), {})
+        assert any("fields this small" in t for t in out) is named, out
+
+
+def test_chi_t_that_rises_on_cooling_asks_for_no_ion():
+    gd = Hamiltonian(Ion("Gd3+", "multiplet"), PointGroup("D2d"))
+    t = np.linspace(120.0, 300.0, 40)
+    chi = check._free_curie("Gd3+") / (t - 100.0)               # ferromagnetic: far above the ion
+    assert not any("instead" in s for s in advice(gd, ds.Susceptibility(t, chi, 0.005 * chi), {}))
+    hot = t > 250.0                                             # without the cold points
+    out = advice(gd, ds.Susceptibility(t[hot], chi[hot], 0.005 * chi[hot]), {})
+    assert any("ferromagnetic exchange between the ions? Or is the ion" in s for s in out), out
+
+
+def test_exchange_is_asked_first_where_chi_t_still_changes():
+    gd = Hamiltonian(Ion("Gd3+", "multiplet"), PointGroup("D2d"))
+    t = np.linspace(4.0, 300.0, 60)
+    chi = check._free_curie("Gd3+") / (t + 60.0)                        # antiferromagnetic
+    (text,) = advice(gd, ds.Susceptibility(t, chi, 0.005 * chi, name="chi"), {})
+    assert "antiferromagnetic exchange between the ions? Or is the ion" in text, text
+    assert text.count(" K.") == 1 and " K. A crystal" in text               # one temperature
+    # chi T of another ion, flat at the top: the ion first
+    flat = 14.17 / t
+    text = next(s for s in advice(TM, ds.Susceptibility(t, flat, 0.005 * flat, name="chi"), {})
+                if "A crystal field" in s)
+    assert "there. Is the ion" in text and "mostly leaves" in text, text
+
+
+def test_chi_t_far_above_300_k_asks_for_no_ion():
+    nd = Hamiltonian(Ion("Nd3+"), PointGroup("D4h"))
+    p = free_ion("Nd3+") | {"B20": 200.0, "B40": -600.0, "B44": 500.0}
+    t = np.linspace(4.0, 1000.0, 60)                    # excited multiplets: 1.25 of the free ion
+    chi = np.trace(susceptibility(nd, p, t), axis1=1, axis2=2) / 3
+    assert not any("instead" in s for s in advice(nd, ds.Susceptibility(t, chi, 0.005 * chi), p))
+
+
+def test_no_axis_is_read_as_an_energy_above_the_ultraviolet():
+    er = Hamiltonian(Ion("Er3+"), PointGroup("D2d"))
+    out = advice(er, ds.Lines([2100.0], 1.0, name="lines"), free_ion("Er3+"))   # 47619 cm^-1
+    assert not any("angstrom" in t for t in out), out
+
+
+def test_the_unit_question_allows_for_another_start_of_the_lines():
+    out = advice(YB, ds.Lines([9700.0, 9800.0], 1.0, name="lines"), P)
+    assert any("excited multiplet, or need two photons?" in t for t in out), out
+    out = advice(YB, ds.Lines([9700.0, 9800.0], 1.0, initial="2F7/2", name="lines"), P)
+    assert any("the lines run from" in t and "two photons" not in t for t in out), out
+
+
+def test_a_susceptibility_taken_where_the_ion_saturates_is_not_compared():
+    t = np.array([0.5, 1.0, 2.0, 4.0])
+    b = np.array([0.002, 0.004, 0.006, 0.008, 0.01])
+
+    def ising(field, T):
+        return 10.0 * np.tanh(10.0 * MU_B * field / (K_B * T))
+
+    at_1_t = ising(1.0, t) * 0.558494                       # emu/mol, from M / B at 1 T
+    out = advice(DY, [ds.Magnetization(b, ising(b, 0.5), 0.5, 1e-4, direction="z", name="mh"),
+                      ds.Susceptibility(t, at_1_t, 1e-3 * at_1_t, direction="z", field=1.0,
+                                        name="chi")], {})
+    assert not any("lowest fields" in s for s in out), out
+
+
+def test_an_ion_is_named_only_with_a_field_that_a_crystal_can_have(bulk):
+    result = a_miss(bulk)
+    h, made = check._other_hamiltonian(result.problem, "Tm3+")
+    usual = {n: 100.0 if n == "B20" else 0.0 for n in made["free"]}
+    assert check._crystal_ok(h, made, usual, []) and check._crystal_ok(h, made, usual, ["mh.shift"])
+    assert not check._crystal_ok(h, made, usual, ["B40"])                   # at a bound
+    assert not check._crystal_ok(h, made, {**usual, "B20": 3000.0}, [])     # too large
+    # a trial that finds no such field names no ion
+    sets = list(result.problem.data)
+    with pytest.raises(ValueError, match="no crystal has"):
+        check._trial(result, sets, 2, other=(h, made), physical=lambda values, stuck: False)
+    seen = []
+    check._trial(result, sets, 2, other=(h, made),
+                 physical=lambda values, stuck: not seen.append((set(values), stuck)))
+    assert seen and seen[0][0] >= {"B20", "B40"} and isinstance(seen[0][1], list)
+    cause = check._Cause(1.0, ["mh"], None, ion=("Tm3+", "Yb3+"), span=640.0)
+    assert check._phrase(cause).endswith("fitted freely (the ground multiplet split by 640 cm^-1)")
+
+
+@pytest.mark.parametrize("name, cause, seed, wrong", [("Tb3+", "temperature", 3, "Ho3+"),
+                                                      ("Nd3+", "gadolinium", 4, "Yb3+")])
+def test_another_ion_is_not_bent_to_the_data(name, cause, seed, wrong):
+    """Right ion, another mistake: a wrong ion fitted these only with a field no crystal has."""
+    rng = np.random.default_rng(seed)
+    ion = Ion(name, "multiplet")
+    h = Hamiltonian(ion, "D4h")
+    names = PointGroup("D4h").free_parameters(min(6, int(2 * float(ion.levels[0].J))))
+    p = {n: rng.normal() * 100 for n in names}
+    span = np.ptp(h.solve(p).energies)
+    p = {n: v * 400 / span for n, v in p.items()}
+    t = np.linspace(2.0, 300.0, 30)
+    chi = np.trace(susceptibility(h, p, t), axis1=1, axis2=2) / 3
+    if cause == "gadolinium":                                       # 10 % of another ion
+        gd = Hamiltonian(Ion("Gd3+", "multiplet"), "D2d")
+        chi = 0.9 * chi + 0.1 * np.trace(susceptibility(gd, {}, t), axis1=1, axis2=2) / 3
+    else:                                                           # a scale of T 15 % off
+        t = t * np.linspace(0.85, 1.0, 30)
+    chi = chi * (1 + 0.005 * rng.normal(size=30))
+    result = DataFit(h, [ds.Susceptibility(t, chi, 0.005 * np.abs(chi), name="chi")],
+                     free=list(p)).fit(n_starts=4, max_seconds=120)
+    assert result.misfit
+    assert check._Search(result, list(result.misfit), 4).ion_repairs(wrong) is None
+
+
+def test_another_ion_keeps_the_point_group(bulk):
+    result = a_miss(bulk)
+    h, made = check._other_hamiltonian(result.problem, "Tm3+")
+    assert h.group == result.problem.hamiltonian.group
+    assert [n for n in made["free"] if n.startswith("B")] == list(
+        PointGroup("D2d").free_parameters(6))
+
+
+def test_an_exchange_trial_with_errors_estimated_anew_must_come_close(bulk, monkeypatch):
+    result = a_miss(bulk)
+    search = check._Search(result, ["mh"], 4)
+    anew = ds.Magnetization(B, bulk[0], 2.0, name="mh")                 # no sigma given
+    monkeypatch.setattr(check, "_scatter", lambda *a: 1.0)              # how far off it was
+    for scatter, accepted in ((0.04, True), (0.2, False)):
+        monkeypatch.setattr(check, "_trial", lambda *a, scatter=scatter, **kw: (
+            True, {n: scatter for n in search.old}, {}, 1.0, {}, {}))
+        assert (search.repairs({"mh": anew}, "x") is not None) is accepted, scatter
