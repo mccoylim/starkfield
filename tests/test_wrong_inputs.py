@@ -22,6 +22,7 @@ from starkfield.fit.data import DataFit
 from starkfield.io import parse_problem
 from starkfield.magnetism import magnetization, powder_magnetization, susceptibility
 from starkfield.neutron import Neutron
+from starkfield.optical import from_wavenumber
 from starkfield.recipe import Recipe
 
 TRUTH = {"B20": 400.0, "B40": -800.0, "B44": -900.0, "B60": -23.0, "B64": -512.0}
@@ -1917,21 +1918,14 @@ def test_the_free_ion_of_a_shell_more_than_half_full_is_within_its_own_limit(nam
     h = Hamiltonian(Ion(name), PointGroup("D2d"))
     t = np.linspace(2.0, 300.0, 30)
     assert advice(h, ds.Susceptibility(t, chiT / t, 0.005 * chiT / t), {}) == []
-    (text,) = advice(h, ds.Susceptibility(t, 2 * chiT / t, 0.005 * chiT / t), {})
+    (text,) = advice(h, ds.Susceptibility(t, 1.35 * chiT / t, 0.005 * chiT / t), {})
     assert "has at most" in text
 
 
-def test_lines_of_the_crystals_in_the_level_tables_are_not_asked_about():
-    """A crystal field and a host take lines up to 800 cm^-1 off the free ion."""
+def level_tables():
+    """The multiplets of the level tables of examples/literature: hamiltonian and free ion, the upper
+    multiplet with its levels, and the levels of the ground multiplet."""
     folder = Path(__file__).parents[1] / "examples" / "literature"
-    asked, count = [], 0
-
-    def said(h, p, energy, **kw):
-        nonlocal count
-        count += 1
-        out = advice(h, ds.Lines([energy], 1.0, name="lines", **kw), p)
-        asked.extend((h.ion.name, round(energy), kw) for t in out if "the lines run" in t)
-
     for path in sorted(folder.glob("*.json")):
         entry = json.loads(path.read_text(encoding="utf-8"))
         tables = {m: [r[0] for r in rows if r[0] is not None]
@@ -1942,14 +1936,38 @@ def test_lines_of_the_crystals_in_the_level_tables_are_not_asked_about():
         h, p = Hamiltonian(Ion(entry["ion"]), PointGroup("C1")), free_ion(entry["ion"])
         labels = entry.get("starkfield_labels", {})
         order = sorted((m for m in tables if tables[m]), key=lambda m: min(tables[m]))
-        ground = tables[order[0]]
         for upper in order[1:]:
-            name, levels = labels.get(upper, upper), tables[upper]
-            said(h, p, max(levels) - min(ground))                               # absorption
-            said(h, p, min(levels) - max(ground), T=300.0)                      # from warm levels
-            said(h, p, min(levels) - max(ground), kind="emission", upper=name)
-            said(h, p, 1e7 / (min(levels) - max(ground)), unit="nm", kind="emission", upper=name)
+            yield h, p, labels.get(upper, upper), tables[upper], tables[order[0]]
+
+
+def test_lines_of_the_crystals_in_the_level_tables_are_not_asked_about():
+    """A crystal field and a host take lines up to 800 cm^-1 off the free ion."""
+    asked, count = [], 0
+
+    def said(h, p, energy, **kw):
+        nonlocal count
+        count += 1
+        out = advice(h, ds.Lines([energy], 1.0, name="lines", **kw), p)
+        asked.extend((h.ion.name, round(energy), kw) for t in out if "the lines run" in t)
+
+    for h, p, name, levels, ground in level_tables():
+        said(h, p, max(levels) - min(ground))                                   # absorption
+        said(h, p, min(levels) - max(ground), T=300.0)                          # from warm levels
+        said(h, p, min(levels) - max(ground), kind="emission", upper=name)
+        said(h, p, 1e7 / (min(levels) - max(ground)), unit="nm", kind="emission", upper=name)
     assert count > 100 and not asked, asked
+
+
+def test_a_whole_list_of_lines_in_the_wrong_unit_is_still_named():
+    """Lines that cover the split levels need no extra room about the free ion."""
+    named = 0
+    for h, p, _, levels, ground in level_tables():
+        lines = np.unique(levels) - min(ground)                                 # cm^-1
+        for unit, numbers in (("cm^-1", 1e8 / lines), ("cm^-1", lines / MEV),        # angstrom, meV
+                              ("nm", lines / MEV), ("nm", from_wavenumber(lines, "THz"))):
+            out = advice(h, ds.Lines(numbers, 1.0, unit=unit, name="lines"), p)
+            named += any("the lines run" in t for t in out)
+    assert named >= 91                  # of 156
 
 
 def test_the_laser_line_of_yb_yag_is_not_asked_about():
@@ -1959,6 +1977,7 @@ def test_the_laser_line_of_yb_yag_is_not_asked_about():
     silent(ds.OpticalSpectrum(x, y, 300.0, 0.01))               # reabsorbed from warm levels
     silent(ds.Lines([9700.0], 1.0, T=300.0, name="lines"))
     silent(ds.Lines([9539.0], 1.0, assignment=[(3, 4)], name="lines"))     # from a warm level
+    silent(ds.Lines([9700.0, 9700.3, 9700.6], 1.0, T=300.0, name="lines"))  # one line, split a little
     # no absorption from the ground level lies there, and nm typed as cm^-1 is still named
     says(ds.Lines([9700.0], 1.0, name="lines"), "the lines run from", "angstrom")
     says(ds.Lines([1030.0], 1.0, kind="emission", upper="2F5/2", name="lines"), "in nm")
