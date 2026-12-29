@@ -1065,8 +1065,10 @@ def _units(s: DataSet) -> list:
         else:
             out += [("the values given as 1/chi are chi", other(inverted, "chi"))]
         if s.T.max() < 100:
+            # chi T was divided by the temperature given to get chi: by the one in kelvin instead
+            ratio = s.T / (s.T + 273.15) if s.quantity == "chiT" else 1.0
             out.append(("the temperatures are in degrees Celsius",
-                        lambda: _scaled(s, T=273.15)))
+                        lambda: _scaled(s, y=ratio, T=273.15, quantity=s.quantity)))
         return out
     if isinstance(s, ResonanceFields):
         return [(f"the fields are in {unit}, not tesla", lambda f=f: _scaled(s, y=f))
