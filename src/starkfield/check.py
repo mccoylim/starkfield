@@ -63,8 +63,10 @@ _NM_FLOOR, _NM_ASKED = 800.0, 600.0    # cm^-1 from which an axis may be nm: in 
 #: cm^-1 by which lines can lie off a transition of the free ion. The splitting of the ground level
 #: takes them up in absorption and down in emission, by up to _NM_WIDE; the other way they go by
 #: _NM_SPREAD, and by what is warm. In the level tables of examples/literature the ground levels are
-#: split by up to 940, lines lie up to 790 off on the first side and up to 190 on the other.
-_NM_WIDE, _NM_SPREAD = 1000.0, 400.0
+#: split by up to 940, lines lie up to 790 off on the first side and up to 190 on the other. One line
+#: may lie that far off; a list or an axis that covers the split levels needs no such room, so what
+#: exceeds _NM_SPREAD shrinks by the width of an axis, or by _NM_PER_LINE for each further line.
+_NM_WIDE, _NM_SPREAD, _NM_PER_LINE = 1000.0, 400.0, 200.0
 _READ_MOST = 45000.0             # cm^-1: no axis or line list is read as an energy above this
 _STEP = 0.05                    # a scatter of the steps below this: the column was set
 _ROUND = 200                    # digits this coarse against its range: B may have been set too
@@ -107,6 +109,7 @@ class _Free:
         # quenches the orbital moment (d shells), only S and L bound the moment
         self.lande = ion.l == 3 and 3 <= ion.n <= 13 and self.gJ >= 2 and ion.name[-2:] != "2+"
         self.four_f = self.lande and not self.name.startswith(_ACTINIDES)
+        self.ground_bounds = False
         if self.lande:
             self.moment = self.gJ
             self.curie = _CURIE * g * g * J * (J + 1)
@@ -115,8 +118,12 @@ class _Free:
             self.moment = L + 2 * S
             # S and L alone, or the ground multiplet: a shell more than half filled has J = L + S,
             # and 4 L.S more there
-            self.curie = _CURIE * max(L * (L + 1) + 4 * S * (S + 1), g * g * J * (J + 1))
+            apart, ground = L * (L + 1) + 4 * S * (S + 1), g * g * J * (J + 1)
+            self.curie = _CURIE * max(apart, ground)
             self.easy = max(_EASY * (L + 2 * S) ** 2, self.curie)
+            # that limit is the whole moment, so nothing comes on top of it; a half filled shell has
+            # L = 0 and the same limit either way
+            self.ground_bounds = L > 0 and ground > apart
 
 
 def _sigma(s: DataSet) -> float:
@@ -345,8 +352,9 @@ def _curie(s: Susceptibility, free: _Free) -> list[str]:
     value = float(np.quantile((chiT - 3 * sigma)[hot], 0.1))     # noise must not do it
     T = float(np.median(s.T[hot]))
     limit = (free.easy if s.directions is not None else free.curie)
-    # Van Vleck terms grow as T: room for them in the light and the S = L ions
-    room = _MARGIN * limit + (0 if free.lande else 2e-3 * T)
+    # Van Vleck terms grow as T: room for them where S and L alone bound the moment
+    bounded = free.lande or free.ground_bounds and limit == free.curie
+    room = _MARGIN * limit + (0 if bounded else 2e-3 * T)
     if value > room:
         out.append(f"chi T is {float(np.median(chiT[hot])):.3g} emu K/mol at {T:g} K, but the "
                    f"free {free.name} ion has at most {limit:.3g}. Is it ferromagnetic exchange "
@@ -527,6 +535,11 @@ def _nm(s: OpticalSpectrum | Lines, hamiltonian, params, floor: float) -> str | 
     below, above = _NM_WIDE, _NM_SPREAD + warmth            # of a transition of the free ion
     if not s.emission:
         below, above = above, below
+    if listed:  # lines within 1 cm^-1 of each other count as one
+        shrink = _NM_PER_LINE * np.count_nonzero(np.diff(np.sort(energies)) > 1.0)
+    else:
+        shrink = high - low
+    below, above = (max(r - shrink, _NM_SPREAD) for r in (below, above))
 
     def there(a, b):
         return [label for e, label in ends if a - above < e < b + below]

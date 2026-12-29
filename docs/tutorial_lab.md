@@ -311,7 +311,9 @@ off at the top, and these:
   may start from an excited multiplet or need two photons. A line counts as one of the ion up to
   1000 cm^-1 from a transition of the free ion on the side to which the splitting of the ground level
   takes it (above in absorption, below in emission), and 400 cm^-1 plus 3 kT on the other side (plus
-  1000 cm^-1 where a line is assigned, since it may start from any level).
+  1000 cm^-1 where a line is assigned, since it may start from any level). What these reaches exceed
+  400 cm^-1 by is for a single line and a narrow axis; it shrinks by the width of an axis, or by
+  200 cm^-1 for each further line of a list, since data that cover the split levels need no such room.
 
 These are questions. Nothing is changed. Right data are sometimes asked about too: a chi T under
 strong exchange, and line lists from two-photon or excited-state absorption with no start stated.
