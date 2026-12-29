@@ -1025,7 +1025,7 @@ class _Near:
         if worst > _TOO_CLOSE:
             error, text = np.inf, text + "does not hold there, and the levels are wrong"
         else:
-            text += f"can be wrong by up to about {1e3 * error:.2g} MHz"
+            text += f"can be wrong by about {1e3 * error:.2g} MHz"
             if error > _WRONG_PART * spread > _WRONG_PART * _ONE_LEVEL:
                 text += f", and the levels span {1e3 * spread:.2g} MHz"
         return error, f"{text}; {remedy.format(_plural(self.levels[named]))}"

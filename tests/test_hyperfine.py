@@ -436,7 +436,7 @@ def test_field_that_brings_levels_close(caplog):
         near.system().levels(0.99 * near.near.safe * axis)
         assert not caplog.records
         hyperfine_levels(scheme, "167Er", 0, fair * axis, gamma_inf=-60.0)
-        assert "second order can be wrong by up to about" in caplog.text
+        assert "second order can be wrong by about" in caplog.text
         with pytest.raises(ValueError, match="for second order .*add level"):
             hyperfine_levels(scheme, "167Er", 0, far * axis, gamma_inf=-60.0)
         caplog.clear()

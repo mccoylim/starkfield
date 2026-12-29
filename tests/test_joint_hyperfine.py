@@ -817,7 +817,7 @@ def test_a_fit_that_ends_next_to_the_limit():
                                 B=lines.fields[0], sigma=1.0)
     result = DataFit(h, data, TB, free=["B22"]).fit("lm", start={"B22": 380.0})
     assert result.state == "local" and result.values["B22"] == pytest.approx(370.41, abs=1e-4)
-    assert any("can be wrong by up to about" in w for w in result.warnings)
+    assert any("can be wrong by about" in w for w in result.warnings)
 
 
 def test_a_field_that_brings_levels_close():
