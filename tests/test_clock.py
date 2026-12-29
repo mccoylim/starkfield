@@ -6,6 +6,7 @@ from dataclasses import replace
 
 import numpy as np
 import pytest
+from scipy.spatial import cKDTree
 
 from starkfield import (Hamiltonian, HyperfineLines, Ion, clock_points, draw_tensors, free_ion,
                         library, spread)
@@ -1122,7 +1123,7 @@ def test_the_random_fields_of_a_width_are_independent():
     assert _exact_width(Recording(), replace(point, exact=None)).exact == pytest.approx(
         point.exact)
     for d in seen:
-        assert np.linalg.norm(d[:, None] + d[None], axis=2).min() > 1e-3 * 1e-4
+        assert cKDTree(d).query(-d)[0].min() > 1e-3 * 1e-4
 
 
 def test_samples_keep_what_the_site_makes_equal():
