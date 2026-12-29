@@ -768,7 +768,9 @@ class _Sweep:
         top = fields.max()
         b_max = top + 5e-3 * width if width_GHz is None else 1.25 * top
         if not b_max > 0:
-            raise ValueError("need a field above zero")
+            if method != "fields":
+                raise ValueError("need a field above zero")
+            b_max = 1.0     # all fields are zero and nothing is searched: only a scale of rounding
         if T is not None and not (np.isfinite(T) and T > 0):
             raise ValueError("T must be positive (K) or None")
         if powder is not None:

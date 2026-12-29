@@ -2,6 +2,7 @@
 ``starkfield.hyperfine``, invariance under what no spectrum shows, derivatives against differences of
 the small effective matrix, and recovery of planted parameters."""
 import itertools
+import math
 import runpy
 from dataclasses import replace
 from pathlib import Path
@@ -987,3 +988,67 @@ def test_terms_of_rank_3_and_4_are_not_dropped_in_silence():
     assert "octupole and hexadecapole of the tensors are not compared" in notes
     plain = replace(t, octupole=None, hexadecapole=np.zeros(9))
     assert "not compared" not in " ".join(SpinTensors(plain, "167Er", {"g": 0.05, "A": 5.0}).notes)
+
+
+def test_the_sign_of_Q_is_open_without_A():
+    """Without A among the data, the intervals do not show the sign of Q; in a doublet they do not
+    show that of g_n either."""
+    h, field = Hamiltonian(Ion("Pr3+", basis="multiplet"), "D2"), CASES[-1][3]
+    pr = nucleus("141Pr")
+    truth = replace(spin_hamiltonian(h.solve(field), 0, "141Pr", **CONSTANTS), signs_known=False)
+    for paper, sigma in ((replace(truth, Q=-truth.Q), {"Q": 0.1}),
+                         (replace(truth, Q=-truth.Q), {"M": 0.5, "Q": 0.1}),
+                         (replace(truth, Q=-truth.Q, g_n=-truth.g_n), {"M": 0.5, "Q": 0.1})):
+        data = SpinTensors(paper, pr, sigma)
+        assert chi2(h, field, data) < 1e-12
+        assert any("compared with Q reversed" in n and "H and -H" in n for n in data.notes)
+        known = SpinTensors(replace(paper, signs_known=True), pr, sigma)
+        assert chi2(h, field, known) > 100 and not any("reversed" in n for n in known.notes)
+    h, er167 = er(), nucleus("167Er")
+    truth = replace(spin_hamiltonian(h.solve(ER), 0, "167Er", **CONSTANTS), signs_known=False)
+    sigma = {"g": 0.05, "M": 0.05, "Q": 0.1}
+    for paper, parts, words in (
+            (replace(truth, Q=-truth.Q), "gQ", "with Q reversed"),
+            (replace(truth, Q=-truth.Q), "Q", "with Q reversed"),
+            (replace(truth, g_n=-truth.g_n), "gM", "with g and g_n reversed"),
+            (replace(truth, g=-truth.g, g_n=-truth.g_n), "gM", "with g and g_n reversed"),
+            (replace(truth, Q=-truth.Q, g_n=-truth.g_n), "gMQ", "with g, g_n and Q reversed")):
+        data = SpinTensors(paper, er167, {p: sigma[p] for p in parts})
+        assert chi2(h, ER, data) < 1e-12
+        assert any(words in n for n in data.notes)
+        known = SpinTensors(replace(paper, signs_known=True), er167, {p: sigma[p] for p in parts})
+        assert not any("reversed" in n for n in known.notes)
+        if "g_n" not in words or not np.array_equal(paper.g, -truth.g):
+            assert chi2(h, ER, known) > 100
+
+
+def test_one_printed_number_of_an_axial_Q_costs_one():
+    """Qxx = Qyy = -Qzz/2 is one number: moved by its error it gives chi2 = 1 and counts as one
+    datum; a Q with a trace holds two independent numbers, the difference of which is seen."""
+    Q = np.diag([1.68e-3, 1.68e-3, -3.36e-3])                  # GHz
+    sigma = np.diag([0.02, 0.02, 0.04]) + 0.02 * (1 - np.eye(3))
+
+    def cost(tensor, errors, change):
+        data = SpinTensors(SpinHamiltonian.from_tensors(3.5, Q=tensor), nucleus("167Er"),
+                           {"Q": errors})
+        w = 1 / data.shape                                      # rows xx yy zz xy xz yz, in MHz
+        trace = w * np.r_[1, 1, 1, 0, 0, 0]
+        trace /= np.linalg.norm(trace)
+        r = w * np.r_[change, 0, 0, 0] * 1e-3
+        return float(np.sum((r - (r @ trace) * trace) ** 2)), data
+
+    chi, data = cost(Q, sigma, [-0.02, -0.02, 0.04])
+    assert chi == pytest.approx(1.0)
+    assert len(data.first()) - 1 == 1                           # one number besides the trace
+    noise = data.printed().T @ data.printed()
+    assert noise == pytest.approx(np.eye(data.printed().shape[1]))
+    assert data.shape[:3] == pytest.approx(math.sqrt(2) * np.r_[2e-5, 2e-5, 4e-5])
+    assert not any("twice" in n for n in data.notes)
+    _, odd = cost(Q, np.full((3, 3), 0.02), [0, 0, 0])
+    assert any("not twice that of Q_xx" in n for n in odd.notes)
+    # with a trace, xx = yy and zz are independent: var(zz - xx) is the sum of both
+    chi, _ = cost(np.diag([1e-3, 1e-3, 3e-3]), sigma, [0, 0, 0.04])
+    assert chi == pytest.approx(0.04**2 / (0.02**2 + 0.04**2))
+    # one number for Q stays the error of xy
+    assert cost(Q, 0.02, [0, 0, 0])[1].shape == pytest.approx(
+        2e-5 * np.r_[[math.sqrt(2)] * 3, [1] * 3])
