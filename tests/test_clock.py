@@ -969,7 +969,8 @@ def test_a_point_that_rounding_hides_is_told(caplog):
     so."""
     system = yb_full()
     line, = clock_points(system, 0.1, pairs=[(8, 9)], starts=0)
-    assert 1e3 * line.frequency == pytest.approx(296.590, abs=1e-3) and not np.any(line.B)
+    assert 1e3 * line.frequency == pytest.approx(296.590, abs=1e-3)
+    assert np.linalg.norm(line.B) < 1e-10          # the iteration ends at a slope, not at 0
     points = clock_points(system, 0.1, pairs=[(8, 9)], starts=0, tolerance=5e-7)
     note, = [n for n in points.notes if "rounding" in n]
     assert not len(points) and note in caplog.text
