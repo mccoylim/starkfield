@@ -232,6 +232,12 @@ from code with an incompatible licence, and its docstring names that source and 
   dense to tell apart (`Lines.crowding` below 0.2);
 - `EPRSpectrum` : one field-swept curve as by `epr.field_swept_spectrum` (both use `epr._Sweep`, which also gives the
   derivative by perturbation theory), without hyperfine structure.
+- `HyperfineTransitions`, `SpinTensors` (`fit/hyperfine_sets.py`) : hyperfine frequencies and the tensors g, A, Q, M of a level, from
+  the second-order effective Hamiltonian with analytic slopes. The best turn O of the effective spin is found at every
+  evaluation (24 or 48 starts where each element has its own error) and its three angles are linear terms; this equals
+  comparing g g^T, A A^T, g A^T and one sign, and keeps the errors of g and A as given. The degrees of freedom count distinct
+  printed numbers less what the turns absorb of them. Constants of a nucleus belong to the isotope, not to a data set. Where a
+  level comes too close for second order (coupling/gap above 0.3) there is no value, and the search shortens its step.
 A `DataSet` has a `name`, `sigma`, its own nonlinear parameters (`<name>.fwhm` ...) with start and bounds, and linear terms (scale,
 backgrounds, a lattice heat capacity) that are eliminated inside each evaluation, each with an optional prior (value, sigma).
 `kind` registers the class under a name (entry-point group `starkfield.datasets`), so that a laboratory can add its own.

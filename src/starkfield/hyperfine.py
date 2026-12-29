@@ -37,8 +37,8 @@ import logging
 from contextlib import contextmanager
 from contextvars import ContextVar
 from collections.abc import Sequence
-from dataclasses import dataclass, replace
-from functools import lru_cache
+from dataclasses import dataclass, field, replace
+from functools import cached_property, lru_cache
 from itertools import product as cartesian
 from importlib.resources import files
 from math import pi, sqrt
@@ -259,8 +259,9 @@ class SpinSystem:
     field in question. Build one from g, A and Q tensors with :meth:`from_tensors`.
     """
 
-    def __init__(self, H0, H1, H2=None):
+    def __init__(self, H0, H1, H2=None, near=None):
         self.H0, self.H1, self.H2 = H0, list(H1), H2
+        self._near, self._told = near, 0.0            # levels left out, error already told (GHz)
         self.dim = H0.shape[0]
         if len(self.H1) != 3 or any(h.shape != (self.dim, self.dim) for h in (H0, *self.H1)):
             raise ValueError("need H0 and three H1 matrices of the same size")
@@ -307,6 +308,17 @@ class SpinSystem:
             h2 = (h2 + h2.transpose(1, 0, 2, 3)) / 2
         return cls(h0, h1, h2)
 
+    def _check(self, fields, energies) -> None:
+        """Say what the levels left out can do at the worst of these fields, with the energies there;
+        again only where it is ten times as much, or where second order does not hold."""
+        if self._near is None:
+            return
+        error, doubt = max((self._near.doubt(b, np.ptp(e)) for b, e in zip(fields, energies)),
+                           key=lambda one: one[0], default=(0.0, ""))
+        if doubt and error > 10 * self._told:
+            self._told = error
+            _tell(doubt)
+
     def hamiltonian(self, B=(0.0, 0.0, 0.0)) -> np.ndarray:
         """Dense H(B) in GHz."""
         B = _field(B)
@@ -316,6 +328,11 @@ class SpinSystem:
 
     def levels(self, B=(0.0, 0.0, 0.0)) -> np.ndarray:
         """Energies in GHz, ascending."""
+        energies = self._energies(B)
+        self._check([B], [energies])
+        return energies
+
+    def _energies(self, B) -> np.ndarray:
         return eigh(self.hamiltonian(B), eigvals_only=True, overwrite_a=True)
 
     def transition(self, lower: int, upper: int, B=(0.0, 0.0, 0.0)) -> Transition:
@@ -326,12 +343,17 @@ class SpinSystem:
         + 2 Re sum_m <n|D_a|m><m|D_b|n>/(E_n - E_m). ``ValueError`` if a level is degenerate at B,
         where these derivatives do not exist.
         """
-        B = _field(B)
+        out, energies = self._transition(lower, upper, _field(B))
+        self._check([out.B], [energies])
+        return out
+
+    def _transition(self, lower, upper, B) -> tuple[Transition, np.ndarray]:
+        """(the transition, all energies at B), without a word about the levels left out."""
         lower, upper = (range(self.dim)[n] for n in (lower, upper))
         energies, vectors = eigh(self.hamiltonian(B), overwrite_a=True)
         (g0, c0), (g1, c1) = (self._derivatives(n, B, energies, vectors) for n in (lower, upper))
         frequency = float(energies[upper] - energies[lower])
-        return Transition(lower, upper, B, frequency, g1 - g0, c1 - c0)
+        return Transition(lower, upper, B, frequency, g1 - g0, c1 - c0), energies
 
     def _derivatives(self, n, B, energies, vectors):
         gap = energies[n] - energies
@@ -422,6 +444,16 @@ def hyperfine_levels(scheme, isotope, levels: Sequence[int] = (0,), B=(0.0, 0.0,
     sign (167Er3+ in CaWO4: measured Q_zz = -3.36 MHz, arXiv:2601.16362). A warning is logged, once
     per call, unless B20, B21 and B22 are zero, as in a cubic field.
 
+    Second order needs a coupling to the levels outside the group (hyperfine and, at the field, the
+    Zeeman terms) that is small against the gap. ``ValueError`` names the levels to add if
+    coupling/gap exceeds 0.3. A warning gives the estimated error, once per call for the worst of the
+    fields, if coupling/gap is above 0.1, or if the error is above 10 MHz or 5 % of the spread of the
+    levels. In 7459 comparisons with method="full" (the three lowest levels of Pr, Nd, Eu, Tb, Ho, Er,
+    Tm and Yb in random fields of five site groups, one multiplet, 0 to 1 T, coupling/gap below 0.3)
+    the largest error without a warning was 14 MHz, and 5 % of the spread. The estimate was 0.35
+    times the error or more, typically four times. The error grows as the third power of a field:
+    167Er:Y2SiO5 passes 10 MHz between 0.3 and 0.5 T.
+
     The orbital reduction factor ``scheme.k`` multiplies L in the magnetic moment only. The
     orbital hyperfine term has its own radial factor <r^-3>, set with ``r3``; k is not applied
     to it.
@@ -444,7 +476,10 @@ def _levels_of(scheme, isotope, levels, B, method, extra, options) -> HyperfineL
     growth = remainder = None
     if method == "second-order":
         system = _second_order_system(scheme, group, couplings)
-        energies = np.array([system.levels(b) for b in fields])
+        for b in fields:
+            system._near.refuse(b)
+        energies = np.array([system._energies(b) for b in fields])
+        system._check(fields, energies)
     else:
         count = len(scheme) if method == "full" else len(group) + max(int(extra), 0)
         space = _nearest(scheme, group, count)
@@ -475,19 +510,29 @@ _NO_LATTICE = ("%s: the quadrupole tensor holds only the open shell and the seco
                "The lattice part is missing. For rare earths it usually has the opposite sign "
                "and is as large or larger, so even the sign can be wrong. Compare with a "
                "measured splitting, or ")
-#: Nuclei already warned about inside :func:`_say_once`, None outside.
+#: What was already warned about inside :func:`_say_once` (nuclei, close levels), None outside.
 _said: ContextVar[set | None] = ContextVar("starkfield_said", default=None)
 
 
 @contextmanager
 def _say_once():
-    """Inside, the quadrupole warning is logged once for each nucleus (also as a decorator)."""
+    """Inside, the warnings about the quadrupole tensor and about close levels are logged once for
+    each nucleus or level (also as a decorator)."""
     token = _said.set(set()) if _said.get() is None else None
     try:
         yield
     finally:
         if token is not None:
             _said.reset(token)
+
+
+def _tell(doubt: str) -> None:
+    """Log a sentence about close levels; inside :func:`_say_once` once for the same levels."""
+    said, key = _said.get(), doubt.partition(" (")[0]
+    if doubt and key not in (said or ()):
+        if said is not None:
+            said.add(key)
+        log.warning("%s", doubt)
 
 
 def _warn_open_shell(scheme, nuclei, options) -> None:
@@ -618,6 +663,182 @@ def _spread(change: np.ndarray) -> float:
     return float(np.abs(change - change.mean(axis=-1, keepdims=True)).max())
 
 
+#: Second order asks for a coupling much smaller than the gap. Largest coupling/gap that is accepted,
+#: and the one from which a warning always gives the estimated error (see :class:`_Near`).
+_TOO_CLOSE, _CLOSE = 0.3, 0.1
+#: Below _CLOSE an estimated error is told from here on (GHz), and from this part of the spread of the
+#: levels on. A spread below _ONE_LEVEL (GHz) is a degeneracy, which second order keeps.
+_WRONG, _WRONG_PART, _ONE_LEVEL = 0.010, 0.05, 1e-6
+_REMEDY = "add {} to the group, or use hyperfine_levels with method='truncated'"
+
+
+@dataclass(frozen=True, eq=False)
+class _Near:
+    """The levels outside a group that come near it: does second order hold for them?
+
+    v is the largest matrix element (spectral norm) of W, the hyperfine and electronic Zeeman terms,
+    between the group and an outside level. w is how far W can close the gap: its norm in the group,
+    in the outside level and between that and another one. With d = gap - w, second order needs
+    v/d << 1, and is off by about v^2 (1/d - 1/gap) + v^4/d^3. All in GHz (per tesla).
+    """
+
+    levels: np.ndarray              # indices of the outside levels, (n,)
+    energy: np.ndarray              # their energies, (n,)
+    gap: np.ndarray                 # to the nearest level of the group, (n,)
+    v: np.ndarray                   # of the hyperfine terms, (n,)
+    w: np.ndarray                   # and between the levels outside, (n, n)
+    w_group: float
+    across: np.ndarray              # Zeeman matrices, group x level, (3, n, p, r)
+    outside: np.ndarray             # level x level, (3, n, n, r, r)
+    group: np.ndarray               # (3, p, p)
+
+    @classmethod
+    def of(cls, inner, e, outer: dict, couplings, b_max=30.0) -> _Near:
+        """``inner``, ``e`` : states (columns) and energies (GHz) of the group; ``outer`` : {level:
+        (states, energy)}. Kept are the levels closer than 15 times the size of W on the group, up
+        to ``b_max`` tesla."""
+        images = [x @ inner for x, _ in couplings.terms]
+        moments = [z @ inner for z in couplings.zeeman]
+        size = sum(_norm(x) * _norm(k) for x, (_, k) in zip(images, couplings.terms))
+        size += b_max * sqrt(sum(_norm(m) ** 2 for m in moments))
+        gap = {i: np.abs(e - energy).min() for i, (_, energy) in outer.items()}
+        levels = [i for i in outer if gap[i] < 15 * size]
+        states = [outer[i][0] for i in levels]
+        n, p, r = len(levels), inner.shape[1], max([s.shape[1] for s in states], default=0)
+
+        def hyperfine(bra, image):
+            return _norm(sum((np.kron(bra.conj().T @ x, k) for x, (_, k)
+                              in zip(image, couplings.terms)), np.zeros((1, 1))))
+
+        v, w = np.zeros(n), np.zeros((n, n))
+        across = np.zeros((3, n, p, r), complex)
+        outside = np.zeros((3, n, n, r, r), complex)
+        for j, ket in enumerate(states):
+            v[j] = hyperfine(ket, images)
+            across[:, j, :, :ket.shape[1]] = [m.conj().T @ ket for m in moments]
+            own = [x @ ket for x, _ in couplings.terms]
+            turned = [z @ ket for z in couplings.zeeman]
+            for i, bra in enumerate(states[:j + 1]):
+                w[i, j] = w[j, i] = hyperfine(bra, own)
+                block = np.array([bra.conj().T @ m for m in turned])
+                outside[:, i, j, :bra.shape[1], :ket.shape[1]] = block
+                outside[:, j, i, :ket.shape[1], :bra.shape[1]] = block.conj().swapaxes(1, 2)
+        return cls(np.array(levels, int), np.array([outer[i][1] for i in levels]),
+                   np.array([gap[i] for i in levels]), v, w, float(hyperfine(inner, images)),
+                   across, outside, np.array([inner.conj().T @ m for m in moments]))
+
+    def rotated(self, axial) -> _Near:
+        """For fields in turned axes."""
+        return replace(self, **{name: np.tensordot(axial, getattr(self, name), 1)
+                                for name in ("across", "outside", "group")})
+
+    def judge(self, B=(0.0, 0.0, 0.0)) -> tuple[np.ndarray, float]:
+        """(coupling/gap of each of ``levels``, estimated error in GHz) at a field."""
+        ratio, error = self._judge(B)
+        return ratio, float(error.max(initial=0.0))
+
+    def _judge(self, B) -> tuple[np.ndarray, np.ndarray]:
+        """The same with the error for each level."""
+        v, w, w_group = self.v, self.w, self.w_group
+        if np.any(B):
+            v = v + _norm(np.tensordot(B, self.across, 1))
+            w = w + _norm(np.tensordot(B, self.outside, 1))
+            w_group = w_group + _norm(np.tensordot(B, self.group, 1))
+        return self._judged(v, w, w_group)
+
+    def _judged(self, v, w, w_group) -> tuple[np.ndarray, np.ndarray]:
+        if not len(v):
+            return np.zeros(0), np.zeros(0)
+        apart = np.abs(self.energy[:, None] - self.energy)
+        closing = w**2 / np.maximum(np.maximum(apart, w), 1e-30)      # a repulsion, at most w
+        own = np.diag(closing).copy()
+        np.fill_diagonal(closing, 0.0)
+        d = np.maximum(self.gap - own - closing.max(axis=0) - w_group, 0.0)
+        seen = v > 1e-9 * max(v.max(), 1e-3)                         # not forbidden by symmetry
+        with np.errstate(all="ignore"):
+            ratio = np.where(seen, v / d, 0.0)
+            error = np.where(seen, v**2 * (1 / d - 1 / self.gap) + v**4 / d**3, 0.0)
+        return ratio, error
+
+    @cached_property
+    def _worst(self) -> np.ndarray:
+        """Rows (|B| in tesla, coupling/gap, error in GHz), bounds for every direction."""
+        def per_tesla(m):                                      # of (3, ..., p, r) stacked in a
+            m = np.moveaxis(m, 0, -3)
+            return _norm(m.reshape(*m.shape[:-3], 3 * m.shape[-2], m.shape[-1]))
+
+        v, w, w_group = (per_tesla(m) for m in (self.across, self.outside, self.group))
+        rows = []
+        for b in (0.0, *np.geomspace(1e-3, 100, 60)):
+            found = self._judged(self.v + b * v, self.w + b * w, self.w_group + b * w_group)
+            rows.append((b, *(x.max(initial=0.0) for x in found)))
+        return np.array(rows)
+
+    def within(self, error: float, ratio: float = _CLOSE) -> float:
+        """|B| in tesla up to which, in every direction, the estimated error stays below ``error``
+        (GHz) and coupling/gap below ``ratio``; -1 if they do not without a field."""
+        b, ratios, errors = self._worst.T
+        bad = np.flatnonzero((ratios >= ratio) | (errors >= error))
+        return -1.0 if len(bad) and bad[0] == 0 else float(b[bad[0] - 1] if len(bad) else b[-1])
+
+    @property
+    def safe(self) -> float:
+        """|B| in tesla up to which :meth:`doubt` says nothing, if the levels are not closer together
+        than 20 times the error."""
+        return self.within(_WRONG)
+
+    def refuse(self, B=(0.0, 0.0, 0.0), remedy=_REMEDY) -> None:
+        """``ValueError`` if second order does not hold at this field."""
+        if np.any(B) and np.linalg.norm(B) <= self.within(np.inf, _TOO_CLOSE):
+            return
+        ratio, _ = self.judge(B)
+        if len(ratio) and ratio.max() > _TOO_CLOSE:
+            bad = ratio > _TOO_CLOSE
+            raise ValueError(f"{self._named(bad)} degenerate with the group or too close to it"
+                             f"{_at(B)} for second order (coupling/gap {ratio.max():.2g}, limit "
+                             f"{_TOO_CLOSE:g}); {remedy.format(_plural(self.levels[bad]))}")
+
+    def doubt(self, B, spread: float, remedy=_REMEDY) -> tuple[float, str]:
+        """(error in GHz, sentence about it) if second order can be wrong by an amount that matters
+        for levels that span ``spread`` GHz, else (0.0, "")."""
+        limit = min(_WRONG, _WRONG_PART * spread) if spread > _ONE_LEVEL else _WRONG
+        if np.any(B) and np.linalg.norm(B) <= self.within(limit):
+            return 0.0, ""
+        ratio, errors = self._judge(B)
+        worst, error = (float(x.max(initial=0.0)) for x in (ratio, errors))
+        if worst < _CLOSE and (error < limit or spread <= _ONE_LEVEL):
+            return 0.0, ""
+        named = ratio >= _CLOSE if worst >= _CLOSE else errors >= error / 2
+        text = (f"{self._named(named)} {'close' if worst >= _CLOSE else 'coupled'} to the group"
+                f"{_at(B)} (coupling/gap {worst:.2g}): second order ")
+        if worst > _TOO_CLOSE:
+            error, text = np.inf, text + "does not hold there, and the levels are wrong"
+        else:
+            text += f"can be wrong by about {1e3 * error:.2g} MHz"
+            if error > _WRONG_PART * spread > _WRONG_PART * _ONE_LEVEL:
+                text += f", and the levels span {1e3 * spread:.2g} MHz"
+        return error, f"{text}; {remedy.format(_plural(self.levels[named]))}"
+
+    def _named(self, which) -> str:
+        gaps = ", ".join(f"{x * GHZ:.2g}" for x in self.gap[which])
+        return (f"crystal-field {_plural(self.levels[which])} ({gaps} cm^-1 away) "
+                f"{'is' if np.sum(which) == 1 else 'are'}")
+
+
+def _plural(levels) -> str:
+    first = ", ".join(str(int(n)) for n in levels[:-1])
+    return f"levels {first} and {levels[-1]}" if first else f"level {levels[-1]}"
+
+
+def _at(B) -> str:
+    return f" at B = {np.round(np.asarray(B, float), 6).tolist()} T" if np.any(B) else ""
+
+
+def _norm(m) -> np.ndarray:
+    """Spectral norm of a matrix or of a stack of them."""
+    return np.linalg.svd(m, compute_uv=False).max(axis=-1, initial=0.0)
+
+
 def _second_order_system(scheme, group, couplings: _Couplings) -> SpinSystem:
     """Group exactly, all other levels folded in: H_eff = PHP + sum_r PW|r><r|WP x
     (1/2) [1/(E_p - E_r) + 1/(E_p' - E_r)], W = hyperfine and electronic Zeeman terms."""
@@ -627,9 +848,10 @@ def _second_order_system(scheme, group, couplings: _Couplings) -> SpinSystem:
     bare = _bare_system(inner, e - zero, couplings)
     h0, h1 = bare.H0.toarray().astype(complex), [h.toarray() for h in bare.H1]
     one = np.eye(len(couplings.nuclear))
+    near = _Near.of(inner, e, {i: (scheme.states_of(i), scheme.energies[i] / GHZ)
+                               for i in range(len(scheme)) if i not in group}, couplings)
+    near.refuse()
     gap = e[:, None] - e_out
-    if gap.size and np.abs(gap).min() * GHZ < 1e-3:
-        raise ValueError("a level outside the group is degenerate with it; add it to the group")
     electronic = [t[0] for t in couplings.terms] + list(couplings.zeeman)
     nuclear, n = [t[1] for t in couplings.terms], len(couplings.terms)
     x = [_elements(inner, op, outer) for op in electronic]
@@ -646,7 +868,7 @@ def _second_order_system(scheme, group, couplings: _Couplings) -> SpinSystem:
     for a in range(3):
         for b in range(3):
             h2[a, b] = np.kron(fold(n + a, n + b) + fold(n + b, n + a), one) / 2
-    return SpinSystem(h0, h1, h2)
+    return SpinSystem(h0, h1, h2, near)
 
 
 # ---------------------------------------------------------------- spin Hamiltonian
@@ -670,6 +892,9 @@ class SpinHamiltonian:
     ``open_shell_only`` : Q lacks the lattice part (neither ``gamma_inf`` nor ``lattice`` was
     given) and can have the wrong sign, see :func:`hyperfine_levels`.
 
+    ``near`` : the crystal-field levels left out, kept to warn if the field makes them count. None
+    for tensors from a paper.
+
     ``signs_known`` : the signs of the principal values of g_n and the axes of Q that go with them
     are right. True from :func:`spin_hamiltonian`. Levels do not show them (:meth:`equivalents`),
     so it is False for tensors from a paper (:meth:`from_tensors`) unless you say otherwise, and
@@ -687,6 +912,7 @@ class SpinHamiltonian:
     residual: tuple[float, float, float] | None
     open_shell_only: bool = False
     signs_known: bool = False
+    near: _Near | None = field(default=None, repr=False)
 
     @classmethod
     def from_tensors(cls, I: float, g=None, A=None, Q=None, g_n=None, M=None, *,
@@ -747,6 +973,8 @@ class SpinHamiltonian:
         if self.g is not None:
             changes.update(g=axial @ self.g, A=axial @ self.A,
                            quadratic_spin=np.einsum("ai,bj,ijc->abc", R, R, self.quadratic_spin))
+        if self.near is not None:
+            changes["near"] = self.near.rotated(axial)
         return replace(self, **changes)
 
     def image(self, axis) -> SpinHamiltonian:
@@ -817,8 +1045,10 @@ class SpinHamiltonian:
 
     def system(self) -> SpinSystem:
         """The :class:`SpinSystem` of these tensors: levels, transitions, ZEFOZ search."""
-        return SpinSystem.from_tensors(self.g, self.A, self.I, self.Q, self.g_n, self.splitting,
-                                       self.quadratic, self.quadratic_spin)
+        system = SpinSystem.from_tensors(self.g, self.A, self.I, self.Q, self.g_n, self.splitting,
+                                         self.quadratic, self.quadratic_spin)
+        system._near = self.near
+        return system
 
 
 def spin_hamiltonian(scheme, level: int | tuple[int, int], isotope, *, r3: float | None = None,
@@ -849,7 +1079,9 @@ def spin_hamiltonian(scheme, level: int | tuple[int, int], isotope, *, r3: float
     size = int(scheme.degeneracy[group].sum())
     if size > 2:
         raise ValueError(f"need one doublet or at most two singlets, got {size} states")
-    fitted = _project(_second_order_system(scheme, group, couplings), size, nucleus.I)
+    system = _second_order_system(scheme, group, couplings)
+    fitted = replace(_project(system, size, nucleus.I), near=system._near)
+    system._check([np.zeros(3)], [system._energies(np.zeros(3))])
     if size == 2:
         frame = _spin_frame(fitted.g, fitted.splitting, scheme.ion.n % 2 == 1)
         fitted = replace(fitted, g=fitted.g @ frame, A=fitted.A @ frame,
@@ -1179,7 +1411,7 @@ def find_zefoz(system: SpinSystem, lower: int, upper: int, b_max: float, directi
     axes = np.eye(3) if directions is None else np.atleast_2d(np.asarray(directions, float))
     axes = axes / np.linalg.norm(axes, axis=1, keepdims=True)
     points = np.random.default_rng(seed).uniform(-b_max, b_max, (starts, len(axes)))
-    at = lru_cache(maxsize=4)(lambda x: system.transition(lower, upper, np.array(x) @ axes))
+    at = lru_cache(maxsize=4)(lambda x: system._transition(lower, upper, np.array(x) @ axes)[0])
     found: list[Transition] = []
     for x0 in (np.zeros(len(axes)), *points):
         try:
@@ -1196,4 +1428,6 @@ def find_zefoz(system: SpinSystem, lower: int, upper: int, b_max: float, directi
             new = all(np.linalg.norm(point.B - p.B) > 1e-6 * b_max for p in found)
             if new and np.linalg.norm(point.gradient) < tolerance:
                 found.append(point)
+    # said once, for the worst of the points, and not for every field that the search has tried
+    system._check([p.B for p in found], [system._energies(p.B) for p in found])
     return sorted(found, key=lambda p: np.abs(np.linalg.eigvalsh(p.curvature)).max())

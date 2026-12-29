@@ -24,6 +24,7 @@ from starkfield.hyperfine import (
     _R_MINUS_3,
     SpinHamiltonian,
     find_zefoz,
+    hyperfine_levels,
     isotope,
     principal,
     spin_hamiltonian,
@@ -641,7 +642,6 @@ def test_er_tensors_against_the_crystal_field(site, label, level, percent, perce
     agree with the field to the stated per cent of the largest element; A has one common negative
     factor to the estimate, and Q has the signs of the open-shell estimate."""
     record = library.load(f"er167-y2sio5-{site}-{label}-jobbitt2022")
-    assert record.status == "transcribed"
     scheme = er_levels(f"er-y2sio5-{site}-cf-jobbitt2022")
     printed, ours = record.spin_hamiltonian(), spin_hamiltonian(scheme, level, "167Er")
     turned = printed.image(record.axis("C2"))
@@ -655,6 +655,87 @@ def test_er_tensors_against_the_crystal_field(site, label, level, percent, perce
     assert np.abs(found - factor * estimate).max() < (percent_A + 0.3) / 100 * np.abs(found).max()
     assert np.array_equal(np.sign(turned.Q), np.sign(ours.Q))
     assert np.trace(turned.Q) == pytest.approx(0, abs=1.5e-5)                       # GHz
+
+
+# The basis of the papers: 4I15/2 and 4I13/2 alone (arXiv:1809.01058, supplement, PDF p. 8;
+# arXiv:2206.09080, p. 5). Per cent of the largest element of g g^T there and with all states.
+ER_BASIS = [("er167-y2sio5-1-z1-horvath2018", 0.05, 5.3), ("er167-y2sio5-1-y1-horvath2018", 0.05, 3.5),
+            ("er167-y2sio5-1-z1-jobbitt2022", 0.08, 1.9), ("er167-y2sio5-1-y1-jobbitt2022", 0.04, 4.6),
+            ("er167-y2sio5-2-z1-jobbitt2022", 0.09, 3.5), ("er167-y2sio5-2-y1-jobbitt2022", 0.07, 1.7)]
+# (r3, R_Q, kappa) fitted to the 13 lines that arXiv:1809.01058 calculates (examples/literature),
+# with a_l > 0 as the papers have it; for the other fields r3 goes with the printed a_l and
+# r3 (1 - R_Q) with the printed a_Q.
+ER_LINES = {"r3": 10.4957, "R_Q": 0.6311, "kappa": -0.2122, "gamma_inf": 1.0}
+POSITIVE = replace(isotope("167Er"), mu=-isotope("167Er").mu)
+
+
+def er_field(tensors):
+    """The crystal-field record of the paper of these tensors, and the level index."""
+    _, _, site, label, paper = tensors.split("-")
+    return f"er-y2sio5-{site}-cf-{paper}", {"z1": 0, "y1": 8}[label]
+
+
+def er_small(name):
+    """The level scheme of the record in the states of 4I15/2 and 4I13/2 alone."""
+    if (name, 9000) not in _solved:
+        _solved[name, 9000] = Hamiltonian(Ion("Er3+"), "C1", truncate=9000).solve(
+            library.load(name).parameters())
+    return _solved[name, 9000]
+
+
+def per_cent(ours, printed):
+    return 100 * np.abs(ours - printed).max() / np.abs(printed).max()
+
+
+@pytest.mark.parametrize("name, small, whole", ER_BASIS)
+def test_er_g_follows_in_the_basis_of_the_paper(name, small, whole):
+    field, level = er_field(name)
+    record = library.load(name)
+    turned = built(name).image(record.axis("C2"))
+    printed = turned.g @ turned.g.T
+    assert er_small(field).degeneracy.sum() == 30
+    assert per_cent(er_small(field).g_tensor(level).G, printed) < small
+    assert per_cent(er_levels(field).g_tensor(level).G, printed) == pytest.approx(whole, abs=0.06)
+    assert "truncate=9000" in record.check
+    crystal = library.load(field)
+    assert "truncate=9000" in crystal.check and "truncate=9000" in " ".join(crystal.notes)
+    assert "truncate=9000" in crystal.recipe["warning"]
+
+
+@pytest.mark.parametrize("name, A, Q", [
+    ("er167-y2sio5-1-z1-jobbitt2022", 0.03, 0.04), ("er167-y2sio5-1-y1-jobbitt2022", 0.10, 0.07),
+    ("er167-y2sio5-2-z1-jobbitt2022", 0.16, 0.11), ("er167-y2sio5-2-y1-jobbitt2022", 0.15, 0.04)])
+def test_er_A_and_Q_follow_without_a_fitted_number(name, A, Q):
+    """The check of the four records: the constants come from another paper of the authors."""
+    record = library.load(name)
+    assert record.status == "recomputed" and f"to {A:.2f} % and Q to {Q:.2f} MHz" in record.check
+    field, level = er_field(name)
+    here, there = (library.load(n).values for n in (field, "er-y2sio5-1-cf-horvath2018"))
+    r3 = ER_LINES["r3"] * here["a_l"]["value"] / there["A"]["value"]
+    shell = ER_LINES["r3"] * (1 - ER_LINES["R_Q"]) * here["a_Q"]["value"] / there["Q"]["value"]
+    ours = spin_hamiltonian(er_small(field), level, POSITIVE, r3=r3, R_Q=1 - shell / r3,
+                            kappa=ER_LINES["kappa"], gamma_inf=1.0)
+    turned = built(name).image(record.axis("C2"))
+    assert per_cent(ours.A @ ours.g.T, turned.A @ turned.g.T) < A
+    assert 1e3 * np.abs(ours.Q - turned.Q).max() < Q                                     # MHz
+
+
+def test_er_hyperfine_levels_follow_from_the_field():
+    """The constants reproduce the 13 lines they were fitted to, and the crystal-field column of
+    Table IV (sixteen levels of Z1), to which nothing was fitted, to 0.5 MHz."""
+    data = json.loads((Path(__file__).parents[1] / "examples" / "literature"
+                       / "er_y2sio5_horvath2018.json").read_text(encoding="utf-8"))["hyperfine"]
+    # odd q as built: the tables of the paper belong to the ion turned about b, and B is along D2
+    scheme = er_small("er-y2sio5-1-cf-horvath2018")
+
+    def levels(i, B=0.0):
+        return 1e3 * hyperfine_levels(scheme, POSITIVE, (i,), [0, B, 0], **ER_LINES).energies
+
+    off = [levels(i, B)[int(b) - 1] - levels(i, B)[int(a) - 1] - theirs
+           for i, label in ((0, "Z1"), (8, "Y1")) for a, b, theirs, _, B in data["lines"][label]]
+    assert len(off) == 13 and np.abs(off).max() < 0.4
+    printed = 1e3 * np.array(data["Z1_zero_field_GHz"]["crystal field"])
+    assert np.abs(levels(0) - levels(0)[0] - printed).max() == pytest.approx(0.50, abs=0.01)
 
 
 # The sign of A. Measured zero-field lines of site 1: arXiv:1809.01058, supplement, Table V, PDF

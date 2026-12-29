@@ -202,7 +202,10 @@ def bootstrap(fit: FitResult, n: int = 200, kind: str = "parametric", seed: int 
         if fit.dof <= 0:
             raise ValueError("the residual bootstrap needs dof > 0: a perfect fit has no residuals")
         kept = np.delete(np.arange(fit.problem.n_data), fit.problem.idle_rows)
-        r = fit.problem.residual(fit.x, fit.match)[kept]
+        r = fit.problem.residual(fit.x, fit.match)
+        if hasattr(fit.problem, "of_numbers"):      # one residual for a number at several places
+            r = fit.problem.of_numbers(r)
+        r = r[kept]
         pool = (r - r.mean()) * math.sqrt(fit.n_data / fit.dof)
         noise = np.zeros((n, fit.problem.n_data))
         noise[:, kept] = rng.choice(pool, size=(n, len(kept)))
@@ -252,7 +255,10 @@ def leave_one_out(fit: FitResult) -> LeaveOneOut:
             continue
         errors.append(problem.prediction_error(i, local.x, fit.match) * problem.units[i])
     errors = np.array(errors)
-    used = errors[:len(fit.problem.energies)] if hasattr(problem, "energies") else errors
+    if hasattr(problem, "energies"):
+        used = errors[:len(problem.energies)]
+    else:                                           # without the zeros that a form sets
+        used = np.delete(errors, getattr(problem, "idle_rows", []))
     used = used[np.isfinite(used)]
     rms = float(np.sqrt(np.mean(used**2))) if len(used) else np.nan
     return LeaveOneOut(list(problem.labels), errors, rms, np.array(values), notes)

@@ -41,14 +41,14 @@
   "version": "arXiv v2 (1 Aug 2019); the DOI is from the arXiv listing, the journal version was not opened"
  },
  "status": "transcribed",
- "check": "The seven lines of Table V (supplement, PDF p. 11), five at zero field and two, marked with a dagger, at 0.5 mT (taken along D2, the direction of the paper's field sweeps), follow to 15 MHz (rms 9 MHz) measured and to 16 MHz against the paper's crystal-field column; the sixteen levels of its Table IV (crystal-field column) do not follow, by up to 55 MHz.",
+ "check": "The seven lines of Table V (supplement, PDF p. 11), five at zero field and two, marked with a dagger, at 0.5 mT (taken along D2, the direction of the paper's field sweeps), follow to 15 MHz (rms 9 MHz) measured and to 16 MHz against the paper's crystal-field column; the sixteen levels of its Table IV (crystal-field column) do not follow, by up to 55 MHz. From the paper's crystal field (er-y2sio5-1-cf-horvath2018) in the states of 4I15/2 and 4I13/2 alone, its basis (truncate=9000), g g^T follows to 0.05 % of its largest element after a pi rotation about b (with all states to 5.3 %). A and Q do not follow so well: with r3, R_Q and kappa fitted to the 13 calculated lines, A g^T to 2.2 % and Q to 2.1 MHz.",
  "notes": [
   "Calculated from the paper's crystal-field fit, with A and Q then refitted to frequencies of that model (supplement p. 7): not a tensor fitted to measured data. The paper puts the difference between the two routes at 10 to 20 MHz.",
   "The other magnetic subsite is a turn by 180 degrees about b (supplement Eq. 1).",
   "The paper neglects the nuclear Zeeman term (p. 2); spin_hamiltonian(g_n=0) builds its Hamiltonian, and by default the g_n of 167Er is added.",
   "The paper prints no uncertainties here.",
   "The sign of A. A is printed positive although g_n of 167Er is negative (the paper's coupling constant is positive too). Reversing A and Q together keeps every interval at every field and inverts the order of the levels, so no printed frequency tells that from the printed set (computed).",
-  "A_zz and A_yz are both printed as 586.95 MHz. A fit of A_yz alone to the levels of Table IV gives 567.6 MHz and brings them to 4 MHz rms, but not the measured lines (11 MHz rms against 9): the cause of the difference is not identified."
+  "A_zz and A_yz are both printed as 586.95 MHz. A fit of A_yz alone to the levels of Table IV gives 567.6 MHz and brings them to 4 MHz rms, but not the measured lines (11 MHz rms against 9): the cause of the difference is not identified. The crystal field itself gives the levels of Table IV to 0.5 MHz (see the notes of er-y2sio5-1-cf-horvath2018), so what is off is this printed A and Q, not the table."
  ],
  "second_reader": true,
  "recipe": {

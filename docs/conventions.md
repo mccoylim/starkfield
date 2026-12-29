@@ -256,6 +256,22 @@ that no rotation, sign or unit is written by hand. A warning names every choice 
 - A crystal-field record of Er3+:Y2SiO5 gives g tensors with xz and yz opposite to the tables of its paper; multiply
   the odd-q parameters by -1 for their orientation.
 
+### Hyperfine data in a joint fit
+
+`HyperfineTransitions` and `SpinTensors` of `starkfield.fit.hyperfine_sets`.
+
+| Item | Convention |
+|---|---|
+| States | numbered from 0 by ascending energy among all states of the group at that field, equal energies counted each; the assignment follows this order |
+| Units | frequencies and errors in MHz unless `unit` says otherwise; `B` in tesla, in the axes of the crystal field |
+| `site` | rotation `R`, `r -> R r`, from the ion of the crystal field to the one measured, as `rotated(R)`; the field that ion feels is `R^T B` |
+| Tensors | first index of `g` the field, of `A` the nuclear spin; compared after the best rotation of `S`, which takes 3 of the 18 numbers of `g` and `A`. Only distinct numbers are data: a symmetric tensor holds 6, an axial one 2, zeros set by the form or the site symmetry none |
+| Signs of a paper | `g`, `g_n` reversed together keep all levels; `A`, `Q` reversed together keep all intervals and reverse their order. With `signs_known=False` (default of `from_tensors`) the best of these four is compared and noted, with `True` the signs count. Without `A`, `det g` does not count. `g` reversed against a `g_n` of the sign of the nucleus changes the levels at a field (a warning says so) |
+| Error of `Q` | one number is that of xy, xz and yz; the diagonal has sqrt(2) times it; the trace is not compared |
+| Error of `g`, `A` | of the printed number; one that stands at n places of the tensor (xy = yx, or xx = yy of an axial one) gets sqrt(n) times it at each, so that it counts once |
+| Sign of `A` | follows from the nuclear moment. For the lines of a paper with `A > 0` and a negative moment (167Er), state n of the paper, counted from 0, is `2(2I + 1) - 1 - n` |
+| `gamma_inf`, `R_Q` | comparing `Q` needs a nucleus with `gamma_inf`; `gamma_inf = 1` switches the lattice off |
+
 ### Optical lines between hyperfine levels
 
 `HyperfineLines` of two crystal-field levels, or of two spin Hamiltonians.

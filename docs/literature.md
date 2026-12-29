@@ -27,6 +27,7 @@ multiplet centre reproduces exactly; "dof" is informative levels minus centres a
 | 12 Nd3+:NdGaO3, field maps | Hiraishi 2026 data, Novak 2013 field | slopes of optical lines, GHz/T | 13.58 (b, pi), 12.82 (c, pi), 23.20 (c, sigma), from the published field | ratios 0.93-1.00, 1.11-1.18, 0.93-1.04; R1 split 9.6-12.7 GHz at B = 0 if sigma and pi share a position without exchange | b pi agrees, c pi does not; moment and spin exchange not told apart; a bending c sigma branch is not explained |
 | 13 Yb3+:CaF2, uniaxial stress | Calvo 1974 | two stress coefficients of g, 10^-6 per kg/cm^2 | 2.10, -0.60 measured | point charges 3.65, -1.13; shielded 1.47, -0.43; nothing fitted | signs agree; ratio agrees if the ligands follow the crystal (internal strain not modelled); sizes are off by factors 0.7-1.9; the paper's trigonal calculation has a factor 2 |
 | 14 Er3+:KErSe2, neutron spectra and susceptibility | Scheie 2020, the authors' data files | six parameters, two minima | Tables I and II; reduced chi^2 31.9 and 29.8 (another count of points) | fits from them: Table I within 0.8 %, Table II within 1.6 %; neutron chi^2 ratio 0.94 | not determined: both fit; with the paper's temperature factor, added after the first fit |
+| 15 167Er3+:Y2SiO5, hyperfine lines | Horvath 2019 (preprint) | 13 lines, MHz; largest g of Z1 | 5.3; 14.11 | 5.4 and 14.11 in the paper's basis of two multiplets, three nuclear numbers fitted; 28 and 13.75 with all states | their g follows in their basis; their lines only with r3 = 10.50, not the printed 10.69; their field does not carry over to the whole basis |
 
 The parameter counts differ in case 3 (see there). In the other rows that compare rms, both sides
 have the same data and the same number of crystal-field parameters.
@@ -557,6 +558,49 @@ be compared.
   each elastic peak fitted too (`elastic_shift`) no parameter changes by more than 1.1 %; at 1.8 K,
   where only one side of the peak is kept, it ends on its limit.
 
+## 15. 167Er3+ in Y2SiO5, hyperfine structure at a C1 site (`15_er_y2sio5_hyperfine.py`, `--full`)
+
+The paper fits 27 crystal-field and five free-ion numbers and two hyperfine couplings to 95 data. Its
+stated deviations follow from its tables (51.23 and 5.26 MHz; 13.9 cm^-1 from the whole numbers
+printed, against 13.8).
+
+| | paper | printed field, basis of the paper | printed field, all states | joint fit, all states, levels to 3 cm^-1 |
+|---|---|---|---|---|
+| certain levels, cm^-1 | 13.8 | - | 20.4 | 6.8 |
+| largest g of Z1 | 14.11 | 14.11 | 13.75 | - |
+| 13 lines against measurement, MHz | 5.3 | 5.4 | 28.3 | 0.9 |
+| zero-field levels of Z1 against the measured spin Hamiltonian, MHz | 51.2 | 51.2 | 128 | 43 |
+| nuclear numbers fitted | - | r3 10.50, R_Q 1.37, kappa -0.21 | R_Q 1.46 (r3 = 10.69 as printed) | r3 10.72, gamma_inf -96 |
+
+- **The basis.** The supplement (PDF p. 8) says that the hyperfine structure is calculated in the
+  states of 4I15/2 and 4I13/2 alone. In that basis the printed field gives the paper's g of Z1 with no
+  number fitted. With all 364 states the lines are 28 MHz off, and 26 MHz with r3, R_Q and kappa all
+  fitted. The printed field is therefore one for the small basis; use `truncate=9000` with it.
+- **The lines follow only in part.** With r3, R_Q and kappa fitted to them, the 13 lines that the paper
+  calculates follow to 0.44 MHz and its zero-field levels to 0.33 MHz, but r3 is then 10.50 and not
+  10.69, the value of its printed coupling. With 10.69 held they follow to 4.3 MHz, about its misfit to
+  the measured lines (5.3), and with kappa = 0 as well to 12.7 MHz. The three numbers are fixed by Z1 and
+  Y1 together: fitted to the Z1 lines alone (11.84, 1.33, 0.25) they miss those of Y1 by 54 MHz.
+- **A check of these three numbers.** The later paper arXiv:2206.09080 (Tables III and V) uses the same
+  basis (p. 5). Take a_l > 0 as printed, for which the 13 lines follow to 0.17 MHz (r3 10.496, R_Q 0.631,
+  kappa -0.212), and scale r3 with its printed a_l and r3 (1 - R_Q) with its a_Q. With no number fitted,
+  g g^T of Z1 and Y1 of both sites then follows to 0.09 % of the largest element, A g^T to 0.16 % and Q to
+  0.10 MHz of 4.2 to 6.3. So the operator of the authors differs from ours by fixed numbers: 1.8 % in
+  the conversion of a_l, and kappa. The papers do not print it, and the cause is open. The tensors
+  printed in the supplement of the earlier paper follow less well (A g^T to 2.2 %, Q to 2.1 MHz of 9.6).
+- **What does not matter.** With all states the largest g of Z1 is 13.75. It is 13.74 without M and P or
+  without T2, 13.75 without all T_i, 13.82 without alpha, beta and gamma, 13.57 for k = 0.98, 13.20 for
+  4I15/2 as a pure multiplet, and 13.44 to 14.02 in 24 draws within the printed errors of the field.
+  M and P move Y by 28 cm^-1 against Z: Y is 24 cm^-1 too high with the ratios assumed here and 4 too
+  low without them.
+- **Not explained.** kappa = -0.21 is a fitted number: the paper does not print its hyperfine operator.
+  It says that the small basis has 224 states (PDF p. 8); the two multiplets have 30 x 8 = 240.
+  A_zz = A_yz = 586.95 MHz in its calculated tensor of Z1 looks like a misprint.
+- **The joint fit** has no error bars: the data do not determine the 27 parameters (B40 = 805, printed
+  1131), and the measured A tensor of Z1 is missed by 76 MHz rms. It is one local minimum from one
+  start. With the levels to 14 cm^-1 the fit ends where Z2 lies 0.36 cm^-1 above Z1 (42 measured);
+  second order does not hold there, and that field is no result.
+
 ## What the papers say about their own fits
 
 | Paper | Objective and weights | Data counted | rms | Where |
@@ -577,6 +621,7 @@ be compared.
 | Hiraishi 2026 | no fit: line positions calculated from published parameters; one exchange constant adjusted | - | none | arXiv:2511.07747, Sec. III, Fig. 4 |
 | Calvo 1974 | A and B of dg/g = A sin^2(theta) + B fitted to the angular dependence; calculation by point charges, not fitted | 2 coefficients | none | Fig. 1, Eq. (2), Table I |
 | Scheie 2020 | reduced chi^2 of the neutron cuts; errors: the range of B20 over which chi^2 stays within one of its minimum, all else refitted | cuts at 1.8, 15 and 100 K | reduced chi^2 31.9, 29.8 (two models) | Appendices B and D |
+| Horvath 2019 | weighted chi^2, weights not printed; levels, spin Hamiltonians sampled at 0.05 T, and lines | 95 | 13.8 cm^-1, 51.2 MHz, 5.3 MHz (standard deviations) | arXiv:1809.01058v2, supplement, PDF pp. 8-9 |
 
 ## Not done
 

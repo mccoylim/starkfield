@@ -174,8 +174,8 @@ arguments. Tests are in the folder `tests`.
 |---|---|---|---|---|---|
 | Parameters of lanthanides in LaF3 | no | `LoadLaF3Parameters`, `LoadCarnall` | no | `freeion.free_ion`, `freeion.crystal_field` | `test_freeion.py::test_carnall_levels` |
 | Parameters of lanthanides in LiYF4 | no | `paramsChengLiYF4` | no | `freeion.literature_set` | `test_freeion.py::test_liyf4_parameters`, `test_freeion.py::test_liyf4_ratios_and_operators`, `test_freeion.py::test_liyf4_printed_g`, `test_freeion.py::test_liyf4_set_against_qlanth` |
-| Measured levels from the literature | in the examples | LaF3 and LiYF4 | 18 publications | 19 files in `examples/literature`, plain JSON for the scripts in `examples` (no loader; they are data sheets, not problem files for `io.load_problem`). The LaF3 levels are not among them | `test_literature_data.py::test_format`, `test_literature_data.py::test_capobianco_calculated_levels` |
-| Worked examples | notebooks and scripts | notebooks | input files | 14 scripts in `examples`, each repeating a published analysis; results in `docs/literature.md` | `test_examples.py::test_tm_caf2` |
+| Measured levels from the literature | in the examples | LaF3 and LiYF4 | 19 publications | 20 files in `examples/literature`, plain JSON for the scripts in `examples` (no loader; they are data sheets, not problem files for `io.load_problem`). The LaF3 levels are not among them | `test_literature_data.py::test_format`, `test_literature_data.py::test_capobianco_calculated_levels` |
+| Worked examples | notebooks and scripts | notebooks | input files | 15 scripts in `examples`, each repeating a published analysis; results in `docs/literature.md` | `test_examples.py::test_tm_caf2` |
 
 ## Where results can differ
 

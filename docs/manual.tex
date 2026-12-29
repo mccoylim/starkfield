@@ -836,6 +836,26 @@ A field-swept EPR curve is data of the kind \code{epr-spectrum}, calculated by t
 
 \listing{eprfit}
 
+\subsection{Hyperfine lines and spin-Hamiltonian tensors}
+\label{sec:jointhf}
+
+Levels alone leave most crystal fields of low symmetry open. The tensors $g$, $A$, $Q$ of a level and its hyperfine frequencies say more, and \code{DataFit} takes both beside all other data. \code{fit.hyperfine\_sets.HyperfineTransitions} (kind \code{hyperfine-lines}) holds frequencies in MHz at a field, each assigned to its two states, which are numbered by energy from 0. \code{SpinTensors} (kind \code{spin-tensors}) holds a \code{SpinHamiltonian}, for example from the library. Both follow from the effective Hamiltonian of Section~\ref{sec:hyperfine}, with the other levels in second order and the nuclear Zeeman term included. They are for Python; files and the window do not have them yet.
+
+A \code{Nucleus} holds $\langle r^{-3}\rangle$, $\kappa$, $R_Q$ and $\gamma_\infty$. They stay at the values you give unless \code{free} names them with bounds, and are then parameters such as \code{173Yb.r3}, one for all data of the isotope. A \code{prior} counts as one datum. Two isotopes of one ion have constants of their own, although $\langle r^{-3}\rangle$ is the same for both; \code{ties} cannot join them, so compare the two results.
+
+\listing{jointhf}
+
+A rotation of the effective spin changes the nine numbers of $g$ and of $A$ and no level. \code{SpinTensors} therefore compares after the rotation that fits best, the lowest of all minima also when each element has its own error: $g$ and $A$ together are 18 numbers and count as 15 data. Only distinct printed numbers are data: a tensor in symmetric form holds six, an axial one ($g_\perp$, $g_\parallel$) two, and zeros set by the form or by the symmetry of the site none. Give for each the error of the printed number. The trace of $Q$ does not count, and for a singlet neither do the signs of \code{equivalents()} unless \code{signs\_known} is set.
+
+Five things to look at before a fit:
+\begin{itemize}
+\item \textbf{The signs of a paper.} $g$ and $g_n$ reversed together keep all levels. $A$ and $Q$ reversed together keep all intervals and turn the order of the states upside down. Papers often print $|g|$ and $|A|$, and $A>0$ for $^{167}$Er, whose moment is negative; in \code{starkfield} the sign follows from the moment. Tensors with \code{signs\_known=False}, the default of \code{from\_tensors}, are compared with the best of these four choices, and a note says which. The sign of $g_n$ is that of the nucleus: if $g$ fits only reversed while the $g_n$ given with it does not, the levels at a field differ, and a warning says so. A warning also comes if two sets of one isotope need opposite choices for $A$ and $Q$. Set \code{signs\_known=True} if the signs were measured. The lines of such a paper you number from the top yourself.
+\item \textbf{The assignment.} It is held by the order of energies. A line given to the wrong states pulls the fit to a wrong field; nothing looks for a better assignment. A start on the other side of a level crossing compares the wrong level and can end there, with a misfit. Use several starts.
+\item \textbf{The second magnetic site.} \code{site} is the rotation that turns the ion of the crystal field into the one measured, as in \code{SpinHamiltonian.rotated}.
+\item \textbf{Close levels.} Second order needs a coupling (hyperfine, and Zeeman at the field) small against the gap to the next level. If coupling/gap exceeds 0.3, the program refuses and names the level to treat together with the first (\code{level=(0, 1)}); from 0.1 on, or if the estimated error passes 10~MHz or 5\,\% of the spread of the levels, it warns with that error and the remedy. A fit that stops at the limit says so and names the level. The field counts: for a model of $^{167}$Er in $C_1$ with the next level 30\cm\ away second order moves the lines by less than 0.01~MHz at zero field, 0.07 at 36~mT, 0.7 at 0.1~T and 60 at 0.5~T.
+\item \textbf{A truncated basis.} The states that \code{truncate} leaves out push the hyperfine levels too, and nothing estimates how much; the fit only says that they are missing. For $^{167}$Er in that model, a basis cut at 20\,000\cm\ (78 of 364 states) moves four zero-field lines of 948, 819, 569 and 1144~MHz by 14, 17, 16 and $-45$~MHz. Repeat a fit in the whole basis before trusting frequencies.
+\end{itemize}
+
 \subsection{Checks of the input}
 \label{sec:checks}
 

@@ -17,6 +17,14 @@
 - `HyperfineLines`: strengths, frequencies, branching, Lambda ratio and cyclicity of the optical lines between the
   hyperfine levels of two crystal-field levels at any field, from a crystal field with intensity parameters or from two
   spin Hamiltonians of a paper with their dipole matrices.
+- Hyperfine data in the joint fit (`starkfield.fit.hyperfine_sets`): `HyperfineTransitions` takes assigned frequencies at any
+  field, `SpinTensors` the tensors g, A, Q and M of a level, both beside levels, spectra and bulk data. <r^-3>, kappa, R_Q and
+  gamma_inf of an isotope can be fitted, with priors. Tensors are compared after the turn of the effective spin that fits
+  best; signs that no interval shows are left open unless you say that they are known, and only distinct printed numbers
+  count as data. A fit that stops where second order ends names the level that comes too close. Python only.
+- Example 15 and four library records: the hyperfine tensors of 167Er:Y2SiO5 in arXiv:2206.09080 and the g tensors of
+  arXiv:1809.01058 follow from their crystal fields in the papers' basis of two multiplets (`truncate=9000`), and not with
+  all states.
 
 ## 1.3.0 - unreleased
 
@@ -121,6 +129,10 @@
 - Recipes name every column of the file that they do not use, and refuse an unused column of fields or of errors of the
   fitted quantity. The incident energy Ei of a neutron recipe is always in meV; before, it was read in the unit of the
   energy axis. The factor kf/ki follows the mark in an NXspe file.
+- Hyperfine levels in second order: a crystal-field level too close to the group is now an error that names it
+  (coupling/gap above 0.3). A warning gives the estimated error and the remedy from 0.1 on, or if that error is above
+  10 MHz or 5 % of the spread of the levels, as in 167Er:Y2SiO5 above some 0.3 T. Before, lines could be wrong by
+  hundreds of MHz, and by orders of magnitude next to a close level, without a warning.
 
 ## 1.2.0 - unreleased
 

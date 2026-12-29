@@ -40,8 +40,8 @@
   "page": 9,
   "version": "arXiv v1 (18 Jun 2022); the DOI is from the arXiv listing, the journal version was not opened"
  },
- "status": "transcribed",
- "check": "g g^T from the paper's crystal-field parameters, computed with starkfield, agrees with this g to 4 % of its largest element after a pi rotation about z, and A g^T with starkfield's hyperfine estimate to 3.5 % after one common negative factor; all six Q have the signs of its open-shell estimate. None of this is to rounding.",
+ "status": "recomputed",
+ "check": "Recomputed from the paper's crystal-field parameters (er-y2sio5-2-cf-jobbitt2022) in the states of 4I15/2 and 4I13/2 alone, the basis of the paper (p. 5; truncate=9000), after a pi rotation about z: g g^T to 0.09 % of its largest element, A g^T to 0.16 % and Q to 0.11 MHz. No number was fitted to these tensors: a_l is positive as printed, and the constants come from the 13 calculated lines of arXiv:1809.01058 (r3 = 1920.2 a_l and r3 (1 - R_Q) = 54.08 a_Q in a0^-3 and cm^-1, kappa = -0.212, gamma_inf = 1). With all states the tensors do not follow so well: g g^T agrees with this g to 4 % of its largest element, and A g^T with starkfield's hyperfine estimate to 3.5 % after one common negative factor; all six Q have the signs of its open-shell estimate.",
  "notes": [
   "Calculated from the paper's crystal-field fit: not a measured tensor.",
   "g g^T computed with starkfield from the paper's crystal-field parameters has xz and yz of the opposite sign to this g (a turn by 180 degrees about z). Either the tensor is that of the other subsite, or the authors' operators carry a phase (-1)^q that starkfield's do not; the cause is not known.",

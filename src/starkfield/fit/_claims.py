@@ -166,6 +166,13 @@ def state_of(result) -> str:
     return "single" if result.context[1] in _SEARCHED else "local"
 
 
+def _edge_text(result) -> str:
+    if not getattr(result, "edge", ""):
+        return ""
+    return ("The search stopped at the edge of the region where second order holds, and chi2 still "
+            f"falls towards it: {result.edge}.")
+
+
 def state_text(result, searched: str, otherwise: str) -> str:
     """The claim in words, for readers who do not see any code. ``otherwise``: the sentence of a
     fit with one solution or open ones."""
@@ -178,8 +185,12 @@ def state_text(result, searched: str, otherwise: str) -> str:
                for name, part in not_described(result)]
         if not result.optimality.is_minimum():
             why.append("the point that was reached is not a minimum of chi2")
-        text = (f"no acceptable fit was found, so no error bars are given: {'; '.join(why)}. "
-                f"Check the ion, the point group and the units of the data; or {_ADVICE}.")
+        text = f"no acceptable fit was found, so no error bars are given: {'; '.join(why)}. "
+        if edge := _edge_text(result):
+            text += (f"{edge} If no level is expected so close, check the assignment of the lines, the "
+                     f"ion, the point group and the units of the data; or {_ADVICE}.")
+        else:
+            text += f"Check the ion, the point group and the units of the data; or {_ADVICE}."
         return " ".join(filter(None, [text, _next_text(result)]))
     if result.misfit:                       # nothing is "determined" by a model that misses data
         otherwise = otherwise.replace("The others are determined to first order by the data for",
@@ -210,7 +221,7 @@ def state_text(result, searched: str, otherwise: str) -> str:
     if not result.misfit:
         return text
     text = text[0].upper() + text[1:]
-    return " ".join(filter(None, [misfit_text(result), text, _elastic_text(result),
+    return " ".join(filter(None, [misfit_text(result), _edge_text(result), text, _elastic_text(result),
                                  _next_text(result)]))
 
 

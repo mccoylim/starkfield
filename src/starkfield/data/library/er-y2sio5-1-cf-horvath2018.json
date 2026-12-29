@@ -80,14 +80,15 @@
   "version": "arXiv v2 (1 Aug 2019), with the supplement; the DOI is from the arXiv listing, the journal version was not opened"
  },
  "status": "transcribed",
- "check": "With the old Crosswhite M and P of starkfield.free_ion('Er3+'), the splittings inside Z1-Z8 and inside Y1-Y7 of Supplemental Table III follow to 1 cm^-1, but Y against Z is off by 24 cm^-1.",
+ "check": "With the old Crosswhite M and P of starkfield.free_ion('Er3+'), the splittings inside Z1-Z8 and inside Y1-Y7 of Supplemental Table III follow to 1 cm^-1, but Y against Z is off by 24 cm^-1. The g tensors of Z1 and Y1 (Supplemental Table I, PDF p. 7) follow in the states of 4I15/2 and 4I13/2 alone (truncate=9000): g g^T to 0.05 % of its largest element, after the turn of the last note but one. With all states they follow to 5.3 and 3.5 %.",
  "notes": [
   "The paper does not say how Mtot and Ptot are spread over M0, M2, M4 and P2, P4, P6; the 24 cm^-1 between the two multiplets changes with that choice.",
   "The supplement says the fixed values are those for Er3+:LaCl3 (PDF p. 8), the main text says LaF3 (p. 4).",
   "A and Q are the coupling constants of the magnetic-dipole hyperfine and quadrupole terms of 167Er; the paper does not define their operators.",
   "Parameters for the other magnetically inequivalent orientation follow by a pi rotation about z (supplement Eq. 1, PDF p. 7).",
   "er-y2sio5-1-cf-jobbitt2022 is a later set by partly the same authors; the two differ by far more than the stated uncertainties (B40: 1131.2 here, -640.6 there).",
-  "A field built from these parameters with starkfield has the xz and yz elements of g g^T opposite in sign to those of the g tensors of Supplemental Table I (PDF p. 7): a turn by 180 degrees about z (b). Multiply the parameters with odd q by -1 to compare with them."
+  "A field built from these parameters with starkfield has the xz and yz elements of g g^T opposite in sign to those of the g tensors of Supplemental Table I (PDF p. 7): a turn by 180 degrees about z (b). Multiply the parameters with odd q by -1 to compare with them.",
+  "Hyperfine structure. The paper calculates it in the states of 4I15/2 and 4I13/2 alone (supplement, PDF p. 8), and this field gives its numbers only there: solve it with Hamiltonian(Ion('Er3+'), truncate=9000). With a_l > 0 as printed and three numbers fitted to its 13 calculated lines (Table V, PDF p. 11: r3 = 10.496 a0^-3, R_Q = 0.631, kappa = -0.212, gamma_inf = 1) these follow to 0.2 MHz and the sixteen zero-field levels of Z1 (Table IV), not fitted, to 0.5 MHz. With all states the lines stay 25 MHz off."
  ],
  "second_reader": true,
  "recipe": {
@@ -99,6 +100,6 @@
    "D1": {"vector": [1, 0, 0]},
    "D2": {"vector": [0, 1, 0]}
   },
-  "warning": "M0 and P2 are the printed Mtot and Ptot, the paper does not say how these are spread, and with this choice Y is 24 cm^-1 off against Z; the paper's g tables have xz and yz of the sign opposite to this field, a turn by 180 degrees about b: multiply the odd-q parameters by -1 for their orientation"
+  "warning": "M0 and P2 are the printed Mtot and Ptot, the paper does not say how these are spread, and with this choice Y is 24 cm^-1 off against Z; the paper's g tables have xz and yz of the sign opposite to this field, a turn by 180 degrees about b: multiply the odd-q parameters by -1 for their orientation; hyperfine structure: the paper calculates it in 4I15/2 and 4I13/2 alone, so solve this field with truncate=9000 (all states give other numbers)"
  }
 }

@@ -1,0 +1,9 @@
+levels alone: open
+all: local, chi2 = 27.1, dof = 32
+B20                150.26 +- 0.47   true 150.0
+B40               -301.53 +- 1.9   true -300.0
+B44                499.84 +- 1.2   true 500.0
+B60               -601.33 +- 1.2   true -600.0
+B64                 39.86 +- 2.3   true 40.0
+173Yb.r3            11.00 +- 0.0025   true 11.0
+173Yb.gamma_inf    -60.75 +- 0.65   true -60.0

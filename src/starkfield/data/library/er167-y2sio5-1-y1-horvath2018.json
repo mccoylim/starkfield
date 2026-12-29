@@ -41,7 +41,7 @@
   "version": "arXiv v2 (1 Aug 2019); the DOI is from the arXiv listing, the journal version was not opened"
  },
  "status": "recomputed",
- "check": "The six zero-field lines of Table V (supplement, PDF p. 11) follow to 6.8 MHz measured (rms 4.1 MHz) and to 6.5 MHz against the paper's crystal-field column.",
+ "check": "The six zero-field lines of Table V (supplement, PDF p. 11) follow to 6.8 MHz measured (rms 4.1 MHz) and to 6.5 MHz against the paper's crystal-field column. From the paper's crystal field (er-y2sio5-1-cf-horvath2018) in the states of 4I15/2 and 4I13/2 alone, its basis (truncate=9000), g g^T follows to 0.05 % of its largest element after a pi rotation about b (with all states to 3.5 %), and with r3, R_Q and kappa fitted to the 13 calculated lines A g^T to 0.8 % and Q to 2.1 MHz.",
  "notes": [
   "Calculated from the paper's crystal-field fit, with A and Q then refitted to frequencies of that model (supplement p. 7): not a tensor fitted to measured data. The paper puts the difference between the two routes at 10 to 20 MHz.",
   "The other magnetic subsite is a turn by 180 degrees about b (supplement Eq. 1).",
