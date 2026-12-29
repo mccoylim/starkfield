@@ -1143,3 +1143,14 @@ def test_lines_say_where_second_order_is_doubtful(call, caplog):
     with caplog.at_level(logging.WARNING, "starkfield.hyperfine"):
         call(system, n)
     assert [r.getMessage().count("second order can be wrong") for r in caplog.records] == [1]
+
+
+def test_second_order_is_judged_inside_the_sweep(monkeypatch):
+    """With a width in GHz lines are searched a little beyond the sweep; the check stays inside."""
+    seen = []
+    monkeypatch.setattr(epr, "_tell_fields", lambda system, found: seen.extend(B for _, B in found))
+    system = SpinSystem.from_tensors(g=2 * np.eye(3))
+    line = epr.resonance_fields(system, 9.5, (0, 0, 1), 1.0)[0].B
+    seen.clear()
+    field_swept_spectrum(system, 9.5, np.linspace(0.01, 0.95 * line, 50), width_GHz=0.1)
+    assert seen == [pytest.approx(0.95 * line)]

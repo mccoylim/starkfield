@@ -1014,5 +1014,6 @@ def field_swept_spectrum(system, frequency: float, fields, direction=(0.0, 0.0, 
     for one, _, (first, _, _), table in sweep.parts:
         top = np.zeros(len(first))                                  # largest field of a line
         np.maximum.at(top, table["d"], table["B"])
+        top = np.minimum(top, np.max(fields))                       # the search goes a little beyond
         _tell_fields(one, [(n, B) for n, B in zip(sweep.grid[first], top) if B > 0])
     return sweep.spectrum()

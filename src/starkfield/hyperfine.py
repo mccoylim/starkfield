@@ -448,7 +448,9 @@ def hyperfine_levels(scheme, isotope, levels: Sequence[int] = (0,), B=(0.0, 0.0,
     levels. In 7758 comparisons with method="full" (the three lowest levels of Pr, Nd, Tb, Ho, Er,
     Tm and Yb in random fields of five site groups, one multiplet, 0 to 1 T, coupling/gap below 0.3)
     the largest error without a warning was 9 MHz, and 1.5 % of the spread. Where the error was above
-    2 MHz, the estimate was 0.8 times the error or more, typically four times. The error grows as
+    2 MHz, the estimate was 0.8 times the error or more, typically four times. It is no upper bound:
+    it takes the worst level outside, not their sum. It adds sizes, so where terms cancel it warns
+    needlessly: 5 % of all cases, up to 30 % for singlets of Tm at 0.5 to 1 T. The error grows as
     the third power of a field: 167Er:Y2SiO5 passes 10 MHz between 0.3 and 0.5 T.
 
     The orbital reduction factor ``scheme.k`` multiplies L in the magnetic moment only. The
