@@ -305,6 +305,25 @@ that no rotation, sign or unit is written by hand. A warning names every choice 
 With electric dipole alone, or magnetic alone, `-B` leaves the strengths of linearly polarised light unchanged. With
 both they interfere, and only reversing `k` as well restores them.
 
+### Clock points
+
+`clock_points`, `spread` and `draw_tensors`.
+
+| Item | Convention |
+|---|---|
+| Frequency | spin: `E(upper) - E(lower)`, GHz; optical: from the centre of the line, `E_u - E_l` |
+| `lower`, `upper` | states by ascending energy at the field of the point, from 0; optical: of each group |
+| `curvature` | second derivative `d2f/dB_a dB_b`, GHz/T^2 = kHz/mT^2; `bend` its largest eigenvalue in size |
+| Other units | 1 Hz/G^2 = 0.1 GHz/T^2, 1 kHz/G = 0.01 GHz/T; papers that print half of `bend` exist |
+| `width` | standard deviation `sqrt(g.S.g + tr(CSCS)/2)` for field noise of covariance `S` (T^2), static during a measurement; for the noise of the search that of 4000 diagonalised fields where this is off by more than 10 % (`exact`) |
+| Spin `strength` | `\|<u\|dH/dB_a\|l>\|` for a = x, y, z, GHz/T: a field `b cos(2 pi f t)` along a has the Rabi frequency `b` times this |
+| `perturbations` | Hermitian matrices in GHz per unit in the basis of the system; optical: (lower, upper) |
+| `-B` | listed once, `mirrored=True`, where time reversal gives the point there |
+| `ring`, `shape` | a direction along which the frequency does not change, and whether the point is one of a `"ring"`, a `"sphere"` or a `"line"` of points; listed once |
+| `doubt` | (estimated error in GHz, sentence) where crystal-field levels left out of a second-order system come close, by the rule of `hyperfine_levels`; points with coupling/gap above 0.3 are not listed |
+| Bare `g_n` | tensors of a doublet from a paper mostly have the `g_n` of the nucleus alone. The other crystal-field levels change it (167Er3+: principal values of 0.7 to 8 in Y2SiO5 and up to 22 in CaWO4 from published fields, against 0.16), so points away from zero field move or vanish; `notes` says so |
+| Zero field | a line between states that split there is listed if it has no slope in any direction; `curvature` is NaN if it depends on the direction other than by one tensor |
+
 ## EPR field sweeps
 
 `field_swept_spectrum` returns, for each swept field B, absorption per unit of B with `method="lines"` (area

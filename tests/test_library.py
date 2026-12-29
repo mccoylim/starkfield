@@ -84,7 +84,7 @@ def test_record_is_complete(name):
 
 
 def test_search():
-    assert library.search() == IDS and len(IDS) == 33
+    assert library.search() == IDS and len(IDS) == 35
     assert library.search(host="CaWO4") == ["er167-cawo4-z1-mair2026", "er167-cawo4-z1-marsh2026",
                                            "yb171-cawo4-z1-mair2026", "yb173-cawo4-z1-mair2026"]
     assert library.search(ion="Er3+", host="Y2SiO5", kind="crystal_field") == [
@@ -95,7 +95,7 @@ def test_search():
 
 def test_search_reads_what_is_meant():
     erbium = library.search(ion="Er3+")
-    assert len(erbium) == 13
+    assert len(erbium) == 15
     assert library.search(ion="Er") == library.search(ion=" er3+ ") == erbium
     assert library.search(ion="167Er") == erbium             # the records of no isotope too
     assert library.search(ion="166er") == ["er-y2sio5-1-cf-jobbitt2022",

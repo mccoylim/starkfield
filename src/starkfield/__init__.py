@@ -17,6 +17,9 @@ _EXPORTS = {
     "CrystalField": "field",
     "Hamiltonian": "hamiltonian",
     "HyperfineLines": "hyperfine_lines",
+    "clock_points": "clock",
+    "spread": "clock",
+    "draw_tensors": "clock",
     "LevelScheme": "levels",
     "LevelFit": "fit.levels",
 }

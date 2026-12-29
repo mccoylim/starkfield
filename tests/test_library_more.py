@@ -70,7 +70,9 @@ def test_new_record(name):
 PRINTED_G_N = {"er167-y2sio5-1-z1-chen2018": -0.1618, "er167-y2sio5-2-z1-chen2018": -0.1618,  # p. 2
                "yb171-y2sio5-1-z1-tiranov2018": 0.987, "yb171-y2sio5-1-y1-tiranov2018": 0.987,
                "yb171-y2sio5-2-z1-tiranov2018": 0.987, "yb171-y2sio5-2-y1-tiranov2018": 0.987,  # p. 2
-               "yb171-yvo4-y1-kindem2018": 0.987}                                             # p. 5
+               "yb171-yvo4-y1-kindem2018": 0.987,                                              # p. 5
+               "er167-y2sio5-1-z1-mcauslan2012": -0.1618,                                      # p. 2
+               "er167-y2sio5-2-z1-mcauslan2012": -0.1618}
 
 
 def test_printed_g_n_is_a_value():

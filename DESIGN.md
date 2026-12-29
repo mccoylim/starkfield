@@ -126,6 +126,13 @@ between two singlets and the choice of the solution from a measured table.
 Ranks 3 and 4 in I (`SpinHamiltonian.octupole`, `.hexadecapole`): GHz, real Racah operators in the order and phases of
 `B{k}{q}`, `B{k}{q}i`. No general framework for any rank. An octupole only for a doublet. Code that rebuilds a SpinHamiltonian
 from g, A and Q carries both or says that it drops them.
+`_derivatives` is the only code for field derivatives of hyperfine levels.
+
+`clock.py` : `clock_points`, `ClockPoint`, `ClockPoints`, `spread`, `draw_tensors`. Anticrossings are surfaces in field space: `_slide`
+steps along them and `_settle` returns to the surface after each step. Zero field by degenerate perturbation theory
+(`_zero_field`). `spread` interpolates the matrices from the nominal system to each sample. No claim of completeness anywhere.
+`_Side` takes the middle of the spectrum out of H0 (`_Model.offset` adds it back to frequencies). The search ignores rounding; ends
+where it can change the slope by more than the tolerance are kept apart (`_Found.hidden`) and only counted.
 
 `hyperfine_lines.py` : `HyperfineLines` (two crystal-field levels, or two published spin Hamiltonians) and `LinesAtField`. A model
 space of whole J multiplets and every level within 500 cm^-1; levels outside in second order in the energies and first order in

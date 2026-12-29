@@ -588,3 +588,33 @@ def test_refusals_and_text():
     text = at.table("pi", "sigma").splitlines()
     assert text[0].split() == ["lower", "upper", "GHz", "pi", "sigma", "branching"]
     assert len(text) == 15
+
+
+def test_levels_outside_the_model_space_are_told(caplog):
+    """The rule of hyperfine_levels holds for lines too: in a high field the levels outside the model
+    space are named, once, where hyperfine_levels names them for the levels of that space."""
+    field = {"B20": -300, "B22": 120, "B40": 900, "B42": 200, "B44": -900, "B60": -300, "B62": 100,
+             "B64": 150, "B66": 80}
+    scheme = Hamiltonian(Ion("Tm3+"), "C2v").solve({**free_ion("Tm3+"), **field})
+    upper = int(scheme.multiplets()[4].indices[0])
+    ground = int(scheme.multiplets()[0].indices[0])
+    lines, full = (HyperfineLines(scheme, "169Tm", ground, upper, method=m)
+                   for m in ("second-order", "full"))
+    high = np.array([6.0, 7.5, 11.4])
+
+    def said(call):
+        caplog.clear()
+        with caplog.at_level(logging.WARNING, "starkfield"):
+            out = call()
+        return out, [r.getMessage() for r in caplog.records if "second order" in r.getMessage()]
+
+    space = hyperfine_lines._model_space(scheme, [upper])
+    _, levels = said(lambda: hyperfine_levels(scheme, "169Tm", space, high))
+    assert not said(lambda: lines.at(high / 10))[1]
+    at, told = said(lambda: lines.at(high))
+    assert len(levels) == len(told) == 1
+    assert told[0].split(": second order")[0] == levels[0].split(": second order")[0]
+    assert "method='full'" in told[0] and "add level" not in told[0]
+    assert not said(lambda: lines.at(high))[1]
+    error = np.abs(at.frequency - full.at(high).frequency).max()
+    assert 1e-3 < error < 0.057                       # GHz: true 3 MHz, estimated 57 MHz

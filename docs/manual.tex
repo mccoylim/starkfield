@@ -745,6 +745,31 @@ With tensors from a paper the strengths depend on the signs of $g$ and on the ax
 
 \listing{hflines}
 
+\subsection{Clock points of spin and optical transitions}
+\label{sec:clock}
+
+\code{clock\_points} searches every pair of levels at once for fields where a frequency has no first-order Zeeman shift. It takes a spin system or a spin Hamiltonian, or the \code{HyperfineLines} of Section~\ref{sec:hflines}, whose frequencies are optical: the centre of the line plus the energy of the upper state minus that of the lower one. All pairs share one diagonalisation per field, and the slopes and curvatures come from perturbation theory, as in \code{find\_zefoz}. For each point the list holds the field, the frequency, the curvature $C_{ab}=\partial^2\nu/\partial B_a\partial B_b$ (in GHz/T$^2$, which is kHz/mT$^2$), the drive strength, and the width that a field noise makes. For Gaussian noise of covariance $S$ and a slope $g$ left at the field, the standard deviation of the frequency is, to second order,
+\[\sigma_\nu=\sqrt{g^{\mathrm T}Sg+\tfrac12\,\mathrm{tr}(CSCS)},\]
+and its mean moves by $\mathrm{tr}(CS)/2$. This is the spread of a line under noise that is static during one measurement. It is not a coherence time $T_2$. Some papers print half of the second derivative and call it the curvature.
+
+The second order fails where the noise reaches across an anticrossing. For the noise given to the search, every point is therefore compared with 200 random fields that are diagonalised, and where the width is off by more than 10\,\% the list gives that of 4000 such fields and says so.
+
+The sharpest points lie at anticrossings, often less than 0.1\,mT wide, where a random field hardly ever falls. Part of the search therefore starts on the anticrossings of neighbouring levels and moves along them. Still, no search from random fields finds every point for certain. It runs in two independent halves, and the list ends with a sentence on how many points each half found and how many both did. If the halves differ, search with more \code{starts}. For spin transitions, against an independent search with twenty times as many starts per pair, the default missed 1\,\% of the points of 22 test cases with 493 points, and 3 of 40 in the worst run. In 3 of 66 runs the halves agreed although a point was missing. The column \code{hits} counts the random starts that ended at a point. A point with 0 hits was found only by the later starts, on anticrossings and near other points; it is no less a clock point.
+
+Optical lines are harder, above all where both states have an anticrossing at nearly the same field, and agreeing halves are no proof there. Of six lines of $^{141}$Pr:Y$_2$SiO$_5$ the default of 200 starts missed a point in 12 of 20 runs, in 5 of them with agreeing halves. Of five lines of $^{167}$Er:Y$_2$SiO$_5$ it missed 2 to 14\,\% of the points, and every run warned. With 800 to 1000 starts, 0 to 2\,\% were missed. Give \code{starts=1000} for optical lines.
+
+Where two levels are very close, or a system spans a wide range of energies, as with every level of an ion (\code{method="full"}), rounding can change a slope by more than the \code{tolerance}. No point is listed there, and the notes say at how many places the slope came out below the tolerance all the same. A constant added to $H_0$ changes nothing.
+
+A level scheme enters in second order: the chosen levels exactly, all others by perturbation. A field can bring another crystal-field level so close that this fails. The search applies the rule of \code{hyperfine\_levels} to every point. Where the error may matter the table gives its estimate and the notes name the level and the remedy; where coupling/gap exceeds 0.3 the point is left out, and the notes say how many were. The same holds for the samples of \code{spread}.
+
+A point of an axially symmetric system lies on a ring, and one of an isotropic system on a sphere. Each is listed once, with its $|\mathbf B|$ and a direction \code{ring} along it. A point that is also at $-\mathbf B$ by time reversal is listed once. At zero field degenerate levels may split at first order; the notes say which levels do, and how fast. A line between split states can still have no slope there, such as $F=0$ to $F=1$, $m=0$ of an isotropic doublet with $I=1/2$. It is listed, with its curvature if one tensor describes all directions of the field. The fields are those of the magnetic subsite that the tensors describe; another subsite has their images under the operation that connects the two.
+
+\code{spread} follows a point through tensors changed within their errors, in small steps from the nominal tensors, so that it does not jump to a neighbouring point. If most samples lose the point on the way, no scatter is given. \code{draw\_tensors} draws the tensors from the printed errors of a library record, each value on its own, since papers do not give the correlations. With \code{perturbations}, a matrix of the change of $H$ per unit of strain, electric field or another quantity, each point also has $\mathrm d\nu$ per unit. The matrices of \code{response} are in the basis of the ion and are first turned into that of the system.
+
+The clock fields printed for $^{167}$Er:Y$_2$SiO$_5$ in arXiv:1201.4610 (Table~IV) do not hold for the real ion: they follow with one sign of the nuclear Zeeman term in the levels and the other in their slopes. With the physical sign, that of the library record \code{er167-y2sio5-2-z1-mcauslan2012}, the points of site 2 below 1\,T lie 0.3 to 61\,mT away.
+
+\listing{clock}
+
 \section{Resonance fields and EPR spectra}
 \label{sec:epr}
 

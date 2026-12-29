@@ -1,0 +1,13 @@
+states   B (mT)                      f (MHz)  kHz/mT^2  width (Hz)
+4 -> 5   [20.82  2.9  38.64]           3.308      5.46       0.474
+3 -> 5   [21.17  2.94 39.29]          10.860      6.03       0.475
+3 -> 4   [21.    2.92 38.98]           7.553      11.4       0.823
+3 -> 4   [-57.55  -4.04  36.15]       12.602        12       0.851
+3 -> 4 in 50 draws: lost 0 %, field +- [3.2 4.5 2.5] mT,
+  frequency +- 0.0152 MHz; at the printed field the slope left is 0.010 kHz/uT (rms)
+states   B (mT)                      f (MHz)  kHz/mT^2  width (Hz)
+2 -> 2   [-288.64 -756.12 1019.01]   101.027   0.00625    0.000541
+2 -> 2   [-1496.91  -621.01   177.87]  101.980    0.0106    0.000949
+2 -> 2   [ 87.73  57.92 108.96]      102.625    0.0381     0.00289
+2 -> 3 at B = 0: 0.675 GHz, d2f/dB_a^2 = -8.5, -8.5, 10726.3 GHz/T^2
+At B = 0 the states 0, 1 are one level that splits at first order, by up to 42.55 GHz/T along [0. 0. 1.]: a line to or from it moves with the field and is no clock transition there.

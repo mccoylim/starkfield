@@ -20,6 +20,8 @@ of the strongest agreed to 1e-4 and line positions to 10 kHz (167Er and Er witho
 CaF2; 171Yb, 141Pr and 151Eu in crystal fields without symmetry). The levels outside a space enter
 the strengths in first order only: a warning is logged when their weight in a state exceeds 1e-5,
 below which lines were right to 1 % even in model spaces made too small on purpose.
+Line positions carry the warning of hyperfine_levels about second order. Its estimate was 17 times the
+error or more here (Pr, Nd and Tm, 0.5 to 15 T) and passed 10 MHz above 7 T only.
 
 Degenerate states (closer than 1 kHz, or than rounding in a large diagonalisation) share their
 strengths evenly, so that no number depends on the eigenvectors that a computer returns. Levels
@@ -48,6 +50,8 @@ log = logging.getLogger(__name__)
 _RESOLUTION = 1e-6
 #: A level closer than this (cm^-1) to one of a model space belongs to it.
 _GAP = 500.0
+#: What helps against levels outside the model space that come close in a high field.
+_REMEDY = "compare with method='full'"
 #: Weight of the levels outside the model space above which a warning is logged.
 _OUTSIDE = 1e-5
 
@@ -238,7 +242,14 @@ class HyperfineLines:
 
     def at(self, B=(0.0, 0.0, 0.0)) -> LinesAtField:
         """The levels and lines in the field B (tesla, the axes of the crystal field)."""
-        B = _field(B)
+        out = self._at(_field(B))
+        for system, energies in ((self.lower_system, out.lower_energies),
+                                 (self.upper_system, out.upper_energies)):
+            system._check([out.B], [energies], remedy=_REMEDY)
+        return out
+
+    def _at(self, B) -> LinesAtField:
+        """:meth:`at` without a word about second order in the energies."""
         (e_l, e_u), (v_l, v_u), amplitude, admixture, relative = self._solve(B)
         if admixture > max(_OUTSIDE, 10 * self._warned):       # and again when much worse
             self._warned = admixture
@@ -460,7 +471,8 @@ def _side(scheme, group, couplings, method) -> _Side:
     if rest:
         system = _second_order_system(scheme, space, couplings)      # its zero is space[0]
         shift = zero - scheme.energies[space[0]] / GHZ
-        system = SpinSystem(system.H0 - shift * np.eye(system.dim), system.H1, system.H2)
+        system = SpinSystem(system.H0 - shift * np.eye(system.dim), system.H1, system.H2,
+                            system._near)
         omega = _wave_operator(scheme, space, rest, couplings)
         gram = np.array([[a.conj().T @ b for b in omega] for a in omega])
     else:

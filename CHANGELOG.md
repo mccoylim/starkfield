@@ -10,7 +10,7 @@
 - `branching`: relative strengths of the optical lines between the hyperfine levels of two singlets. It warns by how much
   they can change when the signs of the tensors are not known; `match_branching` chooses the signs from a measured table
   and says when the table does not decide.
-- `starkfield.library`: 33 published parameter sets (Eu, Pr, Er and Yb in Y2SiO5, Er and Yb in CaWO4, Nd and Yb in YVO4, Pr in
+- `starkfield.library`: 35 published parameter sets (Eu, Pr, Er and Yb in Y2SiO5, Er and Yb in CaWO4, Nd and Yb in YVO4, Pr in
   Y3Al5O12 and La2(WO4)3) with the numbers as printed, source, conventions, status and notes. `search` finds them and
   `load` returns one. `Record.spin_hamiltonian`, `parameters`, `axis` and `crystal_axes` build the objects; a warning
   names every choice that the paper does not make.
@@ -25,6 +25,15 @@
 - Example 15 and four library records: the hyperfine tensors of 167Er:Y2SiO5 in arXiv:2206.09080 and the g tensors of
   arXiv:1809.01058 follow from their crystal fields in the papers' basis of two multiplets (`truncate=9000`), and not with
   all states.
+- `clock_points`: the fields where spin transitions or optical hyperfine lines have no first-order Zeeman shift (ZEFOZ), for
+  all pairs of levels at once, with curvature, width under a given field noise (compared with exactly diagonalised fields),
+  drive strength and shifts with other perturbations. Rings, spheres and lines of points and degenerate levels at zero field
+  are treated. The search runs as two independent halves and says when they differ; it does not prove a list complete (for
+  optical lines agreeing halves are no proof at all). Places where rounding hides the slope are counted in a note. Points
+  where other crystal-field levels come too close are marked or left out. `spread` follows a point through tensors changed
+  within their errors, which `draw_tensors` draws from a library record, for the
+  subsite and sign choice in use (`like`). `Transition.width` gives the width at any field.
+- `HyperfineLines.at` warns, as `hyperfine_levels` does, where second order becomes uncertain in a field.
 - `epr.field_swept_spectrum(method="fields")` sums all pairs of levels at every swept field, with the line shape in
   frequency (`width_GHz`). It is right at clock transitions, where the line method loses or overestimates intensity: flat lines, turning points that
   miss the frequency by less than the width, and a slope that changes across the width. It diagonalises once per field and direction.

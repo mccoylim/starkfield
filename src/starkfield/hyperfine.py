@@ -341,6 +341,40 @@ class Transition:
         bend = np.abs(np.linalg.eigvalsh(self.curvature)).max()
         return float(np.linalg.norm(self.gradient) * abs(dB) + bend * dB**2 / 2)
 
+    def width(self, noise) -> float:
+        """Standard deviation (GHz) of the frequency under Gaussian field noise, to second order:
+        sqrt(g.S.g + tr(CSCS)/2), with gradient g, curvature C and covariance S of the field.
+
+        noise : standard deviation per component in tesla, or the covariance (3, 3) in T^2. It
+        holds at any field while the noise is small against the field scale on which the curvature
+        changes, such as the width of an anticrossing. This is the spread of the line for slow
+        noise (static during one measurement), not a coherence time T2.
+        """
+        return _width(self.gradient, self.curvature, noise)
+
+
+def _width(gradient, curvature, noise) -> float:
+    """The formula of :meth:`Transition.width`."""
+    S = _covariance(noise)
+    CS = curvature @ S
+    return float(np.sqrt(np.maximum(gradient @ S @ gradient + np.trace(CS @ CS) / 2, 0.0)))
+
+
+def _covariance(noise) -> np.ndarray:
+    """The covariance (3, 3) of the field noise, T^2, from a standard deviation or a matrix."""
+    if noise is None:
+        raise ValueError("give noise: the standard deviation of the field in tesla (one number for "
+                         "all three components) or its 3 x 3 covariance in T^2")
+    S = np.asarray(noise, float)
+    if S.ndim == 0 and np.isfinite(S) and S >= 0:
+        return S**2 * np.eye(3)
+    if (S.shape != (3, 3) or not np.isfinite(S).all()
+            or np.abs(S - S.T).max() > 1e-8 * np.abs(S).max()
+            or np.linalg.eigvalsh(S).min() < -1e-8 * np.abs(S).max()):
+        raise ValueError("noise is a standard deviation in tesla (a number, not negative) or a "
+                         f"symmetric, positive 3 x 3 covariance in T^2, not {noise!r}")
+    return (S + S.T) / 2
+
 
 class SpinSystem:
     """H(B) = H0 + sum_a B_a H1[a] + sum_ab B_a B_b H2[a][b], in GHz and tesla.
@@ -409,12 +443,13 @@ class SpinSystem:
             h2 = (h2 + h2.transpose(1, 0, 2, 3)) / 2
         return cls(h0, h1, h2)
 
-    def _check(self, fields, energies) -> None:
+    def _check(self, fields, energies, **remedy) -> None:
         """Say what the levels left out can do at the worst of these fields, with the energies there;
         again only where it is ten times as much, or where second order does not hold."""
         if self._near is None:
             return
-        error, doubt = max((self._near.doubt(b, np.ptp(e)) for b, e in zip(fields, energies)),
+        error, doubt = max((self._near.doubt(b, np.ptp(e), **remedy)
+                             for b, e in zip(fields, energies)),
                            key=lambda one: one[0], default=(0.0, ""))
         if doubt and error > 10 * self._told:
             self._told = error
@@ -439,10 +474,8 @@ class SpinSystem:
     def transition(self, lower: int, upper: int, B=(0.0, 0.0, 0.0)) -> Transition:
         """Frequency E_upper - E_lower with its first and second field derivatives.
 
-        Hellmann-Feynman and second-order perturbation theory, exact at the field given:
-        dE_n/dB_a = <n|D_a|n>, D_a = dH/dB_a, and d2E_n/dB_a dB_b = 2 <n|H2_ab|n>
-        + 2 Re sum_m <n|D_a|m><m|D_b|n>/(E_n - E_m). ``ValueError`` if a level is degenerate at B,
-        where these derivatives do not exist.
+        Hellmann-Feynman and second-order perturbation theory, exact at the field given.
+        ``ValueError`` if a level is degenerate at B, where these derivatives do not exist.
         """
         out, energies = self._transition(lower, upper, _field(B))
         self._check([out.B], [energies])
@@ -457,20 +490,40 @@ class SpinSystem:
         return Transition(lower, upper, B, frequency, g1 - g0, c1 - c0), energies
 
     def _derivatives(self, n, B, energies, vectors):
-        gap = energies[n] - energies
-        gap[n] = np.inf
-        if np.abs(gap).min() <= rounding(energies):
+        gradient, curvature, _, inverse = _derivatives(self.H1, self.H2, B[None], energies[None],
+                                                       vectors[None], np.array([n]))
+        if np.count_nonzero(inverse == 0) > 1:
             raise ValueError(f"level {n} is degenerate at B = {B} T; its derivatives are undefined")
-        state = vectors[:, n]
-        images = np.array([h @ state for h in self.H1])
-        curvature = np.zeros((3, 3))
-        if self.H2 is not None:
-            h2 = np.einsum("abij,j->abi", self.H2, state)
-            images = images + 2 * np.einsum("b,abi->ai", B, h2)
-            curvature += 2 * np.einsum("i,abi->ab", state.conj(), h2).real
-        elements = images @ vectors.conj()                                    # <m|D_a|n>
-        curvature += 2 * np.real((elements.conj() / gap) @ elements.T)
-        return elements[:, n].real, curvature
+        return gradient[0], curvature[0]
+
+
+def _images(H1, H2, B, states) -> np.ndarray:
+    """dH/dB_a |state> at the field of each state: B (M, 3), states (M, N), result (3, N, M)."""
+    out = np.array([h @ states.T for h in H1])
+    return out if H2 is None else out + 2 * np.einsum("mb,abij,mj->aim", B, H2, states,
+                                                      optimize=True)
+
+
+def _derivatives(H1, H2, B, energies, vectors, n):
+    """First and second field derivatives of level n[i] at the field B[i], for M fields at once:
+    dE_n/dB_a = <n|D_a|n>, D_a = dH/dB_a, and d2E_n/dB_a dB_b = 2 <n|H2_ab|n>
+    + 2 Re sum_m <n|D_a|m><m|D_b|n>/(E_n - E_m).
+
+    energies (M, N) and vectors (M, N, N) are those of H(B). Returns (gradient (M, 3), curvature
+    (M, 3, 3), <m|D_a|n> (M, N, 3), 1/(E_n - E_m) (M, N)). The last is 0 for n and for states equal
+    to it within rounding: with more than one 0 the level is degenerate and has no such derivatives.
+    """
+    row = np.arange(len(n))
+    state = vectors[row, :, n]
+    images = _images(H1, H2, B, state)
+    elements = vectors.conj().transpose(0, 2, 1) @ images.transpose(2, 1, 0)
+    gap = energies[row, n][:, None] - energies
+    same = np.abs(gap) <= rounding(1.0) * np.abs(energies).max(axis=1, keepdims=True)
+    inverse = np.where(same, 0.0, 1 / np.where(same, 1.0, gap))
+    curvature = 2 * (elements.conj().transpose(0, 2, 1) @ (inverse[..., None] * elements)).real
+    if H2 is not None:
+        curvature += 2 * np.einsum("mi,abij,mj->mab", state.conj(), H2, state, optimize=True).real
+    return elements[row, n].real, curvature, elements, inverse
 
 
 def _field(B) -> np.ndarray:
@@ -915,7 +968,7 @@ class _Near:
         if worst > _TOO_CLOSE:
             error, text = np.inf, text + "does not hold there, and the levels are wrong"
         else:
-            text += f"can be wrong by about {1e3 * error:.2g} MHz"
+            text += f"can be wrong by up to about {1e3 * error:.2g} MHz"
             if error > _WRONG_PART * spread > _WRONG_PART * _ONE_LEVEL:
                 text += f", and the levels span {1e3 * spread:.2g} MHz"
         return error, f"{text}; {remedy.format(_plural(self.levels[named]))}"
@@ -1380,6 +1433,11 @@ def _equivalents(h: SpinHamiltonian) -> list[SpinHamiltonian]:
     if np.abs(h.g_n - h.g_n.T).max() > 0.01 * size[0]:
         log.warning("g_n (M) is not symmetric: then the levels allow any turn of the nuclear spin, "
                     "and only the sign changes along its right singular axes are listed")
+    return _sign_choices(h)
+
+
+def _sign_choices(h: SpinHamiltonian) -> list[SpinHamiltonian]:
+    """The tensors of :func:`_equivalents`, without its warnings."""
     found = [h]
     for turn in _turns(h):
         new = replace(h, g_n=h.g_n @ turn, Q=turn.T @ h.Q @ turn,
@@ -1559,6 +1617,10 @@ def match_branching(lower: SpinHamiltonian, upper: SpinHamiltonian, measured,
 def find_zefoz(system: SpinSystem, lower: int, upper: int, b_max: float, directions=None,
                starts: int = 50, tolerance: float = 1e-6, seed: int = 0) -> list[Transition]:
     """Fields where the transition frequency has zero first-order Zeeman shift (ZEFOZ points).
+
+    Use it for one transition between levels that are nowhere close to others;
+    :func:`~starkfield.clock.clock_points` is for all pairs, sharp points at anticrossings, optical
+    lines, widths under noise and errors.
 
     Solves gradient = 0 by least squares, with the curvature tensor as the Jacobian, from B = 0 and
     ``starts`` random points; a point missed by every start is not found, so an empty list is no

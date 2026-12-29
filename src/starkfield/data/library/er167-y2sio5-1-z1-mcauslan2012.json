@@ -1,0 +1,65 @@
+{
+ "id": "er167-y2sio5-1-z1-mcauslan2012",
+ "ion": "Er3+",
+ "isotope": "167Er",
+ "host": "Y2SiO5",
+ "site": "1",
+ "point_group": "C1",
+ "level": "4I15/2 Z1",
+ "kind": "spin_hamiltonian",
+ "values": {
+  "g_xx": {"value": 2.92, "error": null, "unit": "1"},
+  "g_yy": {"value": 8.19, "error": null, "unit": "1"},
+  "g_zz": {"value": 5.52, "error": null, "unit": "1"},
+  "g_xy": {"value": -3.08, "error": null, "unit": "1"},
+  "g_xz": {"value": -3.68, "error": null, "unit": "1"},
+  "g_yz": {"value": 5.96, "error": null, "unit": "1"},
+  "A_xx": {"value": 69.35, "error": null, "unit": "MHz"},
+  "A_yy": {"value": 696.30, "error": null, "unit": "MHz"},
+  "A_zz": {"value": 495.54, "error": null, "unit": "MHz"},
+  "A_xy": {"value": -580.73, "error": null, "unit": "MHz"},
+  "A_xz": {"value": -248.83, "error": null, "unit": "MHz"},
+  "A_yz": {"value": 682.49, "error": null, "unit": "MHz"},
+  "Q_xx": {"value": 21.40, "error": null, "unit": "MHz"},
+  "Q_yy": {"value": 3.79, "error": null, "unit": "MHz"},
+  "Q_zz": {"value": -25.20, "error": null, "unit": "MHz"},
+  "Q_xy": {"value": -8.18, "error": null, "unit": "MHz"},
+  "Q_xz": {"value": -15.27, "error": null, "unit": "MHz"},
+  "Q_yz": {"value": 0.60, "error": null, "unit": "MHz"},
+  "g_n": {"value": -0.1618, "error": null, "unit": "1"}
+ },
+ "error_kind": null,
+ "fixed": {
+  "g, A, Q": "second hand: p. 7 quotes Guillot-Noel, Goldner, Le Du, Baldit, Monnier, Bencheikh, Phys. Rev. B 74, 214409 (2006), the paper's ref. [9], not opened",
+  "g_n": "not fitted: the value that the paper prints for 167Er (p. 2)"
+ },
+ "convention": "H = mu_B B.g.S + I.A.S + I.Q.I - mu_n g_n B.I (Eq. 5, p. 2), S = 1/2, I = 7/2; the printed matrices g, A and Q are symmetric.",
+ "angles": null,
+ "frame": "x = D1, y = D2, z = b of the Y2SiO5 crystal (p. 7).",
+ "temperature_K": null,
+ "source": {
+  "doi": "10.1103/PhysRevA.85.032339",
+  "arxiv": "1201.4610",
+  "table": "matrices g1, A1 and Q1 in the text of Sec. IV",
+  "page": 7,
+  "version": "arXiv v2 (22 Mar 2012); the DOI is from the arXiv listing, the journal version was not opened"
+ },
+ "status": "transcribed",
+ "check": "The nine frequencies of Table IV (p. 10) at the printed fields follow from the tensors of the two sites to 0.06 MHz, but only with g_n = +0.1618, against the sign that the paper prints.",
+ "notes": [
+  "All tensors are quoted from another work; this paper calculates clock (ZEFOZ) fields from them.",
+  "The clock fields that the paper prints (Table IV, p. 10) do not hold for the real ion: its levels are those for g_n = +0.1618 and its dH/dB is that for -0.1618 (computed). With g_n = -0.1618 the points of site 2 below 1 T lie 0.3 to 61 mT from the printed fields.",
+  "The nuclear moment of 167Er is negative. The printed A1 has the overall sign opposite to the one that this gives with g > 0; A and Q reversed together turn the order of the levels around and leave every interval the same if the levels are counted from the other end (computed).",
+  "The other magnetic subsite is a turn by 180 degrees about b: record.spin_hamiltonian().image(record.axis('C2')).",
+  "The paper prints no uncertainties of these tensors."
+ ],
+ "second_reader": true,
+ "recipe": {
+  "g": ["g_xx", "g_yy", "g_zz", "g_xy", "g_xz", "g_yz"],
+  "A": ["A_xx", "A_yy", "A_zz", "A_xy", "A_xz", "A_yz"],
+  "Q": ["Q_xx", "Q_yy", "Q_zz", "Q_xy", "Q_xz", "Q_yz"],
+  "g_n": "g_n",
+  "axes": {"D1": {"vector": [1, 0, 0]}, "D2": {"vector": [0, 1, 0]}, "C2": {"vector": [0, 0, 1]}},
+  "warning": "the tensors are quoted from another work; g_n = -0.1618 is the printed value, and the clock fields that this paper prints do not follow with it"
+ }
+}
