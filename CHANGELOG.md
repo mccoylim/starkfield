@@ -17,7 +17,12 @@
 - `starkfield predict` and `starkfield.predict.predict`: levels, g values, magnetisation, susceptibility, heat capacity,
   neutron and optical spectra, lines in a field and EPR fields from a problem file or the result of a fit, one curve per
   solution, with a band for the uncertainty of the parameters. Where neither the site symmetry nor the data say where x
-  lies, a quantity off z is given as a range over that angle. A result file keeps what the bands need.
+  lies, a quantity off z is given as a range over that angle, and polarised light whose spectrum depends on it is refused
+  (at C2, Cs and C2h also pi: its magnetic field lies across z). The data fix x if the angle, read off the whole crystal
+  field or off one of its ranks, is known to better than 10 degrees and refits confirm it; pi spectra count at C2, Cs and
+  C2h. For a parameter at its bound the band takes its error as if it were free there, so it can be too wide, and a note
+  says so. A polarised emission rate is in s^-1 sr^-1 cm, an isotropic one in s^-1 cm. A result file keeps what the bands
+  need.
 - `result.equivalents` of a `DataFit` also has the fields that match the data equally well once they are turned upside down
   and by any angle about the axis that S4, C4, C6, C3, C2 and their centred forms leave open. They have other signs (e.g.
   of B64); `predict` gives each its own curve.

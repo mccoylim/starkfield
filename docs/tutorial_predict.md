@@ -168,9 +168,11 @@ The quantities are `levels` (with g), `magnetization`, `chi`, `chiT`, `inverse_c
 
 Two more things to know. At a site without a two-fold axis across z or a vertical mirror (S4, C3, C4 ...) nothing in the symmetry says where x
 lies, and a fit says it only if it determined the angle: data that depend on it, the imaginary partner (e.g. B44i) free, an error
-of the angle below 10 degrees, and a second check by refits with the field turned. Otherwise a quantity in a direction off z is given
-as its smallest and largest value over that angle (`any direction in the plane`, or `on the cone about z` for a direction like
-1,0,1). And a number without a band says why (`no error: ...`). A problem file without a fit is taken in its own axes.
+of the angle (read off the whole field or off its terms of one rank) below 10 degrees, and a second check by refits with the field
+turned. Otherwise a quantity in a direction off z is given as its smallest and largest value over that angle (`any direction in the
+plane`, or `on the cone about z` for a direction like 1,0,1), and polarised light whose spectrum depends on that angle is refused,
+with the polarisations that can be asked for. And a number without a band says why (`no error: ...`). A problem file without a fit
+is taken in its own axes.
 
 To fix x at S4 or C4 with M(H), measure along a second direction about 20 degrees from the first: in simulations that mostly separates
 the two angles that one direction leaves, while 45 degrees mostly does not.
