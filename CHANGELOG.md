@@ -41,6 +41,8 @@
 - `predict` takes the refractive index `n` and the local field `local` of absorption and emission spectra (also
   `starkfield predict --n --local`), and its note names both.
 - `absorption_spectrum` and `emission_spectrum` refuse options such as `n` with a finished `LineList`, which ignored them.
+- `docs/tutorial_memory.md`: three worked pages from published parameters to a quantum memory (151Eu:Y2SiO5, Nd:YVO4,
+  167Er:CaWO4), with `examples/16` to `18`.
 - Hyperfine terms of rank 3 and 4 in the nuclear spin: `SpinHamiltonian.octupole` and `.hexadecapole`, with
   `tetragonal_octupole` and `tetragonal_hexadecapole` for the coefficients of a paper, and three records for 167Er, 171Yb and
   173Yb in CaWO4. `spin_hamiltonian` returns them from second order. For a Kramers doublet or a singlet the levels of its

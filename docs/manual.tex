@@ -129,7 +129,8 @@ Parameters always travel as plain dictionaries such as \verb|{"B20": 300.0}|. Se
 \code{solve((free, field))}. A name that the program does not know, or that the symmetry forbids, raises an error. Nothing is ignored silently.
 
 Two tutorials complement this manual. \code{docs/tutorial\_levels.md} starts from a published field, and \code{docs/tutorial\_fit.md} from measured
-levels. \code{docs/conventions.md} is a page to look things up.
+levels. \code{docs/tutorial\_memory.md} goes from published spin Hamiltonians to the transitions and fields of three quantum memories.
+\code{docs/conventions.md} is a page to look things up.
 
 \section{The free ion}
 \label{sec:freeion}
@@ -726,7 +727,7 @@ At zero field, the hyperfine spectra of $^{167}$Er in CaWO$_4$ show two terms th
 \end{equation}
 $O_{kq}$ are the real Racah operators of the nuclear spin, in the order and with the phases of the crystal-field parameters, $q=0,1,1\mathrm i,\dots,k,k\mathrm i$ (conventions.md). \code{SpinHamiltonian} holds $c_{aq}$ as \code{octupole} ($3\times7$) and $h_q$ as \code{hexadecapole} (9 numbers), in GHz like $A$; papers print MHz or kHz. A term of rank $k$ needs $I\ge k/2$, and an electronic singlet has no $H_3$. For a fourfold axis, \code{tetragonal\_octupole} and \code{tetragonal\_hexadecapole} build the two arrays from $(\alpha_{00},\alpha_{11},\alpha_{31})$ and $(d_0,d_4)$ of that paper.
 
-\code{spin\_hamiltonian} fills both from the second-order hyperfine interaction through the other crystal-field levels. With them the tensors of a Kramers doublet or a singlet give the levels of second order at zero field exactly. For non-Kramers doublets and close pairs of singlets, terms such as $S_xI_aI_b$ are still missing. They can be large (28\,MHz for a pair of $^{165}$Ho levels, and more for a doublet), and \code{residual} gives their size. At a field, terms linear in $B$ and quadratic in $\mathbf I$ are missing for every ion: 0.1 to 0.6\,MHz (rms) at 10\,mT and 1 to 9\,MHz at 0.1\,T for $^{167}$Er in CaWO$_4$, more than the two terms bring. Use \code{hyperfine\_levels} there. These are the second-order values only: a part of first order in the nuclear octupole and hexadecapole moments is not calculated. So compare them with measured values with care.
+\code{spin\_hamiltonian} fills both from the second-order hyperfine interaction through the other crystal-field levels. With them the tensors of a Kramers doublet or a singlet give the levels of second order at zero field exactly. For non-Kramers doublets and close pairs of singlets, terms such as $S_xI_aI_b$ are still missing. They can be large (28\,MHz for a pair of $^{165}$Ho levels, and more for a doublet), and \code{residual} gives their size. At a field, terms linear in $B$ and quadratic in $\mathbf I$ are missing for every ion: 0.1 to 0.6\,MHz (rms) at 10\,mT and 1 to 9\,MHz at 0.1\,T for $^{167}$Er in CaWO$_4$, more than the two terms bring. Use \code{hyperfine\_levels} there, and \code{method="truncated"} where it warns that second order is not enough. These are the second-order values only: a part of first order in the nuclear octupole and hexadecapole moments is not calculated. So compare them with measured values with care.
 
 \listing{higherrank}
 

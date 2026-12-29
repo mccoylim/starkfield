@@ -601,6 +601,68 @@ printed, against 13.8).
   start. With the levels to 14 cm^-1 the fit ends where Z2 lies 0.36 cm^-1 above Z1 (42 measured);
   second order does not hold there, and that field is no result.
 
+## 16. 151Eu3+:Y2SiO5, clock field and optical lines (`16_eu_yso_memory.py`)
+
+The tensors are those of Ma et al. (arXiv:1711.01814, Table 1), fitted by their authors. The sign choice uses the 21 bold
+entries of the branching table of arXiv:2507.05140. The page is `tutorial_memory.md`, part 1.
+
+| | paper | starkfield |
+|---|---|---|
+| zero-field splittings of 7F0, MHz (the fit's own data) | 46.18, 34.54 (arXiv:1711.01814) | 46.18, 34.54 |
+| the same, measured in another study | 46.25, 34.54 (arXiv:1710.07591, Table II, p. 8) | 46.18, 34.54 |
+| zero-field branching of that study, not used for the sign choice | errors 3 points | within 2.6 points (printed signs: 14.6) |
+| branching at (-30.8, 227, 0) mT, the data that choose the signs | arXiv:2507.05140, Table II | rms 1.4 points, next solution 11.4 |
+| clock field, T (given by Ma et al. with their ref. [13], Fig. 5, p. 12) | 1.261 | 1.2618; 12.457 MHz with the image of the printed tensors, 17.00 MHz at that field without |
+| clock field measured, T; frequency, MHz (arXiv:2511.12537, p. 2) | 1.2968 +- 0.0002; 12.456 | 1.2618 (2.8 % below); 12.457 |
+| branching at the clock field (arXiv:2511.12537, Table I, calculated there) | two digits | within 1.1 points |
+| ground splittings there, MHz (Fig. 2a, calculated there) | 0.890, 40.473, 12.456, 11.674, 39.410 | within 0.01 MHz |
+| excited splittings there, MHz | 23.871, 55.993, 23.265, 79.902, 21.905 | 23.98, 56.07, 23.86, 79.88, 20.81: up to 1.1 MHz apart |
+
+The direction that Lv et al. print is 1.6 degrees from ours if their D1 and D2 are -D2 and D1 of Ma et al. Neither paper
+states that relation; it is our inference, and the comparison does not fix it (5.8 degrees with D2 alone reversed; D1, D2 =
+D2, -D1 gives 1.6 degrees for the other subsite). Independent draws of the printed errors of Ma et al. move the eight fitted
+lines, at the 80 mT of the spectra (p. 5), by 41 kHz and the splittings by 58 kHz (rms, median), against their fit error of
+14 kHz per peak (p. 8): too wide by a factor of 3 to 4.
+
+## 17. Nd3+:YVO4, Lambda system (`17_nd_yvo4_lambda.py`)
+
+g of Z1 and Y1 and R = weaker over stronger pi line: arXiv:1002.2917. Crystal field: Anderson et al., Phys. Rev. B 50,
+14802 (1994), Table IV, x in a mirror plane, fitted to levels only. The page is `tutorial_memory.md`, part 2.
+
+| | paper | starkfield |
+|---|---|---|
+| R at 45 and 51 degrees, calculated there from the same g | 0.270, 0.278 (p. 4) | 0.270, 0.278 (g tensors) |
+| R at 45 degrees, 0.31 T, measured | 0.29 +- 0.02 (p. 5) | 0.270 (g tensors), 0.270 (crystal field, middle of 30 random sets) |
+| g of Z1 (par, perp) from the crystal field, not fitted to them | 0.915, 2.361 (p. 3) | 0.878, 2.381 |
+| g of Y1 (par, perp) | 1.130, 0.280 (p. 3) | 1.148, 0.306 |
+| R at 45 degrees with the x axis on a two-fold axis | - | 0.78 (g tensors), 0.86 (crystal field) |
+
+## 18. 167Er3+:CaWO4, clock points (`18_er_cawo4_memory.py`)
+
+J. A. Marsh et al., arXiv:2601.16362, and G. Mair et al., arXiv:2611.38235 (a preprint of one group). Both sets were fitted
+by their authors, with the g_n of the bare nucleus (-0.1618; Marsh et al. do not print the number). Table II of Marsh et al.
+is calculated there, so agreeing with it only checks that their tensors are read right. The page is `tutorial_memory.md`,
+part 3.
+
+| | paper | starkfield |
+|---|---|---|
+| five clock points, field in T (Marsh, Table II, p. 5) | 1.569, 1.587, 1.980, 1.997 (a); 4.208 (c) | 1.568, 1.587, 1.979, 1.996; 4.207 |
+| their frequencies, MHz | 449.6, 441.8, 445.6, 455.4, 77.40 | 449.54, 441.76, 445.60, 455.41, 77.38 |
+| their half second derivatives, 1e-3 GHz/T^2 (the header of the table says GHz/T^2) | 2.04, 1.93, 1.24, 1.26, 1240 | 2.04, 1.93, 1.24, 1.26, 1239 |
+| zero-field clock line near 3.4844 GHz (Marsh, Table I) | 3.4844 | 3.4844 |
+| its S2, MHz/mT^2 (Marsh, Table I, p. 5) | 127.8 | 63.9 as half the second derivative (p. 3 defines it so), 127.8 as the derivative itself |
+| clock line G, GHz; half second derivatives, MHz/mT^2 (Mair, p. 11; with the strain term) | 3.0266; 3.96, 3.82 | 3.0266 and 3.0280; 3.87, 3.76 (without the strain term) |
+| splittings of the m_F = +-2 pairs, MHz | 0.86, 0.55 | 0.86, 0.55 |
+| curvature of K over G at zero field | about 17 | 17.3 (lines (0, 15) over (4, 11)) and 16.8 (over (3, 12)) |
+
+With the g_n that a crystal field gives in place of the bare one (Bernal: -6.5 across c; Gualtieri and de Lhery: -21.6), and
+everything else as Marsh et al. measured it, the four points of Table II near 1.6 and 2 T move to 0.12 to 0.32 T, the point
+of (4, 5) near 113 mT is gone, and that of (5, 6) moves from 49.7 to 51.0 and 55.6 mT. These are not measurements either;
+they show how much the field of a clock point rests on g_n. Above about 1 T second order itself fails (in the field of
+Gualtieri and de Lhery it is off by 28 MHz on (5, 6) at 1.57 T), so no spin Hamiltonian or second-order calculation places
+a clock point there. The slope of the nuclear line (3, 4) near 0.2 T across c reads g_n back to 4 % and 9 % for the two
+crystal fields (all 2912 states, the mean of two azimuths); at 1 T it no longer does.
+
 ## Hyperfine terms of rank 3 and 4 in CaWO4 (`tests/test_rank34.py`)
 
 Mair et al., arXiv:2611.38235v2, a preprint of one group. The values of Table II (rows "Eq. (8)") in
