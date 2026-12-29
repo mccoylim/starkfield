@@ -290,7 +290,10 @@ class _Effective:
             return True
         size, gap = self._size[0] + B * self._size[1], gaps.min()
         left = gap - 3 * size                               # the least that _Near can find for d
-        return left > 10 * size and 3 * size**3 / (gap * left) + size**4 / left**3 < error
+        # the most for v is size, for the coupling through a third level size^2/gap, so that
+        # u^2 - v^2 <= 2 size^3/gap + size^4/gap^2, and gap > left
+        return (left > 10 * size * (1 + size / gap)
+                and 5 * size**3 / (gap * left) + 2 * size**4 / left**3 < error)
 
     def _joined(self, E, Z, T, K0, constant):
         """(H0, H1, H2) from the electronic matrices, all with a leading axis. constant : 1, or 0

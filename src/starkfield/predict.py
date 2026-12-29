@@ -73,7 +73,7 @@ QUANTITIES = {
     "heat_capacity": "crystal-field heat capacity against T (J/(mol K))",
     "neutron": "inelastic neutron spectrum at temperatures T (mb/sr/meV/ion)",
     "absorption": "optical absorption cross section at temperatures T (cm^2)",
-    "emission": "optical emission rate at temperatures T (s^-1 cm)",
+    "emission": "optical emission rate at temperatures T (s^-1 cm; polarised: s^-1 sr^-1 cm)",
     "lines": "transition energies from the ground level against B",
     "epr": "EPR resonance fields against the direction of B (T)",
 }
@@ -649,6 +649,12 @@ def _from_record(record: Mapping, problem) -> _Source:
             notes.append(f"{name}: chi2/dof = {scale**2:.3g}, so the sigmas are too small or the "
                          "model is incomplete; the band uses the scaled errors (the errors times "
                          f"sqrt(chi2/dof) = {scale:.3g}).")
+        if band and held and not why:
+            text = (f"{held[0]} is at its bound: the band takes its error as if it were free there"
+                    if len(held) == 1 else
+                    f"{', '.join(held)} are at their bounds: the band takes their errors as if "
+                    "they were free there") + ", so it can be too wide."
+            notes.append(f"{name}: {text}" if count > 1 else text)
         solutions.append(_Solution(name, x0, make, None if why else covariance, lo, hi, why,
                                    equivalents))
     turns = None if band and band["x_fixed"] else _open_turns(h.group)
@@ -1268,13 +1274,26 @@ def _optical(quantity: str, c: _Conditions, models: list, turns, notes: list) ->
     unit = c.unit or "cm^-1"
     factor = unit_factor("cm^-1", unit)
     h = models[0].hamiltonian
-    if turns is not None and (turns[0] is None and c.pol != "isotropic"
-                              or turns[1] == 2 and c.pol in ("sigma", "alpha")):
-        raise ValueError(f"polarisation {c.pol}: the angle between x and your a axis is not "
-                         "known, so light of this polarisation is not defined; ask for isotropic"
-                         + ("" if turns[0] is None else " or pi"))
     inversion = h.group is not None and any(np.allclose(r, -np.eye(3))
                                             for r in h.group.operations)
+    refused: tuple = ()
+    free: tuple = ()                                    # polarisations the open angle leaves alone
+    if turns is not None and turns[1] == 2:
+        # x unknown about a two-fold axis. A turn about it leaves light as it is whose fields that
+        # count lie along the axis or circle it: the magnetic one and, where the lines have
+        # electric-dipole strengths (no inversion, or intensity parameters given), also the electric
+        # one. ("sigma" has its magnetic field along z, "pi" and "alpha" along y.)
+        electric = bool(c.intensity) or not inversion
+        if turns[0][2]:
+            free = ("+", "-") if electric else ("sigma", "+", "-")
+        else:
+            free = () if electric else ("pi", "alpha")
+        refused = tuple(p for p in ("pi", "sigma", "alpha", "+", "-") if p not in free)
+    if turns is not None and (turns[0] is None and c.pol != "isotropic" or c.pol in refused):
+        names = ("isotropic", *free)
+        other = " or ".join((", ".join(names[:-1]), names[-1])) if free else "isotropic"
+        raise ValueError(f"polarisation {c.pol}: the angle between x and your a axis is not "
+                         "known, so light of this polarisation is not defined; ask for " + other)
     if not c.intensity and not inversion:
         raise ValueError(f"the strengths of the {quantity} lines are not known from the levels: "
                          "the electric-dipole ones need intensity parameters (A^lambda_tp). "
@@ -1326,12 +1345,13 @@ def _optical(quantity: str, c: _Conditions, models: list, turns, notes: list) ->
     else:
         notes.append(f"{quantity}: the site has an inversion centre, so only magnetic-dipole "
                      "lines are zero-phonon lines; these are shown.")
+    elsewhere = emission and unit != "cm^-1"            # a cross section is no density
     electric = (f", local field {c.local} (factor {float(local_field(c.n, c.local)):.4g} on the "
                 "electric dipole)" if c.intensity else "")
     notes.append(f"{quantity}: refractive index {c.n:g}{electric}, no vibronic sidebands"
-                 + (f"; the values are per cm^-1, also on an axis in {unit}" if unit != "cm^-1"
-                    else "") + ".")
-    unit_of = "s^-1 cm" if emission else "cm^2"
+                 + (f"; the values are per cm^-1, also on an axis in {unit}" if elsewhere else "")
+                 + ".")
+    unit_of = "cm^2" if not emission else "s^-1 cm" if c.pol == "isotropic" else "s^-1 sr^-1 cm"
     def strong(m):
         """The states that light starts from: those of the lines a measurement would show."""
         E, start = m.energies - m.energies[0], initial(m)

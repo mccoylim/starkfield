@@ -308,7 +308,10 @@ off at the top, and these:
   and one with the numbers read as nm, angstrom, cm^-1, eV, meV, THz or GHz (not where the file
   states its unit; units other than nm only above 2000 cm^-1, below which lines inside one multiplet
   can lie; no reading above 45000 cm^-1). Where no start is stated, the question adds that the lines
-  may start from an excited multiplet or need two photons.
+  may start from an excited multiplet or need two photons. A line counts as one of the ion up to
+  1000 cm^-1 from a transition of the free ion on the side to which the splitting of the ground level
+  takes it (above in absorption, below in emission), and 400 cm^-1 plus 3 kT on the other side (plus
+  1000 cm^-1 where a line is assigned, since it may start from any level).
 
 These are questions. Nothing is changed. Right data are sometimes asked about too: a chi T under
 strong exchange, and line lists from two-photon or excited-state absorption with no start stated.

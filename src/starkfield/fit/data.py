@@ -1218,13 +1218,16 @@ def _turned(problem: _DataProblem, x: np.ndarray, rotation: np.ndarray) -> np.nd
 
 def _turnable(problem: _DataProblem, one_axis: bool) -> set[str]:
     """Names of the sets that a turn of the axes can change: not powder averages and, for a turn
-    about one axis, not spectra in isotropic or pi light."""
+    about one axis, not spectra in isotropic light, nor in pi light where the axis is three-fold
+    or higher. (A turn about a two-fold axis moves the magnetic field of pi light, or its
+    electric field where that axis is y.)"""
     powder = {s.name for s in _powder_sets(problem)}
     powder |= {s.name for s in problem.data
                if isinstance(s, (NeutronSpectrum, EPRSpectrum)) and s.direction is None}
+    free = _open_turns(problem.hamiltonian.group)
+    blind = ("isotropic",) if free and free[1] == 2 else ("isotropic", "pi")
     return {s.name for s in problem.data if s.name not in powder
-            and not (one_axis and isinstance(s, OpticalSpectrum)
-                     and s.geometry[0] in ("isotropic", "pi"))}
+            and not (one_axis and isinstance(s, OpticalSpectrum) and s.geometry[0] in blind)}
 
 
 def _flip(axis: np.ndarray) -> np.ndarray:
@@ -1297,14 +1300,19 @@ _LEAST_CHECK = 5.0            # what that check gets when max_seconds has less t
 _BETTER = 0.1
 
 
-def _x_profile(result: DataResult, solutions: list, points: list, spreads: list) -> str:
+def _x_profile(result: DataResult, solutions: list, points: list, spreads: list | None,
+               parts: list | None = None) -> str:
     """The covariance says that x is fixed. It is linear, and too small near an extremum of the
     data against the angle, so two checks follow, in chi2 in the units of the covariance (misfit
     factors and chi2/dof scale). "" if both pass, else what was found.
 
     1. The crystal field of each solution is turned by +-10 degrees, the angle is held (the
-       parameters stay orthogonal to the direction in which a turn moves them) and all other free
-       parameters are fitted again: chi2 must rise by more than 1.
+       parameters that gave the angle stay orthogonal to the direction in which a turn moves
+       them) and all other free parameters are fitted again: chi2 must rise by more than 1. If
+       the angle was read off one rank and it does not, the same is tried with the angle held by
+       the whole field, where that gives it to better than 10 degrees too (another rank can
+       absorb the turn that the first was held against), within the same time limit; if both
+       fail, what the first one found is told.
     2. No second minimum: the whole period is scanned in steps of 0.5 degrees with the turned
        field alone, and a free fit starts from every local minimum of the scan and every 10
        degrees. One that ends no worse than 1 above the solution and is not a listed solution
@@ -1318,7 +1326,9 @@ def _x_profile(result: DataResult, solutions: list, points: list, spreads: list)
     For C1 and no group the three turns are about the principal axes of the covariance of the
     angles, and a second minimum is missed if it takes a turn about several of them at once, if it
     shows only once the other parameters have changed, or if it is narrower than the step.
-    points : (x, match, misfit) and spreads of each solution."""
+    points : (x, match, misfit) of each solution. parts : of each solution (the parameters that
+    the angle can be read off, the covariance of the angles that goes with them), best first;
+    without it all parameters, with the covariances in spreads."""
     problem, h = result.problem, result.problem.hamiltonian
     axis, order = _open_turns(h.group)
     n = len(problem.ham_names)
@@ -1370,29 +1380,50 @@ def _x_profile(result: DataResult, solutions: list, points: list, spreads: list)
                 f"degrees{where}, chi2 lower by {fall:.2g}): the search missed it, so fit again "
                 "with more starts")
 
+    where = "" if axis is not None else " about one axis"
+
+    def held_fits(x, turns, part, factors, best, scale, lowest) -> str:
+        """Check 1 with the angle held by part: what it found, "" if nothing."""
+        for about, degrees in itertools.product(turns, (10, -10)):
+            move = turned(x, about, degrees + 0.01) - turned(x, about, degrees - 0.01)
+            if not np.any(move):
+                continue                                    # a turn about this axis does nothing
+            hold = np.where(part, move[:n], 0.0)
+            y, matched, converged = refitted(turned(x, about, degrees), hold)
+            value = chi2(y, matched, factors)
+            raw = chi2(y, matched, scale)
+            if raw < lowest - _BETTER:
+                return better(degrees, where, lowest - raw)
+            if value - best <= 1:
+                return (f"with the crystal field turned by {degrees:+d} degrees{where} and the "
+                        f"other parameters fitted again the data are matched as well (chi2 "
+                        f"rises by {max(value - best, 0.0):.2g}, less than 1)")
+            if not converged:
+                return "a fit at a turned angle did not converge"
+        return ""
+
     try:
-        for (x, match, misfit), one, spread in zip(points, solutions, spreads):
-            factors = problem.row_factors(misfit) * one["scale"]
+        for i, ((x, match, misfit), one) in enumerate(zip(points, solutions)):
+            factors = np.sqrt(problem.row_factors(misfit)) * one["scale"]    # of a residual
             best = chi2(x, match, factors)
             scale = one["scale"]                  # without the misfit factors: see above
             lowest = min(chi2(y, m, scale) for y, m, _ in points)
-            turns = [axis] if axis is not None else list(np.linalg.eigh(spread)[1].T)
-            where = "" if axis is not None else " about one axis"
-            for about, degrees in itertools.product(turns, (10, -10)):
-                move = turned(x, about, degrees + 0.01) - turned(x, about, degrees - 0.01)
-                if not np.any(move):
-                    continue                                # a turn about this axis does nothing
-                y, matched, converged = refitted(turned(x, about, degrees), move[:n])
-                value = chi2(y, matched, factors)
-                raw = chi2(y, matched, scale)
-                if raw < lowest - _BETTER:
-                    return better(degrees, where, lowest - raw)
-                if value - best <= 1:
-                    return (f"with the crystal field turned by {degrees:+d} degrees{where} and the "
-                            f"other parameters fitted again the data are matched as well (chi2 "
-                            f"rises by {max(value - best, 0.0):.2g}, less than 1)")
-                if not converged:
-                    return "a fit at a turned angle did not converge"
+            first = ""                            # what was found with the best part
+            try:
+                for part, spread in parts[i] if parts else [(True, spreads[i])]:
+                    turns = [axis] if axis is not None else list(np.linalg.eigh(spread)[1].T)
+                    found = held_fits(x, turns, part, factors, best, scale, lowest)
+                    if not found or found.startswith("a better fit"):
+                        break
+                    first = first or found
+                else:
+                    return first
+            except (TimeoutError, ValueError, np.linalg.LinAlgError):
+                if not first:
+                    raise
+                return first
+            if found:
+                return found
             for about in turns:
                 lows = _scan(work, x, about, axis is not None, match, factors, angles)
                 grid = range(20, math.ceil(period - 1e-9) - 10, 10) if axis is not None else ()
@@ -1427,7 +1458,8 @@ def _x_axis(result: DataResult, solutions: list, points: list) -> tuple[bool, st
     """Did the fit determine where x lies, where the group does not say? (fixed, why not).
 
     It did if the free parameters can follow a turn of the axes, the covariance gives the angle
-    of every solution to better than 10 degrees (68 %) and a profile over the angle confirms it
+    of every solution to better than 10 degrees (68 %), read off the whole crystal field or off
+    one of its ranks, and a profile over the angle confirms it
     (:func:`_x_profile`); its error is then in the band like any
     other. Held imaginary parameters (a fixed field, values taken from a published set) keep the
     frame they are written in.
@@ -1495,9 +1527,13 @@ def _x_axis(result: DataResult, solutions: list, points: list) -> tuple[bool, st
         return False, (unknown + f"the fit held it, {how}; free "
                        f"{'it' if len(held) == 1 else 'them'} to let the data decide" + missed)
 
-    # the angle and its error: the part of the parameters that a turn moves
-    worst, spreads = 0.0, []
+    # the angle and its error: the part of the parameters that a turn moves. A turn moves every
+    # rank of the field (B2q, B4q, B6q) by the same angle, so the angle is read off all of them
+    # together or off one rank that feels every turn, whichever gives it best: a rank that the
+    # data hardly fix does not spoil what another one says
+    worst, parts = 0.0, []
     n = len(problem.ham_names)
+    ranks = np.array([m[:2] for m in problem.vary[:n]])
     for one in solutions:
         p = problem.constant | dict(zip(problem.vary, problem.base + problem.matrix @ one["x"]))
         at = {m: v for m, v in p.items() if m not in scalars and v}
@@ -1505,11 +1541,23 @@ def _x_axis(result: DataResult, solutions: list, points: list) -> tuple[bool, st
         v = np.array([[(up.get(m, 0.0) - down.get(m, 0.0)) / 2e-4 for up, down in steps]
                       for m in problem.vary[:n]])
         moved = np.any(np.abs(v) > 1e-9 * np.abs(v).max(initial=0.0), axis=1)
-        inverse = np.linalg.pinv(v[moved])
-        covariance = inverse @ one["covariance"][np.ix_(moved, moved)] @ inverse.T
-        spreads.append(covariance)
-        worst = max(worst, math.degrees(math.sqrt(max(np.linalg.eigvalsh(covariance).max(), 0.0)))
-                    if moved.any() and np.isfinite(covariance).all() else math.inf)
+        read = []                                       # (error, parameters, covariance)
+        if moved.any() and np.isfinite(one["covariance"][np.ix_(moved, moved)]).all():
+            turns = np.linalg.matrix_rank(v[moved])
+            for part in (moved, *(moved & (ranks == k) for k in np.unique(ranks[moved]))):
+                if np.linalg.matrix_rank(v[part]) < turns:
+                    continue
+                inverse = np.linalg.pinv(v[part])
+                covariance = inverse @ one["covariance"][np.ix_(part, part)] @ inverse.T
+                error = math.degrees(math.sqrt(max(np.linalg.eigvalsh(covariance).max(), 0.0)))
+                read.append((error, part, covariance))
+        best = min(read, key=lambda r: r[0], default=(math.inf,))
+        worst = max(worst, best[0])
+        # the check holds the angle with the best of them and, if that fails, with the whole field
+        # (read first). Not with further ranks: in simulations one of them passed for a fit that sat
+        # at a wrong angle
+        whole = read[0] if read else best
+        parts.append([r[1:] for r in ([best] if best is whole else [best, whole]) if r[0] < 10])
     unsure = "the angle between x and your a axis is not known: "
     if worst >= 10:
         return False, unsure + (
@@ -1517,7 +1565,7 @@ def _x_axis(result: DataResult, solutions: list, points: list) -> tuple[bool, st
             else "the data do not determine it")
     found = getattr(result, "_profile", None)           # once for a result: it takes refits
     if found is None:
-        found = result._profile = _x_profile(result, solutions, points, spreads)
+        found = result._profile = _x_profile(result, solutions, points, None, parts)
     if not found:
         return True, ""
     if found.startswith(("with", "the data are matched", "a better fit")):

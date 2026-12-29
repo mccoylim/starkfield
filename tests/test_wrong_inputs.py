@@ -6,6 +6,7 @@ import logging
 import re
 import time
 from dataclasses import replace
+from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
@@ -1905,3 +1906,104 @@ def test_an_exchange_trial_with_errors_estimated_anew_must_come_close(bulk, monk
         monkeypatch.setattr(check, "_trial", lambda *a, scatter=scatter, **kw: (
             True, {n: scatter for n in search.old}, {}, 1.0, {}, {}))
         assert (search.repairs({"mh": anew}, "x") is not None) is accepted, scatter
+
+
+# ------------------------------------------------------------------ limits that right data met
+
+@pytest.mark.parametrize(("name", "chiT"), [       # g_J^2 J(J+1) / 8 of the ground multiplet
+    ("Fe2+", 5.63), ("Co2+", 5.50), ("Ni2+", 3.91), ("Cu2+", 1.576), ("Dy2+", 14.07),
+    ("Ho2+", 11.48), ("Er2+", 7.15)])
+def test_the_free_ion_of_a_shell_more_than_half_full_is_within_its_own_limit(name, chiT):
+    h = Hamiltonian(Ion(name), PointGroup("D2d"))
+    t = np.linspace(2.0, 300.0, 30)
+    assert advice(h, ds.Susceptibility(t, chiT / t, 0.005 * chiT / t), {}) == []
+    (text,) = advice(h, ds.Susceptibility(t, 2 * chiT / t, 0.005 * chiT / t), {})
+    assert "has at most" in text
+
+
+def test_lines_of_the_crystals_in_the_level_tables_are_not_asked_about():
+    """A crystal field and a host take lines up to 800 cm^-1 off the free ion."""
+    folder = Path(__file__).parents[1] / "examples" / "literature"
+    asked, count = [], 0
+
+    def said(h, p, energy, **kw):
+        nonlocal count
+        count += 1
+        out = advice(h, ds.Lines([energy], 1.0, name="lines", **kw), p)
+        asked.extend((h.ion.name, round(energy), kw) for t in out if "the lines run" in t)
+
+    for path in sorted(folder.glob("*.json")):
+        entry = json.loads(path.read_text(encoding="utf-8"))
+        tables = {m: [r[0] for r in rows if r[0] is not None]
+                  for m, rows in entry.get("levels", {}).items()}
+        # U3+: the report names some multiplets otherwise than the free ion here has them
+        if len(tables) < 2 or entry["ion"] not in ("Er3+", "Ho3+", "Nd3+", "Yb3+"):
+            continue
+        h, p = Hamiltonian(Ion(entry["ion"]), PointGroup("C1")), free_ion(entry["ion"])
+        labels = entry.get("starkfield_labels", {})
+        order = sorted((m for m in tables if tables[m]), key=lambda m: min(tables[m]))
+        ground = tables[order[0]]
+        for upper in order[1:]:
+            name, levels = labels.get(upper, upper), tables[upper]
+            said(h, p, max(levels) - min(ground))                               # absorption
+            said(h, p, min(levels) - max(ground), T=300.0)                      # from warm levels
+            said(h, p, min(levels) - max(ground), kind="emission", upper=name)
+            said(h, p, 1e7 / (min(levels) - max(ground)), unit="nm", kind="emission", upper=name)
+    assert count > 100 and not asked, asked
+
+
+def test_the_laser_line_of_yb_yag_is_not_asked_about():
+    x = line_at(9700.0, 50.0).x
+    y = line_at(9700.0, 50.0).y
+    silent(ds.OpticalSpectrum(x, y, 300.0, 0.01, kind="emission", upper="2F5/2"))
+    silent(ds.OpticalSpectrum(x, y, 300.0, 0.01))               # reabsorbed from warm levels
+    silent(ds.Lines([9700.0], 1.0, T=300.0, name="lines"))
+    silent(ds.Lines([9539.0], 1.0, assignment=[(3, 4)], name="lines"))     # from a warm level
+    # no absorption from the ground level lies there, and nm typed as cm^-1 is still named
+    says(ds.Lines([9700.0], 1.0, name="lines"), "the lines run from", "angstrom")
+    says(ds.Lines([1030.0], 1.0, kind="emission", upper="2F5/2", name="lines"), "in nm")
+
+
+@pytest.mark.parametrize(("declared", "actual"), [("chi", "chiT"), ("chi", "inverse"),
+                                                  ("chiT", "chi"), ("inverse", "chi")])
+def test_a_set_read_as_another_quantity_keeps_the_numbers_given(bulk, declared, actual):
+    _, chi = bulk
+    numbers = {"chi": chi, "chiT": chi * T, "inverse": 1 / chi}[actual]
+    s = ds.Susceptibility(T, numbers, quantity=declared, name="chi")        # no sigma
+    other = {"chiT": "chi T", "inverse": "1/chi", "chi": "chi"}
+    make = dict(check._units(s))[f"the values given as {other[declared]} are {other[actual]}"]
+    new = make()
+    assert new.quantity == actual
+    np.testing.assert_allclose(new.to_data(new.y), numbers, rtol=1e-12)
+    np.testing.assert_allclose(new.factor, new.shape, rtol=1e-12)
+
+
+def test_fields_and_sizes_that_are_put_right_keep_the_numbers_given():
+    s = ds.ResonanceFields([300.0, 340.0], "z", 9.6, 5.0, name="epr")
+    for _, make in check._units(s):
+        new = make()
+        np.testing.assert_allclose(new.to_data(new.y), [300.0, 340.0])
+    t = np.array([10.0, 20.0, 30.0])
+    for quantity in ("chi", "chiT", "inverse"):
+        s = ds.Susceptibility(t, [3.0, 2.0, 1.0], quantity=quantity, name="chi")
+        new = check._scaled(s, y=0.001)
+        np.testing.assert_allclose(new.to_data(new.y), [3.0, 2.0, 1.0])
+
+
+def test_chi_given_as_its_inverse_without_errors_is_named():
+    clean = np.trace(susceptibility(YB, P, T), axis1=1, axis2=2) / 3
+    chi = clean * (1 + 0.02 * np.random.default_rng(1).normal(size=len(T)))
+    _, out = causes([ds.Susceptibility(T, 1 / chi, name="chi")])             # declared as chi
+    assert any("the values given as chi are 1/chi" in t for t in out), out
+
+
+@pytest.mark.parametrize("factor", [0.5, 1000.0])
+def test_a_size_held_scores_as_the_same_size_fitted_where_sigma_is_estimated(factor):
+    b = np.linspace(0.02, 0.6, 30)
+    rng = np.random.default_rng(1)
+    M = yb_moments(b) * (1 + 0.03 * rng.normal(size=30))
+    result = fit([ds.Magnetization(b, factor * M, 2.0, name="mh")], start=False)
+    search = check._Search(result, ["mh"], 4)
+    free = search.repairs({"mh": check._free_scale(search.data[0])}, None)
+    held = search.held("mh", free.sizes["mh"], [])
+    assert held is not None and held.cost == pytest.approx(free.cost, abs=1.0)

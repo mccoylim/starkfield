@@ -60,7 +60,11 @@ _INSIDE = {3: 2000.0, 5: 6000.0}    # cm^-1: lines inside one multiplet can lie 
 _NEAR_MULTIPLET = 3000.0        # cm^-1 around a free-ion transition where its lines can lie
 _AIR = 1.000277                 # refractive index of air, visible to near infrared
 _NM_FLOOR, _NM_ASKED = 800.0, 600.0    # cm^-1 from which an axis may be nm: in advice, in explain
-_NM_SPREAD = 400.0              # cm^-1 about a free-ion transition where its lines are looked for
+#: cm^-1 by which lines can lie off a transition of the free ion. The splitting of the ground level
+#: takes them up in absorption and down in emission, by up to _NM_WIDE; the other way they go by
+#: _NM_SPREAD, and by what is warm. In the level tables of examples/literature the ground levels are
+#: split by up to 940, lines lie up to 790 off on the first side and up to 190 on the other.
+_NM_WIDE, _NM_SPREAD = 1000.0, 400.0
 _READ_MOST = 45000.0             # cm^-1: no axis or line list is read as an energy above this
 _STEP = 0.05                    # a scatter of the steps below this: the column was set
 _ROUND = 200                    # digits this coarse against its range: B may have been set too
@@ -109,7 +113,9 @@ class _Free:
             self.easy = max(_EASY * (g * J) ** 2, self.curie)
         else:
             self.moment = L + 2 * S
-            self.curie = _CURIE * (L * (L + 1) + 4 * S * (S + 1))
+            # S and L alone, or the ground multiplet: a shell more than half filled has J = L + S,
+            # and 4 L.S more there
+            self.curie = _CURIE * max(L * (L + 1) + 4 * S * (S + 1), g * g * J * (J + 1))
             self.easy = max(_EASY * (L + 2 * S) ** 2, self.curie)
 
 
@@ -515,10 +521,17 @@ def _nm(s: OpticalSpectrum | Lines, hamiltonian, params, floor: float) -> str | 
     all_ends = [sign * (e - first) for first, a in levels if a in warm
                 for e, label in levels if label != a and sign * (e - first) > 0]
 
-    def there(a, b):
-        return [label for e, label in ends if a - _NM_SPREAD < e < b + _NM_SPREAD]
+    # an assigned line may start from any level, so warm ones may count
+    assigned = listed and np.any(s.assigned >= 0)
+    warmth = _NM_WIDE if assigned else min(3 * K_B * (s.T or 0.0), _NM_WIDE)
+    below, above = _NM_WIDE, _NM_SPREAD + warmth            # of a transition of the free ion
+    if not s.emission:
+        below, above = above, below
 
-    if any(low - _NM_SPREAD < e < high + _NM_SPREAD for e in all_ends) or there(low, high):
+    def there(a, b):
+        return [label for e, label in ends if a - above < e < b + below]
+
+    if any(low - above < e < high + below for e in all_ends) or there(low, high):
         return None
     if unit in ("nm", "nm_air", "THz", "cm^-1"):
         numbers = from_wavenumber(energies, unit)
@@ -909,11 +922,18 @@ _FACTORS = {
 }
 
 
-def _scaled(s: DataSet, y=1.0, B: float = 1.0, T: float = 0.0) -> DataSet:
+def _scaled(s: DataSet, y=1.0, B: float = 1.0, T: float = 0.0,
+            quantity: str | None = None) -> DataSet:
     """A copy of a bulk or resonance set with data and errors times ``y`` (a number or one per
-    point), fields times ``B`` and temperatures shifted by ``T``."""
+    point), fields times ``B`` and temperatures shifted by ``T``. quantity: what the numbers of a
+    susceptibility then are. The numbers of the data stay as given (``to_data``)."""
     new = copy.copy(s)
     new.y, new.shape = s.y * y, s.shape * np.abs(y)
+    new.factor = s.factor * np.abs(y)
+    if quantity:
+        new.quantity = quantity
+    elif isinstance(s, Susceptibility):
+        new.per = s.per * y                             # y is one number here: a size
     if B != 1:
         new.B = s.B * B
         new.axis = new.B
@@ -1032,13 +1052,18 @@ def _units(s: DataSet) -> list:
         return out
     if isinstance(s, Susceptibility):
         out = []
+
+        def other(y, quantity):
+            return lambda: _scaled(s, y=y, quantity=quantity)
+
+        inverted = (s.per / s.y)**2                     # takes chi to 1/chi and back
         if s.quantity == "chi":
-            out += [("the values given as chi are chi T", lambda: _scaled(s, y=1 / s.T)),
-                    ("the values given as chi are 1/chi", lambda: _scaled(s, y=(s.per / s.y)**2))]
+            out += [("the values given as chi are chi T", other(1 / s.T, "chiT")),
+                    ("the values given as chi are 1/chi", other(inverted, "inverse"))]
         elif s.quantity == "chiT":
-            out += [("the values given as chi T are chi", lambda: _scaled(s, y=s.T))]
+            out += [("the values given as chi T are chi", other(s.T, "chi"))]
         else:
-            out += [("the values given as 1/chi are chi", lambda: _scaled(s, y=(s.per / s.y)**2))]
+            out += [("the values given as 1/chi are chi", other(inverted, "chi"))]
         if s.T.max() < 100:
             out.append(("the temperatures are in degrees Celsius",
                         lambda: _scaled(s, T=273.15)))
@@ -1336,9 +1361,12 @@ class _Search:
             unit += ", with the errors of that set estimated anew"
         if full:
             self.starts.append(values)
-        for s in self.data:                 # data put in other units: their density changes
+        # an estimated sigma counts in the units of the numbers given. Where the errors were
+        # multiplied with the values (quantity, size) it already does; levels in another unit and
+        # exchanged columns still need the factor of their density
+        for s in self.data:
             if s.name in new and not s.known:
-                ratio = np.abs(new[s.name].y / s.y)
+                ratio = np.abs(new[s.name].y / s.y * (s.shape / new[s.name].shape))
                 ratio = ratio[np.isfinite(ratio) & (ratio > 0)]
                 cost -= 2 * float(np.sum(np.log(ratio)))
         # only the sizes that this trial has freed: a set that was fitted as a scale from the
