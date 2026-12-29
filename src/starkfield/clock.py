@@ -466,9 +466,9 @@ class _Found:
         one ring or sphere (:meth:`joined`); or no slope above the tolerance on the way from one to
         the other."""
         close, tolerance = _CLOSE * self.b_max, self.model.tolerance
-        sign = min((1, -1) if a["mirrored"] else (1,),
-                   key=lambda s: np.linalg.norm(a["B"] - s * b["B"]))
-        other = sign * b["B"]
+        signs = sorted((1, -1) if a["mirrored"] else (1,),
+                       key=lambda s: np.linalg.norm(a["B"] - s * b["B"]))
+        other = signs[0] * b["B"]
         apart = np.linalg.norm(a["B"] - other)
         if apart < close:
             return True
@@ -477,7 +477,8 @@ class _Found:
         if (len(a["null"]) and len(b["null"]) and shift <= 1e-7 * max(abs(b["f"]), 1e-2)
                 and abs(np.linalg.norm(a["B"]) - size) <= max(close, 1e-4 * size)
                 and np.abs(a["eig"] - b["eig"]).max() <= 1e-4 * np.abs(b["eig"]).max() + 1e-9
-                and self.joined(pair, a, sign * b["x"], b["null"][0]) is not None):
+                # off its axis a ring can be nearer to the mirror image of another one than to it
+                and any(self.joined(pair, a, s * b["x"], b["null"][0]) is not None for s in signs)):
             return True
         if shift > tolerance * apart:
             return False
@@ -489,11 +490,13 @@ class _Found:
     def joined(self, pair, a, y, null) -> np.ndarray | None:
         """A point of the pair between the point a and the one at y, at their |B| and frequency, as
         on a ring or a sphere, or None. Images of a point that no ring joins have none. It is
-        looked for from half way, and a quarter turn to each side along the soft direction."""
+        looked for from half way along the arc that the soft directions of the two ends give, from
+        half way along the chord, and from a quarter turn to each side of that."""
         model, axes, x = self.model, self.axes, a["x"]
         size, apart = np.linalg.norm(x), np.linalg.norm(x - y)
         state, turn = np.array([pair]).T, null * apart / 2
-        for to in ((x + y) / 2, (x + y) / 2 + turn, (x + y) / 2 - turn):
+        for to in (*_arc(x, y, a["null"][0], null),
+                   (x + y) / 2, (x + y) / 2 + turn, (x + y) / 2 - turn):
             length = np.linalg.norm(to)
             if length <= 0.1 * size:
                 continue
@@ -602,25 +605,50 @@ def _completeness(one: int, two: int, both: int, starts: int,
             f"with more starts than {starts}. {end}"), True
 
 
-def _radius(a, b, c) -> float:
-    """Radius of the circle through three fields, infinite if they lie on a line."""
-    u, v = b - a, c - a
-    area = np.sqrt(max((u @ u) * (v @ v) - (u @ v) ** 2, 0.0))             # twice the triangle's
+def _arc(x, y, t, u) -> tuple:
+    """The field half way from x to y on the circle with the tangent t at x and u at y (unit
+    vectors), if the two turn enough to tell; else nothing."""
+    t, u = (v * np.sign(v @ (y - x)) for v in (t, u))                        # both towards y
+    turned = np.linalg.norm(t - u)                  # 2 sin(half the angle of the arc)
+    if turned <= 1e-6:
+        return ()
+    rise = np.linalg.norm(y - x) / 2 * np.tan(np.arcsin(min(turned / 2, 1.0)) / 2)
+    return ((x + y) / 2 + (t - u) / turned * rise,)
+
+
+def _circle(a, b, c) -> tuple[float, np.ndarray | None]:
+    """(radius, the field one radian past a) of the circle through three fields; (inf, None) if
+    they lie on a line."""
+    u, v = (np.pad(w - a, (0, 3 - len(a))) for w in (b, c))       # one or two directions too
+    normal = np.cross(u, v)
+    area = np.linalg.norm(normal)                                          # twice the triangle's
     if area <= 1e-6 * (u @ u + v @ v):
-        return np.inf
-    return float(np.linalg.norm(u) * np.linalg.norm(v) * np.linalg.norm(u - v) / (2 * area))
+        return np.inf, None
+    r = np.cross(normal, (u @ u) * v - (v @ v) * u) / (2 * area**2)          # from the centre to a
+    on = (np.cos(1) - 1) * r + np.sin(1) * np.cross(normal / area, r)
+    return float(np.linalg.norm(r)), a + on[:len(a)]
 
 
 def _continuum(found, p, pair) -> tuple[np.ndarray | None, str]:
     """(direction, "ring", "sphere" or "line") if the point is one of a continuum, else (None, "").
     Checked with a long step along each direction without curvature: half the box for a straight
-    line of points. For a ring the search from a step of 0.3 |B| has to end at the same |B|, far
-    from the point compared with the ring: more than 0.15 |B|, or, on a small ring (close to its
-    axis, where shorter steps are tried too), more than 0.15 of the radius of the circle through the
-    point, the end and a point found between them."""
+    line of points. For a ring the search from a step of 0.3 |B| has to end at the same |B| and
+    more than 0.15 |B| away. Where it does not, shorter steps are tried too. Their end counts if it
+    is more than 1e-3 |B| away (nearer, rounding can do it), a point is found between the two, and
+    either the end is more than 0.15 of the radius of the circle through the three away or that
+    circle goes on as points: one radian from the point on it there is one, within 1 % of the
+    radius."""
     model, axes, b_max = found.model, found.axes, found.b_max
     x, size, state = p["x"], np.linalg.norm(p["x"]), np.array([pair]).T
     none = 1e-3 * model.tolerance                                   # a slope that may be rounding
+
+    def reached(to, slope=none):
+        """Where a search from ``to`` ends, if that is a point at this |B| and frequency."""
+        y, f, g, _, _, ok = _refine(model, axes, to[None], *state, 2 * b_max)  # may leave the box
+        same = (abs(np.linalg.norm(y) - size) <= 1e-5 * size
+                and abs(f[0] - p["f"]) <= 1e-7 * max(abs(p["f"]), 1e-2))
+        return y[0] if same and (ok[0] or np.linalg.norm(g) <= slope) else None
+
     rings = []
     for null in p["null"]:
         direction = null @ axes
@@ -630,21 +658,25 @@ def _continuum(found, p, pair) -> tuple[np.ndarray | None, str]:
             return direction, "line"
         for share in (0.3, 0.03, 0.003) if size > _CLOSE * b_max else ():
             to = x + share * size * null
-            y, f, g, _, _, ok = _refine(model, axes, to[None] * size / np.linalg.norm(to), *state,
-                                     2 * b_max)                       # a ring may leave the box
-            if not ((ok[0] or np.linalg.norm(g) <= none)
-                    and abs(np.linalg.norm(y) - size) <= 1e-5 * size
-                    and abs(f[0] - p["f"]) <= 1e-7 * max(abs(p["f"]), 1e-2)):
+            y = reached(to * size / np.linalg.norm(to))
+            if y is None:
                 continue
             chord = np.linalg.norm(y - x)
             if share == 0.3 and chord > 0.15 * size:
                 rings.append(direction)
                 break
-            if chord > 10 * _CLOSE * b_max:
-                between = found.joined(pair, p, y[0], null)
-                if between is not None and chord > 0.15 * _radius(x, between, y[0]):
-                    rings.append(direction)
-                    break
+            if chord <= max(10 * _CLOSE * b_max, 1e-3 * size):
+                continue
+            between = found.joined(pair, p, y, null)
+            if between is None:
+                continue
+            radius, on = _circle(x, between, y)
+            if chord <= 0.15 * radius:                                  # a short piece of an arc
+                z = None if on is None else reached(on, model.tolerance)   # as joined() does
+                if z is None or np.linalg.norm(z - on) > 0.01 * radius:
+                    continue
+            rings.append(direction)
+            break
     return (rings[0], "sphere" if len(rings) > 1 else "ring") if rings else (None, "")
 
 
@@ -766,7 +798,11 @@ class ClockPoint:
     mirrored : the point is also at -B with the same frequency (time reversal); listed once.
     ring : None, or a unit vector along which the frequency does not change: the point is a sample
         of a continuum of points, and ``shape`` says of which: "ring" (an axial system), "sphere"
-        (an isotropic one; both have the |B| of the sample) or "line" (also a plane).
+        (an isotropic one; both have the |B| of the sample) or "line" (also a plane). This is
+        recognised numerically: a ring of a radius below about |B|/1000, or one on which the
+        searches fail, stays unmarked and may be listed more than once; and at an extremely sharp
+        point rounding leaves the slope below the tolerance over a small piece, which may then be
+        called a ring or a sphere.
     derivatives : name -> d(frequency)/d(unit) for the ``perturbations`` of the search.
     exact : None, or (width, shift) in GHz under the ``noise`` of the search from random fields,
         each diagonalised, where the second order is off by more than 10 % of the width.
@@ -1222,7 +1258,8 @@ def spread(point: ClockPoint, samples, radius: float | None = None,
     as lost where it vanishes on the way or leaves ``radius`` tesla (default: half of |B|, at least
     30 mT) in a component. The scatter rests on the other samples alone and is narrower than the
     truth if many are lost; the residual gradient at the nominal field rests on all.
-    The pair is followed by its state numbers. ``tolerance`` is that of :func:`clock_points`, for
+    The pair is followed by its state numbers, so a sample of an optical line has to be between
+    the same crystal-field levels. ``tolerance`` is that of :func:`clock_points`, for
     the gradient of every sample; default: that of the search that found the point.
     """
     tolerance = point.model.tolerance if tolerance is None else tolerance
@@ -1242,6 +1279,10 @@ def spread(point: ClockPoint, samples, radius: float | None = None,
     for i, sample in enumerate(samples):
         model = _Model(sample, tolerance)
         model.pairs([(point.lower, point.upper)])                 # the sample has these states
+        mine, other = (getattr(m.lines, "levels", None) for m in (point.model, model))
+        if mine and other and mine != other:              # the same state numbers, other lines
+            raise ValueError(f"sample {i} holds the lines between the crystal-field levels "
+                             f"{other[0]} -> {other[1]}, the point those of {mine[0]} -> {mine[1]}")
         if any(np.shape(a.H1) != np.shape(b.H1)
                or np.linalg.norm(a.H1 - b.H1) > 0.5 * np.linalg.norm(a.H1)
                for a, b in zip(point.model.sides, model.sides)):

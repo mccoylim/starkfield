@@ -9,7 +9,7 @@ import pytest
 
 from starkfield import (Hamiltonian, HyperfineLines, Ion, clock_points, draw_tensors, free_ion,
                         library, spread)
-from starkfield.clock import _completeness, _exact_width, _Model
+from starkfield.clock import _circle, _completeness, _exact_width, _Model
 from starkfield.constants import GHZ, MU_B, MU_N
 from starkfield.hyperfine import (SpinHamiltonian, SpinSystem, find_zefoz, hyperfine_levels,
                                   isotope, spin_hamiltonian)
@@ -1152,3 +1152,102 @@ def test_the_log_names_the_axis_that_is_not_drawn(caplog):
         caplog.clear()
         draw_tensors(record, 1, like=like)
         assert ("axis C2 (theta_C2, phi_C2) are not drawn" in caplog.text) == said
+
+
+def axial_nucleus():
+    """H = I.Q.I - mu_N B.g_n.I with I = 5/2, axial about z."""
+    return SpinSystem.from_tensors(I=2.5, Q=np.diag([-0.001514, -0.001514, 0.003028]),
+                                   g_n=np.diag([0.704247, 0.704247, 1.485876]))
+
+
+@pytest.mark.parametrize("case", ["nucleus", "electron", "crystal"])
+def test_a_ring_is_listed_once_and_marked(case):
+    """In a system with the axis z every point off it lies on a ring: the list holds each ring once,
+    and says that it is one."""
+    if case == "nucleus":
+        points = clock_points(axial_nucleus(), 1.0, pairs=[(1, 3)], starts=20)
+    elif case == "electron":
+        system = SpinSystem.from_tensors(
+            I=2.5, g=np.diag([6.84374, 6.84374, 1.040293]),
+            A=np.diag([0.293752, 0.293752, 0.472114]), g_n=1.0)
+        points = clock_points(system, 0.3, pairs=[(6, 10)], starts=20)
+    else:
+        system = library.load("er167-cawo4-z1-marsh2026").spin_hamiltonian()
+        points = clock_points(system, 0.5, pairs=[(4, 5)], starts=60)
+    rings = []
+    for p in points:
+        size = np.linalg.norm(p.B)
+        if np.hypot(*p.B[:2]) > 1e-5 * size > 1e-11:
+            assert p.shape == "ring", p
+            ring = (size, abs(p.B[2]), p.frequency)
+            assert not any(np.allclose(ring, other, rtol=1e-5, atol=1e-7) for other in rings), p
+            rings.append(ring)
+    assert len(rings) >= 2
+
+
+def test_a_ring_of_a_slightly_broken_axis_is_marked():
+    """A biaxiality of 1.5e-7 leaves the frequency constant around the former axis to within the
+    tolerance: one point on that circle is listed, as one of a ring."""
+    # all digits: which points the search meets depends on them
+    Q = [[-2.621026877483558e-06, -3.33239444228711e-05, 0.0015392901291450952],
+         [-3.332394442287104e-05, -0.0010883326064592103, -4.720154672673804e-05],
+         [0.0015392901291450955, -4.720154672673806e-05, 0.0010909536333366943]]
+    g_n = [[1.4182815775824187, -0.008539441283291748, 0.3944499531230223],
+           [-0.008539441283291852, 1.1400631200308273, -0.01209558462930857],
+           [0.3944499531230223, -0.012095584629308605, 1.6985149575914134]]
+    system = SpinSystem.from_tensors(I=3.5, Q=np.array(Q), g_n=np.array(g_n))
+    points = clock_points(system, 1.0, pairs=[(1, 5), (1, 6), (1, 3), (2, 6)], starts=40)
+    point, = [p for p in points if (p.lower, p.upper) == (2, 6)
+              and abs(np.linalg.norm(p.B) - 0.391515) < 1e-5]
+    assert point.shape == "ring"
+
+
+@pytest.mark.parametrize("case", ["no axis", "fourfold"])
+def test_a_sharp_point_is_no_ring(case):
+    """At a sharp point a trial step along the flat direction can end some 10 uT away, by
+    rounding. That makes no ring."""
+    if case == "no axis":
+        Q = [[-0.000564369, 0.001489412, 0.001256016], [0.001489412, 0.000506428, 0.001851603],
+             [0.001256016, 0.001851603, 0.000057941]]
+        system = SpinSystem.from_tensors(I=3.5, Q=np.array(Q),
+                                         g_n=np.diag([1.939401, 2.383255, 2.56776]))
+        pair, size, starts = (6, 7), 0.2043, 40
+    else:
+        system = SpinSystem.from_tensors(
+            I=2.5, Q=np.diag([-0.025632, -0.025632, 0.051264]),
+            g_n=np.diag([2.70441, 2.70441, 1.403073]),
+            hexadecapole=[0, 0, 0, 0, 0, 0, 0, 9.6641e-08, 0])
+        pair, size, starts = (4, 5), 0.5849, 10
+    points = [p for p in clock_points(system, 1.0, pairs=[pair], starts=starts)
+              if abs(np.linalg.norm(p.B) - size) < 1e-3]
+    assert points and all(p.shape == "" for p in points)
+
+
+@pytest.mark.parametrize("directions, shape", [([[1, 0, 0], [0, 1, 0]], "ring"), ([[1, 0, 0]], "")])
+def test_a_ring_in_one_or_two_directions(directions, shape):
+    """The plane across the axis holds the whole ring; a single direction across it does not."""
+    points = clock_points(axial_nucleus(), 1.0, pairs=[(1, 3)], directions=directions, starts=20)
+    point, = [p for p in points if np.linalg.norm(p.B) > 1e-6]
+    assert point.shape == shape
+
+
+def test_the_circle_through_three_fields():
+    for k in (2, 3):
+        def turn(angle, k=k):
+            return 0.5 * np.array([np.cos(angle), np.sin(angle), 0.0])[:k] + 0.1
+        radius, on = _circle(turn(0), turn(0.01), turn(0.03))
+        assert radius == pytest.approx(0.5) and on == pytest.approx(turn(1.0))
+    assert _circle(*np.array([[0.1], [0.2], [0.4]])) == (np.inf, None)
+
+
+def test_spread_refuses_a_sample_of_other_levels():
+    """The same state numbers of the lines between two other crystal-field levels are other lines,
+    hundreds of GHz away."""
+    rng = np.random.default_rng(1)
+    params = {f"B{k}{q}{i}": 200.0 * rng.normal() for k in (2, 4, 6) for q in range(k + 1)
+              for i in ("", "i") if q or not i}
+    scheme = Hamiltonian(Ion("Pr3+", basis="multiplet"), "C1").solve(params)
+    point = clock_points(HyperfineLines(scheme, "141Pr", 0, 5), 0.5, pairs=[(1, 1)], starts=4)[0]
+    assert spread(point, [HyperfineLines(scheme, "141Pr", 0, 5)]).lost == 0
+    with pytest.raises(ValueError, match=r"levels \[0\] -> \[6\]"):
+        spread(point, [HyperfineLines(scheme, "141Pr", 0, 6)])

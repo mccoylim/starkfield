@@ -28,12 +28,13 @@
 - `clock_points`: the fields where spin transitions or optical hyperfine lines have no first-order Zeeman shift (ZEFOZ), for
   all pairs of levels at once, with curvature, width under a given field noise (compared with exactly diagonalised fields),
   drive strength and shifts with other perturbations. Rings, spheres and lines of points and degenerate levels at zero field
-  are treated. The search runs as two independent halves and says when they differ; it does not prove a list complete (for
-  optical lines agreeing halves are no proof at all). Places where rounding hides the slope are counted in a note. Points
-  where other crystal-field levels come too close are marked or left out. `spread` follows a point through tensors changed
-  within their errors, which `draw_tensors` draws from a library record (one value where the site symmetry makes two numbers
-  equal; the axis C2 of the other subsite stays as printed), for the
-  subsite and sign choice in use (`like`). `Transition.width` gives the width at any field.
+  are treated (very small or very sharp rings can stay unmarked). The search runs as two independent halves and says when
+  they differ; it does not prove a list complete (for optical lines agreeing halves are no proof at all). Places where
+  rounding hides the slope are counted in a note. Points where other crystal-field levels come too close are marked or left
+  out. `spread` follows a point through tensors changed within their errors (samples of an optical line have to be between
+  the same crystal-field levels), which `draw_tensors` draws from a library record (one value where the site symmetry makes
+  two numbers equal; the axis C2 of the other subsite stays as printed), for the subsite and sign choice in use (`like`).
+  `Transition.width` gives the width at any field.
 - `HyperfineLines.at` warns, as `hyperfine_levels` does, where second order becomes uncertain in a field.
 - `epr.field_swept_spectrum(method="fields")` sums all pairs of levels at every swept field, with the line shape in
   frequency (`width_GHz`). It is right at clock transitions, where the line method loses or overestimates intensity: flat lines, turning points that
