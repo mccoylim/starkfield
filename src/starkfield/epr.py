@@ -905,6 +905,15 @@ def _powder_grid(system, n: int, b_max: float, T: float | None):
     return directions, weights
 
 
+def _tell_fields(system, found) -> None:
+    """Say once per call if second order, behind a spin system of an ion, is doubtful at the lines:
+    ``found`` are (direction, its largest field) pairs. Matrices of one's own have nothing to say."""
+    if system._near is None:
+        return
+    fields = [B * n for n, B in found]
+    system._check(fields, (system._energies(b) for b in fields))
+
+
 # ---------------------------------------------------------------- public functions
 
 def resonance_fields(system, frequency: float, direction, b_max: float, *, b1="perpendicular",
@@ -935,7 +944,10 @@ def resonance_fields(system, frequency: float, direction, b_max: float, *, b1="p
     n = _unit(direction)
     if len(n) != 1:
         raise ValueError("one direction; see rotation_pattern for several")
-    return _many(system, frequency, n, b_max, b1, T, tolerance)[0]
+    lines = _many(system, frequency, n, b_max, b1, T, tolerance)[0]
+    if lines:
+        _tell_fields(system, [(n[0], lines[-1].B)])
+    return lines
 
 
 def rotation_pattern(system, frequency: float, directions, b_max: float, *, angles=None,
@@ -962,7 +974,9 @@ def rotation_pattern(system, frequency: float, directions, b_max: float, *, angl
         u /= np.linalg.norm(u)
         angles = np.atleast_1d(np.asarray(angles, float))
         n = np.outer(np.cos(angles), u) + np.outer(np.sin(angles), np.cross(axis, u))
-    return RotationPattern(n, angles, _many(system, frequency, n, b_max, b1, T, tolerance))
+    out = _many(system, frequency, n, b_max, b1, T, tolerance)
+    _tell_fields(system, [(one, lines[-1].B) for one, lines in zip(n, out) if lines])
+    return RotationPattern(n, angles, out)
 
 
 def field_swept_spectrum(system, frequency: float, fields, direction=(0.0, 0.0, 1.0), *,
@@ -994,6 +1008,11 @@ def field_swept_spectrum(system, frequency: float, fields, direction=(0.0, 0.0, 
 
     The other arguments are those of :func:`resonance_fields`.
     """
-    return _Sweep(system, frequency, fields, direction, width_mT=width_mT, width_GHz=width_GHz,
-                  shape=shape, eta=eta, derivative=derivative, b1=b1, T=T, powder=powder,
-                  tolerance=tolerance).spectrum()
+    sweep = _Sweep(system, frequency, fields, direction, width_mT=width_mT, width_GHz=width_GHz,
+                   shape=shape, eta=eta, derivative=derivative, b1=b1, T=T, powder=powder,
+                   tolerance=tolerance)
+    for one, _, (first, _, _), table in sweep.parts:
+        top = np.zeros(len(first))                                  # largest field of a line
+        np.maximum.at(top, table["d"], table["B"])
+        _tell_fields(one, [(n, B) for n, B in zip(sweep.grid[first], top) if B > 0])
+    return sweep.spectrum()

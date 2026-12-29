@@ -17,7 +17,7 @@ from starkfield.fit import datasets as ds
 from starkfield.fit._model import Model
 from starkfield.fit.data import DataFit
 from starkfield.fit.datasets import _changes, _spin_system, _symmetry
-from starkfield.hyperfine import SpinSystem, _spin, hyperfine_levels
+from starkfield.hyperfine import SpinSystem, _spin, hyperfine_levels, spin_hamiltonian
 from starkfield.magnetism import _half_sphere
 
 GAMMA, GAMMA_N = MU_B / GHZ, MU_N / GHZ                        # GHz/T
@@ -1127,3 +1127,19 @@ def test_the_derivative_of_a_powder_at_a_c2_site_where_the_grid_jumps():
     assert abs(abs(result.params["B22"]) - 30.0) < 4 * result.errors["B22"] < 8
     result = fit.fit("lm", start=dict(B20=135.62141, B22=14.05928, B22i=375.80035))
     assert result.optimality.is_minimum() and result.chi2 < 1000
+
+
+@pytest.mark.parametrize("call", [
+    lambda s, n: epr.resonance_fields(s, 95.0, n, 3.0),
+    lambda s, n: epr.rotation_pattern(s, 95.0, [n, (0, 0, 1)], 3.0),
+    lambda s, n: epr.field_swept_spectrum(s, 95.0, np.linspace(0.1, 3.0, 50), n, width_mT=20)],
+    ids=["fields", "rotation", "sweep"])
+def test_lines_say_where_second_order_is_doubtful(call, caplog):
+    """167Er: second order is 170 MHz off at the highest line."""
+    field = {"B20": 300.0, "B22": 100.0, "B40": -200.0, "B44": 100.0, "B60": 200.0, "B64": 30.0}
+    scheme = Hamiltonian(Ion("Er3+", basis="multiplet"), "D2").solve(field)
+    system = spin_hamiltonian(scheme, 0, "167Er", gamma_inf=-60.0).system()
+    n = np.array([0.6, 0.3, 0.74]) / np.linalg.norm([0.6, 0.3, 0.74])
+    with caplog.at_level(logging.WARNING, "starkfield.hyperfine"):
+        call(system, n)
+    assert [r.getMessage().count("second order can be wrong") for r in caplog.records] == [1]

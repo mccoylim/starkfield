@@ -963,3 +963,47 @@ def test_quadrupole_is_said_once_for_a_fit_of_a_model(caplog):
 def test_docstring_says_that_k_is_not_in_the_hyperfine_term():
     text = " ".join(hyperfine_levels.__doc__.split())
     assert "``r3``; k is not applied to it" in text
+
+
+class _Plain:
+    """A level scheme of made-up energies (GHz), each level one state."""
+
+    def __init__(self, ghz):
+        self.energies = np.array(ghz, float) * GHZ
+        self.degeneracy = np.ones(len(ghz), int)
+
+    def __len__(self):
+        return len(self.energies)
+
+    def states_of(self, i):
+        return np.eye(len(self))[:, [i]]
+
+
+def made_up(ghz, w):
+    """(second-order system of level 0, its error in GHz) for the coupling matrix w in GHz."""
+    w = np.array(w, float)
+    zero = np.zeros_like(w)
+    far = 10.0 * np.eye(len(w))                       # moves no level apart: keeps them all in view
+    couplings = hf._Couplings([(w, np.eye(1))], np.zeros((1, 1)), [far, zero, zero],
+                              np.zeros((3, 1, 1)))
+    system = hf._second_order_system(_Plain(ghz), [0], couplings)
+    exact = np.linalg.eigvalsh(np.diag(ghz) + w)
+    return system, np.abs(exact - system._energies(np.zeros(3))[0]).min()
+
+
+def test_a_coupling_through_a_third_level_is_in_the_error():
+    system, error = made_up([0, 600, 1800], [[0, 20, 20], [20, 0, 20], [20, 20, 0]])
+    assert error == pytest.approx(0.01554, abs=1e-5)
+    assert system._near.judge()[1] == pytest.approx(error, rel=0.1)
+    assert "second order can be wrong by about 16 MHz" in system._near.doubt(np.zeros(3), 1.0)[1]
+
+
+@pytest.mark.parametrize("gap", [1.0, 0.0])
+def test_a_close_level_coupled_only_through_a_third_is_refused(gap):
+    with pytest.raises(ValueError, match="level 1 .*add level 1 to the group"):
+        made_up([0, gap, 600], [[0, 0, 20], [0, 0, 20], [20, 20, 0]])
+
+
+def test_a_level_at_the_same_energy_that_nothing_couples_is_no_fault():
+    system, error = made_up([0, 0, 600], [[0, 0, 20], [0, 0, 0], [20, 0, 0]])
+    assert system._near.judge()[1] == pytest.approx(error, rel=0.01)

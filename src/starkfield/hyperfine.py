@@ -441,14 +441,15 @@ def hyperfine_levels(scheme, isotope, levels: Sequence[int] = (0,), B=(0.0, 0.0,
     per call, unless B20, B21 and B22 are zero, as in a cubic field.
 
     Second order needs a coupling to the levels outside the group (hyperfine and, at the field, the
-    Zeeman terms) that is small against the gap. ``ValueError`` names the levels to add if
+    Zeeman terms) that is small against the gap. The coupling counts both the direct one and the one
+    through a third level. ``ValueError`` names the levels to add if
     coupling/gap exceeds 0.3. A warning gives the estimated error, once per call for the worst of the
     fields, if coupling/gap is above 0.1, or if the error is above 10 MHz or 5 % of the spread of the
-    levels. In 7459 comparisons with method="full" (the three lowest levels of Pr, Nd, Eu, Tb, Ho, Er,
+    levels. In 7758 comparisons with method="full" (the three lowest levels of Pr, Nd, Tb, Ho, Er,
     Tm and Yb in random fields of five site groups, one multiplet, 0 to 1 T, coupling/gap below 0.3)
-    the largest error without a warning was 14 MHz, and 5 % of the spread. The estimate was 0.35
-    times the error or more, typically four times. The error grows as the third power of a field:
-    167Er:Y2SiO5 passes 10 MHz between 0.3 and 0.5 T.
+    the largest error without a warning was 9 MHz, and 1.5 % of the spread. Where the error was above
+    2 MHz, the estimate was 0.8 times the error or more, typically four times. The error grows as
+    the third power of a field: 167Er:Y2SiO5 passes 10 MHz between 0.3 and 0.5 T.
 
     The orbital reduction factor ``scheme.k`` multiplies L in the magnetic moment only. The
     orbital hyperfine term has its own radial factor <r^-3>, set with ``r3``; k is not applied
@@ -675,7 +676,10 @@ class _Near:
     v is the largest matrix element (spectral norm) of W, the hyperfine and electronic Zeeman terms,
     between the group and an outside level. w is how far W can close the gap: its norm in the group,
     in the outside level and between that and another one. With d = gap - w, second order needs
-    v/d << 1, and is off by about v^2 (1/d - 1/gap) + v^4/d^3. All in GHz (per tesla).
+    v/d << 1. W also couples the group to an outside level r through a third one s, with
+    third = sum_s W_0s W_sr / (E_s - E_0), s != r, over every level outside the group. So the coupling
+    that counts is u = v + |third|, and second order is off by about u^2/d - v^2/gap + v^4/d^3.
+    All in GHz (per tesla).
     """
 
     levels: np.ndarray              # indices of the outside levels, (n,)
@@ -687,6 +691,9 @@ class _Near:
     across: np.ndarray              # Zeeman matrices, group x level, (3, n, p, r)
     outside: np.ndarray             # level x level, (3, n, n, r, r)
     group: np.ndarray               # (3, p, p)
+    third0: np.ndarray              # third without a field, with the nuclear states, (n, pI, rI)
+    third1: np.ndarray              # per tesla, (3, n, pI, rI)
+    third2: np.ndarray              # per tesla squared, (3, 3, n, pI, rI)
 
     @classmethod
     def of(cls, inner, e, outer: dict, couplings, b_max=30.0) -> _Near:
@@ -719,9 +726,49 @@ class _Near:
                 block = np.array([bra.conj().T @ m for m in turned])
                 outside[:, i, j, :bra.shape[1], :ket.shape[1]] = block
                 outside[:, j, i, :ket.shape[1], :bra.shape[1]] = block.conj().swapaxes(1, 2)
+
+        # through a third level: <group|W|s> / (E_s - E_0) on the left, <s|W|r> on the right
+        nuclear = [k for _, k in couplings.terms]
+        one = np.eye(len(couplings.nuclear))
+        inner_i, third_i = p * len(one), r * len(one)
+        third0 = np.zeros((n, inner_i, third_i), complex)
+        third1 = np.zeros((3, n, inner_i, third_i), complex)
+        third2 = np.zeros((3, 3, n, inner_i, third_i), complex)
+        if n and len(outer) > 1:
+            every = np.hstack([s for s, _ in outer.values()])
+            owner = np.repeat(list(outer), [s.shape[1] for s, _ in outer.values()])
+            energies = np.repeat([x for _, x in outer.values()], [s.shape[1] for s, _ in outer.values()])
+            left = [x.conj().T @ every for x in images]
+            direct = sum((np.kron(x, k) for x, k in zip(left, nuclear)), np.zeros((inner_i, 1)))
+            strength = np.zeros(len(owner))
+            for i in outer if len(nuclear) else ():
+                columns = np.repeat(owner == i, len(one))
+                strength[owner == i] = _norm(direct[:, columns])
+            apart = energies - e[:, None]
+            # a level s too close to the group is named itself; it must not blow up the others
+            size_of = np.maximum(np.abs(apart), strength / _TOO_CLOSE)
+            weight = np.divide(np.where(apart < 0, -1.0, 1.0), size_of, where=size_of > 1e-9,
+                               out=np.zeros_like(apart))
+            h = sum((np.kron(x * weight, k) for x, k in zip(left, nuclear)),
+                    np.zeros((inner_i, len(owner) * len(one))))
+            z = [(m.conj().T @ every) * weight for m in moments]
+            zk = [np.kron(x, one) for x in z]
+            for j, ket in enumerate(states):
+                other = (owner != levels[j])[:, None]
+                wide = ket.shape[1] * len(one)
+                first = sum((np.kron(other * (every.conj().T @ (x @ ket)), k)
+                             for (x, _), k in zip(couplings.terms, nuclear)),
+                            np.zeros((len(owner) * len(one), wide)))
+                turned = [other * (every.conj().T @ (m @ ket)) for m in couplings.zeeman]
+                third0[j, :, :wide] = h @ first
+                for a in range(3):
+                    third1[a, j, :, :wide] = h @ np.kron(turned[a], one) + zk[a] @ first
+                    for b in range(3):
+                        third2[a, b, j, :, :wide] = np.kron(z[a] @ turned[b], one)
         return cls(np.array(levels, int), np.array([outer[i][1] for i in levels]),
                    np.array([gap[i] for i in levels]), v, w, float(hyperfine(inner, images)),
-                   across, outside, np.array([inner.conj().T @ m for m in moments]))
+                   across, outside, np.array([inner.conj().T @ m for m in moments]), third0, third1,
+                   third2)
 
     def judge(self, B=(0.0, 0.0, 0.0)) -> tuple[np.ndarray, float]:
         """(coupling/gap of each of ``levels``, estimated error in GHz) at a field."""
@@ -730,14 +777,16 @@ class _Near:
 
     def _judge(self, B) -> tuple[np.ndarray, np.ndarray]:
         """The same with the error for each level."""
-        v, w, w_group = self.v, self.w, self.w_group
+        v, w, w_group, third = self.v, self.w, self.w_group, self.third0
         if np.any(B):
             v = v + _norm(np.tensordot(B, self.across, 1))
             w = w + _norm(np.tensordot(B, self.outside, 1))
             w_group = w_group + _norm(np.tensordot(B, self.group, 1))
-        return self._judged(v, w, w_group)
+            third = (third + np.tensordot(B, self.third1, 1)
+                     + np.tensordot(np.outer(B, B), self.third2, 2))
+        return self._judged(v, w, w_group, _norm(third))
 
-    def _judged(self, v, w, w_group) -> tuple[np.ndarray, np.ndarray]:
+    def _judged(self, v, w, w_group, third) -> tuple[np.ndarray, np.ndarray]:
         if not len(v):
             return np.zeros(0), np.zeros(0)
         apart = np.abs(self.energy[:, None] - self.energy)
@@ -745,23 +794,29 @@ class _Near:
         own = np.diag(closing).copy()
         np.fill_diagonal(closing, 0.0)
         d = np.maximum(self.gap - own - closing.max(axis=0) - w_group, 0.0)
-        seen = v > 1e-9 * max(v.max(), 1e-3)                         # not forbidden by symmetry
+        u = v + third                                       # direct and through a third level
+        seen = u > 1e-9 * max(u.max(), 1e-3)                         # not forbidden by symmetry
         with np.errstate(all="ignore"):
-            ratio = np.where(seen, v / d, 0.0)
-            error = np.where(seen, v**2 * (1 / d - 1 / self.gap) + v**4 / d**3, 0.0)
+            ratio = np.where(seen, u / d, 0.0)
+            kept = np.where(self.gap > 0, v**2 / self.gap, 0.0)          # what second order holds
+            error = np.where(seen, np.where(d > 0, u**2 / d - kept + v**4 / d**3, np.inf), 0.0)
         return ratio, error
 
     @cached_property
     def _worst(self) -> np.ndarray:
         """Rows (|B| in tesla, coupling/gap, error in GHz), bounds for every direction."""
-        def per_tesla(m):                                      # of (3, ..., p, r) stacked in a
+        def per_tesla(m):                                # of (3 or 9, ..., p, r) stacked in a
             m = np.moveaxis(m, 0, -3)
-            return _norm(m.reshape(*m.shape[:-3], 3 * m.shape[-2], m.shape[-1]))
+            return _norm(m.reshape(*m.shape[:-3], m.shape[-3] * m.shape[-2], m.shape[-1]))
 
         v, w, w_group = (per_tesla(m) for m in (self.across, self.outside, self.group))
+        third0, third1 = _norm(self.third0), per_tesla(self.third1)
+        shape = self.third2.shape
+        third2 = per_tesla(self.third2.reshape(9, *shape[2:]))
         rows = []
         for b in (0.0, *np.geomspace(1e-3, 100, 60)):
-            found = self._judged(self.v + b * v, self.w + b * w, self.w_group + b * w_group)
+            found = self._judged(self.v + b * v, self.w + b * w, self.w_group + b * w_group,
+                                 third0 + b * third1 + b**2 * third2)
             rows.append((b, *(x.max(initial=0.0) for x in found)))
         return np.array(rows)
 
@@ -843,9 +898,20 @@ def _second_order_system(scheme, group, couplings: _Couplings) -> SpinSystem:
                                for i in range(len(scheme)) if i not in group}, couplings)
     near.refuse()
     gap = e[:, None] - e_out
+    level = np.repeat([i for i in range(len(scheme)) if i not in group],
+                      [scheme.degeneracy[i] for i in range(len(scheme)) if i not in group])
     electronic = [t[0] for t in couplings.terms] + list(couplings.zeeman)
     nuclear, n = [t[1] for t in couplings.terms], len(couplings.terms)
     x = [_elements(inner, op, outer) for op in electronic]
+    # a level at the energy of the group drops out if nothing couples to it (0/0 otherwise)
+    same = np.abs(gap) <= 1e-9
+    if same.any():
+        small = 1e-9 * max(np.abs(x).max(initial=0.0), 1e-3)
+        bad = sorted({int(i) for t in x for i in level[((np.abs(t) > small) & same).any(axis=0)]})
+        if bad:
+            raise ValueError(f"crystal-field {_plural(bad)} degenerate with the group for second "
+                             f"order; {_REMEDY.format(_plural(bad))}")
+        gap = np.where(same, np.inf, gap)
 
     def fold(t, u):
         return ((x[t] / gap) @ x[u].conj().T + x[t] @ (x[u] / gap).conj().T) / 2
