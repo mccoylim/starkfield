@@ -104,8 +104,9 @@
   fitted quantity. The incident energy Ei of a neutron recipe is always in meV; before, it was read in the unit of the
   energy axis. The factor kf/ki follows the mark in an NXspe file.
 - Hyperfine levels in second order: a crystal-field level too close to the group is now an error that names it
-  (coupling/gap above 0.3), or a warning with the estimated error (from 0.1). Before, only a gap below 0.001 cm^-1 was
-  refused, and lines could be wrong by orders of magnitude without a warning.
+  (coupling/gap above 0.3). A warning gives the estimated error and the remedy from 0.1 on, or if that error is above
+  10 MHz or 5 % of the spread of the levels, as in 167Er:Y2SiO5 above some 0.3 T. Before, lines could be wrong by
+  hundreds of MHz, and by orders of magnitude next to a close level, without a warning.
 
 ## 1.2.0 - unreleased
 
