@@ -1270,20 +1270,26 @@ def _optical(quantity: str, c: _Conditions, models: list, turns, notes: list) ->
     unit = c.unit or "cm^-1"
     factor = unit_factor("cm^-1", unit)
     h = models[0].hamiltonian
-    refused: tuple = ()
-    if turns is not None and turns[1] == 2:
-        # x unknown about a two-fold axis. A turn about z leaves "+" and "-" as they are, but moves
-        # the magnetic field of "pi" (along y); one about y moves its electric field (along z).
-        refused = ("sigma", "alpha") + (("pi",) if turns[0][2] or c.intensity else ())
-        refused += () if turns[0][2] else ("+", "-")
-    if turns is not None and (turns[0] is None and c.pol != "isotropic" or c.pol in refused):
-        other = ("" if turns[0] is None else ", + or -" if turns[0][2]
-                 else "" if c.intensity else " or pi")
-        raise ValueError(f"polarisation {c.pol}: the angle between x and your a axis is not "
-                         "known, so light of this polarisation is not defined; ask for isotropic"
-                         + other)
     inversion = h.group is not None and any(np.allclose(r, -np.eye(3))
                                             for r in h.group.operations)
+    refused: tuple = ()
+    free: tuple = ()                                    # polarisations the open angle leaves alone
+    if turns is not None and turns[1] == 2:
+        # x unknown about a two-fold axis. A turn about it leaves light as it is whose fields that
+        # count lie along the axis or circle it: the magnetic one and, where the lines have
+        # electric-dipole strengths (no inversion, or intensity parameters given), also the electric
+        # one. ("sigma" has its magnetic field along z, "pi" and "alpha" along y.)
+        electric = bool(c.intensity) or not inversion
+        if turns[0][2]:
+            free = ("+", "-") if electric else ("sigma", "+", "-")
+        else:
+            free = () if electric else ("pi", "alpha")
+        refused = tuple(p for p in ("pi", "sigma", "alpha", "+", "-") if p not in free)
+    if turns is not None and (turns[0] is None and c.pol != "isotropic" or c.pol in refused):
+        names = ("isotropic", *free)
+        other = " or ".join((", ".join(names[:-1]), names[-1])) if free else "isotropic"
+        raise ValueError(f"polarisation {c.pol}: the angle between x and your a axis is not "
+                         "known, so light of this polarisation is not defined; ask for " + other)
     if not c.intensity and not inversion:
         raise ValueError(f"the strengths of the {quantity} lines are not known from the levels: "
                          "the electric-dipole ones need intensity parameters (A^lambda_tp). "

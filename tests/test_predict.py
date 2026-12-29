@@ -1415,6 +1415,12 @@ def test_a_band_at_a_bound_says_that_it_can_be_too_wide(single, tmp_path):
             "be too wide.")
     assert said in predict(result, "levels").notes
     assert said in predict(written(result, tmp_path / "bound.json"), "levels").notes
+    record = json.loads((tmp_path / "bound.json").read_text(encoding="utf-8"))
+    del record["result"]["band"]                                    # as version 1.2 wrote it
+    (tmp_path / "bound.json").write_text(json.dumps(record), encoding="utf-8")
+    old = predict(tmp_path / "bound.json", "levels")
+    assert old["levels"].curves["solution 0"]["lower"] is None
+    assert any("No band: B64 is at a bound" in n for n in old.notes)
     result = er_fit(1, bounds={"B60": (-600.0, -300.0), "B64": (30.0, 39.0)})
     assert result.optimality.active == ["B60", "B64"]
     said = ("B60, B64 are at their bounds: the band takes their errors as if they were free "
@@ -1426,9 +1432,9 @@ def test_a_band_at_a_bound_says_that_it_can_be_too_wide(single, tmp_path):
 
 @pytest.mark.parametrize("setting, params, axis, kept", [
     ("", {"B20": 300.0, "B22": 200.0, "B22i": 90.0, "B40": -500.0, "B44": -300.0},
-     (0, 0, 1.0), ("+", "-")),
+     (0, 0, 1.0), ("sigma", "+", "-")),
     ("setting y", {"B20": 300.0, "B21": 150.0, "B22": 200.0, "B40": -500.0, "B43": -300.0},
-     (0, 1.0, 0), ("pi",)),
+     (0, 1.0, 0), ("pi", "alpha")),
 ])
 def test_light_whose_spectrum_turns_with_x_is_refused(monkeypatch, setting, params, axis, kept):
     """Magnetic-dipole lines at C2h: the spectrum of the crystal field turned about the two-fold
@@ -1449,23 +1455,29 @@ def test_light_whose_spectrum_turns_with_x_is_refused(monkeypatch, setting, para
             assert not changes
             assert predict(p, "absorption", pol=pol, **asked)["absorption"].unit == "cm^2"
         else:
-            # sigma about z and alpha about y keep their magnetic field, but not their electric one
-            assert changes or (setting, pol) in (("", "sigma"), ("setting y", "alpha"))
+            assert changes
             with pytest.raises(ValueError, match="a axis is not known"):
                 predict(p, "absorption", pol=pol, **asked)
 
 
-def test_pi_light_with_electric_dipoles_turns_about_y(monkeypatch):
+@pytest.mark.parametrize("setting, axis, refused, ask", [
+    ("", (0, 0, 1.0), ("pi", "sigma", "alpha"), r"ask for isotropic, \+ or -$"),
+    ("setting y", (0, 1.0, 0), ("pi", "sigma", "alpha", "+", "-"), "ask for isotropic$"),
+])
+def test_light_with_electric_dipoles_turns_by_both_fields(monkeypatch, setting, axis, refused, ask):
+    """With intensity parameters the electric field counts too: "sigma" with z as the two-fold
+    axis, and "pi" and "alpha" with y, are then not defined."""
     module = sys.modules["starkfield.predict"]
     p = problem({"B20": 200.0, "B40": -600.0}, basis="full", group="C2",
-                extra="setting y\nfree_ion LiYF4")
+                extra=f"{setting}\nfree_ion LiYF4")
     source = module._from_problem(p, {})
-    source.turns = (np.array([0, 1.0, 0]), 2)
+    source.turns = (np.array(axis), 2)
     monkeypatch.setattr(module, "_source", lambda *_: source)
     A = {name: 1e-10 for name in next(iter(intensity_basis(p.hamiltonian.group).values()))}
-    with pytest.raises(ValueError, match="ask for isotropic$"):
-        predict(p, "absorption", T=4.0, window=(9800, 11500), resolution=5.0, intensity=A,
-                pol="pi")
+    for pol in refused:
+        with pytest.raises(ValueError, match=ask):
+            predict(p, "absorption", T=4.0, window=(9800, 11500), resolution=5.0, intensity=A,
+                    pol=pol)
 
 
 def test_pi_light_can_fix_x_at_a_two_fold_axis():
@@ -1544,3 +1556,65 @@ def test_the_angle_of_x_is_read_off_the_rank_that_fixes_it(s4, monkeypatch):
     angles = np.linalg.inv(np.outer((1, 0.3), (1, 0.3)) / 0.01**2 + np.eye(2) / 1.5**2)
     known, why = fixed(turn @ angles @ turn.T + np.eye(len(names)))
     assert not known and "the data give it only to +-" in why
+
+
+def watched_fit(monkeypatch, levels, sigma, curves, start):
+    """A real S4 Er3+ fit of levels and M(B) with noise, the band it keeps, and how the angle of x
+    was read off: for each way below 10 degrees the ranks used, best first."""
+    module = sys.modules["starkfield.fit.data"]
+    h = Hamiltonian(Ion("Er3+", basis="multiplet"), "S4")
+    data = [ds.Levels(levels, sigma, offset="common")]
+    data += [ds.Magnetization([1.0, 3.0, 5.0, 7.0], M, 2.0, direction=v, sigma=s, name=f"m{i}")
+             for i, (v, s, M) in enumerate(curves)]
+    fit = DataFit(h, data, start, free=[*S4_FREE, "B44i"]).fit("lm")
+    seen, check = [], module._x_profile
+    monkeypatch.setattr(module, "_x_profile", lambda *a: seen.append(a) or check(*a))
+    band = fit.to_dict()["band"]
+    parts = seen[0][4][0]
+    ranks = [{n[:2] for n, used in zip(fit.problem.ham_names, part) if used} for part, _ in parts]
+
+    def held_by(i):                                  # the check with one of the ways alone
+        solution, point = band["solutions"][0], (fit.x, fit.match, fit.misfit)
+        return check(fit, [solution], [point], None, [[parts[i]]])
+
+    return fit, band, ranks, held_by
+
+
+def band_holds(fit, truth):
+    h = fit.problem.hamiltonian
+    for axis in ((1.0, 0, 0), (0, 1.0, 0), (0.6, 0.8, 0)):
+        found = predict(fit, "magnetization", T=2.0, B=7.0, direction=axis, level=0.95)
+        curve, = (q.curves["solution 0"] for q in found.quantities.values()
+                  if q.name.startswith("magnetization"))
+        value = magnetization(h, truth, 2.0, 7.0 * np.array(axis)) @ np.array(axis)
+        assert curve["lower"][0, 0] <= value <= curve["upper"][0, 0], axis
+
+
+def test_x_is_fixed_by_one_rank_where_the_whole_field_does_not_fix_it(monkeypatch):
+    truth = {"B20": 738.2, "B40": -1.4, "B44": -11.7, "B44i": -6.8, "B60": -20.1, "B64": -22.0,
+             "B64i": 1.0}
+    fit, band, ranks, _ = watched_fit(
+        monkeypatch,
+        [0.0233, 3.137, 13.1999, 28.107, 51.7568, 83.5021, 119.9954, 152.6709], 0.0664,
+        [((0.4286, 0.9035, 0.0), 0.0327, [7.1246, 8.3226, 8.4923, 8.6842]),
+         ((-0.7266, 0.687, 0.0), 0.027, [7.2402, 8.4241, 8.6317, 8.6342]),
+         ((-0.7693, -0.5863, 0.2537), 0.0655, [6.8299, 8.0955, 8.2204, 8.3567])], truth)
+    assert ranks == [{"B6"}]                    # the whole field is not below 10 degrees
+    assert band["x_fixed"], band["x_why"]
+    band_holds(fit, truth)
+
+
+def test_the_whole_field_is_tried_where_the_best_rank_fails_its_refit(monkeypatch):
+    """Held by rank 4 alone, rank 6 takes up the turn and the refit says nothing for the angle;
+    held by the whole field it does."""
+    truth = {"B20": 102.7, "B40": -5.2, "B44": -7.2, "B44i": 5.8, "B60": 12.5, "B64": -12.6,
+             "B64i": -25.6}
+    fit, band, ranks, held_by = watched_fit(
+        monkeypatch,
+        [-0.0793, 1.4266, 8.2285, 10.7193, 13.5544, 17.1708, 20.9567, 28.3466], 0.318,
+        [((-0.8794, 0.476, 0.0), 0.0314, [6.4769, 7.4491, 8.0064, 8.2998])], truth)
+    assert ranks == [{"B4"}, {"B4", "B6"}]
+    assert held_by(0).startswith("with the crystal field turned by")
+    assert held_by(1) == ""
+    assert band["x_fixed"], band["x_why"]
+    band_holds(fit, truth)
