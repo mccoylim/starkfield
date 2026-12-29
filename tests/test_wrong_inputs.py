@@ -2007,3 +2007,34 @@ def test_a_size_held_scores_as_the_same_size_fitted_where_sigma_is_estimated(fac
     free = search.repairs({"mh": check._free_scale(search.data[0])}, None)
     held = search.held("mh", free.sizes["mh"], [])
     assert held is not None and held.cost == pytest.approx(free.cost, abs=1.0)
+
+
+CELSIUS = "the temperatures are in degrees Celsius"
+
+
+def celsius_set(quantity, with_sigma):
+    """chi of the Yb3+ field at 275 to 372 K, the temperatures written in degrees Celsius."""
+    kelvin = np.linspace(275.0, 372.0, 25)
+    chi = np.trace(susceptibility(YB, P, kelvin), axis1=1, axis2=2) / 3
+    chi *= 1 + 0.002 * np.random.default_rng(1).normal(size=25)
+    numbers = {"chi": chi, "chiT": chi * kelvin, "inverse": 1 / chi}[quantity]
+    sigma = 0.002 * numbers if with_sigma else None
+    s = ds.Susceptibility(kelvin - 273.15, numbers, sigma, quantity=quantity, name="chi")
+    return s, kelvin, chi, numbers
+
+
+@pytest.mark.parametrize("with_sigma", [False, True])
+@pytest.mark.parametrize("quantity", ["chi", "chiT", "inverse"])
+def test_temperatures_in_celsius_put_right_keep_the_numbers_given(quantity, with_sigma):
+    s, kelvin, chi, numbers = celsius_set(quantity, with_sigma)
+    new = dict(check._units(s))[CELSIUS]()
+    np.testing.assert_allclose(new.T, kelvin)
+    np.testing.assert_allclose(new.to_data(new.y), numbers, rtol=1e-12)
+    np.testing.assert_allclose(new.y, chi * s.per, rtol=1e-12)
+    np.testing.assert_allclose(new.shape, s.shape * new.y / s.y, rtol=1e-12)
+
+
+@pytest.mark.parametrize("with_sigma", [False, True])
+def test_chi_t_with_temperatures_in_celsius_is_named(with_sigma):
+    _, out = causes([celsius_set("chiT", with_sigma)[0]])
+    assert any(CELSIUS in t for t in out), out
