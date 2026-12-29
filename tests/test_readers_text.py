@@ -290,6 +290,7 @@ def test_hdf5_data_stored_elsewhere_is_not_followed(tmp_path):
 
 
 def test_a_workbook_that_unpacks_too_large(tmp_path):
+    pytest.importorskip("openpyxl")
     with zipfile.ZipFile(tmp_path / "a.xlsx", "w", zipfile.ZIP_DEFLATED) as archive:
         with archive.open("xl/big.xml", "w") as member:
             for _ in range(201):

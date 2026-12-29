@@ -565,7 +565,8 @@ def test_junk_beside_the_recipes(tmp_path, monkeypatch):
     monkeypatch.setenv("STARKFIELD_RECIPES", str(tmp_path / "none"))
     (tmp_path / "deep.json").write_text("[" * 100000, encoding="utf-8")
     assert "qd_mh" in library(tmp_path) and find(__file__, tmp_path) == []
-    with pytest.raises(ValueError, match="nested too deeply"):
+    # Python 3.14 with a large stack reads on to the end of the text, which is no JSON
+    with pytest.raises(ValueError, match="deep.json: (.* nested too deeply|Expecting value)"):
         Recipe.load(tmp_path / "deep.json")
     with pytest.raises(ValueError, match="step 1 needs"):
         recipe(steps=[{"step": [1]}])
