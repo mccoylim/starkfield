@@ -1838,7 +1838,8 @@ class EPRSpectrum(DataSet):
     ``points`` Gauss points in cos(theta) and twice as many in phi (the result warns if the lines
     move too far with direction for that). width : full width of every line at half height of the
     absorption line, in ``width_unit``, "mT" (in field) or "GHz" (in frequency, divided by the
-    slope of each line); None fits it as ``<name>.width``. The peak-to-peak width of the first
+    slope of each line); None fits it as ``<name>.width``, in "GHz" with limits that allow lines
+    of g from about 0.1 to 20. The peak-to-peak width of the first
     derivative is narrower: multiply it by 1.18 for a gaussian and by 1.73 for a lorentzian line
     to get ``width``. shape : "gaussian", "lorentzian" or "pseudo-voigt" (``eta``). derivative :
     True for the first derivative, as continuous-wave spectrometers record it. b1 : microwave
@@ -1905,11 +1906,14 @@ class EPRSpectrum(DataSet):
         self.width = None if width is None else float(width)
         step, span = float(np.median(np.diff(np.unique(B)))), float(np.ptp(B))
         if width is None:
-            # in mT, or in GHz with the slope of a free electron as the scale
+            # in mT, or in GHz with the slope of a free electron as the scale. In GHz the width
+            # of one and the same line in mT grows with g: the limits allow 0.05 to 10 times that
             per = 1e3 if width_unit == "mT" else G_S * MU_B / GHZ
+            narrow, wide = (1.0, 1.0) if width_unit == "mT" else (0.05, 10.0)
             start = float(np.clip(4 * step, span / 200, span / 20))
-            self.parameters[f"{name}.width"] = (start * per, max(step / 2, span / 4000) * per,
-                                                span / 4 * per)
+            self.parameters[f"{name}.width"] = (start * per,
+                                                max(step / 2, span / 4000) * per * narrow,
+                                                span / 4 * per * wide)
         self.notes.append(f"{name}: taken as " + ("the first derivative of the absorption "
                           "(continuous-wave spectrometer)." if derivative else
                           "an absorption spectrum."))

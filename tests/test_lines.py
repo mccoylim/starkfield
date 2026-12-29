@@ -6,7 +6,7 @@ import json
 import numpy as np
 import pytest
 
-from starkfield import Hamiltonian, Ion, free_ion
+from starkfield import Hamiltonian, Ion, PointGroup, free_ion
 from starkfield.constants import G_S, GHZ, K_B, MU_B
 from starkfield.epr import field_swept_spectrum, resonance_fields
 from starkfield.fit import data as data_module
@@ -970,3 +970,19 @@ def test_a_misfit_with_the_right_phase_does_not_ask_about_it():
     data = epr_sets(h, params, 1, width=3.0)        # the width held 25 % too small
     result = DataFit(h, data, params, free=["B20"]).fit("lm", start={"B20": params["B20"]})
     assert result.misfit and "phase" not in result.state_text
+
+
+def test_a_width_in_ghz_of_a_large_g_is_not_held_at_its_limit():
+    """A doublet with g = 18: its line of 4 mT is 1 GHz wide, a free electron's 0.11 GHz."""
+    h = Hamiltonian(Ion("Er3+", basis="multiplet"), PointGroup("D2d"))
+    params = {"B20": -400.0, "B40": -200.0, "B44": 150.0, "B60": 0.0, "B64": 0.0}
+    B = np.linspace(0.0, 0.1, 201)
+    y = field_swept_spectrum(independent_system(h, params), 9.5, B, (0, 0, 1), width_GHz=1.0,
+                             derivative=True, T=5.0)
+    y = y / np.abs(y).max() + 0.01 * np.random.default_rng(1).normal(size=len(B))
+    data = ds.EPRSpectrum(B, y, 9.5, 5.0, 0.01, direction="z", width_unit="GHz", name="epr")
+    result = DataFit(h, data, params, free=["B20"]).fit(n_starts=4)
+    assert not result.misfit
+    assert result.values["epr.width"] == pytest.approx(1.0, abs=0.02)
+    assert result.values["B20"] == pytest.approx(-400.0, abs=2.0)
+    assert result.errors["epr.width"] > 0
