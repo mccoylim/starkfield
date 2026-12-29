@@ -215,15 +215,15 @@ g values           Z1 par, perp      Y1 par, perp
 ```text
 R of pi light at 0.31 T against the angle from c
   angle   g tensors   crystal field (middle of 30 sets)   cycles: pi only   all light
-     0       0.000       0.000                               > 10000      18.73
-    10       0.038       0.041                                 25.37      11.36
-    20       0.119       0.126                                  8.91       6.59
-    30       0.198       0.205                                  5.87       4.95
-    45       0.270       0.270                                  4.70       4.22
-    51       0.278       0.274                                  4.65       4.21
-    60       0.261       0.252                                  4.97       4.50
-    70       0.196       0.183                                  6.48       5.69
-    80       0.080       0.071                                 15.05      11.05
+     0       0.000       0.000                               > 10000      19.58
+    10       0.038       0.041                                 25.37      11.64
+    20       0.119       0.126                                  8.91       6.66
+    30       0.198       0.205                                  5.87       4.98
+    45       0.270       0.270                                  4.70       4.24
+    51       0.278       0.274                                  4.65       4.23
+    60       0.261       0.252                                  4.97       4.52
+    70       0.196       0.183                                  6.48       5.72
+    80       0.080       0.071                                 15.05      11.18
   largest R from the g tensors: 0.278 at 51 degrees; within 5 % of it from 43 to 59 degrees
   at 45 degrees R changes by 0.0024 per degree; measured: 0.29(2)
 ```
@@ -258,21 +258,30 @@ For single-ion read-out one wants an ion that decays back to the state it was ex
 the decays before it lands in the other ground state: into pi light only, and into all light with the sigma decay taken from
 the measured absorption (p. 5). Both columns use the first of the random sets.
 
+The crystal is birefringent, so the decay across c over that along c is not the ratio of the absorption depths. A depth
+goes as |d|^2 over the refractive index of the wave, n_o for E across c and n_e for E along c. The decay into all
+directions goes as n_o |d|^2 for a dipole along c and as (3 n_o^2 + n_e^2) |d|^2 / (4 n_o) for one across c. The ratio of
+the depths, 0.028, is therefore multiplied by (3 n_o^2 + n_e^2) / (4 n_o n_e) = 0.954, which gives 0.027. A local-field
+factor of a direction of the dipole acts alike in absorption and decay and cancels. The indices at 879 nm, n_o = 1.97
+and n_e = 2.18, are calculated from the Sellmeier equation of a supplier's data sheet ([Laser Components,
+YVO4](https://www.lasercomponents.com/fileadmin/user_upload/home/Datasheets/diverse-laser-optics/laser-rods-crystals/yvo4crys.pdf)),
+not measured at 879 nm.
+
 ```text
-field along c: pi light is closed; all light gives 18.7 cycles with sigma/pi = 0.028 per direction (10 and 36 for twice and half of it)
+field along c: pi light is closed; all light gives 19.6 cycles with sigma/pi = 0.027 per direction in decay, 0.028 in absorption (10 and 38 for twice and half of it)
 ```
 
 With the field along c, pi light does not connect the two ground states at all, and the sigma decay limits the number to
-about 19. A cavity that enhances only pi light moves the number towards the "pi only" column. Both count decay within Z1 and
+about 20. A cavity that enhances only pi light moves the number towards the "pi only" column. Both count decay within Z1 and
 Y1 only, so they are upper bounds. Y1 also decays to other levels of 4I9/2 and to the higher 4I multiplets. If a fraction
 f of all decays ends in Z1, the number is 1/(1 - f beta), with beta the fraction of the decays into Z1 that return to the
 state excited from:
 
 ```text
-if only a fraction f of all decays ends in Z1: cycles = 1/(1 - f beta) with beta = 0.947; 1.9 for f = 0.5
+if only a fraction f of all decays ends in Z1: cycles = 1/(1 - f beta) with beta = 0.949; 1.9 for f = 0.5
 ```
 
-The 0.5 is an example. f is not calculated here and can take most of the 19 away, so get it from a measured branching
+The 0.5 is an example. f is not calculated here and can take most of the 20 away, so get it from a measured branching
 before you count on single-ion read-out.
 
 ### What this does not tell you
@@ -472,7 +481,7 @@ Take the line (3, 4) near 0.2 T, at two azimuths 45 degrees apart (with `--full`
 
 ```text
 slope of the nuclear line (3, 4) with the size of a field across c, MHz/T, at 0 and 45 deg from a, from
-the 16 states of the ground multiplet, which give what all 2912 states give.
+the 128 states of the ground multiplet (16 electronic times 8 nuclear), which give what all 2912 states give.
 g_n read: the value with which the g, A and Q of that crystal field give the mean of the two slopes
   field  model                0 deg   45 deg    mean   g_n read  g_n true   second order at 0, 45
   0.2 T  marsh2026, bare g_n    27.9    27.9    27.9

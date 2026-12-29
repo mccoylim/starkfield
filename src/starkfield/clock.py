@@ -155,7 +155,8 @@ class _Model:
     def __init__(self, target, tolerance: float = 1e-6):
         self.lines, self.tolerance, self.bare = None, tolerance, None
         if isinstance(target, SpinHamiltonian):
-            if (target.g is not None and target.I
+            if (target.g is not None and target.I and target.near is None      # given tensors
+                    and np.abs(target.g_n).max() > 0
                     and np.ptp(np.linalg.eigvals(target.g_n)) <= 1e-9 * np.abs(target.g_n).max()):
                 self.bare = float(target.g_n[0, 0])               # one number: the nucleus alone
             target = target.system()
@@ -166,10 +167,8 @@ class _Model:
             systems = (target.lower_system, target.upper_system)
             rows = (None, None)
             if target.method != "tensors":                     # only the levels of the two groups
-                at = target.at()
-                rows = tuple(np.sort(np.argsort(-np.sum(np.abs(x) ** 2, axis=1),
-                                                kind="stable")[:x.shape[1]])
-                             for x in (at.lower_states, at.upper_states))
+                target.at()                     # refuses states that are not in them at B = 0
+                rows = target._rows
             self.sides = [_Side(s, r, tolerance) for s, r in zip(systems, rows)]
         else:
             raise ValueError("the target is a SpinSystem, a SpinHamiltonian or a HyperfineLines, "
@@ -478,7 +477,7 @@ class _Found:
         if (len(a["null"]) and len(b["null"]) and shift <= 1e-7 * max(abs(b["f"]), 1e-2)
                 and abs(np.linalg.norm(a["B"]) - size) <= max(close, 1e-4 * size)
                 and np.abs(a["eig"] - b["eig"]).max() <= 1e-4 * np.abs(b["eig"]).max() + 1e-9
-                and self.joined(pair, a, sign * b["x"], b["null"][0])):
+                and self.joined(pair, a, sign * b["x"], b["null"][0]) is not None):
             return True
         if shift > tolerance * apart:
             return False
@@ -487,9 +486,9 @@ class _Found:
         return bool(ok.all() and np.linalg.norm(g, axis=1).max() < tolerance
                     and (a["mixed"] > tolerance or mixed.max() <= tolerance))
 
-    def joined(self, pair, a, y, null) -> bool:
-        """Whether a point of the pair lies between the point a and the one at y, at their |B| and
-        frequency, as on a ring or a sphere. Images of a point that no ring joins have none. It is
+    def joined(self, pair, a, y, null) -> np.ndarray | None:
+        """A point of the pair between the point a and the one at y, at their |B| and frequency, as
+        on a ring or a sphere, or None. Images of a point that no ring joins have none. It is
         looked for from half way, and a quarter turn to each side along the soft direction."""
         model, axes, x = self.model, self.axes, a["x"]
         size, apart = np.linalg.norm(x), np.linalg.norm(x - y)
@@ -506,8 +505,8 @@ class _Found:
                     and max(np.linalg.norm(to[0] - x), np.linalg.norm(to[0] - y)) < 0.8 * apart
                     and abs(np.linalg.norm(to[0]) - size) <= max(_CLOSE * self.b_max, 1e-4 * size)
                     and abs(f[0] - a["f"]) <= 1e-7 * max(abs(a["f"]), 1e-2)):
-                return True
-        return False
+                return to[0]
+        return None
 
     def near(self, pair, rng, count, k) -> np.ndarray | None:
         """``count`` starts near points of pairs that share a level with ``pair`` (and its own)."""
@@ -603,10 +602,23 @@ def _completeness(one: int, two: int, both: int, starts: int,
             f"with more starts than {starts}. {end}"), True
 
 
-def _continuum(model, axes, p, pair, b_max) -> tuple[np.ndarray | None, str]:
+def _radius(a, b, c) -> float:
+    """Radius of the circle through three fields, infinite if they lie on a line."""
+    u, v = b - a, c - a
+    area = np.sqrt(max((u @ u) * (v @ v) - (u @ v) ** 2, 0.0))             # twice the triangle's
+    if area <= 1e-6 * (u @ u + v @ v):
+        return np.inf
+    return float(np.linalg.norm(u) * np.linalg.norm(v) * np.linalg.norm(u - v) / (2 * area))
+
+
+def _continuum(found, p, pair) -> tuple[np.ndarray | None, str]:
     """(direction, "ring", "sphere" or "line") if the point is one of a continuum, else (None, "").
     Checked with a long step along each direction without curvature: half the box for a straight
-    line of points, 0.3 |B| for a ring, where the search from there has to end at the same |B|."""
+    line of points. For a ring the search from a step of 0.3 |B| has to end at the same |B|, far
+    from the point compared with the ring: more than 0.15 |B|, or, on a small ring (close to its
+    axis, where shorter steps are tried too), more than 0.15 of the radius of the circle through the
+    point, the end and a point found between them."""
+    model, axes, b_max = found.model, found.axes, found.b_max
     x, size, state = p["x"], np.linalg.norm(p["x"]), np.array([pair]).T
     none = 1e-3 * model.tolerance                                   # a slope that may be rounding
     rings = []
@@ -616,14 +628,23 @@ def _continuum(model, axes, p, pair, b_max) -> tuple[np.ndarray | None, str]:
         if (ok[0] and abs(f[0] - p["f"]) <= 1e-9 * max(abs(p["f"]), 1.0)
                 and np.linalg.norm(g) <= none):
             return direction, "line"
-        if size > _CLOSE * b_max:
-            to = x + 0.3 * size * null
+        for share in (0.3, 0.03, 0.003) if size > _CLOSE * b_max else ():
+            to = x + share * size * null
             y, f, g, _, _, ok = _refine(model, axes, to[None] * size / np.linalg.norm(to), *state,
                                      2 * b_max)                       # a ring may leave the box
-            if ((ok[0] or np.linalg.norm(g) <= none) and np.linalg.norm(y - x) > 0.15 * size
+            if not ((ok[0] or np.linalg.norm(g) <= none)
                     and abs(np.linalg.norm(y) - size) <= 1e-5 * size
                     and abs(f[0] - p["f"]) <= 1e-7 * max(abs(p["f"]), 1e-2)):
+                continue
+            chord = np.linalg.norm(y - x)
+            if share == 0.3 and chord > 0.15 * size:
                 rings.append(direction)
+                break
+            if chord > 10 * _CLOSE * b_max:
+                between = found.joined(pair, p, y[0], null)
+                if between is not None and chord > 0.15 * _radius(x, between, y[0]):
+                    rings.append(direction)
+                    break
     return (rings[0], "sphere" if len(rings) > 1 else "ring") if rings else (None, "")
 
 
@@ -730,10 +751,16 @@ class ClockPoint:
         field where it depends on the direction of the field (``notes`` of the list say between
         which values).
     strength : for a spin transition |<upper|dH/dB_a|lower>| for a = x, y, z in GHz/T, the matrix
-        element that an AC field b_a cos(2 pi f t) drives with (Rabi frequency b_a x strength);
-        for an optical line the strength of
+        element that an AC field b_a cos(2 pi f t) drives with (Rabi frequency b_a x strength).
+        Where levels are degenerate at B, it is that of one state of the lower level into the upper
+        level as a whole: the root of the sum of |<u|dH/dB_a|l>|^2 over the upper states u, its
+        square averaged over the lower states l. It is the same for every pair of states of the two
+        levels, so do not add it over them.
+        For an optical line the strength of
         :meth:`~starkfield.hyperfine_lines.LinesAtField.strength`
-        (cm^2, or relative for two singlets without dipoles), 0 for a forbidden line.
+        (cm^2, or relative for two singlets without dipoles), 0 for a forbidden line. There
+        degenerate states each get an even share, so that all lines add up to the total: one lower
+        state absorbs into a degenerate upper level the sum over its states.
     hits : how many of the random starts ended here (or at -B, or on the same ring); 0 for a point
         that only the later starts, at small gaps and near other points, found.
     mirrored : the point is also at -B with the same frequency (time reversal); listed once.
@@ -910,14 +937,15 @@ def _exact_width(model, p: ClockPoint) -> ClockPoint:
     """The point with ``exact`` set where its second order fails for its noise: on 200 random
     fields of the noise, diagonalised, the standard deviation or the mean of the frequency differs
     from that of the second order on the same fields by more than 10 % of the width. The numbers
-    given are then those of 4000 fields (to about 3 %)."""
+    given are then those of 4000 fields (the width to a few per cent). The fields are independent:
+    at a clock point the shift is nearly even in the offset, so a field and its mirror image would
+    count once."""
     value, axes = np.linalg.eigh(_covariance(p.noise))
     root = axes * np.sqrt(np.maximum(value, 0.0))
     rng = np.random.default_rng(0)
 
     def shifts(count):
-        z = rng.normal(size=(count // 2, 3))
-        d = np.concatenate([z, -z]) @ root.T
+        d = rng.normal(size=(count, 3)) @ root.T
         return d, model.frequency(p.B + d, p.lower, p.upper) - p.frequency
 
     d, f = shifts(200)
@@ -986,7 +1014,9 @@ def clock_points(target, b_max: float, pairs=None, directions=None, starts: int 
 
     Tensors from a paper mostly have the g_n of the bare nucleus. For a doublet the other
     crystal-field levels add to it, for 167Er3+ up to 130 times as much, and the points away
-    from zero field move or vanish. ``notes`` and the log say so.
+    from zero field move or vanish. ``notes`` and the log say so for a SpinHamiltonian from given
+    tensors with one g_n for all directions. A SpinSystem does not carry where its g_n came from,
+    so nothing is said for one, nor for tensors from a crystal field or with g_n = 0.
     """
     model = _Model(target, tolerance)
     pairs = model.pairs(pairs)
@@ -1017,7 +1047,7 @@ def clock_points(target, b_max: float, pairs=None, directions=None, starts: int 
             doubts.append(model.doubt(p["B"]))
             if doubts[-1][0] == np.inf:
                 continue
-            ring, shape = _continuum(model, axes, p, pair, b_max)
+            ring, shape = _continuum(found, p, pair)
             point = ClockPoint(*pair, p["B"].copy(), float(p["f"]), p["g"].copy(), p["c"].copy(),
                                extra[0], p["hits"], p["mirrored"], ring, extra[1], noise, axes,
                                shape, model=model, doubt=doubts[-1])
@@ -1066,7 +1096,7 @@ def _point(model, B, pair, pol, k, n, local, changes):
         if up_m in low:
             return None
         x = up_v[:, up].conj().T @ side.images(B, low_v[:, low])        # (3, n_up, n_low)
-        strength = np.sqrt(np.mean(np.abs(x) ** 2, axis=(1, 2)))
+        strength = np.sqrt(np.sum(np.abs(x) ** 2, axis=(1, 2)) / len(low))     # all upper states
         if np.linalg.norm(strength) <= 1e-9 * np.abs(side.H1).max():     # rounding: forbidden
             strength = np.zeros(3)
     else:
@@ -1164,13 +1194,13 @@ def _follow(model, sample, axes, x, pair, radius):
         now, y, last = _between(model, sample, goal), x, np.inf
         for _ in range(12):
             f, g, c, ok, mixed = now.evaluate(y[None] @ axes, *state)
-            ok = ok & (mixed <= model.tolerance)
-            step = _newton(c, g, axes, 1e-4 * model.tolerance)[0]
+            ok = ok & (mixed <= sample.tolerance)
+            step = _newton(c, g, axes, 1e-4 * sample.tolerance)[0]
             length = np.linalg.norm(step)
             if not ok[0] or length > 0.3 * last or length <= 1e-8 * radius:
                 break
             y, last = y - step, length
-        if ok[0] and length <= 1e-8 * radius and np.linalg.norm(g) < model.tolerance:
+        if ok[0] and length <= 1e-8 * radius and np.linalg.norm(g) < sample.tolerance:
             if np.abs(y - start).max() > radius:
                 return None
             x, t, dt = y, goal, 2 * dt
@@ -1182,7 +1212,7 @@ def _follow(model, sample, axes, x, pair, radius):
 
 
 def spread(point: ClockPoint, samples, radius: float | None = None,
-           tolerance: float = 1e-6) -> Spread:
+           tolerance: float | None = None) -> Spread:
     """Follow ``point`` through ``samples``: targets like that of :func:`clock_points` with changed
     tensors, for example from :func:`draw_tensors`.
 
@@ -1192,8 +1222,10 @@ def spread(point: ClockPoint, samples, radius: float | None = None,
     as lost where it vanishes on the way or leaves ``radius`` tesla (default: half of |B|, at least
     30 mT) in a component. The scatter rests on the other samples alone and is narrower than the
     truth if many are lost; the residual gradient at the nominal field rests on all.
-    The pair is followed by its state numbers.
+    The pair is followed by its state numbers. ``tolerance`` is that of :func:`clock_points`, for
+    the gradient of every sample; default: that of the search that found the point.
     """
+    tolerance = point.model.tolerance if tolerance is None else tolerance
     samples = list(samples)
     if not samples:
         raise ValueError("samples is a list of targets with changed tensors")
@@ -1244,6 +1276,8 @@ def draw_tensors(record, n: int, seed: int = 0, g_n: float | None = None,
     :func:`match_branching`), or both; every sample is then of that subsite and that sign choice,
     which :func:`spread` needs. For any other rotation, rotate the samples. A record without printed
     errors raises ``ValueError``: give your own list of changed tensors to :func:`spread` then.
+    Where ``like`` is the image about C2, the errors of the direction of the axis C2 are not drawn:
+    it is kept as printed, and the log names those values.
     """
     if not (np.ndim(n) == 0 and n == int(n) and n >= 1):
         raise ValueError(f"n is a number of samples, not {n!r}")
@@ -1260,9 +1294,6 @@ def draw_tensors(record, n: int, seed: int = 0, g_n: float | None = None,
         raise ValueError(f"the record {record.id} prints no errors, so nothing can be drawn from "
                          "it: give your own list of changed tensors")
     fixed = [name for name, error in errors.items() if not error]
-    log.warning("%s: values drawn independently with the printed errors (%s); correlations are not "
-                "known and not included%s", record.id, record.error_kind or "kind not stated",
-                f"; without an error and kept fixed: {', '.join(fixed)}" if fixed else "")
     recipe = {key: value for key, value in record.recipe.items()
               if key not in ("warning", "leave_out")}                             # said once
     if "M" in recipe or not record.isotope:
@@ -1276,6 +1307,16 @@ def draw_tensors(record, n: int, seed: int = 0, g_n: float | None = None,
                          "spin_hamiltonian() gives, nor its image about C2, nor one of the "
                          "equivalents() of these" + ("" if "M" in recipe
                                                       else f" (all with g_n = {g_n})"))
+    kept = f"; without an error and kept fixed: {', '.join(fixed)}" if fixed else ""
+    if axis is not None and _alike(nominal, like, None)[0] > 1e-6:          # like is the image
+        how = recipe["axes"]["C2"]
+        turned = [name for name in how.get("polar", how.get("angles", ()))
+                  if record.values[name]["error"]]
+        if turned:
+            kept += (f"; the errors of the axis C2 ({', '.join(turned)}) are not drawn: it is kept "
+                     "fixed as printed")
+    log.warning("%s: values drawn independently with the printed errors (%s); correlations are not "
+                "known and not included%s", record.id, record.error_kind or "kind not stated", kept)
     rng = np.random.default_rng(seed)
     out = []
     for _ in range(int(n)):

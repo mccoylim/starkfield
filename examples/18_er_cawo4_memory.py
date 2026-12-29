@@ -112,7 +112,8 @@ def main(full=False):
     out["Z2"], out["measured T2"] = Z2, MEASURED_T2
     method = "full" if full else "truncated"
     how = ("all 2912 states of each crystal field" if full else
-           f"the {2 * EXTRA + 2} states of the ground multiplet, which give what all 2912 states give")
+           f"the {8 * (2 * EXTRA + 2)} states of the ground multiplet ({2 * EXTRA + 2} electronic "
+           f"times 8 nuclear), which give what all 2912 states give")
 
     # ---- zero field
     print("zero-field clock lines that a microwave drives: |S2| in MHz/mT^2, width in kHz")

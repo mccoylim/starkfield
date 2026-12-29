@@ -134,6 +134,9 @@ class Record:
         :func:`~starkfield.hyperfine.tetragonal_hexadecapole`, and ``leave_out`` the values that
         are not part of the Hamiltonian (a strain term of one sample).
 
+        ``null`` as the third name of a diagonal ``Q`` stands for -(Q_xx + Q_yy): a traceless Q
+        that takes both numbers from the first two names.
+
         ``g_n`` is the nuclear g factor, for a record whose paper prints no M. By default it is the
         value that the paper prints (``recipe["g_n"]`` names it), else that of
         :func:`starkfield.hyperfine.isotope`, also where the paper neglects the term.
@@ -301,7 +304,10 @@ class Record:
         for tensor in (name for name in _UNITS if name in recipe):
             part = recipe[tensor]
             if not isinstance(part, dict):
-                read(part, tensor, (3, 6), _UNITS[tensor])
+                traceless = (tensor == "Q" and isinstance(part, list) and len(part) == 3
+                             and part[2] is None)
+                read(part[:2] if traceless else part, tensor, (2,) if traceless else (3, 6),
+                     _UNITS[tensor])
                 continue
             if not {"principal"} <= set(part) <= {"principal", "angles"}:
                 fail(f"needs 'principal', and may give 'angles', for {tensor}, not {list(part)}")
@@ -352,7 +358,10 @@ class Record:
             return hyperfine.principal([self._ghz(n) for n in part["principal"]], angles,
                                        self.recipe.get("convention", "zyz"),
                                        self.recipe.get("passive", False))
-        out = np.diag([self._ghz(n) for n in part[:3]])
+        diagonal = [None if n is None else self._ghz(n) for n in part[:3]]
+        if diagonal[2] is None:                                            # a traceless Q
+            diagonal[2] = -diagonal[0] - diagonal[1]
+        out = np.diag(diagonal)
         if len(part) == 6:
             xy, xz, yz = (self._ghz(n) for n in part[3:])
             out += np.array([[0, xy, xz], [xy, 0, yz], [xz, yz, 0]])

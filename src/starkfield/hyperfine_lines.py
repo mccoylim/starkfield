@@ -84,6 +84,7 @@ class HyperfineLines:
     """
 
     _warned = 0.0                  # weight outside the model space at the last warning
+    _rows = (None, None)           # rows of the two systems that belong to the groups' levels
 
     def __init__(self, scheme, isotope, lower, upper, A=None, group=None,
                  method: str = "second-order", *, r3: float | None = None, kappa: float = 0.0,
@@ -112,6 +113,7 @@ class HyperfineLines:
         sides = [_side(scheme, group, couplings, method) for group in self.levels]
         low, up = sides
         self.lower_system, self.upper_system = low.system, up.system
+        self._rows = tuple(np.flatnonzero(side.inside) for side in sides)
         between = dipole[:, up.states][:, :, low.states]
 
         if low.omega.shape[1] or up.omega.shape[1]:

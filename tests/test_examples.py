@@ -15,6 +15,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+from scipy.linalg import eigh
 
 from starkfield import Hamiltonian, Ion, LevelFit, PointGroup
 from starkfield.angular import wigner3j
@@ -1135,6 +1136,34 @@ def test_nd_yvo4_lambda():
     assert alone == pytest.approx(1 + 1 / r["R"][45][1], rel=0.02) and every < alone
     assert r["cycles"][0][1] == pytest.approx(r["limit"], rel=0.02)
     close(r["cycles with f"], 1 / (1 - 0.5 * (1 - 1 / r["cycles"][0][1])), 6)
+
+
+def test_nd_yvo4_decay_across_c_over_along_c():
+    """In a uniaxial crystal (c = z) the absorption depth of a wave goes as |d|^2 / n, and the decay
+    rate of a dipole is the sum over the two waves of every direction s of n^3 |d.e|^2, with
+    e.eps.e = 1 and (1 - s s^T) e = eps e / n^2. The factor of the script, from the ratio of the
+    depths to the ratio of the decay rates across and along c, against that sum."""
+    r = shown("17_nd_yvo4_lambda")[0]
+    ns = runpy.run_path(str(EXAMPLES / "17_nd_yvo4_lambda.py"))
+    n_o, n_e = ns["N_O"], ns["N_E"]
+    at = 0.879 ** 2                    # um^2: the Sellmeier equation of the data sheet at 879 nm
+    assert n_o == pytest.approx(np.sqrt(3.77834 + 0.069736 / (at - 0.04724) - 0.0108133 * at),
+                                abs=0.005)
+    assert n_e == pytest.approx(np.sqrt(4.59905 + 0.110534 / (at - 0.04813) - 0.0122676 * at),
+                                abs=0.005)
+    eps = np.diag([n_o ** 2, n_o ** 2, n_e ** 2])
+    nodes, weights = np.polynomial.legendre.leggauss(30)
+    rate = np.zeros(3)
+    for c, weight in zip(nodes, weights):
+        for phi in np.linspace(0, 2 * np.pi, 40, endpoint=False):
+            s = np.array([np.sqrt(1 - c * c) * np.cos(phi), np.sqrt(1 - c * c) * np.sin(phi), c])
+            over_n2, e = eigh(np.eye(3) - np.outer(s, s), eps)
+            rate += weight * (e[:, 1:] ** 2 @ over_n2[1:] ** -1.5)      # the first is s itself
+    factor = rate[0] / rate[2] * n_o / n_e
+    assert r["decay over depth"] == pytest.approx(factor, rel=1e-9)
+    depth = (0.070 + 0.025) / (0.75 + 2.62)                             # sigma over pi, p. 5
+    assert r["limit"] == pytest.approx(1 + 1 / (2 * factor * depth), rel=1e-9)
+    close(r["limit"], 19.6, 1)
 
 
 def test_er_cawo4_memory():

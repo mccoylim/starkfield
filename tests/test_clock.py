@@ -9,7 +9,7 @@ import pytest
 
 from starkfield import (Hamiltonian, HyperfineLines, Ion, clock_points, draw_tensors, free_ion,
                         library, spread)
-from starkfield.clock import _completeness
+from starkfield.clock import _completeness, _exact_width, _Model
 from starkfield.constants import GHZ, MU_B, MU_N
 from starkfield.hyperfine import (SpinHamiltonian, SpinSystem, find_zefoz, hyperfine_levels,
                                   isotope, spin_hamiltonian)
@@ -1021,3 +1021,134 @@ def test_one_point_in_the_singular_and_optical_lines():
     assert not warn and "the same 1 point away" in text and "optical" not in text
     text, _ = _completeness(5, 5, 5, 200, optical=True)
     assert "optical lines" in text and "no proof" in text and "1000" in text
+
+
+# ---------------------------------------------------------------- degenerate levels, tied values
+
+def test_drive_of_a_degenerate_level():
+    """I = 2, H = Iz^2 (GHz) - mu_N g B.I with g = diag(1, 1, 0): at B = 0 the level m = 0 (state 0)
+    lies below m = +-1 (states 1, 2). <+-1|Ix|0> = sqrt(I (I + 1)) / 2 = sqrt(6)/2 each, so a field
+    along x drives state 0 into their sum with sqrt(2 * 6/4) = sqrt(3) times mu_N."""
+    system = SpinSystem.from_tensors(I=2, Q=np.diag([0, 0, 1.0]), g_n=np.diag([1.0, 1.0, 0.0]))
+    want = np.sqrt(3) * MU_N / GHZ
+    points = clock_points(system, 0.001, pairs=[(0, 1), (0, 2), (1, 3)], starts=0)
+    drive = {(p.lower, p.upper): p.strength for p in points}
+    for pair in ((0, 1), (0, 2)):
+        assert drive[pair] == pytest.approx([want, want, 0.0], rel=1e-10, abs=1e-12)
+    # from the level m = +-1 into m = +-2: <+-2|Ix|+-1> = 1, one upper state for each lower one
+    assert drive[1, 3] == pytest.approx([MU_N / GHZ, MU_N / GHZ, 0.0], rel=1e-10, abs=1e-12)
+
+
+def test_spread_uses_the_tolerance_it_is_given():
+    """A tolerance below any rounding leaves no sample followed; the default is that of the search
+    that found the point."""
+    record = library.load("pr141-la2wo43-3h4-lovric2011")
+    point = clock_points(record.spin_hamiltonian(), 0.1, pairs=[(3, 4)], starts=30)[0]
+    samples = draw_tensors(record, 5, seed=3)
+    assert spread(point, samples).lost == 0
+    assert spread(point, samples, tolerance=1e-30).lost == 1
+    loose = clock_points(record.spin_hamiltonian(), 0.1, pairs=[(3, 4)], starts=30, tolerance=1e-4)
+    assert loose[0].model.tolerance == 1e-4 and spread(loose[0], samples).lost == 0
+
+
+def test_no_bare_nucleus_note_without_a_nucleus_term_or_from_a_crystal_field(caplog):
+    """g_n = 0 is no nucleus, and a cubic crystal field gives one enhanced g_n for all directions."""
+    zero = library.load("er167-cawo4-z1-marsh2026").spin_hamiltonian(g_n=0.0)
+    points = clock_points(zero, 0.3, pairs=[(4, 5)], directions=[[1, 0, 0]], starts=10)
+    assert any(np.linalg.norm(p.B) > 1e-3 for p in points)
+    cube = Hamiltonian(Ion("Er3+", basis="multiplet"), "Oh").solve(
+        {"B40": 100, "B44": 100 * np.sqrt(5 / 14), "B60": 10, "B64": -10 * np.sqrt(7 / 2)})
+    field = spin_hamiltonian(cube, int(np.flatnonzero(cube.degeneracy == 2)[0]), "167Er",
+                             gamma_inf=-60.0)
+    gammas = np.linalg.eigvalsh(field.g_n)
+    assert np.ptp(gammas) < 1e-9 * np.abs(gammas).max() and gammas[0] < -10
+    other = clock_points(field, 1.0, pairs=[(3, 4), (4, 5), (5, 6)], starts=10)
+    assert any(np.linalg.norm(p.B) > 1e-9 for p in other)               # the condition of the note
+    assert "bare nucleus" not in caplog.text
+    assert not [n for n in [*points.notes, *other.notes] if "bare nucleus" in n]
+
+
+@pytest.mark.parametrize("g_n, pair, theta", [(3, (1, 3), 3.28), (10, (2, 4), 5.22),
+                                              (100, (1, 2), 0.14)])
+def test_ring_close_to_its_axis(g_n, pair, theta):
+    """H = 3 MHz Iz^2 - mu_N B.g_n.I, I = 5/2, is axial about z: a point off the axis is on a ring,
+    at these polar angles (degrees) too small for a step of 0.15 |B|."""
+    system = SpinSystem.from_tensors(I=2.5, Q=np.diag([0, 0, 0.003]), g_n=np.diag([g_n, g_n, 1]))
+    points = [p for p in clock_points(system, 1.0, pairs=[pair], starts=60)
+              if np.hypot(*p.B[:2]) > 1e-6 and abs(p.B[2]) > 1e-3]
+    point = min(points, key=lambda p: abs(
+        np.degrees(np.arctan2(np.hypot(*p.B[:2]), abs(p.B[2]))) - theta))
+    assert np.degrees(np.arctan2(np.hypot(*point.B[:2]), abs(point.B[2]))) == pytest.approx(
+        theta, abs=0.01)
+    assert point.shape == "ring"
+    assert abs(point.ring[2]) < 1e-4 and abs(point.ring[:2] @ point.B[:2]) < 1e-6
+
+
+def test_the_levels_of_optical_lines_under_strong_mixing():
+    """141Pr in a crystal field without symmetry with levels closer than the hyperfine splitting:
+    the rows with most weight are not those of the two crystal-field levels. The frequencies of the
+    search have to be those of HyperfineLines."""
+    rng = np.random.default_rng(1087)
+    scale = 10 ** rng.uniform(-1, 1.5)
+    field = {f"B{k}{q}{i}": scale * rng.normal() for k in (2, 4, 6) for q in range(k + 1)
+             for i in ("", "i") if q or not i}
+    scheme = Hamiltonian(Ion("Pr3+", basis="multiplet"), "C1").solve(field)
+    lines = HyperfineLines(scheme, "141Pr", 0, 8)
+    model = _Model(lines)
+    for B in ((0, 0, 0), (0.004, -0.002, 0.003), (-0.01, 0.005, 0.0)):
+        at = lines.at(B)
+        for lower, upper in ((0, 0), (2, 3), (5, 5)):
+            assert model.frequency(np.array([B], float), lower, upper)[0] == pytest.approx(
+                at.frequency[upper, lower], abs=1e-7)
+    field = np.array([[0.004, -0.002, 0.003]])               # at B = 0 the levels are pairs
+    assert model.evaluate(field, np.array([0]), np.array([0]))[3][0]          # the pair is usable
+
+
+def test_the_random_fields_of_a_width_are_independent():
+    """At a clock point the shift is nearly even in the field offset: a field and its mirror image
+    give one number, so none of the diagonalised fields has its mirror image among them."""
+    system = library.load("er167-y2sio5-2-z1-chen2018").spin_hamiltonian().system()
+    point = next(p for p in clock_points(system, 0.1, pairs=[(5, 6)], noise=1e-4, starts=40)
+                 if p.exact)
+    seen = []
+
+    class Recording:
+        sides, offset = point.model.sides, point.model.offset
+
+        def frequency(self, B, lower, upper):
+            seen.append(B - point.B)
+            return point.model.frequency(B, lower, upper)
+
+    assert _exact_width(Recording(), replace(point, exact=None)).exact == pytest.approx(
+        point.exact)
+    for d in seen:
+        assert np.linalg.norm(d[:, None] + d[None], axis=2).min() > 1e-3 * 1e-4
+
+
+def test_samples_keep_what_the_site_makes_equal():
+    """167Er:CaWO4, an S4 site: g_xx = g_yy, A_xx = A_yy and Q = diag(-P/3, -P/3, 2P/3) in every
+    draw, and the nominal tensors are the printed numbers."""
+    record = library.load("er167-cawo4-z1-marsh2026")
+    nominal = record.spin_hamiltonian()
+    printed = {name: entry["value"] for name, entry in record.values.items()}
+    assert np.diag(nominal.g).tolist() == [printed["g_xx"], printed["g_yy"], printed["g_zz"]]
+    for t, part in (("A", nominal.A), ("Q", nominal.Q)):
+        want = [printed[f"{t}_{x}"] * 1e-3 for x in ("xx", "yy", "zz")]
+        assert np.diag(part) == pytest.approx(want, rel=1e-14)
+    samples = draw_tensors(record, 100)
+    for h in samples:
+        for tensor in (h.g, h.A, h.Q):
+            assert tensor[0, 0] == tensor[1, 1]
+        assert abs(np.trace(h.Q)) < 1e-15
+    assert np.std([h.Q[2, 2] for h in samples]) == pytest.approx(2 * 0.02e-3, rel=0.2)
+    assert np.std([h.g[0, 0] for h in samples]) == pytest.approx(0.1, rel=0.2)
+
+
+def test_the_log_names_the_axis_that_is_not_drawn(caplog):
+    record = library.load("eu151-y2sio5-1-7f0-ma2017")
+    other = record.spin_hamiltonian().image(record.axis("C2"))
+    for like, said in ((None, False), (record.spin_hamiltonian(), False), (other, True),
+                       (other.equivalents()[2], True)):
+        caplog.clear()
+        draw_tensors(record, 1, like=like)
+        assert ("axis C2 (theta_C2, phi_C2) are not drawn" in caplog.text) == said

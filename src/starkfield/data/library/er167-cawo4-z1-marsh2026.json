@@ -44,9 +44,9 @@
  ],
  "second_reader": true,
  "recipe": {
-  "g": ["g_xx", "g_yy", "g_zz"],
-  "A": ["A_xx", "A_yy", "A_zz"],
-  "Q": ["Q_xx", "Q_yy", "Q_zz"],
+  "g": ["g_xx", "g_xx", "g_zz"],
+  "A": ["A_xx", "A_xx", "A_zz"],
+  "Q": ["Q_xx", "Q_xx", null],
   "g_n_note": "the critical fields of the paper follow with g_n = -0.1618, which arXiv:1710.09014 (p. 2) prints for 167Er: spin_hamiltonian(g_n=-0.1618)"
  }
 }

@@ -11,6 +11,16 @@ The crystal field is that of F. G. Anderson et al., Phys. Rev. B 50, 14802 (1994
 (p. 14807), with x in a mirror plane: "-4m2". It was fitted to levels, not to g or intensities. The
 intensity parameters are not known and are drawn at random.
 
+Decay across c over decay along c. The fitted depths measure absorption, and in a birefringent
+crystal the ratio of the decay rates differs from that of the depths by the refractive indices. A
+wave with E across c sees n_o, one with E along c n_e, so a depth goes as |d|^2 / n of its wave.
+The decay into all directions goes as n_o |d|^2 for a dipole along c and as
+(3 n_o^2 + n_e^2) |d|^2 / (4 n_o) for one across c (count the two waves of every direction). A
+local-field factor of a direction of d acts alike in both and cancels. n_o = 1.97 and n_e = 2.18
+at 879 nm are calculated, not measured there, from the Sellmeier equation of a supplier's data
+sheet (Laser Components, YVO4):
+https://www.lasercomponents.com/fileadmin/user_upload/home/Datasheets/diverse-laser-optics/laser-rods-crystals/yvo4crys.pdf
+
     python examples/17_nd_yvo4_lambda.py          # a few seconds
 """
 import numpy as np
@@ -23,7 +33,9 @@ CF = {"B20": -141, "B40": 616, "B60": -1158, "B44": 1008, "B64": -285}          
 FIELD = 0.31                                                                     # T
 MEASURED = (0.29, 0.02)                                     # R of pi light at 45 degrees
 DEPTHS_PI, DEPTHS_SIGMA = (0.75, 2.62), (0.070, 0.025)      # fitted, lines a-d and b-c, p. 5
-SIGMA = sum(DEPTHS_SIGMA) / sum(DEPTHS_PI)                  # one sigma polarisation over pi
+N_O, N_E = 1.97, 2.18                                       # at 879 nm, see above
+DEPTH_RATIO = sum(DEPTHS_SIGMA) / sum(DEPTHS_PI)            # absorption, one sigma over pi
+SIGMA = DEPTH_RATIO * (3 * N_O**2 + N_E**2) / (4 * N_O * N_E)     # decay, across c over along c
 
 
 def direction(degrees):
@@ -57,7 +69,7 @@ def lines(scheme, y1, symbol, seed):
 def cyclicity(at):
     """(into pi light only, into all light) for the decay from the lower Y1 state back to the Z1
     state that pi light connects it with most strongly. All light: pi with weight 1, the two
-    transverse directions with the measured SIGMA; decay to other levels than Z1 is not counted,
+    transverse directions with SIGMA; decay to other levels than Z1 is not counted,
     so the second number is an upper bound."""
     pi = at.branching(0, "pi")
     home = int(np.argmax(pi))
@@ -145,8 +157,10 @@ def main():
 
     # ---- cyclicity: how much the sigma decay matters
     out["limit"] = 1 + 1 / (2 * SIGMA)
+    out["decay over depth"] = SIGMA / DEPTH_RATIO
     print(f"\nfield along c: pi light is closed; all light gives {out['cycles'][0][1]:.1f} cycles "
-          f"with sigma/pi = {SIGMA:.3f} per direction ({1 + 1 / (4 * SIGMA):.0f} and "
+          f"with sigma/pi = {SIGMA:.3f} per direction in decay, {DEPTH_RATIO:.3f} in absorption "
+          f"({1 + 1 / (4 * SIGMA):.0f} and "
           f"{1 + 1 / SIGMA:.0f} for twice and half of it)")
     # those count only the decay back to Z1; the rest of the decay leaves the Lambda system
     f = 0.5                                              # an example, not a value for this ion

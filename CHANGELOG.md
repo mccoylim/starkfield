@@ -31,7 +31,8 @@
   are treated. The search runs as two independent halves and says when they differ; it does not prove a list complete (for
   optical lines agreeing halves are no proof at all). Places where rounding hides the slope are counted in a note. Points
   where other crystal-field levels come too close are marked or left out. `spread` follows a point through tensors changed
-  within their errors, which `draw_tensors` draws from a library record, for the
+  within their errors, which `draw_tensors` draws from a library record (one value where the site symmetry makes two numbers
+  equal; the axis C2 of the other subsite stays as printed), for the
   subsite and sign choice in use (`like`). `Transition.width` gives the width at any field.
 - `HyperfineLines.at` warns, as `hyperfine_levels` does, where second order becomes uncertain in a field.
 - `epr.field_swept_spectrum(method="fields")` sums all pairs of levels at every swept field, with the line shape in

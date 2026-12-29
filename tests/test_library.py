@@ -206,6 +206,11 @@ def test_recipe_names_printed_values(name):
     assert used <= set(record.values)
     unused = {"alpha", "beta", "gamma"} if name == PR else set()   # R not defined
     unused |= set(recipe.get("leave_out", ()))
+    if name == CAWO4:           # second copies of one number of an S4 site; Q_zz = -2 Q_xx
+        unused = {"g_yy", "A_yy", "Q_yy", "Q_zz"}
+        v = values(name)
+        assert (v["g_yy"], v["A_yy"], v["Q_yy"], v["Q_zz"]) == (v["g_xx"], v["A_xx"], v["Q_xx"],
+                                                               -2 * v["Q_xx"])
     assert set(record.values) - used == unused
 
 
@@ -1081,3 +1086,16 @@ def test_record_file_without_a_recipe(monkeypatch):
     assert "A_xx     = 317.2 MHz" in repr(record)
     with pytest.raises(ValueError, match="is missing, so nothing can be built"):
         record.spin_hamiltonian()
+
+
+def test_a_traceless_Q_from_two_names():
+    """null as the third name of Q: Q_zz = -(Q_xx + Q_yy); any other place for it is refused."""
+    record = library.load(CAWO4)
+    two = replace(record, recipe={**record.recipe, "Q": ["Q_xx", "Q_xx", None]})
+    q = two.spin_hamiltonian(g_n=-0.16).Q
+    assert q[2, 2] == -2 * q[0, 0] and np.trace(q) == 0
+    for wrong in (["Q_xx", None, "Q_zz"], ["Q_xx", "Q_xx", None, None, None, None]):
+        with pytest.raises(ValueError, match="not in values"):
+            replace(record, recipe={**record.recipe, "Q": wrong}).spin_hamiltonian(g_n=-0.16)
+    with pytest.raises(ValueError, match="not in values"):
+        replace(record, recipe={**record.recipe, "g": ["g_xx", "g_xx", None]}).spin_hamiltonian()
