@@ -33,7 +33,8 @@ The tolerance is raised to ten times the rounding error of the eigenvalues where
 
 Transition probabilities are |<j| b1.D |i>|^2 with D_a = dH/dB_a (GHz/T)^2. A field sweep sees each
 line with the area probability x population difference / |d(E_j - E_i)/dB|
-(R. Aasa and T. Vanngard, J. Magn. Reson. 19, 308 (1975)).
+(R. Aasa and T. Vanngard, J. Magn. Reson. 19, 308 (1975)). This needs d(E_j - E_i)/dB away from
+zero; :func:`field_swept_spectrum` with method="fields" does without the search and without it.
 
 >>> from starkfield.hyperfine import SpinSystem
 >>> system = SpinSystem.from_tensors(g=2 * np.eye(3))
@@ -61,6 +62,7 @@ log = logging.getLogger(__name__)
 _CHUNK = 4096                # intervals diagonalised in one call
 _MOST = 200_000              # most intervals alive at once
 _FLAT = 1e-3                 # GHz/T: a line flatter than this has no field-sweep intensity
+_ELEMENTS = 500_000          # method="fields": matrix elements of H diagonalised at once
 
 
 @dataclass(frozen=True)
@@ -702,10 +704,35 @@ def _shape(x, w, shape, eta):
     return lorentz if shape == "lorentzian" else eta * lorentz + (1 - eta) * gauss
 
 
+def _at_fields(p: _Problem, drive, k, B, width, shape, eta, T) -> np.ndarray:
+    """method="fields" for the directions k of p at the fields B (both (L,)): the sum over all pairs
+    of levels of probability x population difference x line shape."""
+    energies, vectors = np.linalg.eigh(p.hamiltonian(k, B))
+    if p.H2 is None or not p.H2.any():
+        fields = np.einsum("lma,aij->lmij", drive[k], p.H1, optimize=True)
+    else:
+        components = p.H1 + 2 * B[:, None, None, None] * np.einsum("lb,abij->laij", p.n[k], p.H2,
+                                                                  optimize=True)
+        fields = np.einsum("lma,laij->lmij", drive[k], components, optimize=True)
+    elements = vectors.conj().swapaxes(1, 2)[:, None] @ fields @ vectors[:, None]
+    I, J = np.triu_indices(p.dim, 1)
+    probability = np.mean(np.abs(elements[:, :, J, I]) ** 2, axis=1)                  # (L, pairs)
+    population = 1 / p.dim
+    if T is not None:
+        weight = np.exp(-(energies - energies[:, :1]) * GHZ / (K_B * T))
+        weight /= weight.sum(axis=1, keepdims=True)
+        population = weight[:, I] - weight[:, J]
+    gap = energies[:, J] - energies[:, I]
+    # two states of one degenerate level are no transition
+    line = probability * population * (gap > 10 * p.noise)
+    return np.sum(line * _shape(p.nu - gap, width, shape, eta), axis=1)
+
+
 class _Sweep:
     """The lines of one field sweep, found once: its spectrum at any width, and the derivative of
     the spectrum with respect to parameters of the spin system. The arguments are those of
-    :func:`field_swept_spectrum`.
+    :func:`field_swept_spectrum`. With method="fields" no lines are searched and there is no
+    derivative with respect to parameters.
 
     Of the directions of a powder that a symmetry of the system makes equal, one is calculated
     (:func:`_equivalent`).
@@ -713,12 +740,17 @@ class _Sweep:
 
     def __init__(self, system, frequency, fields, direction=(0.0, 0.0, 1.0), *, width_mT=None,
                  width_GHz=None, shape="gaussian", eta=0.5, derivative=False, b1="perpendicular",
-                 T=None, powder=None, tolerance=1e-6):
+                 T=None, powder=None, tolerance=1e-6, method="lines"):
         fields = np.asarray(fields, float)
         if fields.ndim != 1 or not len(fields) or not np.isfinite(fields).all() or fields.min() < 0:
             raise ValueError("fields must be a list of fields >= 0 (tesla)")
         if (width_mT is None) == (width_GHz is None):
             raise ValueError("give exactly one of width_mT and width_GHz")
+        if method not in ("lines", "fields"):
+            raise ValueError(f"method must be 'lines' or 'fields', not {method!r}")
+        if method == "fields" and width_GHz is None:
+            raise ValueError('method="fields" puts the line shape on the frequency of every '
+                             "transition: give width_GHz, not width_mT")
         width = width_mT if width_GHz is None else width_GHz
         if not (np.isfinite(width) and width > 0):
             raise ValueError("the width must be positive")
@@ -726,6 +758,9 @@ class _Sweep:
             raise ValueError("shape must be 'gaussian', 'lorentzian' or 'pseudo-voigt'")
         if powder is None:
             n, weights = _unit(direction), np.ones(1)
+            if len(n) != 1:
+                raise ValueError("one direction; for a powder give powder=, for others one call "
+                                 "each")
         else:
             if not isinstance(b1, str):
                 raise ValueError("in a powder b1 is 'perpendicular' or 'parallel'")
@@ -743,17 +778,42 @@ class _Sweep:
         self.frequency, self.b_max, self.b1 = frequency, b_max, b1
         self.T, self.tolerance = T, tolerance
         self.powder, self.grid = powder, n
+        self.method = method
 
         self.parts = []
         for one, abundance in species:
             some = (np.arange(len(n)), weights, np.ones(len(n), int)) if powder is None else \
                 _equivalent(one, n, weights)
-            lines = _many(one, frequency, n[some[0]], b_max, b1, T, tolerance)
-            self.parts.append((one, abundance, some, _table(lines, *some[1:])))
+            table = None
+            if method == "lines":
+                lines = _many(one, frequency, n[some[0]], b_max, b1, T, tolerance)
+                table = _table(lines, *some[1:])
+            self.parts.append((one, abundance, some, table))
         flat = sum(int(t["count"][(np.abs(t["slope"]) < _FLAT) & (t["probability"] > 1e-12)].sum())
-                   for *_, t in self.parts)
+                   for *_, t in self.parts if t is not None)
         if flat:
-            log.warning("%d lines flatter than %g GHz/T are left out of the spectrum", flat, _FLAT)
+            log.warning('%d lines flatter than %g GHz/T are left out of the spectrum; '
+                        'field_swept_spectrum(..., method="fields") keeps them (a fit keeps the '
+                        "line method)", flat, _FLAT)
+        twice = sum(self._merged(t) for *_, t in self.parts if t is not None)
+        if twice and powder is None:
+            log.warning("%d transitions turn back within the width of their line: each resonates "
+                        "twice there, and the two lines together are too strong; "
+                        'method="fields" is right there', twice)
+
+    def _merged(self, table: dict) -> int:
+        """How many transitions have two resonances with slopes of opposite sign closer than the
+        mean of their widths in the field: a turning point just beyond the frequency."""
+        if not self.in_GHz:
+            return 0
+        rows = np.flatnonzero((np.abs(table["slope"]) >= _FLAT) & (table["probability"] > 1e-12))
+        rows = rows[np.lexsort([table[name][rows] for name in ("B", "j", "i", "d")])]
+        a, b = rows[:-1], rows[1:]
+        same = np.all([table[name][a] == table[name][b] for name in ("d", "i", "j")], axis=0)
+        slope = table["slope"]
+        width = self.width * (1 / np.abs(slope[a]) + 1 / np.abs(slope[b])) / 2
+        return int(np.sum(same & (slope[a] * slope[b] < 0)
+                          & (table["B"][b] - table["B"][a] < width)))
 
     def _profiles(self, B, slope, width) -> np.ndarray:
         """(fields, lines): the profile of unit area of every line, or its derivative."""
@@ -778,8 +838,38 @@ class _Sweep:
     def spectrum(self, width: float | None = None) -> np.ndarray:
         """The spectrum, by default with the width the lines were searched for."""
         width = self.width if width is None else width
-        return sum((abundance * self._sum(table, width)
-                    for _, abundance, _, table in self.parts), np.zeros(len(self.fields)))
+        return sum((abundance * (self._sum(table, width) if self.method == "lines"
+                                 else self._direct(system, self.grid[first], weights, width))
+                    for system, abundance, (first, weights, _), table in self.parts),
+                   np.zeros(len(self.fields)))
+
+    def _direct(self, system, n, weights, width) -> np.ndarray:
+        """The sum of method="fields" over the directions n, or its derivative with the field by a
+        central difference."""
+        fields = self.fields
+        out = np.zeros(len(fields))
+        size = max(1, _ELEMENTS // system.H0.shape[0] ** 2)       # matrices diagonalised at once
+        several = min(128, size)                                  # directions held at once
+        for first in range(0, len(n), several):
+            p = _Problem(system, self.frequency, n[first:first + several], self.b_max,
+                         self.tolerance)
+            drive = _microwave(self.b1, p.n)
+            total = len(p.n) * len(fields)
+            for start in range(0, total, size):
+                k, f = np.divmod(np.arange(start, min(start + size, total)), len(fields))
+                B = fields[f]
+                at = lambda B: _at_fields(p, drive, k, B, width, self.shape, self.eta, self.T)
+                if self.derivative:
+                    # no transition moves by more than 1e-4 of the width in one step
+                    h = 1e-4 * width / np.maximum(p.s1[k] + 2 * B * p.s2[k], 1.0)
+                    values = (at(B + h) - at(B - h)) / (2 * h)
+                else:
+                    if self.T is None:
+                        # levels that meet at B = 0 absorb there as in the limit B -> 0
+                        B = np.where(B == 0, 1e-6 * width / np.maximum(p.s1[k], 1.0), B)
+                    values = at(B)
+                out += np.bincount(f, weights[first + k] * values, len(fields))
+        return out
 
     def slopes(self, changes, steps) -> np.ndarray:
         """d spectrum/dp, shape (fields, parameters). changes : (dH0, dH1, dH2 or None) of the
@@ -969,7 +1059,7 @@ def field_swept_spectrum(system, frequency: float, fields, direction=(0.0, 0.0, 
                          width_mT: float | None = None, width_GHz: float | None = None,
                          shape: str = "gaussian", eta: float = 0.5, derivative: bool = False,
                          b1="perpendicular", T: float | None = None, powder: int | None = None,
-                         tolerance: float = 1e-6) -> np.ndarray:
+                         tolerance: float = 1e-6, method: str = "lines") -> np.ndarray:
     """Absorption (or its derivative) at ``fields`` (tesla, >= 0) and ``frequency`` (GHz).
 
     A line has the area probability x population / |slope| (integrated over B in tesla) and the
@@ -990,10 +1080,28 @@ def field_swept_spectrum(system, frequency: float, fields, direction=(0.0, 0.0, 
         for 8 states and 6 to 8 ms for 16 (one core of a server processor).
     Resonances are searched up to the largest field plus 5 widths (``width_mT``) or a quarter
     more (``width_GHz``). Lines flatter than 1e-3 GHz/T (turning points) have no finite area in
-    this approximation; they are left out, with a warning.
+    this approximation; they are left out, with a warning. Just beyond a turning point the two
+    lines of one transition are together too strong, up to many times with ``width_GHz``; a
+    warning says so for one direction, not for a powder.
+
+    method : "lines" (above) searches the resonance fields and draws a line at each with a constant
+        slope. "fields" diagonalises at every field of ``fields`` and sums, over all pairs of
+        levels, probability x population difference x line shape(``frequency`` - E_j + E_i), of
+        full width ``width_GHz``, which it needs. It has the same units and is right where "lines"
+        loses or overestimates intensity, at clock transitions: flat lines, a turning point that misses the frequency by less
+        than the width, and the slope that changes across the width. No resonance is searched
+        (``tolerance`` is not used). ``derivative`` is then a central difference in which no
+        transition moves by more than 1e-4 of the width. The powder grid is the same. Where the
+        slopes and matrix elements are constant across the width the two methods are equal (a
+        spin 1/2, to rounding); with ``T`` they differ by up to about a third of the width divided
+        by the frequency (0.3 to 4 K) because "fields" takes the population at every field. For 167Er:Y2SiO5 (site 1, B along b,
+        40 to 120 mT, 9.5 GHz) the largest difference is 0.025 % of the largest value at a width of
+        40 MHz and 0.006 % at 10 MHz. For 16 states, 1000 fields and powder=20 (800 directions)
+        "fields" takes 24 to 54 s on one core of a server processor, about three times "lines",
+        and twice as long for the derivative; it needs below 200 MB.
 
     The other arguments are those of :func:`resonance_fields`.
     """
     return _Sweep(system, frequency, fields, direction, width_mT=width_mT, width_GHz=width_GHz,
                   shape=shape, eta=eta, derivative=derivative, b1=b1, T=T, powder=powder,
-                  tolerance=tolerance).spectrum()
+                  tolerance=tolerance, method=method).spectrum()

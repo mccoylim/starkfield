@@ -56,7 +56,7 @@ from .fit.data import DataResult, _flip, _open_turns
 from .hyperfine import SpinSystem
 from .levels import equal_groups
 from .magnetism import g_tensor, zeeman_operators
-from .optical import Transitions, absorption_spectrum, emission_spectrum
+from .optical import Transitions, absorption_spectrum, emission_spectrum, local_field
 from .symmetry import rotation_matrix
 
 log = logging.getLogger(__name__)
@@ -338,6 +338,8 @@ class _Conditions:
     plane: tuple | None
     angles: np.ndarray | None
     b_max: float
+    n: float                           # refractive index of the host, for optical spectra
+    local: str                         # local-field factor of electric dipole lines
 
 
 def _numbers(value, what: str, positive: bool = False) -> np.ndarray | None:
@@ -425,6 +427,8 @@ def _check(quantities: list[str], c: _Conditions) -> None:
         "an emitting multiplet": (c.upper, {"emission"}),
         "intensity parameters": (c.intensity, set(_OPTICAL)),
         "a polarisation": (None if c.pol == "isotropic" else c.pol, set(_OPTICAL)),
+        "a refractive index": (None if c.n == 1 else c.n, set(_OPTICAL)),
+        "a local field": (None if c.local == "virtual" else c.local, set(_OPTICAL)),
         "a frequency": (c.frequency, {"epr"}),
         "a plane of rotation": (c.plane, {"epr"}),
         "rotation angles": (c.angles, {"epr"}),
@@ -1311,7 +1315,8 @@ def _optical(quantity: str, c: _Conditions, models: list, turns, notes: list) ->
             final = (E >= E[start].min() + low) & (E <= E[start].max() + high)
         t = Transitions(m.scheme, A=c.intensity, group=h.group if c.intensity else None)
         return np.array([run(t, centre, float(T), (fwhm, gamma) if gamma else fwhm, shape,
-                             pol=c.pol, initial=start, final=final) for T in c.T]).T
+                             pol=c.pol, n=c.n, local=c.local, initial=start, final=final)
+                         for T in c.T]).T
 
     if c.intensity:
         notes.append(f"{quantity}: line strengths from the intensity parameters given; their "
@@ -1321,7 +1326,9 @@ def _optical(quantity: str, c: _Conditions, models: list, turns, notes: list) ->
     else:
         notes.append(f"{quantity}: the site has an inversion centre, so only magnetic-dipole "
                      "lines are zero-phonon lines; these are shown.")
-    notes.append(f"{quantity}: refractive index 1, no vibronic sidebands"
+    electric = (f", local field {c.local} (factor {float(local_field(c.n, c.local)):.4g} on the "
+                "electric dipole)" if c.intensity else "")
+    notes.append(f"{quantity}: refractive index {c.n:g}{electric}, no vibronic sidebands"
                  + (f"; the values are per cm^-1, also on an axis in {unit}" if unit != "cm^-1"
                     else "") + ".")
     unit_of = "s^-1 cm" if emission else "cm^2"
@@ -1691,7 +1698,8 @@ def _curves(given: _Source, s: _Solution, turn, model: Model, parts: list, level
 def predict(source, quantities=("levels",), *, T=None, B=None, field: float = 0.0,
             direction=None, unit: str | None = None, window=None, resolution: float | None = None,
             gamma: float = 0.0, Ei: float | None = None, Q=0.0, upper: str | None = None,
-            intensity: Mapping | None = None, pol: str = "isotropic",
+            intensity: Mapping | None = None, pol: str = "isotropic", n: float = 1.0,
+            local: str = "virtual",
             frequency: float | None = None, plane=None, angles=None, b_max: float = 2.0,
             errors: Mapping | None = None, level: float = _ONE, draws: int = _DRAWS,
             seed: int = 0) -> Prediction:
@@ -1714,6 +1722,10 @@ def predict(source, quantities=("levels",), *, T=None, B=None, field: float = 0.
         half maximum. Ei, Q (1/angstrom, or (Qmin, Qmax)) : of neutrons.
     upper : the emitting multiplet. intensity : A^lambda_tp (cm), required for optical spectra
         unless the site has inversion. pol : as in :meth:`~starkfield.optical.Transitions.intensity`.
+    n : refractive index of the host, one positive number, of absorption and emission; local : the
+        local-field factor of their electric-dipole lines, "virtual" ((n^2 + 2)/3), "empty" or
+        "none", see :func:`~starkfield.optical.local_field`. A biaxial crystal such as Y2SiO5 has an
+        index for each polarisation of the light: give the one of ``pol``, one call per polarisation.
     frequency (GHz), plane (two axes) with angles (degrees) or direction, b_max (T) : of epr.
     errors : {parameter: one standard deviation in cm^-1, package convention} of a problem file,
         e.g. of a published set; taken as independent.
@@ -1762,6 +1774,11 @@ def predict(source, quantities=("levels",), *, T=None, B=None, field: float = 0.
                 or len(plane := tuple(plane)) != 2):
             raise ValueError(f"a plane of rotation is given by two axes, e.g. z and x, not "
                              f"{plane!r}")
+    index = _number(n, "the refractive index n", above=0.0)
+    if index is None:
+        raise ValueError("the refractive index n is one positive number, not None")
+    if not (isinstance(local, str) and local in ("virtual", "empty", "none")):
+        raise ValueError(f"the local field must be 'virtual', 'empty' or 'none', not {local!r}")
     given = _source(source, errors)
     temperatures = _numbers(T, "the temperatures T (K)", positive=True)
     notes = list(given.notes)
@@ -1779,7 +1796,7 @@ def predict(source, quantities=("levels",), *, T=None, B=None, field: float = 0.
         dict(intensity) if intensity else None, pol,
         _number(frequency, "the frequency (GHz)", above=0.0), plane,
         _numbers(angles, "the angles (degrees)"),
-        _number(b_max, "the largest field of epr (tesla)", above=0.0))
+        _number(b_max, "the largest field of epr (tesla)", above=0.0), index, local)
     if unit is not None:
         unit_factor("cm^-1", unit)                      # refuses an unknown one
     _check(quantities, c)

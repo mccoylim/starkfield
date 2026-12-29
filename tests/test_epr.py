@@ -8,7 +8,7 @@ from scipy import constants as sc
 from scipy.integrate import quad
 from scipy.optimize import brentq, minimize_scalar
 
-from starkfield import Hamiltonian, Ion, epr
+from starkfield import Hamiltonian, Ion, epr, library
 from starkfield.constants import GHZ, MU_B, MU_N
 from starkfield.epr import (_equivalent, _powder_grid, _Sweep, field_swept_spectrum,
                             resonance_fields, rotation_pattern)
@@ -1127,3 +1127,238 @@ def test_the_derivative_of_a_powder_at_a_c2_site_where_the_grid_jumps():
     assert abs(abs(result.params["B22"]) - 30.0) < 4 * result.errors["B22"] < 8
     result = fit.fit("lm", start=dict(B20=135.62141, B22=14.05928, B22i=375.80035))
     assert result.optimality.is_minimum() and result.chi2 < 1000
+
+
+# ---------------------------------------------------------------- method="fields"
+
+SHAPES = ("gaussian", "lorentzian", "pseudo-voigt")
+
+
+def record_system(name):
+    return library.load(name).spin_hamiltonian().system()
+
+
+def both(system, nu, fields, **keywords):
+    """The spectrum by the two methods."""
+    return (field_swept_spectrum(system, nu, fields, **keywords),
+            field_swept_spectrum(system, nu, fields, method="fields", **keywords))
+
+
+def direct_sum(system, nu, fields, n, width, T=None):
+    """Written out: at every field every pair of levels, |<j|b.dH/dB|i>|^2 averaged over two b normal
+    to n, times the population difference, times a Gaussian of full width ``width`` in GHz."""
+    n = np.asarray(n, float) / np.linalg.norm(n)
+    u = np.cross(n, (0.3, -0.5, 0.8))
+    u /= np.linalg.norm(u)
+    w = np.cross(n, u)
+    sigma = width / (2 * math.sqrt(2 * math.log(2)))
+    out = np.zeros(len(fields))
+    for f, B in enumerate(fields):
+        E, V = np.linalg.eigh(system.hamiltonian(B * n))
+        # dH/dB_a by a difference of H itself, exact for terms up to B^2
+        dH = [system.hamiltonian(B * n + 0.5 * e) - system.hamiltonian(B * n - 0.5 * e)
+              for e in np.eye(3)]
+        if T is not None:
+            p = np.exp(-(E - E[0]) * sc.h * 1e9 / (sc.k * T))
+            p /= p.sum()
+        for i in range(len(E)):
+            for j in range(i + 1, len(E)):
+                probability = sum(abs(np.vdot(V[:, j], (b[0] * dH[0] + b[1] * dH[1] + b[2] * dH[2])
+                                              @ V[:, i])) ** 2 for b in (u, w)) / 2
+                population = 1 / len(E) if T is None else p[i] - p[j]
+                x = nu - (E[j] - E[i])
+                out[f] += (probability * population * math.exp(-x**2 / (2 * sigma**2))
+                           / (sigma * math.sqrt(2 * math.pi)))
+    return out
+
+
+@pytest.mark.parametrize("powder", [None, 8])
+def test_fields_method_is_the_line_method_where_the_slope_is_constant(powder):
+    """A spin 1/2: E_2 - E_1 is linear in B and the matrix element does not change, so the two
+    methods are the same function, for every line shape and its derivative."""
+    system = SpinSystem.from_tensors(g=np.diag([G_PERP, 2.6, G_PAR]))
+    fields = np.linspace(0.12, 0.40, 141)
+    keywords = dict(width_GHz=0.3, powder=powder, direction=(0.3, 0.2, 0.9))
+    for shape in SHAPES:
+        lines, direct = both(system, NU, fields, shape=shape, **keywords)
+        assert lines.max() > 0
+        np.testing.assert_allclose(direct, lines, rtol=0, atol=1e-10 * lines.max())
+        lines, direct = both(system, NU, fields, shape=shape, derivative=True, **keywords)
+        np.testing.assert_allclose(direct, lines, rtol=0, atol=1e-5 * np.abs(lines).max())
+
+
+def test_fields_method_takes_the_population_at_every_field():
+    """A spin 1/2 at 0.1 K: |<up|b.dH/dB|down>|^2 = (g mu_B)^2/4, the population difference is
+    tanh(h gap / 2 k T) with the gap of the field, not of the resonance."""
+    system = SpinSystem.from_tensors(g=2 * np.eye(3))
+    fields, width, T = np.linspace(0.2, 0.5, 61), 2.0, 0.1
+    gap = 2 * GAMMA * fields
+    sigma = width / np.sqrt(8 * np.log(2))
+    expected = (GAMMA**2 * np.tanh(sc.h * gap * 1e9 / (2 * sc.k * T))
+                * np.exp(-((NU - gap) / sigma) ** 2 / 2) / (sigma * np.sqrt(2 * np.pi)))
+    out = field_swept_spectrum(system, NU, fields, width_GHz=width, T=T, method="fields")
+    np.testing.assert_allclose(out, expected, rtol=0, atol=1e-7 * expected.max())
+
+
+def test_fields_method_with_two_species():
+    """Each species counts with its abundance."""
+    one = record_system("yb171-y2sio5-1-z1-tiranov2018")
+    two = SpinSystem.from_tensors(g=np.diag([G_PERP, 2.6, G_PAR]))
+    fields = np.linspace(0.02, 0.10, 41)
+    keywords = dict(width_GHz=0.2, method="fields")
+    n = (0.0, 1.0, 0.0)
+    both_species = field_swept_spectrum([(one, 0.2), (two, 0.7)], 2.5, fields, n, **keywords)
+    expected = 0.2 * direct_sum(one, 2.5, fields, n, 0.2, None) + 0.7 * direct_sum(
+        two, 2.5, fields, n, 0.2, None)
+    np.testing.assert_allclose(both_species, expected, rtol=0, atol=1e-9 * expected.max())
+
+
+def test_fields_method_where_levels_meet():
+    """At B = 0 the value is the limit B -> 0. A doublet that the field does not split at all has
+    no transition, although b1 connects its two states."""
+    system = SpinSystem.from_tensors(g=2 * np.eye(3))
+    keywords = dict(width_GHz=0.3, shape="lorentzian")
+    lines, direct = both(system, 1.0, np.array([0.0, 1e-9, 1e-3, 0.1]), **keywords)
+    np.testing.assert_allclose(direct, lines, rtol=1e-5)
+    assert direct[0] > 1
+    flat = SpinSystem.from_tensors(g=np.diag([2.0, 2.0, 0.0]))
+    assert not field_swept_spectrum(flat, 1.0, np.linspace(0, 0.1, 5), Z, method="fields",
+                                    **keywords).any()
+
+
+def test_lines_warn_where_a_transition_turns_back_within_the_width(caplog):
+    """171Yb3+:Y2SiO5 0.1 MHz above a turning frequency: both lines of the transition are strong
+    there, their sum is twice the true value."""
+    system = record_system("yb171-y2sio5-1-z1-tiranov2018")
+    n = (0.0, 1.0, 0.0)
+    low = minimize_scalar(lambda B: np.diff(system.levels((0, B, 0))[1:3])[0], bounds=(0.03, 0.1),
+                          method="bounded", options={"xatol": 1e-10})
+    lines, direct = both(system, low.fun + 1e-4, np.array([low.x]), direction=n, width_GHz=0.01)
+    assert lines[0] == pytest.approx(2 * direct[0], rel=0.05)
+    assert "turn back within the width" in caplog.text
+    caplog.clear()
+    field_swept_spectrum(system, low.fun + 0.2, np.array([low.x]), n, width_GHz=0.01)
+    assert "turn back" not in caplog.text
+
+
+def test_fields_method_with_degenerate_levels():
+    """An uncoupled nuclear spin doubles every level and halves its population: the same spectrum
+    as without it. The two states of one level are no transition, also in a Lorentzian."""
+    g = np.diag([G_PERP, 2.6, G_PAR])
+    bare, doubled = SpinSystem.from_tensors(g=g), SpinSystem.from_tensors(g=g, I=0.5)
+    fields = np.linspace(0.12, 0.40, 71)
+    for T in (None, 0.3):
+        keywords = dict(width_GHz=0.5, shape="lorentzian", T=T, method="fields", powder=4)
+        expected = field_swept_spectrum(bare, NU, fields, **keywords)
+        np.testing.assert_allclose(field_swept_spectrum(doubled, NU, fields, **keywords), expected,
+                                   rtol=0, atol=1e-12 * expected.max())
+
+
+@pytest.mark.parametrize("powder", [None, 4])
+def test_fields_method_against_lines_for_167er(powder):
+    """167Er:Y2SiO5, site 1: the slopes and matrix elements change across a line, so the two methods
+    agree only in the limit of a narrow line; the difference falls with the width."""
+    system = record_system("er167-y2sio5-1-z1-chen2018")
+    fields = np.linspace(0.04, 0.12, 2001 if powder is None else 401)
+    errors = []
+    for width in (0.04, 0.01):
+        lines, direct = both(system, NU, fields, direction=(0.0, 0.0, 1.0), width_GHz=width,
+                             powder=powder)
+        assert lines.max() > 0
+        errors.append(np.abs(direct - lines).max() / lines.max())
+    print("167Er, width 0.04 and 0.01 GHz: largest difference / largest value", errors)
+    assert errors[1] < errors[0] / 2.5 and errors[1] < 0.01
+
+
+@pytest.mark.parametrize("name, n, pair, inside", [
+    ("yb171-y2sio5-1-z1-tiranov2018", (0.0, 1.0, 0.0), (1, 2), (0.03, 0.10)),
+    ("er167-y2sio5-1-z1-chen2018", (0.0, 0.0, 1.0), (6, 7), (0.005, 0.025))])
+def test_fields_method_at_a_turning_point(name, n, pair, inside):
+    """A minimum of E_j - E_i against B: at, just above and below it in frequency, against the sum
+    written out above. The line method has no line below it and no finite one at it."""
+    system = record_system(name)
+    i, j = pair
+
+    def gap(B):
+        E = system.levels(B * np.asarray(n))
+        return E[j] - E[i]
+
+    low = minimize_scalar(gap, bounds=inside, method="bounded", options={"xatol": 1e-10})
+    assert inside[0] + 1e-3 < low.x < inside[1] - 1e-3
+    width = 0.01
+    fields = np.linspace(0.5 * low.x, 1.5 * low.x, 151)
+    for offset in (-0.5, 0.0, 0.5):
+        nu = low.fun + offset * width
+        for T in (None, 0.05):
+            expected = direct_sum(system, nu, fields, n, width, T)
+            out = field_swept_spectrum(system, nu, fields, n, width_GHz=width, T=T,
+                                       method="fields")
+            assert expected.max() > 0
+            np.testing.assert_allclose(out, expected, rtol=0, atol=1e-9 * expected.max())
+    below = low.fun - 0.5 * width
+    lines, direct = both(system, below, fields, direction=n, width_GHz=width)
+    at = np.argmin(np.abs(fields - low.x))
+    assert lines[at] < 0.2 * direct[at]
+
+
+def test_fields_method_with_a_quadratic_zeeman_term():
+    """A B^2 term in the spin changes both the gap and dH/dB along the sweep."""
+    Y = np.zeros((3, 3, 3))
+    Y[2, 2, 2], Y[0, 2, 0] = 3.0, 1.5                                          # GHz/T^2
+    system = SpinSystem.from_tensors(g=np.diag([G_PERP, 2.6, G_PAR]), quadratic=np.eye(3),
+                                     quadratic_spin=Y)
+    n, width = (0.3, 0.2, 0.9), 0.3
+    fields = np.linspace(0.12, 0.40, 57)
+    for T in (None, 0.3):
+        expected = direct_sum(system, NU, fields, n, width, T)
+        out = field_swept_spectrum(system, NU, fields, n, width_GHz=width, T=T, method="fields")
+        assert expected.max() > 0
+        np.testing.assert_allclose(out, expected, rtol=0, atol=1e-9 * expected.max())
+    linear = SpinSystem(system.H0, system.H1)
+    other = field_swept_spectrum(linear, NU, fields, n, width_GHz=width, method="fields")
+    assert np.abs(other - direct_sum(system, NU, fields, n, width)).max() > 0.05 * other.max()
+
+
+def test_derivative_of_the_fields_method_at_a_turning_point():
+    system = record_system("yb171-y2sio5-1-z1-tiranov2018")
+    n, width, nu = (0.0, 1.0, 0.0), 0.02, 1.44
+    fields = np.linspace(0.03, 0.10, 14001)
+    keywords = dict(direction=n, width_GHz=width, method="fields")
+    y = field_swept_spectrum(system, nu, fields, **keywords)
+    slope = field_swept_spectrum(system, nu, fields, derivative=True, **keywords)
+    np.testing.assert_allclose(slope[1:-1], np.gradient(y, fields)[1:-1], rtol=0,
+                               atol=1e-4 * np.abs(slope).max())
+
+
+def test_fields_method_does_not_depend_on_the_block(monkeypatch):
+    system = record_system("yb171-y2sio5-1-z1-tiranov2018")
+    keywords = dict(width_GHz=0.05, powder=3, method="fields", T=1.0)
+    fields = np.linspace(0.0, 0.2, 23)
+    whole = field_swept_spectrum(system, 2.5, fields, **keywords)
+    monkeypatch.setattr(epr, "_ELEMENTS", 7 * system.dim**2)
+    np.testing.assert_allclose(field_swept_spectrum(system, 2.5, fields, **keywords), whole,
+                               rtol=1e-12, atol=0)
+
+
+def test_fields_method_refuses_and_is_named_by_the_warning(caplog):
+    system = SpinSystem.from_tensors(g=2 * np.eye(3))
+    fields = np.linspace(0.3, 0.4, 11)
+    with pytest.raises(ValueError, match="width_GHz, not width_mT"):
+        field_swept_spectrum(system, NU, fields, width_mT=1.0, method="fields")
+    with pytest.raises(ValueError, match="exactly one"):
+        field_swept_spectrum(system, NU, fields, method="fields")
+    with pytest.raises(ValueError, match="'lines' or 'fields'"):
+        field_swept_spectrum(system, NU, fields, width_GHz=0.1, method="grid")
+    with pytest.raises(ValueError, match="frequency"):
+        field_swept_spectrum(system, -1.0, fields, width_GHz=0.1, method="fields")
+    with pytest.raises(ValueError, match="b1"):
+        field_swept_spectrum(system, NU, fields, width_GHz=0.1, method="fields", b1="sideways")
+    for method in ("lines", "fields"):
+        with pytest.raises(ValueError, match="one direction"):
+            field_swept_spectrum(system, NU, fields, np.eye(3), width_GHz=0.1, method=method)
+    flat = record_system("yb171-y2sio5-1-z1-tiranov2018")
+    turning = minimize_scalar(lambda B: np.diff(flat.levels((0, B, 0))[1:3])[0], bounds=(0.03, 0.1),
+                              method="bounded", options={"xatol": 1e-10})
+    with caplog.at_level(logging.WARNING, logger="starkfield"):
+        field_swept_spectrum(flat, turning.fun, fields, (0, 1, 0), width_GHz=0.01)
+    assert 'method="fields"' in caplog.text

@@ -305,6 +305,21 @@ that no rotation, sign or unit is written by hand. A warning names every choice 
 With electric dipole alone, or magnetic alone, `-B` leaves the strengths of linearly polarised light unchanged. With
 both they interfere, and only reversing `k` as well restores them.
 
+## EPR field sweeps
+
+`field_swept_spectrum` returns, for each swept field B, absorption per unit of B with `method="lines"` (area
+probability x population difference / \|d nu/dB\| of each resonance) and the sum over all pairs of levels of probability x
+population difference x shape(nu - E_j + E_i, `width_GHz`) with `method="fields"`. The two are in the same units: where
+the slope and the probability are constant across the width they are the same function. Probability is \|<j\|b1.dH/dB\|i>\|^2
+in (GHz/T)^2 and the shape has unit area in GHz. With `T=None` every pair has the population difference 1/dim.
+
+## Refractive index
+
+`n` is the refractive index of the host at the photon energy and `local` the local-field factor of the electric dipole
+(`"virtual"` (n^2 + 2)/3, `"empty"` 3 n^2/(2 n^2 + 1), `"none"` 1). Absorption goes as L^2/n (electric) and n (magnetic),
+emission as n L^2 and n^3. In a biaxial crystal such as Y2SiO5 `n` is the index for the polarisation of the light: make
+one call of `predict`, or of a spectrum, per polarisation with its own `n`. No Sellmeier formula is built in.
+
 ## Scattering
 
 - Form factors use `s = Q/(4 pi)` with `Q` in 1/angstrom, and `<j_n>` for `n > 0` carries the factor `s^2`.

@@ -1389,3 +1389,87 @@ def test_an_optical_spectrum_at_a_site_with_an_open_axis(group, pol):
     record = result.to_dict()
     assert record["state"] and "band" in record
     assert predict(result, "levels").solutions
+
+
+# ------------------------------------------------------------------------------ the refractive index
+
+def test_refractive_index_and_local_field(yb_full):
+    """In a host of index n the magnetic-dipole lines of isotropic light go as n in absorption and
+    n^3 in emission, the electric-dipole part as L^2/n and n L^2."""
+    p = yb_full[0]                                    # D3d: magnetic dipole only
+    n = 1.8
+    for quantity, power, more in (("absorption", 1, {}), ("emission", 3, {"upper": "2F5/2"})):
+        keywords = dict(T=50.0, window=(9000, 11500), resolution=5.0, **more)
+        one = predict(p, quantity, **keywords)
+        other = predict(p, quantity, n=n, **keywords)
+        a = one[quantity].curves["solution 0"]["values"]
+        b = other[quantity].curves["solution 0"]["values"]
+        assert a.max() > 0
+        same(b, a * n**power)
+        assert any("refractive index 1.8, no vibronic" in t for t in other.notes)
+        assert any("refractive index 1, " in t for t in one.notes)
+
+    p = problem(D2D, basis="full", extra="free_ion LaF3")          # D2d: both dipoles
+    A = {name: 1e-10 for name in intensity_basis("D2d")["A232i"]}
+    scheme = p.hamiltonian.solve(p.params())
+    for local, L in (("virtual", (n**2 + 2) / 3), ("empty", 3 * n**2 / (2 * n**2 + 1)),
+                     ("none", 1.0)):
+        for quantity, powers, more, run in (
+                ("absorption", (-1, 1), {}, absorption_spectrum),
+                ("emission", (1, 3), {"upper": "2F5/2"}, emission_spectrum)):
+            keywords = dict(T=50.0, window=(9000, 11500), resolution=5.0, **more)
+            whole = predict(p, quantity, intensity=A, n=n, local=local, **keywords)
+            assert any(f"refractive index 1.8, local field {local} (factor" in t
+                       for t in whole.notes)
+            q = whole[quantity]
+            lines = dict(initial=(np.linalg.eigvalsh(p.hamiltonian.matrix(p.params()))
+                                  - scheme.energies[0] > 5000)) if more else {}
+            both, md = (run(Transitions(scheme, A=a, group=p.hamiltonian.group if a else None),
+                            q.axis, 50.0, 5.0, **lines) for a in (A, None))
+            electric = both - md
+            assert electric.max() > 0.01 * md.max() > 0
+            np.testing.assert_allclose(
+                q.curves["solution 0"]["values"][:, 0],
+                electric * n**powers[0] * L**2 + md * n**powers[1], rtol=0,
+                atol=1e-9 * q.curves["solution 0"]["values"].max())
+
+
+def test_refractive_index_of_polarised_light(yb_full):
+    p, h, params = yb_full
+    q = predict(p, "absorption", T=4.0, window=(9800, 11500), resolution=5.0, pol="sigma",
+                n=1.79)["absorption"]
+    direct = absorption_spectrum(Transitions(h.solve(params)), q.axis, 4.0, 5.0, pol="sigma",
+                                 k=None, n=1.79)
+    same(q.curves["solution 0"]["values"][:, 0], direct)
+
+
+@pytest.mark.parametrize("wrong, words", [
+    (dict(n=0), "refractive index"), (dict(n=-1.5), "refractive index"),
+    (dict(n=np.nan), "refractive index"), (dict(n=[1.5, 1.6]), "refractive index"),
+    (dict(n="glass"), "refractive index"), (dict(n=None), "refractive index"),
+    (dict(local="lorentz"), "local field must be")])
+def test_wrong_refractive_index(yb_full, wrong, words):
+    with pytest.raises(ValueError, match=words):
+        predict(yb_full[0], "absorption", T=4.0, window=(9800, 11500), resolution=5.0, **wrong)
+
+
+@pytest.mark.parametrize("given", [dict(n=1.5), dict(local="empty")])
+def test_refractive_index_without_optical_quantity(yb, given):
+    with pytest.raises(ValueError, match="only used for absorption, emission"):
+        predict(yb[0], "levels", **given)
+
+
+def test_command_with_refractive_index(tmp_path, capsys):
+    path = tmp_path / "yb.txt"
+    path.write_text("ion Yb3+\nbasis full\nfree_ion LaF3\ngroup D3d\n[parameters]\nB20 200\n"
+                    "B40 -1200\nB43 900\n", encoding="utf-8")
+    run = ["predict", str(path), "--quantity", "absorption", "--T", "4", "--window", "9800",
+           "11500", "--resolution", "5", "--json"]
+    values_ = []
+    for more in ([], ["--n", "1.8", "--local", "empty"]):
+        assert cli.main([*run, *more]) == 0
+        out = json.loads(capsys.readouterr().out)
+        values_.append(np.array(
+            out["quantities"]["absorption"]["curves"]["solution 0"]["values"], float))
+    same(values_[1], 1.8 * values_[0])
+    assert any("refractive index 1.8, no vibronic" in t for t in out["notes"])

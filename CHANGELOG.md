@@ -25,6 +25,13 @@
 - Example 15 and four library records: the hyperfine tensors of 167Er:Y2SiO5 in arXiv:2206.09080 and the g tensors of
   arXiv:1809.01058 follow from their crystal fields in the papers' basis of two multiplets (`truncate=9000`), and not with
   all states.
+- `epr.field_swept_spectrum(method="fields")` sums all pairs of levels at every swept field, with the line shape in
+  frequency (`width_GHz`). It is right at clock transitions, where the line method loses or overestimates intensity: flat lines, turning points that
+  miss the frequency by less than the width, and a slope that changes across the width. It diagonalises once per field and direction.
+  The default method and fits are unchanged.
+- `predict` takes the refractive index `n` and the local field `local` of absorption and emission spectra (also
+  `starkfield predict --n --local`), and its note names both.
+- `absorption_spectrum` and `emission_spectrum` refuse options such as `n` with a finished `LineList`, which ignored them.
 - Hyperfine terms of rank 3 and 4 in the nuclear spin: `SpinHamiltonian.octupole` and `.hexadecapole`, with
   `tetragonal_octupole` and `tetragonal_hexadecapole` for the coefficients of a paper, and three records for 167Er, 171Yb and
   173Yb in CaWO4. `spin_hamiltonian` returns them from second order. For a Kramers doublet or a singlet the levels of its

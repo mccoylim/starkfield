@@ -801,6 +801,17 @@ class Transitions:
                         e_i[a], g[a], strength[a, b], ensemble, by_state)
 
 
+def _line_list(lines, kind: str, options: dict) -> LineList:
+    """The LineList of a spectrum function, which gets a Transitions or a finished list."""
+    if isinstance(lines, Transitions):
+        return lines.lines(kind, **options)
+    if options:
+        raise ValueError(f"{', '.join(options)}: these options belong to the calculation of the "
+                         "lines, and a LineList is already calculated; give them to "
+                         "Transitions.lines(), or give the Transitions here")
+    return lines
+
+
 def _broaden(lines: LineList, weights, x, fwhm, shape, eta, unit) -> np.ndarray:
     nu = to_wavenumber(x, unit)
     out = np.zeros(np.shape(nu))
@@ -817,8 +828,7 @@ def absorption_spectrum(lines, x, T: float, fwhm=1.0, shape="gaussian", eta: flo
     lines: a LineList, or a :class:`Transitions` (then ``line_options`` go to its ``lines``).
     fwhm in cm^-1 and shape as in :func:`lineshape`. Stimulated emission is not subtracted.
     """
-    if isinstance(lines, Transitions):
-        lines = lines.lines("absorption", **line_options)
+    lines = _line_list(lines, "absorption", line_options)
     if lines.kind != "absorption":
         raise ValueError("these are emission lines")
     weights = integrated_cross_section(lines.weighted(T))
@@ -835,8 +845,7 @@ def emission_spectrum(lines, x, T: float, fwhm=1.0, shape="gaussian", eta: float
     """
     if per not in ("cm^-1", "axis"):
         raise ValueError("per must be 'cm^-1' or 'axis'")
-    if isinstance(lines, Transitions):
-        lines = lines.lines("emission", **line_options)
+    lines = _line_list(lines, "emission", line_options)
     if lines.kind != "emission":
         raise ValueError("these are absorption lines")
     out = _broaden(lines, lines.weighted(T), x, fwhm, shape, eta, unit)
