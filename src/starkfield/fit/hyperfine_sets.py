@@ -49,7 +49,8 @@ that need opposite choices for A and Q get a warning from the fit: one paper has
 With ``signs_known=True`` the signs count, and a note says if another combination fits far better.
 The last two rows are never tried: they are other sets of levels. Where A is not among the data,
 only it could show the sign of Q (and in a doublet that of g_n): each is then tried alone as well,
-and a warning says so if the tensors as a whole, A included, cannot have the levels of the solution. Lines of a paper of the second row
+and where one is taken reversed, a warning says so if the tensors as a whole, A included, cannot
+have the levels of the solution. Lines of a paper of the second row
 are numbered from the top, see :class:`HyperfineTransitions`.
 """
 from __future__ import annotations
@@ -1029,17 +1030,22 @@ class SpinTensors(_Hyperfine):
         if choice:
             note = f": compared with {choice} reversed in the data."
             wrong = self._not_the_paper(tensors)
-            if wrong and choice.startswith("g"):
-                of_g_n = (
-                    " of the data is opposite, relative to g and A, to that of the crystal field. "
-                    "Levels at a field show it: the g, A, Q and g_n of the data together do not "
-                    "have the levels of this solution. Compare A too. That is in order only if the "
-                    "paper prints g or A without signs, or g_n is from a table.")
-            elif wrong:
+            if wrong == "AQ":
                 of_q = (
                     " of the data is opposite, relative to A, to that of the crystal field: the "
                     "levels of the data's own tensors are not those of this solution. Compare A "
-                    "too. That is in order only if the paper prints A without its sign.")
+                    "too. That is in order only if the paper prints A or Q without its sign.")
+            elif wrong == "g g_n":
+                of_g_n = (
+                    " of the data is opposite, relative to g, to that of the crystal field. Levels "
+                    "at a field show it: the data's own tensors do not have the levels of this "
+                    "solution. That is in order only if the paper prints g without its sign, or "
+                    "g_n is from a table.")
+            elif wrong:
+                warning = (
+                    " of the data is opposite, relative to A, to that of the crystal field: the "
+                    "levels of the data's own tensors are not those of this solution. Compare A "
+                    "too. That is in order only if the paper prints g or A without signs.")
             elif choice.startswith("g"):
                 if "M" in self.parts or np.sum(self.moment * tensors["M"]) < 0:
                     note += " No spectrum shows the difference."
@@ -1077,13 +1083,15 @@ class SpinTensors(_Hyperfine):
                         "signs_known=False.")
         self._say("the sign of A", note)
 
-    def _not_the_paper(self, tensors: dict) -> bool:
-        """For data without A: can the g, A, Q and g_n of the paper together not have the intervals
-        of the calculated tensors? Only a rotation of S, g and g_n reversed together (a) and A and Q
-        reversed together (b) keep them."""
+    def _not_the_paper(self, tensors: dict) -> str:
+        """For data without A: which signs of the g, A, Q and g_n of the paper keep them from having
+        the intervals of the calculated tensors: "AQ", "g g_n", "g A", or "" for none.
+        Only a rotation of S, g and g_n reversed together (a) and A and Q
+        reversed together (b) keep them. Where g and A are both flat, with axes tilted against each
+        other, no sign here is clear and a conflict is missed."""
         paper = self.paper
         if "A" in self.parts or paper["A"] is None or not np.any(paper["A"]):
-            return False
+            return ""
         a = {_handedness(paper["g"], tensors["g"]), _same_way(paper["M"], tensors["M"])} - {0}
         b = {_handedness(paper["A"], tensors["A"])}
         if "Q" in tensors and self.nucleus.gamma_inf is not None:       # else Q is not calculated well
@@ -1091,17 +1099,27 @@ class SpinTensors(_Hyperfine):
             b.add(_same_way(q, p))
         b -= {0}
         both = _same_way(paper["g"] @ paper["A"].T, tensors["g"] @ tensors["A"].T)        # a b
-        return len(a) > 1 or len(b) > 1 or bool(a and b and both and min(a) * min(b) != both)
+        if len(b) > 1:
+            return "AQ"
+        if len(a) > 1:
+            return "g g_n"
+        return "g A" if a and b and both and min(a) * min(b) != both else ""
 
     def reversal(self) -> tuple[float, float] | None:
         """chi2 at the last evaluation with A and Q (without A: Q of a doublet) as printed and with
         them reversed; None if the data or ``signs_known`` leave no choice. The signs of a singlet
-        are open in any case."""
+        are open in any case. None too for Q reversed where the A of the paper, not compared, is
+        reversed as well: a paper that prints A > 0 does that level by level."""
         key = next((p for p in "AQ" if p in self.parts), None)
         if not self.signs_open or key is None or key == "Q" and not self.doublet:
             return None
         pairs = [[c for c in self.choices if (key in c[0]) == turned] for turned in (False, True)]
-        return tuple(self._turned(self._seen, c)[2] for c in pairs) if all(pairs) else None
+        if not all(pairs):
+            return None
+        printed, turned = (self._turned(self._seen, c)[2] for c in pairs)
+        if key == "Q" and turned < printed and _handedness(self.paper["A"], self._seen["A"]) < 0:
+            return None
+        return printed, turned
 
     def curve(self, model, values) -> Curve:
         self._off_degeneracy(model)

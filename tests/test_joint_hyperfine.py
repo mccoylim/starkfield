@@ -1118,3 +1118,41 @@ def test_a_rounded_Q_is_without_trace_within_its_errors(Q):
     errors = np.diag([0.05, 0.05, 0.1]) + 0.02 * (1 - np.eye(3))
     data = SpinTensors(t, nucleus("167Er"), {"Q": errors})
     assert data.shape[:3] == pytest.approx(math.sqrt(2) * np.r_[5e-5, 5e-5, 1e-4])
+
+
+def test_the_warning_names_the_signs_that_disagree():
+    h, er167 = er(), nucleus("167Er")
+    truth = replace(spin_hamiltonian(h.solve(ER), 2, "167Er", **CONSTANTS), signs_known=False)
+    for paper, sigma, key in (
+            (replace(truth, A=-truth.A, Q=-truth.Q, g_n=-truth.g_n), {"g": 0.02, "Q": 0.1},
+             "g_n"),
+            (replace(truth, g=-truth.g, Q=-truth.Q, g_n=-truth.g_n), {"g": 0.02, "M": 0.05},
+             "Q")):
+        data = SpinTensors(paper, er167, sigma, level=2)
+        assert chi2(h, ER, data) < 1e-12
+        (said,) = [n for n in data.notes if "the sign of" in n]
+        assert f"the sign of {key} of the data is opposite" in said
+
+
+@pytest.mark.parametrize("ion, names, levels", [("Dy3+", ("161Dy", "163Dy"), (0, 0)),
+                                                ("Nd3+", ("143Nd", "143Nd"), (0, 1))])
+def test_a_paper_that_prints_A_positive_gets_no_warning_of_opposite_signs(ion, names, levels):
+    """A and Q of a level are reversed together where A would be negative; which levels and isotopes
+    that is differs, and one paper has one convention all the same."""
+    h = Hamiltonian(Ion(ion, basis="multiplet"), "D2d")
+    papers = []
+    for name, level in zip(names, levels):
+        t = replace(spin_hamiltonian(h.solve(YB), level, name, **CONSTANTS), signs_known=False)
+        sign = np.sign(np.linalg.det(t.A))
+        papers.append((name, level, replace(t, A=sign * t.A, Q=sign * t.Q)))
+    for split in (False, True):
+        sets = []
+        for i, (name, level, t) in enumerate(papers):
+            parts = ({"g": 0.02, "A": 1.0}, {"Q": 0.1}) if split else ({"g": 0.02, "Q": 0.1},)
+            sets += [SpinTensors(t, nucleus(name), p, level=level, name=f"set {i} {k}")
+                     for k, p in enumerate(parts)]
+        if split and names[0] == names[1]:      # sets with A of two levels warn by their A, as before
+            continue
+        problem = DataFit(h, sets, YB).problem
+        r = problem.residual(np.array([YB[n] for n in problem.ham_names]))
+        assert float(r @ r) < 1e-12 and opposite_signs(problem.data) == []
