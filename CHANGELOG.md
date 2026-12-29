@@ -1,6 +1,8 @@
 # Changelog
 
-## 1.3.0 - unreleased
+## 1.3.0 - 2026-12-30
+
+The first public version. The entries say what changed since 1.2.0, which like 1.0.0 and 1.1.0 was not published.
 
 ### Added
 
@@ -112,7 +114,7 @@
   hundreds of MHz, and by orders of magnitude next to a close level, without a warning. `resonance_fields`,
   `rotation_pattern` and `field_swept_spectrum` give the same warning for the fields of the lines.
 
-## 1.2.0 - unreleased
+## 1.2.0 - not published
 
 ### Added
 
@@ -164,7 +166,7 @@
 - Powder EPR spectra of strongly anisotropic ions: with g = 16 and 2 and `powder=120` they were off by 54 %.
 - `fit.general` with many data no longer builds a matrix that grows with the square of their number.
 
-## 1.1.0 - unreleased
+## 1.1.0 - not published
 
 - `response`: coupling to strain, stress and electric fields; first- and second-order shifts of levels,
   derivatives of g tensors and of hyperfine transitions.
@@ -183,7 +185,7 @@
   not the spread of eight refits, which was too narrow and depended on the computer.
 - T and Th in the setting "111": `B63i` of Pr3+, Nd3+, Pm3+ and Ho3+ is no longer refused as "not real".
 
-## 1.0.0 - unreleased
+## 1.0.0 - not published
 
 First version.
 
