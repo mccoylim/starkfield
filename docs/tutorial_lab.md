@@ -349,16 +349,16 @@ still rest on a wrong unit or ion.
 
 How often it helps, on 182 simulated cases with one mistake each (Tb, Dy, Ho, Tm, Pr, Ce and Sm;
 M(H) at 2 K and chi(T), all crystal-field parameters free; 91 powders, 91 crystals along z; the
-thresholds were not set on these cases; fits limited to 600 s, the search to 120 s, six cases at a
-time, one core each, on a 32-core workstation):
+thresholds were not set on these cases; fits limited to 600 s, the search to 120 s, six to eight cases
+at a time, one core each, on a 32-core workstation):
 
 | mistake | cases | named | among several | most of it: right | in part | wrong size | nothing said | no misfit |
 |---|---|---|---|---|---|---|---|---|
 | field in kOe, or mT | 28 | 16 | 8 | 0 | 0 | 0 | 1 | 3 |
-| size of one set (x2, x1.15, SI, 4 pi) | 70 | 52 | 0 | 0 | 0 | 0 | 0 | 18 |
+| size of one set (x2, x1.15, SI, 4 pi) | 70 | 55 | 0 | 0 | 0 | 0 | 0 | 15 |
 | size of both sets (x2, x1.15) | 28 | 15 | 0 | 0 | 7 | 2 | 1 | 3 |
-| wrong ion | 28 | 12 | 6 | 3 | 0 | 0 | 1 | 6 |
-| M and B exchanged | 14 | 10 | 1 | 0 | 0 | 0 | 0 | 3 |
+| wrong ion | 28 | 14 | 7 | 3 | 0 | 0 | 1 | 3 |
+| M and B exchanged | 14 | 9 | 1 | 0 | 0 | 0 | 0 | 4 |
 | 5 % of another ion | 14 | 0 | 0 | 8 | 0 | 0 | 5 | 1 |
 
 "Named": the misfit goes away with the right mistake, stated alone. "Among several": the right one
@@ -366,7 +366,7 @@ is one of an "either ... or"; in 4 of the cases with a field in mT, exchanged co
 it, which was not the mistake. "Most of it" is the sentence that one change removes most of the
 misfit, not all. "In part" is a factor shared by both sets that was reported for one of them, and
 "wrong size" a factor 2 reported as another number. In the wrong-ion row the right ion was named by a
-trial in 17 cases and by the older question about chi T in 1; the 3 of "most of it" are Sm data, and
+trial in 19 cases and by the older question about chi T in 2; the 3 of "most of it" are Sm data, and
 Sm is not among the ions that are tried: the sentence gives a size and names another ion among the
 possible causes.
 
@@ -375,10 +375,10 @@ asked or named), and the question from chi T listed the right ion for 18 of the 
 An ion was also asked about on 20 cases with the right ion, where the size is wrong or an impurity
 is present; the questions name these causes too.
 
-The powders are slow: 30 of the 91 fits ran into the 600 s limit and 26 searches into the 120 s,
-20 of them leaving mistakes untried, mostly another ion and exchanged columns, which are tried after
+The powders are slow: 25 of the 91 fits ran into the 600 s limit and 17 searches into the 120 s,
+15 of them leaving mistakes untried, mostly another ion and exchanged columns, which are tried after
 the sizes. A longer `--max-seconds` helps there. All fits of the crystals finished within their
-limit, and all searches but one.
+limit, and all searches.
 
 Levels and optical spectra behave differently (84 more cases, Yb, Pr and Tm). Level energies in meV
 or kelvin declared as cm^-1 were all asked about before the fit (12 of 12), and the 8 that missed
