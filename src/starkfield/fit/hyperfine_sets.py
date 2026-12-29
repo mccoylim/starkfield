@@ -47,7 +47,10 @@ sign of g_n is that of the nucleus: where the tensors have a g_n of that sign an
 reversed, spectra at a field do show the difference, and a warning says so. Two sets of one isotope
 that need opposite choices for A and Q get a warning from the fit: one paper has one convention.
 With ``signs_known=True`` the signs count, and a note says if another combination fits far better.
-The last two rows are never tried: they are other sets of levels. Lines of a paper of the second row
+The last two rows are never tried: they are other sets of levels. Where A is not among the data,
+only it could show the sign of Q (and in a doublet that of g_n): each is then tried alone as well,
+and where one is taken reversed, a warning says so if the tensors as a whole, A included, cannot
+have the levels of the solution. Lines of a paper of the second row
 are numbered from the top, see :class:`HyperfineTransitions`.
 """
 from __future__ import annotations
@@ -439,25 +442,35 @@ class _Hyperfine(DataSet):
 
 
 def opposite_signs(sets: list) -> list[str]:
-    """Warnings where sets of one isotope, as they were last evaluated, need A and Q with opposite
-    reversals."""
-    found: dict = {}
+    """Warnings where sets, as they were last evaluated, need the signs of A and Q (of Q alone for a
+    set without A) reversed in one and not in another: sets of one isotope, and sets without A of
+    the isotopes of one element, whose quadrupole moments fix the sign of one Q against the other."""
+    isotopes: dict = {}
     for s in sets:
         if isinstance(s, SpinTensors) and (costs := s.reversal()):
-            found.setdefault(s.nucleus.name, []).append((s.name, *costs))
-    out = []
-    for name, rows in found.items():
-        costs = np.array([row[1:] for row in rows])
+            isotopes.setdefault(s.nucleus.name, []).append((s.name, "A" in s.parts, *costs))
+    elements: dict = {}
+    for name, rows in isotopes.items():
+        if alone := [row for row in rows if not row[1]]:
+            elements.setdefault(name.lstrip("0123456789"), {})[name] = alone
+    out, said = [], set()
+    groups = list(isotopes.items()) + [("/".join(one), sum(one.values(), []))
+                                       for one in elements.values() if len(one) > 1]
+    for name, rows in groups:
+        costs = np.array([row[2:] for row in rows])
         apart = float(costs.sum(axis=0).min() - costs.min(axis=1).sum())
-        if apart > _APART:                      # else one choice for all fits as well
-            kept, turned = ([row[0] for row in rows if (row[2] < row[1]) == t] for t in (False, True))
-            out.append(
-                f"{name}: {', '.join(kept)} fit with A and Q as printed, {', '.join(turned)} with "
-                "both reversed. One nucleus has one sign, so tensors of one paper need one choice; "
-                f"with it chi2 is {apart:.3g} higher at these parameters. This is probably a wrong "
-                "minimum: search from more starts, or give the tensors the signs of the nucleus and "
-                "signs_known=True. If the sets come from papers with different conventions, nothing "
-                "is wrong.")
+        if apart <= _APART or said & set(name.split("/")):      # one choice for all fits as well
+            continue
+        said.add(name)
+        kept, turned = ([row[0] for row in rows if (row[3] < row[2]) == t] for t in (False, True))
+        what, both = ("A and Q", "both") if any(row[1] for row in rows) else ("Q", "it")
+        out.append(
+            f"{name}: {', '.join(kept)} fit with {what} as printed, {', '.join(turned)} with "
+            f"{both} reversed. The nuclear moments fix these signs, so tensors of one paper need one "
+            f"choice; with it chi2 is {apart:.3g} higher at these parameters. This is probably a "
+            "wrong minimum: search from more starts, or give the tensors the signs of the nucleus "
+            "and signs_known=True. If the sets come from papers with different conventions, nothing "
+            "is wrong.")
     return out
 
 
@@ -616,7 +629,7 @@ _CUBE = _CUBE[np.argsort(-np.linalg.det(_CUBE), kind="stable")]
 
 def _nearest_turn(pieces: list, mirrors: bool, signs: np.ndarray, extra: np.ndarray) -> tuple:
     """(k, O, chi2): the orthogonal O and the row k of ``signs`` of lowest chi2 = extra_k + sum over the
-    pieces (w (t O - s y))^2, s = signs[k]; for Q of a singlet w (O^T t O - y) without its trace.
+    pieces (w (t O - s y))^2, s = signs[k]; for Q of a singlet (w (O^T t O - s y))^2 without its trace.
     ``pieces`` : (part, t, y, w), y and w with 9 numbers or 6 for Q.
 
     With one error for each tensor the singular value decomposition gives the minimum itself. Else
@@ -625,7 +638,7 @@ def _nearest_turn(pieces: list, mirrors: bool, signs: np.ndarray, extra: np.ndar
     """
     linear = [(t, s[:, None, None] * y.reshape(3, 3), w.reshape(3, 3))
               for (p, t, y, w), s in zip(pieces, signs.T) if p != "Q"]
-    quadratic = [(t, y, w) for p, t, y, w in pieces if p == "Q"]              # signs has one row
+    quadratic = [(t, s[:, None] * y, w) for (p, t, y, w), s in zip(pieces, signs.T) if p == "Q"]
     first = []
     if linear:
         u, _, vt = np.linalg.svd(sum(t.T @ (w**2 * y) for t, y, w in linear))
@@ -638,9 +651,9 @@ def _nearest_turn(pieces: list, mirrors: bool, signs: np.ndarray, extra: np.ndar
             k = _first_lowest(chi2)
             return k, first[0][k], float(chi2[k])
     for t, y, _ in quadratic:
-        observed = np.zeros((3, 3))
-        observed[tuple(_SIX)] = observed[tuple(_SIX[::-1])] = y
-        first.append((np.linalg.eigh(t)[1] @ np.linalg.eigh(observed)[1].T)[None])
+        observed = np.zeros((len(y), 3, 3))
+        observed[:, _SIX[0], _SIX[1]] = observed[:, _SIX[1], _SIX[0]] = y
+        first.append(np.linalg.eigh(t)[1] @ np.linalg.eigh(observed)[1].swapaxes(1, 2))
 
     cube = _CUBE[:48 if mirrors else 24]
     O = np.concatenate([(f[:, None] @ cube).reshape(-1, 3, 3) for f in first])
@@ -663,7 +676,7 @@ def _nearest_turn(pieces: list, mirrors: bool, signs: np.ndarray, extra: np.ndar
             trace = w * (_SIX[0] == _SIX[1])
             trace = trace / max(np.linalg.norm(trace), 1e-300)
             r, change = (rows - (rows @ trace)[..., None] * trace for rows in (
-                w * (turned[:, _SIX[0], _SIX[1]] - y), w * change[:, :, _SIX[0], _SIX[1]]))
+                w * (turned[:, _SIX[0], _SIX[1]] - y[which]), w * change[:, :, _SIX[0], _SIX[1]]))
             chi2 = chi2 + np.sum(r**2, axis=1)
             slope += (change @ r[..., None])[..., 0]
             curvature += change @ change.swapaxes(1, 2)
@@ -735,6 +748,38 @@ def _printed(t, error) -> np.ndarray:
     return number
 
 
+def _traceless(q, error) -> bool:
+    """Is the diagonal of a printed Q (3, 3) without trace, within 2 % of its largest element or
+    within the errors (3) of the diagonal?"""
+    d = q.diagonal()
+    return abs(d.sum()) <= max(0.02 * np.abs(d).max(), np.linalg.norm(error))
+
+
+def _same_way(x, y) -> int:
+    """1 or -1 where two tensors point the same or the opposite way, 0 where neither is clear."""
+    both = float(np.sum(x * y))
+    return int(np.sign(both)) if abs(both) > 0.1 * np.linalg.norm(x) * np.linalg.norm(y) else 0
+
+
+def _handedness(x, y) -> int:
+    """The sign of det x det y, 0 where one of them is (nearly) flat."""
+    d = [np.linalg.det(t / np.abs(t).max()) if np.any(t) else 0.0 for t in (x, y)]
+    return int(np.sign(d[0] * d[1])) if min(map(abs, d)) > 1e-3 else 0
+
+
+def _axial_factors(q, number, error) -> np.ndarray:
+    """What the errors 3 x 3 of the diagonal of a printed Q (3, 3) are multiplied by.
+
+    xx = yy of an axial Q is one number at two places: sqrt(2) each, as for g and A. Where Q is
+    printed without trace, zz = -2 xx is the same number once more, and all three get sqrt(2): a
+    change of that number by its error (that of zz; half of it on xx and yy) then costs chi2 = 1
+    after the trace is taken out. ``number``: from :func:`_printed`.
+    """
+    d = number.diagonal()
+    twice = (d >= 0) & ((d[:, None] == d).sum(axis=1) == 2)
+    return np.where(twice | (_traceless(q, error) and twice.any()), math.sqrt(2), 1.0)
+
+
 @kind("spin-tensors")
 class SpinTensors(_Hyperfine):
     """The tensors g, A, Q, M of one doublet or singlet, as an experiment or a paper gives them.
@@ -751,13 +796,17 @@ class SpinTensors(_Hyperfine):
 
     What no experiment sees does not count (see the module): the axes of the effective spin, the
     sign of det g if A is not among the parts, the trace of Q, and unless ``tensors.signs_known``
-    the signs of g and g_n together and of A and Q together, and in a singlet the axes of the
+    the signs of g and g_n together and of A and Q together (without A among the parts: the sign of Q,
+    and in a doublet that of g_n, each alone), and in a singlet the axes of the
     nuclear spin. With errors 3 x 3 the axes of S of the data matter, since the errors belong to
-    them.
+    them. Where the errors of Q or g_n are not small beside the values, the free sign lets the fit
+    choose the better one, so their chi2 averages below the number of data.
 
     A tensor holds as many data as distinct numbers are printed: 9, or 6 in symmetric form, 3 for
     diag(a, b, c), 2 for an axial one (g_perp, g_par). A number of g, A or M that stands at n places
-    gets sqrt(n) times its error at each. Zeros that the form sets still have to agree, with the error
+    gets sqrt(n) times its error at each. With errors 3 x 3, xx and yy of an axial Q get sqrt(2) in the
+    same way, and all three diagonal numbers do where Q has no trace, since zz = -2 xx is then the same
+    number: give zz twice the error of xx. Zeros that the form sets still have to agree, with the error
     given for them, but count as no data. The turns take away what they can absorb of the errors of
     these numbers: three for tensors with nine numbers, nothing for axial ones. Of a doublet the axes
     of I are taken to be those of the crystal: strictly only the nuclear Zeeman term shows them.
@@ -800,6 +849,9 @@ class SpinTensors(_Hyperfine):
                                   for row in number])
             elif np.ndim(sigma[part]) == 0:
                 error[np.diag_indices(3)] *= math.sqrt(2)      # the same in all axes, see the class
+            else:
+                error[np.diag_indices(3)] *= _axial_factors(data[part], number,
+                                                             error.diagonal() * f)
             numbers.append(np.where(number < 0, -1, number + 9 * len(numbers))[pick].ravel())
             errors.append(error[pick].ravel())
             factors.append(np.full(len(y[-1]), f))
@@ -821,6 +873,18 @@ class SpinTensors(_Hyperfine):
                                   "errors are not the same on both sides, so xy and yx count as two "
                                   "numbers. If the paper means one, give both the same value and "
                                   "error.")
+        if "Q" in self.parts and np.ndim(sigma["Q"]):
+            d, e = data["Q"].diagonal(), np.broadcast_to(sigma["Q"], (3, 3)).diagonal()
+            for i, j, k in ((0, 1, 2), (0, 2, 1), (1, 2, 0)):
+                size = np.abs(d).max()
+                if (abs(d[i] - d[j]) <= 1e-9 * size < abs(d[i]) and e[i] == e[j]
+                        and _traceless(data["Q"], e * _UNITS[unit])
+                        and abs(e[k] - 2 * e[i]) > 0.05 * e[k]):
+                    z, x = "xyz"[k] * 2, "xyz"[i] * 2
+                    self.notes.append(
+                        f"{name}: Q is axial and without trace, so its diagonal is one number, "
+                        f"Q_{z} = -2 Q_{x}; but the error of Q_{z} ({e[k]:g}) is "
+                        f"not twice that of Q_{x} ({e[i]:g}). Give the errors of one number.")
         if self.site is not None and self.site.ndim == 3:
             raise ValueError(f"'{name}': one tensor belongs to one site: give one 3 x 3 matrix")
         spin = self.nucleus.isotope.I
@@ -844,15 +908,22 @@ class SpinTensors(_Hyperfine):
             n = 6 if part == "Q" else 9
             self.places[part], self.size = slice(self.size, self.size + n), self.size + n
         self.moment = data["M"]                                        # zero: not given
+        self.paper = data                                              # all of it, also not compared
         #: signs that intervals between levels leave open: (what is reversed, sign of each row)
         self.signs_open, self.choices = not tensors.signs_known, []
-        for reversed_ in ("", "gM", "AQ", "gMAQ") if "A" in self.parts else ("",):
+        reversals = ("", "gM", "AQ", "gMAQ")
+        if "A" not in self.parts:       # only beside A does the sign of Q, or of M in a doublet, show
+            reversals = [""] if tensors.signs_known else [
+                r for r in ("", "Q", "gM", "gMQ")
+                if ("Q" not in r or "Q" in self.parts)
+                and ("gM" not in r or self.doublet and "M" in self.parts)]
+        for reversed_ in reversals:
             words = [{"M": "g_n"}.get(p, p) for p in reversed_]
             sign = np.concatenate([np.full(6 if p == "Q" else 9, -1.0 if p in reversed_ else 1.0)
                                    for p in self.parts])
             if not any(np.array_equal(sign, s) for _, s in self.choices):
-                self.choices.append((", ".join(words[:-1]) + " and " + words[-1] if words else "",
-                                     sign))
+                self.choices.append((" and ".join([", ".join(words[:-1]), words[-1]][len(words) < 2:])
+                                     if words else "", sign))
         self._trace = {p: np.eye(3)[None] * (p == "Q") for p in self.parts}
 
     def first(self) -> np.ndarray:
@@ -955,10 +1026,27 @@ class SpinTensors(_Hyperfine):
 
     def _say_signs(self, tensors: dict, choice: str, chi2: float) -> None:
         """Which signs of a paper were reversed, or should be."""
-        note = warning = None
+        note = warning = of_g_n = of_q = None
         if choice:
             note = f": compared with {choice} reversed in the data."
-            if choice.startswith("g"):
+            wrong = self._not_the_paper(tensors)
+            if wrong == "AQ":
+                of_q = (
+                    " of the data is opposite, relative to A, to that of the crystal field: the "
+                    "levels of the data's own tensors are not those of this solution. Compare A "
+                    "too. That is in order only if the paper prints A or Q without its sign.")
+            elif wrong == "g g_n":
+                of_g_n = (
+                    " of the data is opposite, relative to g, to that of the crystal field. Levels "
+                    "at a field show it: the data's own tensors do not have the levels of this "
+                    "solution. That is in order only if the paper prints g without its sign, or "
+                    "g_n is from a table.")
+            elif wrong:
+                warning = (
+                    " of the data is opposite, relative to A, to that of the crystal field: the "
+                    "levels of the data's own tensors are not those of this solution. Compare A "
+                    "too. That is in order only if the paper prints g or A without signs.")
+            elif choice.startswith("g"):
                 if "M" in self.parts or np.sum(self.moment * tensors["M"]) < 0:
                     note += " No spectrum shows the difference."
                 elif not np.any(self.moment):
@@ -976,8 +1064,14 @@ class SpinTensors(_Hyperfine):
                          "turn their order upside down.")
                 if "Q" not in self.parts and self.nucleus._quadrupole():
                     note += " Q is not compared here; it goes with A."
+            elif "Q" in choice and not wrong:
+                note += " Intervals between levels do not show the sign of Q here"
+                note += (": it shows only beside A, which is not compared." if self.doublet else
+                         ": H and -H have the same intervals.")
         self._say("signs", note)
         self._say("the sign of g", warning)
+        self._say("the sign of g_n", of_g_n)
+        self._say("the sign of Q", of_q)
         note = None
         if not self.signs_open and len(self.choices) > 1 and chi2 > 25:
             _, k, low = self._turned(tensors, self.choices[1:])
@@ -989,13 +1083,43 @@ class SpinTensors(_Hyperfine):
                         "signs_known=False.")
         self._say("the sign of A", note)
 
+    def _not_the_paper(self, tensors: dict) -> str:
+        """For data without A: which signs of the g, A, Q and g_n of the paper keep them from having
+        the intervals of the calculated tensors: "AQ", "g g_n", "g A", or "" for none.
+        Only a rotation of S, g and g_n reversed together (a) and A and Q
+        reversed together (b) keep them. Where g and A are both flat, with axes tilted against each
+        other, no sign here is clear and a conflict is missed."""
+        paper = self.paper
+        if "A" in self.parts or paper["A"] is None or not np.any(paper["A"]):
+            return ""
+        a = {_handedness(paper["g"], tensors["g"]), _same_way(paper["M"], tensors["M"])} - {0}
+        b = {_handedness(paper["A"], tensors["A"])}
+        if "Q" in tensors and self.nucleus.gamma_inf is not None:       # else Q is not calculated well
+            q, p = (x - np.trace(x) / 3 * np.eye(3) for x in (paper["Q"], tensors["Q"]))
+            b.add(_same_way(q, p))
+        b -= {0}
+        both = _same_way(paper["g"] @ paper["A"].T, tensors["g"] @ tensors["A"].T)        # a b
+        if len(b) > 1:
+            return "AQ"
+        if len(a) > 1:
+            return "g g_n"
+        return "g A" if a and b and both and min(a) * min(b) != both else ""
+
     def reversal(self) -> tuple[float, float] | None:
-        """chi2 at the last evaluation with A and Q as printed and with both reversed; None if the
-        data or ``signs_known`` leave no choice."""
-        if not self.signs_open or "A" not in self.parts:
+        """chi2 at the last evaluation with A and Q (without A: Q of a doublet) as printed and with
+        them reversed; None if the data or ``signs_known`` leave no choice. The signs of a singlet
+        are open in any case. None too for Q reversed where the A of the paper, not compared, is
+        reversed as well: a paper that prints A > 0 does that level by level."""
+        key = next((p for p in "AQ" if p in self.parts), None)
+        if not self.signs_open or key is None or key == "Q" and not self.doublet:
             return None
-        return tuple(self._turned(self._seen, [c for c in self.choices if ("A" in c[0]) == reversed_])[2]
-                     for reversed_ in (False, True))
+        pairs = [[c for c in self.choices if (key in c[0]) == turned] for turned in (False, True)]
+        if not all(pairs):
+            return None
+        printed, turned = (self._turned(self._seen, c)[2] for c in pairs)
+        if key == "Q" and turned < printed and _handedness(self.paper["A"], self._seen["A"]) < 0:
+            return None
+        return printed, turned
 
     def curve(self, model, values) -> Curve:
         self._off_degeneracy(model)

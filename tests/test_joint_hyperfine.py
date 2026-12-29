@@ -2,6 +2,7 @@
 ``starkfield.hyperfine``, invariance under what no spectrum shows, derivatives against differences of
 the small effective matrix, and recovery of planted parameters."""
 import itertools
+import math
 import runpy
 from dataclasses import replace
 from pathlib import Path
@@ -987,3 +988,171 @@ def test_terms_of_rank_3_and_4_are_not_dropped_in_silence():
     assert "octupole and hexadecapole of the tensors are not compared" in notes
     plain = replace(t, octupole=None, hexadecapole=np.zeros(9))
     assert "not compared" not in " ".join(SpinTensors(plain, "167Er", {"g": 0.05, "A": 5.0}).notes)
+
+
+def test_the_sign_of_Q_is_open_without_A():
+    """Without A among the data, the intervals do not show the sign of Q; in a doublet they do not
+    show that of g_n either."""
+    h, field = Hamiltonian(Ion("Pr3+", basis="multiplet"), "D2"), CASES[-1][3]
+    pr = nucleus("141Pr")
+    truth = replace(spin_hamiltonian(h.solve(field), 0, "141Pr", **CONSTANTS), signs_known=False)
+    for paper, sigma in ((replace(truth, Q=-truth.Q), {"Q": 0.1}),
+                         (replace(truth, Q=-truth.Q), {"M": 0.5, "Q": 0.1}),
+                         (replace(truth, Q=-truth.Q, g_n=-truth.g_n), {"M": 0.5, "Q": 0.1})):
+        data = SpinTensors(paper, pr, sigma)
+        assert chi2(h, field, data) < 1e-12
+        assert any("compared with Q reversed" in n and "H and -H" in n for n in data.notes)
+        known = SpinTensors(replace(paper, signs_known=True), pr, sigma)
+        assert chi2(h, field, known) > 100 and not any("reversed" in n for n in known.notes)
+    h, er167 = er(), nucleus("167Er")
+    truth = replace(spin_hamiltonian(h.solve(ER), 0, "167Er", **CONSTANTS), signs_known=False)
+    sigma = {"g": 0.05, "M": 0.05, "Q": 0.1}
+    for paper, parts, words in (
+            (replace(truth, Q=-truth.Q), "gQ", "with Q reversed"),
+            (replace(truth, Q=-truth.Q), "Q", "with Q reversed"),
+            (replace(truth, g_n=-truth.g_n), "gM", "with g and g_n reversed"),
+            (replace(truth, g=-truth.g, g_n=-truth.g_n), "gM", "with g and g_n reversed"),
+            (replace(truth, Q=-truth.Q, g_n=-truth.g_n), "gMQ", "with g, g_n and Q reversed")):
+        data = SpinTensors(paper, er167, {p: sigma[p] for p in parts})
+        assert chi2(h, ER, data) < 1e-12
+        assert any(words in n for n in data.notes)
+        known = SpinTensors(replace(paper, signs_known=True), er167, {p: sigma[p] for p in parts})
+        assert not any("reversed" in n for n in known.notes)
+        if "g_n" not in words or not np.array_equal(paper.g, -truth.g):
+            assert chi2(h, ER, known) > 100
+
+
+def test_one_printed_number_of_an_axial_Q_costs_one():
+    """Qxx = Qyy = -Qzz/2 is one number: moved by its error it gives chi2 = 1 and counts as one
+    datum; a Q with a trace holds two independent numbers, the difference of which is seen."""
+    Q = np.diag([1.68e-3, 1.68e-3, -3.36e-3])                  # GHz
+    sigma = np.diag([0.02, 0.02, 0.04]) + 0.02 * (1 - np.eye(3))
+
+    def cost(tensor, errors, change):
+        data = SpinTensors(SpinHamiltonian.from_tensors(3.5, Q=tensor), nucleus("167Er"),
+                           {"Q": errors})
+        w = 1 / data.shape                                      # rows xx yy zz xy xz yz, in MHz
+        trace = w * np.r_[1, 1, 1, 0, 0, 0]
+        trace /= np.linalg.norm(trace)
+        r = w * np.r_[change, 0, 0, 0] * 1e-3
+        return float(np.sum((r - (r @ trace) * trace) ** 2)), data
+
+    chi, data = cost(Q, sigma, [-0.02, -0.02, 0.04])
+    assert chi == pytest.approx(1.0)
+    assert len(data.first()) - 1 == 1                           # one number besides the trace
+    noise = data.printed().T @ data.printed()
+    assert noise == pytest.approx(np.eye(data.printed().shape[1]))
+    assert data.shape[:3] == pytest.approx(math.sqrt(2) * np.r_[2e-5, 2e-5, 4e-5])
+    assert not any("twice" in n for n in data.notes)
+    _, odd = cost(Q, np.full((3, 3), 0.02), [0, 0, 0])
+    assert any("not twice that of Q_xx" in n for n in odd.notes)
+    # with a trace, xx = yy and zz are independent: var(zz - xx) is the sum of both
+    chi, _ = cost(np.diag([1e-3, 1e-3, 3e-3]), sigma, [0, 0, 0.04])
+    assert chi == pytest.approx(0.04**2 / (0.02**2 + 0.04**2))
+    # one number for Q stays the error of xy
+    assert cost(Q, 0.02, [0, 0, 0])[1].shape == pytest.approx(
+        2e-5 * np.r_[[math.sqrt(2)] * 3, [1] * 3])
+
+
+def test_a_reversal_that_the_A_of_the_paper_excludes_is_warned_of():
+    """Without A among the data g_n and Q are tried reversed alone; where the tensors hold an A, their
+    levels are then not those of the solution, unless g is reversed with g_n."""
+    for h, at, name in ((yb(), YB, "171Yb"), (yb(), YB, "173Yb"), (er(), ER, "167Er")):
+        truth = replace(spin_hamiltonian(h.solve(at), 0, name, **CONSTANTS), signs_known=False)
+
+        def notes(paper, sigma, h=h, at=at, name=name):
+            data = SpinTensors(paper, nucleus(name), sigma)
+            assert chi2(h, at, data) < 1e-12
+            return " ".join(data.notes)
+
+        said = notes(replace(truth, g_n=-truth.g_n), {"g": 0.02, "M": 0.05})
+        assert "the sign of g_n of the data is opposite" in said and "No spectrum" not in said
+        said = notes(replace(truth, g=-truth.g, g_n=-truth.g_n), {"g": 0.02, "M": 0.05})
+        assert "opposite" not in said and "No spectrum shows the difference" in said
+        # |g| and |A| of a paper that agree with the solution in what is compared
+        said = notes(replace(truth, A=np.abs(truth.A)), {"g": 0.02, "M": 0.05})
+        assert "reversed" not in said and "opposite" not in said
+        if truth.I >= 1:
+            said = notes(replace(truth, Q=-truth.Q), {"g": 0.02, "Q": 0.1})
+            assert "the sign of Q of the data is opposite" in said
+            # A and Q of a paper reversed together keep the intervals
+            said = notes(replace(truth, A=-truth.A, Q=-truth.Q), {"g": 0.02, "Q": 0.1})
+            assert "compared with Q reversed" in said and "opposite" not in said
+
+
+def test_opposite_signs_of_Q_without_A():
+    def said(h, at, sets):
+        problem = DataFit(h, sets, at).problem
+        problem.residual(np.array([at[n] for n in problem.ham_names]))
+        return opposite_signs(problem.data)
+
+    def tensors(h, at, name, level=0):
+        t = spin_hamiltonian(h.solve(at), level, name, **CONSTANTS)
+        return replace(t, signs_known=False)
+
+    h, sigma = yb(), {"g": 0.02, "Q": 0.1}
+    low, high = (tensors(h, YB, "173Yb", i) for i in (0, 1))
+    turned = replace(high, Q=-high.Q)
+    for second, expected in ((high, 0), (turned, 1)):
+        found = said(h, YB, [SpinTensors(low, nucleus("173Yb"), sigma, name="a"),
+                             SpinTensors(second, nucleus("173Yb"), sigma, level=1, name="b")])
+        assert len(found) == expected
+    assert "a fit with Q as printed, b with it reversed" in found[0]
+    # one paper split in two: g and A in one set, Q in the other
+    (one,) = said(h, YB, [SpinTensors(low, nucleus("173Yb"), {"g": 0.02, "A": 1.0}, name="a"),
+                          SpinTensors(replace(low, Q=-low.Q), nucleus("173Yb"), {"Q": 0.1},
+                                      name="b")])
+    assert "a fit with A and Q as printed, b with both reversed" in one
+    dy = Hamiltonian(Ion("Dy3+", basis="multiplet"), "D2d")
+    first, other = (tensors(dy, YB, name) for name in ("161Dy", "163Dy"))
+    for second, expected in ((other, 0), (replace(other, Q=-other.Q), 1)):
+        found = said(dy, YB, [SpinTensors(first, nucleus("161Dy"), sigma, name="a"),
+                              SpinTensors(second, nucleus("163Dy"), sigma, name="b")])
+        assert len(found) == expected
+    assert found[0].startswith("161Dy/163Dy: a fit with Q as printed")
+
+
+@pytest.mark.parametrize("Q", [(1.7, 1.7, -3.3), (0.3, 0.3, -0.7)])
+def test_a_rounded_Q_is_without_trace_within_its_errors(Q):
+    t = SpinHamiltonian.from_tensors(3.5, Q=1e-3 * np.diag(Q))
+    errors = np.diag([0.05, 0.05, 0.1]) + 0.02 * (1 - np.eye(3))
+    data = SpinTensors(t, nucleus("167Er"), {"Q": errors})
+    assert data.shape[:3] == pytest.approx(math.sqrt(2) * np.r_[5e-5, 5e-5, 1e-4])
+
+
+def test_the_warning_names_the_signs_that_disagree():
+    h, er167 = er(), nucleus("167Er")
+    truth = replace(spin_hamiltonian(h.solve(ER), 2, "167Er", **CONSTANTS), signs_known=False)
+    for paper, sigma, key in (
+            (replace(truth, A=-truth.A, Q=-truth.Q, g_n=-truth.g_n), {"g": 0.02, "Q": 0.1},
+             "g_n"),
+            (replace(truth, g=-truth.g, Q=-truth.Q, g_n=-truth.g_n), {"g": 0.02, "M": 0.05},
+             "Q")):
+        data = SpinTensors(paper, er167, sigma, level=2)
+        assert chi2(h, ER, data) < 1e-12
+        (said,) = [n for n in data.notes if "the sign of" in n]
+        assert f"the sign of {key} of the data is opposite" in said
+
+
+@pytest.mark.parametrize("ion, names, levels", [("Dy3+", ("161Dy", "163Dy"), (0, 0)),
+                                                ("Nd3+", ("143Nd", "143Nd"), (0, 1))])
+def test_a_paper_that_prints_A_positive_gets_no_warning_of_opposite_signs(ion, names, levels):
+    """A and Q of a level are reversed together where A would be negative; which levels and isotopes
+    that is differs, and one paper has one convention all the same."""
+    h = Hamiltonian(Ion(ion, basis="multiplet"), "D2d")
+    papers = []
+    for name, level in zip(names, levels):
+        t = replace(spin_hamiltonian(h.solve(YB), level, name, **CONSTANTS), signs_known=False)
+        sign = np.sign(np.linalg.det(t.A))
+        papers.append((name, level, replace(t, A=sign * t.A, Q=sign * t.Q)))
+    for split in (False, True):
+        sets = []
+        for i, (name, level, t) in enumerate(papers):
+            parts = ({"g": 0.02, "A": 1.0}, {"Q": 0.1}) if split else ({"g": 0.02, "Q": 0.1},)
+            sets += [SpinTensors(t, nucleus(name), p, level=level, name=f"set {i} {k}")
+                     for k, p in enumerate(parts)]
+        if split and names[0] == names[1]:      # sets with A of two levels warn by their A, as before
+            continue
+        problem = DataFit(h, sets, YB).problem
+        r = problem.residual(np.array([YB[n] for n in problem.ham_names]))
+        assert float(r @ r) < 1e-12 and opposite_signs(problem.data) == []

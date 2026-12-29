@@ -1362,3 +1362,15 @@ def test_fields_method_refuses_and_is_named_by_the_warning(caplog):
     with caplog.at_level(logging.WARNING, logger="starkfield"):
         field_swept_spectrum(flat, turning.fun, fields, (0, 1, 0), width_GHz=0.01)
     assert 'method="fields"' in caplog.text
+
+
+@pytest.mark.parametrize("keywords", [{}, {"powder": 4}, {"derivative": True}, {"T": 1.0}])
+def test_method_fields_at_zero_field_alone(keywords):
+    """No resonance is searched, so no field above zero is needed."""
+    system = SpinSystem.from_tensors(g=2 * np.eye(3), A=9.5 * np.eye(3), I=0.5)
+    both = dict(width_GHz=0.2, method="fields", **keywords)
+    alone = field_swept_spectrum(system, 9.5, [0.0], **both)
+    assert np.isfinite(alone).all()
+    assert alone == pytest.approx(field_swept_spectrum(system, 9.5, [0.0, 0.05], **both)[:1])
+    with pytest.raises(ValueError, match="field above zero"):
+        field_swept_spectrum(system, 9.5, [0.0], width_GHz=0.2)
