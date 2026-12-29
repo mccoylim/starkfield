@@ -601,6 +601,40 @@ printed, against 13.8).
   start. With the levels to 14 cm^-1 the fit ends where Z2 lies 0.36 cm^-1 above Z1 (42 measured);
   second order does not hold there, and that field is no result.
 
+## Hyperfine terms of rank 3 and 4 in CaWO4 (`tests/test_rank34.py`)
+
+Mair et al., arXiv:2611.38235v2, a preprint of one group. The values of Table II (rows "Eq. (8)") in
+the paper's Hamiltonian, with g from arXiv:2106.14974 (Er) and arXiv:2504.01592 (Yb), give:
+
+| | paper | starkfield |
+|---|---|---|
+| zero-field levels, largest difference from the column E_fit of Table S1, MHz: 167Er, 171Yb, 173Yb | - | 0.006, 0.018, 0.060 |
+| 167Er, splittings of the m_F = +-2 pairs, MHz | 0.86 and 0.55 | 0.86 and 0.55 |
+| clock transition, GHz | 3.0266 | 3.0266 |
+| its curvature, MHz/mT^2, m_F = -2 and +2 | 3.96 and 3.82 | 3.96 and 3.82 |
+| transition near 3.485 GHz: its curvature over that of the clock transition | 17 | 16.7 and 17.3 |
+
+- **One sign does show.** Without the hexadecapole the sign of alpha_31 changes no frequency, as the paper
+  says (p. 8). With it, the levels fix the sign of alpha_31 d_perp: with alpha_31 reversed alone, the pairs
+  split by 0.66 and 0.75 MHz. The caption of Table II, which calls the sign of alpha_31 indeterminate, holds
+  only if d_perp is reversed too.
+- **alpha_00.** The paper sets it to zero. At zero field A_par, P_par, A_perp and alpha_11 take up its
+  effect, so the fitted A_par and P_par hold the unknown alpha_00 too (15 and -1.9 MHz per MHz of it).
+- **Second order.** The terms that second order gives from the crystal field of Bernal (J. Chem. Phys.
+  55, 2538 (1971), as quoted in arXiv:cond-mat/0703364) are of the size of the fitted ones:
+  |alpha_31 + i beta_31| = 0.027 (fitted alpha_31 0.030) and |d_4| = 5.0e-4 MHz (fitted d_perp
+  4.6e-4). Table I of the paper (p. 5) puts upper bounds of about 1e-2 (rank 3) and 1e-5 MHz (rank 4)
+  on second order. Our rank 4 is 50 times its bound. A diagonalisation of all states, without
+  perturbation theory, gives the same pair splittings within 0.01 MHz, and a separate calculation with J
+  operators in 4I15/2 alone gives |d_4| = 3.0e-4 to 3.9e-4 MHz (3.2e-4 here with the same states).
+- **Why the bound fails.** The paper prints no formula for it. P_true^2 / gap = 8e-6 MHz would fit (our
+  reconstruction). But the P of the ground doublet is what remains after the parts of the 4f electrons and of
+  the lattice nearly cancel. The lattice part does not connect electronic levels, the 4f part does, with
+  elements up to 28 MHz.
+- **The field matters.** With the field of Gualtieri and de Lhery, which gives A_par of the other sign
+  than the paper reads, both sizes are 3 to 4 times larger. The fitted values are therefore not shown
+  to be those of nuclear moments, and second order from a known field is not yet a prediction of them.
+
 ## What the papers say about their own fits
 
 | Paper | Objective and weights | Data counted | rms | Where |
@@ -622,6 +656,7 @@ printed, against 13.8).
 | Calvo 1974 | A and B of dg/g = A sin^2(theta) + B fitted to the angular dependence; calculation by point charges, not fitted | 2 coefficients | none | Fig. 1, Eq. (2), Table I |
 | Scheie 2020 | reduced chi^2 of the neutron cuts; errors: the range of B20 over which chi^2 stays within one of its minimum, all else refitted | cuts at 1.8, 15 and 100 K | reduced chi^2 31.9, 29.8 (two models) | Appendices B and D |
 | Horvath 2019 | weighted chi^2, weights not printed; levels, spin Hamiltonians sampled at 0.05 T, and lines | 95 | 13.8 cm^-1, 51.2 MHz, 5.3 MHz (standard deviations) | arXiv:1809.01058v2, supplement, PDF pp. 8-9 |
+| Mair 2026 | global weighted least squares of the levels that follow from the zero-field frequencies; 171Yb solved exactly | count not printed | 167Er transitions: 0.47, 0.08 and 0.06 MHz (Eq. 1, with rank 3, with ranks 3 and 4) | arXiv:2611.38235v2, pp. 7-9 |
 
 ## Not done
 

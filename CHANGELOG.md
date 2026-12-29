@@ -10,7 +10,7 @@
 - `branching`: relative strengths of the optical lines between the hyperfine levels of two singlets. It warns by how much
   they can change when the signs of the tensors are not known; `match_branching` chooses the signs from a measured table
   and says when the table does not decide.
-- `starkfield.library`: 30 published parameter sets (Eu, Pr, Er and Yb in Y2SiO5, Er in CaWO4, Nd and Yb in YVO4, Pr in
+- `starkfield.library`: 33 published parameter sets (Eu, Pr, Er and Yb in Y2SiO5, Er and Yb in CaWO4, Nd and Yb in YVO4, Pr in
   Y3Al5O12 and La2(WO4)3) with the numbers as printed, source, conventions, status and notes. `search` finds them and
   `load` returns one. `Record.spin_hamiltonian`, `parameters`, `axis` and `crystal_axes` build the objects; a warning
   names every choice that the paper does not make.
@@ -25,6 +25,10 @@
 - Example 15 and four library records: the hyperfine tensors of 167Er:Y2SiO5 in arXiv:2206.09080 and the g tensors of
   arXiv:1809.01058 follow from their crystal fields in the papers' basis of two multiplets (`truncate=9000`), and not with
   all states.
+- Hyperfine terms of rank 3 and 4 in the nuclear spin: `SpinHamiltonian.octupole` and `.hexadecapole`, with
+  `tetragonal_octupole` and `tetragonal_hexadecapole` for the coefficients of a paper, and three records for 167Er, 171Yb and
+  173Yb in CaWO4. `spin_hamiltonian` returns them from second order. For a Kramers doublet or a singlet the levels of its
+  `system()` now agree with second order at zero field; they change by up to 1.5 MHz for 167Er:CaWO4.
 
 ## 1.3.0 - unreleased
 

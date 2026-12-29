@@ -165,7 +165,7 @@ def test_the_axes_of_the_effective_spin_do_not_count():
     assert 1 < reference < 50
     for _ in range(5):
         O = random_turn(rng)
-        turned = replace(off, g=off.g @ O, A=off.A @ O)
+        turned = replace(off, g=off.g @ O, A=off.A @ O, octupole=O.T @ off.octupole)
         assert turned.system().levels(FIELD) == pytest.approx(off.system().levels(FIELD), abs=1e-9)
         assert value(turned, both) == pytest.approx(reference, rel=1e-9)
         assert value(replace(off, g=-off.g @ O), {"g": 0.1}) == pytest.approx(
@@ -274,7 +274,8 @@ def test_a_paper_with_the_other_sign_of_A():
     """A and Q reversed together keep every interval, and the fit says what to do."""
     h = er()
     truth = spin_hamiltonian(h.solve(ER), 0, "167Er", **CONSTANTS)
-    paper = replace(truth, A=-truth.A, Q=-truth.Q, g_n=0 * truth.g_n)
+    paper = replace(truth, A=-truth.A, Q=-truth.Q, g_n=0 * truth.g_n, octupole=-truth.octupole,
+                    hexadecapole=-truth.hexadecapole)
     ours = replace(truth, g_n=0 * truth.g_n)
     assert np.diff(paper.system().levels(FIELD)) == pytest.approx(
         np.diff(ours.system().levels(FIELD))[::-1], abs=1e-9)
@@ -680,8 +681,10 @@ def test_signs_that_levels_do_not_show():
         e = t.system().levels(B)
         same = replace(t, g=-t.g, g_n=-t.g_n)
         assert same.system().levels(B) == pytest.approx(e, abs=1e-9)
-        assert replace(t, A=-t.A, Q=-t.Q).system().levels(B) == pytest.approx(-e[::-1], abs=1e-9)
-        assert replace(same, A=-t.A, Q=-t.Q).system().levels(B) == pytest.approx(-e[::-1], abs=1e-9)
+        flipped = replace(t, octupole=-t.octupole, hexadecapole=-t.hexadecapole)        # with A, Q
+        assert replace(flipped, A=-t.A, Q=-t.Q).system().levels(B) == pytest.approx(-e[::-1], abs=1e-9)
+        assert replace(flipped, g=-t.g, g_n=-t.g_n, A=-t.A, Q=-t.Q).system().levels(B) == pytest.approx(
+            -e[::-1], abs=1e-9)
         alone = replace(t, A=-t.A).system().levels(B)
         assert np.abs(np.diff(alone) - np.diff(e)[::-1]).max() > 1e-3                      # GHz
 
@@ -976,3 +979,11 @@ def test_horvath_at_the_printed_parameters():
     assert printed["Y1 g"] < 0.1                                    # the error of the measured g
     assert printed["lines"] == pytest.approx(28.3, abs=0.2)
     assert out["printed"]["lines"] == pytest.approx(62.9, abs=0.3)
+
+
+def test_terms_of_rank_3_and_4_are_not_dropped_in_silence():
+    t = spin_hamiltonian(er().solve(ER), 0, "167Er", **CONSTANTS)
+    notes = " ".join(SpinTensors(t, "167Er", {"g": 0.05, "A": 5.0}).notes)
+    assert "octupole and hexadecapole of the tensors are not compared" in notes
+    plain = replace(t, octupole=None, hexadecapole=np.zeros(9))
+    assert "not compared" not in " ".join(SpinTensors(plain, "167Er", {"g": 0.05, "A": 5.0}).notes)

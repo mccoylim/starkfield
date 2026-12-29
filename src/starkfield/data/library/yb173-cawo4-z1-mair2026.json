@@ -1,0 +1,55 @@
+{
+ "id": "yb173-cawo4-z1-mair2026",
+ "ion": "Yb3+",
+ "isotope": "173Yb",
+ "host": "CaWO4",
+ "site": "Ca",
+ "point_group": "S4",
+ "level": "Z1 (2F7/2)",
+ "kind": "spin_hamiltonian",
+ "values": {
+  "g_perp": {"value": 3.916, "error": null, "unit": "1"},
+  "g_par": {"value": 1.053, "error": null, "unit": "1"},
+  "A_perp": {"value": -849.65, "error": 0.06, "unit": "MHz"},
+  "A_par": {"value": -217.03, "error": 0.23, "unit": "MHz"},
+  "P_par": {"value": 13.99, "error": 0.05, "unit": "MHz"},
+  "delta_A2": {"value": 0.2, "error": 0.1, "unit": "MHz"},
+  "alpha_31": {"value": 0.016, "error": 0.031, "unit": "MHz"}
+ },
+ "error_kind": "from the covariance matrix of the weighted least-squares fit (p. 7); confidence level not stated",
+ "fixed": {
+  "g_perp": "not printed in this paper, which takes g from its Refs. 35 and 36: 3.916 as printed in arXiv:2504.01592, Table S5",
+  "g_par": "not printed in this paper: 1.053 as printed in arXiv:2504.01592, Table S5"
+ },
+ "convention": "H = mu_B B.g.S - mu_N g_n B.I + S.A.I + P_par (I_z^2 - I(I+1)/3) (Eq. 1, p. 3) + the alpha_31 part of the octupole of Eq. 3 (p. 4) + the strain term of Eq. 5 (delta_A2), S = 1/2, I = 5/2; g and A are diagonal with equal x and y entries.",
+ "angles": null,
+ "frame": "z is the c axis; x and y as in Eq. 5, along a and b. The zero-field frequencies do not show where x points in the ab plane.",
+ "temperature_K": 0.013,
+ "source": {
+  "doi": null,
+  "arxiv": "2611.38235",
+  "table": "Table II, rows This work, Eq. (8)",
+  "page": 10,
+  "version": "arXiv v2 (4 Dec 2026): a preprint of one group, not peer reviewed"
+ },
+ "status": "recomputed",
+ "check": "With delta_A2 added, the 12 zero-field levels follow from these numbers within 0.2 MHz of the column E_exp of Table S1 (p. 16), which is printed to 0.1 MHz and is from the measured frequencies.",
+ "notes": [
+  "A preprint of one group (Mair et al.), not peer reviewed.",
+  "The figures in parentheses of Table II are given here as errors.",
+  "alpha_31 = 16(31) x 10^-3 MHz as printed: the error is larger than the value, so these numbers do not show an octupole of 173Yb, although the text (p. 9) reports one.",
+  "alpha_00, alpha_11 and the hexadecapole are not given: they did not improve the fit (caption of Table II, p. 9).",
+  "The signs of A_perp, alpha_31 and delta_A2 are not determined (caption of Table II).",
+  "delta_A2 is from strain and depends on the sample (p. 10)."
+ ],
+ "second_reader": true,
+ "recipe": {
+  "g": ["g_perp", "g_perp", "g_par"],
+  "A": ["A_perp", "A_perp", "A_par"],
+  "P": "P_par",
+  "octupole": [null, null, "alpha_31"],
+  "leave_out": ["delta_A2"],
+  "g_n_note": "the paper takes g_n from the table of N. J. Stone (its Ref. 63) and does not print it",
+  "warning": "a preprint; g is from arXiv:2504.01592, not from the paper; the strain term delta_A2 = 0.2 MHz of this sample is not part of this Hamiltonian, so the m_F = +-1 pairs are degenerate; alpha_31 is smaller than its error"
+ }
+}

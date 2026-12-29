@@ -717,6 +717,21 @@ What a paper does not give is not filled in silently. A warning says which $g_n$
 
 \listing{library}
 
+\subsection{Terms of rank 3 and 4 in the nuclear spin}
+\label{sec:higherrank}
+
+At zero field, the hyperfine spectra of $^{167}$Er in CaWO$_4$ show two terms that Eq.~\eqref{eq:spinham} lacks~\cite{mair2026} (a preprint of one group),
+\begin{equation}
+ H_3=\sum_{a=x,y,z}\sum_q c_{aq}\,S_a\,O_{3q}(\mathbf I),\qquad H_4=\sum_q h_q\,O_{4q}(\mathbf I).
+\end{equation}
+$O_{kq}$ are the real Racah operators of the nuclear spin, in the order and with the phases of the crystal-field parameters, $q=0,1,1\mathrm i,\dots,k,k\mathrm i$ (conventions.md). \code{SpinHamiltonian} holds $c_{aq}$ as \code{octupole} ($3\times7$) and $h_q$ as \code{hexadecapole} (9 numbers), in GHz like $A$; papers print MHz or kHz. A term of rank $k$ needs $I\ge k/2$, and an electronic singlet has no $H_3$. For a fourfold axis, \code{tetragonal\_octupole} and \code{tetragonal\_hexadecapole} build the two arrays from $(\alpha_{00},\alpha_{11},\alpha_{31})$ and $(d_0,d_4)$ of that paper.
+
+\code{spin\_hamiltonian} fills both from the second-order hyperfine interaction through the other crystal-field levels. With them the tensors of a Kramers doublet or a singlet give the levels of second order at zero field exactly. For non-Kramers doublets and close pairs of singlets, terms such as $S_xI_aI_b$ are still missing. They can be large (28\,MHz for a pair of $^{165}$Ho levels, and more for a doublet), and \code{residual} gives their size. At a field, terms linear in $B$ and quadratic in $\mathbf I$ are missing for every ion: 0.1 to 0.6\,MHz (rms) at 10\,mT and 1 to 9\,MHz at 0.1\,T for $^{167}$Er in CaWO$_4$, more than the two terms bring. Use \code{hyperfine\_levels} there. These are the second-order values only: a part of first order in the nuclear octupole and hexadecapole moments is not calculated. So compare them with measured values with care.
+
+\listing{higherrank}
+
+The first two lines use the printed values: without the two terms the pairs are degenerate. The record leaves out the strain term of the paper, which depends on the sample.
+
 \subsection{Optical lines between hyperfine levels}
 \label{sec:hflines}
 
@@ -1071,6 +1086,7 @@ quoted value. This is no claim that they were read. Remarks say where a value wa
 \bibitem{lovesey1984} S. W. Lovesey, \emph{Theory of Neutron Scattering from Condensed Matter}, Vol. 2 (Clarendon Press, Oxford, 1984).
 \bibitem{lv2025} * Y.-C. Lv, Y.-J. Zhu, Z.-Q. Zhou, C.-F. Li and G.-C. Guo, arXiv:2511.12537v2 (2025). Preprint.
 \bibitem{ma2018} * Y. Ma et al., J. Lumin. 202, 32 (2018). Values from the preprint arXiv:1711.01814v2.
+\bibitem{mair2026} * G. W. Mair et al., arXiv:2611.38235v2 (2026). A preprint.
 \bibitem{matmon2016} * G. Matmon et al., Phys. Rev. B 94, 205132 (2016). \doi{10.1103/PhysRevB.94.205132}
 \bibitem{moull2024} * M. D. Moull et al., arXiv:2409.15622v2 (2024). \doi{10.48550/arXiv.2409.15622}. Preprint.
 \bibitem{newman1989} D. J. Newman and B. Ng, Rep. Prog. Phys. 52, 699 (1989). \doi{10.1088/0034-4885/52/6/002}

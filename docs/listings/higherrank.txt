@@ -1,0 +1,4 @@
+with    ranks 3 and 4: two pairs split by 0.86 and 0.55 MHz
+without ranks 3 and 4: two pairs split by 0.00 and 0.00 MHz
+tensors against second order at 0 mT: 0.0000 MHz
+tensors against second order at 1 mT: 0.0167 MHz

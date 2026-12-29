@@ -84,8 +84,9 @@ def test_record_is_complete(name):
 
 
 def test_search():
-    assert library.search() == IDS and len(IDS) == 30
-    assert library.search(host="CaWO4") == ["er167-cawo4-z1-marsh2026"]
+    assert library.search() == IDS and len(IDS) == 33
+    assert library.search(host="CaWO4") == ["er167-cawo4-z1-mair2026", "er167-cawo4-z1-marsh2026",
+                                           "yb171-cawo4-z1-mair2026", "yb173-cawo4-z1-mair2026"]
     assert library.search(ion="Er3+", host="Y2SiO5", kind="crystal_field") == [
         "er-y2sio5-1-cf-horvath2018", "er-y2sio5-1-cf-jobbitt2022", "er-y2sio5-2-cf-jobbitt2022"]
     with pytest.raises(ValueError, match="crystal_field"):
@@ -94,7 +95,7 @@ def test_search():
 
 def test_search_reads_what_is_meant():
     erbium = library.search(ion="Er3+")
-    assert len(erbium) == 12
+    assert len(erbium) == 13
     assert library.search(ion="Er") == library.search(ion=" er3+ ") == erbium
     assert library.search(ion="167Er") == erbium             # the records of no isotope too
     assert library.search(ion="166er") == ["er-y2sio5-1-cf-jobbitt2022",
@@ -200,8 +201,11 @@ def test_recipe_names_printed_values(name):
     parts = [recipe[key] for key in ("g", "A", "Q", "M") if key in recipe]
     used = set().union(*map(named, parts), *map(named, recipe.get("axes", {}).values()))
     used |= {recipe["g_n"]} if "g_n" in recipe else set()
+    used |= {recipe["P"]} if "P" in recipe else set()
+    used |= {n for key in ("octupole", "hexadecapole") for n in recipe.get(key, ()) if n}
     assert used <= set(record.values)
     unused = {"alpha", "beta", "gamma"} if name == PR else set()   # R not defined
+    unused |= set(recipe.get("leave_out", ()))
     assert set(record.values) - used == unused
 
 

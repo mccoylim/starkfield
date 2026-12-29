@@ -47,8 +47,12 @@ log = logging.getLogger(__name__)
 KINDS = ("crystal_field", "spin_hamiltonian")
 _TO_GHZ = {"GHz": 1.0, "MHz": 1e-3, "MHz/T": 1e-3, "kHz/G": 1e-2, "1": 1.0}    # kHz/G = 0.01 GHz/T
 _UNITS = {"g": ("1",), "A": ("MHz", "GHz"), "Q": ("MHz",), "M": ("MHz/T", "kHz/G")}   # of a tensor
+#: names of the coefficients for the helpers of rank 3 and 4 (null: not given, taken as zero)
+_HIGHER = {"octupole": (hyperfine.tetragonal_octupole, 3),
+           "hexadecapole": (hyperfine.tetragonal_hexadecapole, 2)}
 _AXES = ("axes", "no_axes", "axis_warnings", "warning")                # keys of every recipe
-_KEYS = {"spin_hamiltonian": (*_UNITS, "convention", "passive", "g_n", "g_n_note", *_AXES),
+_KEYS = {"spin_hamiltonian": (*_UNITS, "P", *_HIGHER, "leave_out", "convention", "passive", "g_n",
+                              "g_n_note", *_AXES),
          "crystal_field": ("rename", "ratios", "leave_out", *_AXES)}
 
 
@@ -125,6 +129,11 @@ class Record:
     def spin_hamiltonian(self, g_n: float | None = None) -> hyperfine.SpinHamiltonian:
         """The tensors of the record in GHz and GHz/T, in the axes of ``frame``, by ``recipe``.
 
+        In ``recipe``, ``P`` names the value of P (I_z^2 - I(I+1)/3), ``octupole`` and
+        ``hexadecapole`` the coefficients of :func:`~starkfield.hyperfine.tetragonal_octupole` and
+        :func:`~starkfield.hyperfine.tetragonal_hexadecapole`, and ``leave_out`` the values that
+        are not part of the Hamiltonian (a strain term of one sample).
+
         ``g_n`` is the nuclear g factor, for a record whose paper prints no M. By default it is the
         value that the paper prints (``recipe["g_n"]`` names it), else that of
         :func:`starkfield.hyperfine.isotope`, also where the paper neglects the term.
@@ -135,6 +144,12 @@ class Record:
         nucleus = hyperfine.isotope(self.isotope) if self.isotope else None
         spin = nucleus.I if nucleus else 0
         tensors = {name: self._tensor(self.recipe[name]) for name in _UNITS if name in self.recipe}
+        if "P" in self.recipe:
+            tensors["Q"] = self._ghz(self.recipe["P"]) * np.diag([-1.0, -1.0, 2.0]) / 3
+        for part, (build, _) in _HIGHER.items():
+            if part in self.recipe:
+                tensors[part] = build(*(0.0 if n is None else self._ghz(n)
+                                        for n in self.recipe[part]))
         choices = []
         if g_n is not None and ("M" in tensors or not spin):
             raise ValueError(f"{self.id} takes no g_n: its printed H has no nuclear term that "
@@ -147,6 +162,8 @@ class Record:
                        "not from the paper"]
             if "g_n_note" in self.recipe:
                 choices.append(self.recipe["g_n_note"])
+        if "leave_out" in self.recipe:
+            choices.append(f"left out: {', '.join(self.recipe['leave_out'])}")
         self._warn(choices)
         return hyperfine.SpinHamiltonian.from_tensors(spin, g_n=g_n, **tensors)
 
@@ -268,6 +285,19 @@ class Record:
             read(used, "the crystal field", [len(used)], ("cm^-1",))
         elif not any(name in recipe for name in _UNITS):
             fail("gives no tensor (g, A, Q or M)")
+        elif "leave_out" in recipe:
+            read(list(recipe["leave_out"]), "leave_out", range(len(self.values) + 1), ())
+        if "P" in recipe:
+            if not isinstance(recipe["P"], str) or "Q" in recipe:
+                fail(f"needs the name of a value for P, and no Q beside it, not {recipe['P']!r}")
+            read([recipe["P"]], "P", (1,), ("MHz",))
+        for part, (_, count) in _HIGHER.items():
+            if part in recipe:
+                names = recipe[part]
+                if not isinstance(names, list) or len(names) != count:
+                    fail(f"needs {count} names (or null) for {part}, not {names!r}")
+                given = [n for n in names if n is not None]
+                read(given, part, range(1, count + 1), ("MHz",))
         for tensor in (name for name in _UNITS if name in recipe):
             part = recipe[tensor]
             if not isinstance(part, dict):

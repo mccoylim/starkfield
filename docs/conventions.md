@@ -183,6 +183,18 @@ g_J of 2F7/2: 1.1432
 - `g_n = mu/I` has the sign of the nuclear moment, and the nuclear Zeeman term has a minus sign.
 - `A` changes sign with the nuclear moment: 171Yb and 173Yb show both cases. `Q` is symmetric and traceless.
 
+Terms of rank 3 and 4 in `I` (`octupole`, `hexadecapole` of `SpinHamiltonian`, GHz like `A`; zero when `None`):
+
+    H_3 = sum_aq octupole[a, q] S_a O_3q(I),    H_4 = sum_q hexadecapole[q] O_4q(I)
+
+| Item | Convention |
+|---|---|
+| `O_kq` | `O_k0 = C_k0`, `O_kq = C_kq + (-1)^q C_k,-q`, `O_kqi = i (C_kq - (-1)^q C_k,-q)`, `C_kq` the Racah tensor of `I` with `C_kk = (-1)^k sqrt((2k)!)/(2^k k!) I+^k` |
+| Order | `0, 1, 1i, ..., k, ki`: the order and phases of `B{k}{q}`, `B{k}{q}i` of the crystal field |
+| `octupole[a, q]` | `a` = x, y, z of `S`; 3 x 7; needs `I >= 3/2` and a doublet |
+| `hexadecapole[q]` | 9 numbers; needs `I >= 2` |
+| `rotated(R)` | turns both with the ion; `S` keeps its axes |
+
 ```python
 from starkfield.hyperfine import isotope, spin_hamiltonian
 
@@ -243,7 +255,7 @@ that no rotation, sign or unit is written by hand. A warning names every choice 
 
 | Call | Result |
 |---|---|
-| `spin_hamiltonian(g_n=None)` | `SpinHamiltonian`, GHz and GHz/T, axes of `record.frame`; `g_n`: the printed value, else from `isotope` (also where the paper neglects the term); none where the paper prints M |
+| `spin_hamiltonian(g_n=None)` | `SpinHamiltonian`, GHz and GHz/T, axes of `record.frame`; `g_n`: the printed value, else from `isotope` (also where the paper neglects the term); none where the paper prints M; `octupole` and `hexadecapole` where the paper fits them |
 | `parameters()` | dict in cm^-1 for `Hamiltonian(Ion(record.ion), record.point_group).solve`; M2, M4, P4, P6 from the LaF3 ratios |
 | `axis("C2")`, `axis("D1")`, `axis("D2")` | unit vector in the frame of what is built; only what the paper prints |
 | `crystal_axes()` | rotation with rows D1, D2, b (the nearest rotation of the printed directions): `spin_hamiltonian().rotated(crystal_axes())` |
@@ -252,6 +264,7 @@ that no rotation, sign or unit is written by hand. A warning names every choice 
 - The D1, D2, C2 of arXiv:1711.01814 are orthogonal only to 5e-5, which `rotated` refuses. `crystal_axes()` takes
   the nearest rotation and the log says how far off the printed ones are.
 - A recipe is checked when it is used: a wrong name, key or unit raises a `ValueError` with the id of the record.
+- The records `*-cawo4-z1-mair2026` leave out the strain term of their paper, which depends on the sample (a warning says so).
 - A praseodymium record with undefined Euler angles is built in its principal axes and has no `axis`.
 - A crystal-field record of Er3+:Y2SiO5 gives g tensors with xz and yz opposite to the tables of its paper; multiply
   the odd-q parameters by -1 for their orientation.
@@ -266,7 +279,7 @@ that no rotation, sign or unit is written by hand. A warning names every choice 
 | Units | frequencies and errors in MHz unless `unit` says otherwise; `B` in tesla, in the axes of the crystal field |
 | `site` | rotation `R`, `r -> R r`, from the ion of the crystal field to the one measured, as `rotated(R)`; the field that ion feels is `R^T B` |
 | Tensors | first index of `g` the field, of `A` the nuclear spin; compared after the best rotation of `S`, which takes 3 of the 18 numbers of `g` and `A`. Only distinct numbers are data: a symmetric tensor holds 6, an axial one 2, zeros set by the form or the site symmetry none |
-| Signs of a paper | `g`, `g_n` reversed together keep all levels; `A`, `Q` reversed together keep all intervals and reverse their order. With `signs_known=False` (default of `from_tensors`) the best of these four is compared and noted, with `True` the signs count. Without `A`, `det g` does not count. `g` reversed against a `g_n` of the sign of the nucleus changes the levels at a field (a warning says so) |
+| Signs of a paper | `g`, `g_n` reversed together keep all levels; `A`, `Q` reversed together keep all intervals and reverse their order (exactly only if `octupole` and `hexadecapole` are reversed too; the fit does not compare these two). With `signs_known=False` (default of `from_tensors`) the best of these four is compared and noted, with `True` the signs count. Without `A`, `det g` does not count. `g` reversed against a `g_n` of the sign of the nucleus changes the levels at a field (a warning says so) |
 | Error of `Q` | one number is that of xy, xz and yz; the diagonal has sqrt(2) times it; the trace is not compared |
 | Error of `g`, `A` | of the printed number; one that stands at n places of the tensor (xy = yx, or xx = yy of an axial one) gets sqrt(n) times it at each, so that it counts once |
 | Sign of `A` | follows from the nuclear moment. For the lines of a paper with `A > 0` and a negative moment (167Er), state n of the paper, counted from 0, is `2(2I + 1) - 1 - n` |

@@ -807,6 +807,11 @@ class SpinTensors(_Hyperfine):
                          per_data=np.concatenate(factors))
         self.rows, self.number = np.arange(len(self.y)), np.concatenate(numbers)
         self._start(nucleus, level, site)
+        higher = [n for n in ("octupole", "hexadecapole")
+                  if getattr(tensors, n) is not None and np.any(getattr(tensors, n))]
+        if higher:
+            self.notes.append(f"{name}: {' and '.join(higher)} of the tensors are not compared; to "
+                              "use them, give the frequencies as hyperfine lines")
         for part in (p for p in self.parts if p != "Q"):
             t, error = data[part], np.array(np.broadcast_to(sigma[part], (3, 3)), float)
             off, size = np.abs(t - t.T).max(), np.abs(t).max()

@@ -123,6 +123,9 @@ nuclear Zeeman, lattice and open-shell quadrupole), `spin_hamiltonian` (g, A, Q,
 `SpinSystem` (levels and field derivatives of transitions), `find_zefoz`. Energies in GHz.
 Published tensors: principal values with Euler angles, subsite image, the 8 sign solutions of a singlet, branching ratios
 between two singlets and the choice of the solution from a measured table.
+Ranks 3 and 4 in I (`SpinHamiltonian.octupole`, `.hexadecapole`): GHz, real Racah operators in the order and phases of
+`B{k}{q}`, `B{k}{q}i`. No general framework for any rank. An octupole only for a doublet. Code that rebuilds a SpinHamiltonian
+from g, A and Q carries both or says that it drops them.
 
 `hyperfine_lines.py` : `HyperfineLines` (two crystal-field levels, or two published spin Hamiltonians) and `LinesAtField`. A model
 space of whole J multiplets and every level within 500 cm^-1; levels outside in second order in the energies and first order in
