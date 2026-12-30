@@ -88,6 +88,7 @@ def test_versions_agree():
     assert project_value("version") == version
     assert re.search(rf"^version: {re.escape(version)}$", citation, re.M)
     assert re.search(rf"^## {re.escape(version)}\b", changelog, re.M)
+    assert f"*starkfield* {version} (" in README                 # the citation asked for
 
 
 def test_citation_file():

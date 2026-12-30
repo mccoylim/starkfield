@@ -5,6 +5,9 @@ starkfield computes the crystal-field levels, spectra and magnetic properties of
 measured data and reports their uncertainties and correlations. For level fits with a few
 parameters it can also bound chi-square from below, which shows whether a fit is the global minimum.
 
+**If you use starkfield in research, please cite it** in the paper, thesis, talk or data set: M. Lim,
+*starkfield* 1.4.0 (2026), https://github.com/mccoylim/starkfield (BibTeX: "Cite this repository" there).
+
 ## Install
 
 It needs Python 3.10, numpy 2.0 and scipy 1.15, or later ones:
@@ -141,8 +144,6 @@ tests.
 
 ## Licence and citation
 
-Copyright (C) 2026 McCoy Lim.
-
-starkfield is distributed under the GNU General Public License, version 3 only (`LICENSE`). Code
-and tables from other projects are listed in `THIRD_PARTY_NOTICES.md`. To cite the software, use
-`CITATION.cff`; cite also the sources of the data and parameter sets that you use.
+Copyright (C) 2026 McCoy Lim. GNU General Public License, version 3 only (`LICENSE`); code and
+tables from other projects are listed in `THIRD_PARTY_NOTICES.md`. `CITATION.cff` has the citation
+for reference managers. Cite also the sources of the data and parameter sets that you use.
