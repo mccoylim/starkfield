@@ -173,8 +173,9 @@ def read_quantum_design(path: str | Path) -> list[Table]:
 # ---------------------------------------------------------------- Bruker EPR
 
 def _sibling(path: Path, ending: str) -> Path:
-    """The file of the same name with another extension, in either case."""
-    for suffix in (ending.upper(), ending.lower()):
+    """The file of the same name with another extension, in either case; that of ``path`` first."""
+    cases = (str.lower, str.upper) if path.suffix.islower() else (str.upper, str.lower)
+    for suffix in (case(ending) for case in cases):
         if (other := path.with_suffix(suffix)).is_file():
             return other
     raise ValueError(f"{path.name}: the file {path.stem}{ending.upper()} that belongs to it is "

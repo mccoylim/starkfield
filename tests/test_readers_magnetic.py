@@ -158,6 +158,16 @@ def test_missing_partner(tmp_path):
         read(tmp_path / "b.par")
 
 
+def test_partner_in_the_case_of_the_given_file(tmp_path):
+    """Where a.spc and a.SPC are two files, a.par belongs to the first."""
+    (tmp_path / "a.SPC").write_bytes(b"other")
+    for ending in (".par", ".spc"):
+        (tmp_path / f"a{ending}").write_bytes((DATA / f"winepr_cw{ending}").read_bytes())
+    for ending in (".par", ".spc"):
+        np.testing.assert_array_equal(read(tmp_path / f"a{ending}")["Intensity"],
+                                      read(DATA / f"winepr_cw{ending}")["Intensity"])
+
+
 def test_esp_machine_integers(tmp_path):
     """No key "DOS": big-endian 4-byte integers; JSS bit 4: real and imaginary part in turn."""
     (tmp_path / "a.par").write_bytes(b"JSS 16\rANZ 6\rGST 3000\rGSI 10\rMF 9.5\rTE 4.2\r")
