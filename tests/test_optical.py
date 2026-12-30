@@ -690,3 +690,16 @@ def test_the_setting_warning_names_both_symbols(caplog, group, names):
     assert all(f'"{name}"' in said for name in names)
     for name in names:
         assert not settings_said(caplog, lambda: intensity_basis(name))
+
+
+def test_spectra_refuse_options_of_a_finished_line_list():
+    """n and the other options belong to lines(); with a LineList they were ignored."""
+    params = {**free_ion("Yb3+"), "B20": -380, "B40": 1230, "B44": -1110, "B60": -310, "B64": 20}
+    light = Transitions(Hamiltonian(Ion("Yb3+"), "D2d").solve(params), A={"A232i": 1e-11},
+                        group="D2d")
+    x = np.linspace(9500, 11500, 50)
+    for kind, spectrum in (("absorption", absorption_spectrum), ("emission", emission_spectrum)):
+        assert spectrum(light, x, 10.0, 20.0, n=1.8) == pytest.approx(
+            spectrum(light.lines(kind, n=1.8), x, 10.0, 20.0))
+        with pytest.raises(ValueError, match="n: these options"):
+            spectrum(light.lines(kind), x, 10.0, 20.0, n=1.8)

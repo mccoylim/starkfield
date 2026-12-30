@@ -105,6 +105,7 @@ def kinds() -> dict[str, type]:
             return dict(_KINDS)
         _loading = True
         try:
+            from . import hyperfine_sets  # noqa: F401  (registers its kinds)
             for entry in metadata.entry_points(group="starkfield.datasets"):
                 try:
                     entry.load()
@@ -154,6 +155,7 @@ class DataSet:
     #: of the last evaluation, and the ones to keep instead of choosing anew (None: choose). A
     #: result holds them for the derivatives of its test for a minimum.
     last = held = None
+    beyond = False                  # give numbers also where the model does not hold (error tests)
 
     def __init__(self, name: str, y, sigma=None, *, per_data=1.0, axis=None, series=None,
                  scale: bool = False, priors=None):

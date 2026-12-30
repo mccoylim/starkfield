@@ -1,0 +1,63 @@
+{
+ "id": "yb171-y2sio5-1-y1-tiranov2018",
+ "ion": "Yb3+",
+ "isotope": "171Yb",
+ "host": "Y2SiO5",
+ "site": "I",
+ "point_group": "C1",
+ "level": "2F5/2(0)",
+ "kind": "spin_hamiltonian",
+ "values": {
+  "g_xx": {"value": 3.242, "error": null, "unit": "1"},
+  "g_yy": {"value": 0.934, "error": null, "unit": "1"},
+  "g_zz": {"value": 1.023, "error": null, "unit": "1"},
+  "g_xy": {"value": -0.566, "error": null, "unit": "1"},
+  "g_xz": {"value": 0.249, "error": null, "unit": "1"},
+  "g_yz": {"value": -0.033, "error": null, "unit": "1"},
+  "A_xx": {"value": 6.715, "error": null, "unit": "GHz"},
+  "A_yy": {"value": 2.233, "error": null, "unit": "GHz"},
+  "A_zz": {"value": 1.513, "error": null, "unit": "GHz"},
+  "A_xy": {"value": -1.413, "error": null, "unit": "GHz"},
+  "A_xz": {"value": 0.499, "error": null, "unit": "GHz"},
+  "A_yz": {"value": -0.143, "error": null, "unit": "GHz"},
+  "g_n": {"value": 0.987, "error": null, "unit": "1"}
+ },
+ "error_kind": null,
+ "fixed": {
+  "g_xx": "second hand: the g tensors are taken from the paper's ref. [33] (p. 2, 7, 11)",
+  "g_yy": "second hand: ref. [33]",
+  "g_zz": "second hand: ref. [33]",
+  "g_xy": "second hand: ref. [33]",
+  "g_xz": "second hand: ref. [33]",
+  "g_yz": "second hand: ref. [33]",
+  "g_n": "not fitted: the value that the paper prints (p. 2)"
+ },
+ "convention": "H = I.A.S + mu_B B.g.S - mu_n B.g_n.I (Eq. 1, p. 2), S = I = 1/2, g_n = 0.987 isotropic. A = R diag(A1, A2, A3) R^T with R = Rz(alpha) Rx(beta) Rz(gamma), zxz, active matrices (Eqs. A1-A4, p. 11); g likewise.",
+ "angles": "The record takes the matrices of the appendix; Table I (p. 7) gives principal values and zxz Euler angles of the same tensors.",
+ "frame": "(D1, D2, b) (p. 11): x = D1, y = D2, z = b.",
+ "temperature_K": 3,
+ "source": {
+  "doi": "10.1103/PhysRevB.98.195110",
+  "arxiv": "1712.08616",
+  "table": "the matrices of Appendix A (the second, gII(e), on p. 12)",
+  "page": 11,
+  "version": "arXiv v2 (8 Nov 2018); the DOI is from the arXiv listing, the journal version was not opened"
+ },
+ "status": "transcribed",
+ "check": "The zero-field intervals 1.645, 2.673 and 0.180 GHz agree with 1.64, 2.67 and 0.18 GHz of Fig. 1 to 0.005 GHz. In a field along D1 levels 2 and 3 come closest at 73 mT; the paper sees the lines bend at 'around 80 mT' (p. 7), in the spectra that its fit of A used.",
+ "notes": [
+  "The other magnetic subsite is a turn by 180 degrees about b (Eqs. A5, A6).",
+  "The relative signs of the principal values of A follow from the order of the levels; reversing two of them together keeps that order (p. 7). The signs of g are not measured.",
+  "The orientation of D1 and D2 may be off by up to 10 degrees (p. 11).",
+  "The paper prints no uncertainties.",
+  "Table I prints A = (1.44, 1.82, 7.20) GHz; the printed matrix has the principal values 1.465, 1.825 and 7.171 GHz (computed), and only the matrix gives the intervals of Fig. 1. The matrix is taken.",
+  "The two smaller principal axes of A and g are exchanged: the axis of the smallest A (1.47 GHz) lies 83 degrees from that of the smallest g (0.80), and near that of the middle one (1.00); A (1.82) likewise (computed). In the other three states the axes of A and g agree within 12 degrees."
+ ],
+ "second_reader": true,
+ "recipe": {
+  "g": ["g_xx", "g_yy", "g_zz", "g_xy", "g_xz", "g_yz"],
+  "A": ["A_xx", "A_yy", "A_zz", "A_xy", "A_xz", "A_yz"],
+  "g_n": "g_n",
+  "axes": {"D1": {"vector": [1, 0, 0]}, "D2": {"vector": [0, 1, 0]}, "C2": {"vector": [0, 0, 1]}}
+ }
+}

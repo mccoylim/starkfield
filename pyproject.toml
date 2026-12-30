@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "starkfield"
-version = "1.3.0"
+version = "1.4.0"
 description = "Crystal-field levels, spectra and fits for open-shell (4f, 5f, 3d, 4d, 5d) ions"
 readme = "README.md"
 requires-python = ">=3.10"

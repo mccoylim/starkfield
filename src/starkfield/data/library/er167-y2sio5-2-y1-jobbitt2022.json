@@ -1,0 +1,59 @@
+{
+ "id": "er167-y2sio5-2-y1-jobbitt2022",
+ "ion": "Er3+",
+ "isotope": "167Er",
+ "host": "Y2SiO5",
+ "site": "2",
+ "point_group": "C1",
+ "level": "4I13/2 Y1",
+ "kind": "spin_hamiltonian",
+ "values": {
+  "g_xx": {"value": 11.58, "error": null, "unit": "1"},
+  "g_yy": {"value": 0.31, "error": null, "unit": "1"},
+  "g_zz": {"value": 2.13, "error": null, "unit": "1"},
+  "g_xy": {"value": -0.69, "error": null, "unit": "1"},
+  "g_xz": {"value": 4.44, "error": null, "unit": "1"},
+  "g_yz": {"value": -0.26, "error": null, "unit": "1"},
+  "A_xx": {"value": 1504.47, "error": null, "unit": "MHz"},
+  "A_yy": {"value": 40.73, "error": null, "unit": "MHz"},
+  "A_zz": {"value": 276.53, "error": null, "unit": "MHz"},
+  "A_xy": {"value": -90.45, "error": null, "unit": "MHz"},
+  "A_xz": {"value": 577.51, "error": null, "unit": "MHz"},
+  "A_yz": {"value": -34.26, "error": null, "unit": "MHz"},
+  "Q_xx": {"value": -4.16, "error": null, "unit": "MHz"},
+  "Q_yy": {"value": 3.03, "error": null, "unit": "MHz"},
+  "Q_zz": {"value": 1.13, "error": null, "unit": "MHz"},
+  "Q_xy": {"value": 0.44, "error": null, "unit": "MHz"},
+  "Q_xz": {"value": -2.73, "error": null, "unit": "MHz"},
+  "Q_yz": {"value": -0.42, "error": null, "unit": "MHz"}
+ },
+ "error_kind": null,
+ "fixed": {},
+ "convention": "H = mu_B B.g.S + I.A.S + I.Q.I - mu_n g_n B.I (Eq. 3, p. 5), S = 1/2, I = 7/2. Six components of each tensor are printed, so each is read as symmetric.",
+ "angles": null,
+ "frame": "That of the paper's crystal-field parameters: z is the crystallographic b axis ('our z axis', p. 9); field directions are listed with the axes [D1 D2 b] (p. 5). The paper does not say in words that x = D1 and y = D2.",
+ "temperature_K": null,
+ "source": {
+  "doi": "10.1103/PhysRevB.104.155121",
+  "arxiv": "2206.09080",
+  "table": "Table V, rows 'This study'",
+  "page": 9,
+  "version": "arXiv v1 (18 Jun 2022); the DOI is from the arXiv listing, the journal version was not opened"
+ },
+ "status": "recomputed",
+ "check": "Recomputed from the paper's crystal-field parameters (er-y2sio5-2-cf-jobbitt2022) in the states of 4I15/2 and 4I13/2 alone, the basis of the paper (p. 5; truncate=9000), after a pi rotation about z: g g^T to 0.07 % of its largest element, A g^T to 0.15 % and Q to 0.04 MHz. No number was fitted to these tensors: a_l is positive as printed, and the constants come from the 13 calculated lines of arXiv:1809.01058 (r3 = 1920.2 a_l and r3 (1 - R_Q) = 54.08 a_Q in a0^-3 and cm^-1, kappa = -0.212, gamma_inf = 1). With all states the tensors do not follow so well: g g^T agrees with this g to 2 % of its largest element, and A g^T with starkfield's hyperfine estimate to 2 % after one common negative factor; all six Q have the signs of its open-shell estimate.",
+ "notes": [
+  "Calculated from the paper's crystal-field fit: not a measured tensor.",
+  "g g^T computed with starkfield from the paper's crystal-field parameters has xz and yz of the opposite sign to this g (a turn by 180 degrees about z). Either the tensor is that of the other subsite, or the authors' operators carry a phase (-1)^q that starkfield's do not; the cause is not known.",
+  "The paper prints no uncertainties here.",
+  "The sign of A is open (the paper's a_l is positive, g_n of 167Er negative): see the notes of er167-y2sio5-1-z1-jobbitt2022."
+ ],
+ "second_reader": true,
+ "recipe": {
+  "g": ["g_xx", "g_yy", "g_zz", "g_xy", "g_xz", "g_yz"],
+  "A": ["A_xx", "A_yy", "A_zz", "A_xy", "A_xz", "A_yz"],
+  "Q": ["Q_xx", "Q_yy", "Q_zz", "Q_xy", "Q_xz", "Q_yz"],
+  "axes": {"C2": {"vector": [0, 0, 1]}},
+  "warning": "calculated by the paper, not measured. The paper takes a_l positive although g_n of 167Er is negative: reversing A alone moves a line between the same two levels by up to 141 MHz; reversing A and Q together keeps all zero-field intervals and inverts the order of the levels; printed frequencies do not decide. The tensors were not compared with measured zero-field lines"
+ }
+}

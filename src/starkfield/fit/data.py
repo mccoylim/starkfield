@@ -90,6 +90,8 @@ from ._core import (Problem, Search, _again, _attempt, _collect, _distinct, cent
 from ._model import Model
 from .datasets import (DataSet, EPRSpectrum, GValues, Levels, Lines, NeutronSpectrum,
                        OpticalSpectrum, _Spectrum)
+from .hyperfine_sets import (HyperfineTransitions, SpinTensors, TooClose, opposite_signs,
+                             with_priors)
 from .levels import Level, LevelFit, _default_bounds, _LevelProblem, _moves_basis
 from .result import (FitResult, _plain, analyse, covariance_matrix, first_order, scaled_svd,
                      _shown)
@@ -180,7 +182,7 @@ class _DataProblem(Problem):
     def __init__(self, hamiltonian, sets, names, constant, tied, k):
         self.hamiltonian, self.data, self.k = hamiltonian, sets, k
         self.ham_names = names
-        self.own = [n for s in sets for n in s.parameters]
+        self.own = list(dict.fromkeys(n for s in sets for n in s.parameters))    # some are shared
         self.names = [*names, *self.own]
         # value of the parameters that vary = base + matrix @ x, as in the level fit
         self.constant = {n: v for n, v in constant.items() if n not in tied}
@@ -282,6 +284,28 @@ class _DataProblem(Problem):
         return np.delete(np.arange(len(lp.units)), lp.idle_rows).astype(int)
 
     @property
+    def idle_rows(self) -> list[int]:
+        """Rows of the residual that are no data of their own: of a printed tensor, the zeros of its
+        form and the second place of a number that stands there twice."""
+        out = []
+        for s, part in zip(self.data, self.slices().values()):
+            if isinstance(s, SpinTensors):
+                out += (part.start + np.setdiff1d(np.arange(len(s)), s.first())).tolist()
+        return out
+
+    @property
+    def idle(self) -> int:
+        return len(self.idle_rows)
+
+    def of_numbers(self, r) -> np.ndarray:
+        """The residual with that of a printed number, in units of its error, at its first place."""
+        r = np.array(r, float)
+        for s, part in zip(self.data, self.slices().values()):
+            if isinstance(s, SpinTensors):
+                r[part.start + s.first()] = s.printed().T @ r[part][:len(s)]
+        return r
+
+    @property
     def units(self) -> np.ndarray:
         parts = []
         for s, _, _ in self.rows_of():
@@ -343,10 +367,13 @@ class _DataProblem(Problem):
         minimum, every set keeps the choice between calculated lines that it makes at x: the
         derivatives must be those of one smooth function, and with a free choice a step can
         cross to another one. Further away the choice is made anew, since there the same places
-        in the order of the energies need not be the same states."""
+        in the order of the energies need not be the same states. A set whose model ends near x
+        (``beyond``) gives numbers there too."""
         self._clear()
         self.residual(x)
         self._held = np.array(x, float), {s.name: copy.copy(s.last) for s in self.data}
+        for s in self.data:
+            s.beyond = True
         self._clear()
         try:
             yield
@@ -354,6 +381,7 @@ class _DataProblem(Problem):
             self._held = None
             for s in self.data:
                 s.held = None
+                s.beyond = False
             self._clear()
 
     # ------------------------------------------------------------ residual
@@ -509,7 +537,8 @@ class _DataProblem(Problem):
         jacobian = self.jacobian(x, match)
         length = np.linalg.norm(jacobian, axis=0)
         jacobian = jacobian / np.where(length > 0, length, 1.0)
-        out = np.sum(_orthonormal(jacobian) ** 2, axis=1)
+        orthonormal = _orthonormal(jacobian)
+        out = np.sum(orthonormal ** 2, axis=1)
         for s, part in zip(self.data, self.slices().values()):
             if s.name in self.level_problems:
                 lp = self.level_problems[s.name]
@@ -518,7 +547,14 @@ class _DataProblem(Problem):
                     weight[group] = lp.sigma[group] ** -2 / np.sum(lp.sigma[group] ** -2)
                 out[part] += weight[self._level_rows(s.name)]
             else:
-                out[part] += np.sum(self.solved(x, s).basis ** 2, axis=1)
+                basis = self.solved(x, s).basis
+                if isinstance(s, SpinTensors):          # of the errors that the printed numbers have
+                    n = s.printed()
+                    taken = np.column_stack([basis, orthonormal[part]])
+                    out[part] = (1 - np.sum(n**2, axis=1)
+                                 + np.sum((n @ (n.T @ taken)) ** 2, axis=1))
+                else:
+                    out[part] += np.sum(basis ** 2, axis=1)
         return out
 
     def _spare_rows(self, x, match):
@@ -603,7 +639,7 @@ class _DataProblem(Problem):
             if chi2 <= spare * noise * (1 + _claims.SIGNIFICANT * math.sqrt(2 / spare)):
                 continue
             bare = self.bare_chi2(x, s)
-            if isinstance(s, GValues) or bare <= _claims.STRUCTURE * spare * noise:
+            if isinstance(s, (GValues, SpinTensors)) or bare <= _claims.STRUCTURE * spare * noise:
                 continue                        # nothing there that a crystal field explains
             out[s.name] = 1 - (chi2 - spare * noise) / (bare - spare * noise)
         return out
@@ -632,8 +668,14 @@ class _DataProblem(Problem):
         c, _ = _bounded_lstsq(columns, target, np.r_[curve.lower[own], -np.inf])
         return float(np.sum((columns @ c - target) ** 2))
 
+    def only_of(self, s: DataSet) -> set[str]:
+        """The own parameters of a set that it shares with no other."""
+        return set(s.parameters).difference(*(t.parameters for t in self.data if t is not s))
+
     def linear_count(self, x) -> int:
-        """Linear terms and shifts that reduce the degrees of freedom."""
+        """Linear terms and shifts that reduce the degrees of freedom, with the rows ``idle``. The
+        turns of a tensor reduce them by what they absorb of the errors of its printed numbers, which
+        need not be a whole number: the sum is rounded."""
         out = 0
         for s in self.data:
             if s.name in self.level_problems:
@@ -642,9 +684,14 @@ class _DataProblem(Problem):
             else:
                 a = self.solved(x, s).design
                 norm = np.linalg.norm(a, axis=0)
-                out += _orthonormal(a[:, norm > 1e-8 * norm.max(initial=0.0)]
-                                    / norm[norm > 1e-8 * norm.max(initial=0.0)]).shape[1]
-        return out
+                basis = _orthonormal(a[:, norm > 1e-8 * norm.max(initial=0.0)]
+                                     / norm[norm > 1e-8 * norm.max(initial=0.0)])
+                if isinstance(s, SpinTensors):
+                    n = s.printed()
+                    out += len(s) - n.shape[1] + float(np.sum((n.T @ basis) ** 2))
+                else:
+                    out += basis.shape[1]
+        return round(out)
 
     # ------------------------------------------------------------ other data
     def _replaced(self, sets) -> _DataProblem:
@@ -691,6 +738,8 @@ class _DataProblem(Problem):
             else:
                 solved = self.solved(x, s)
                 curve, c = solved.curve, solved.coefficients
+                if isinstance(s, SpinTensors):                  # one error for each printed number
+                    e = s.printed() @ e[s.first()]
                 y = curve.offset + curve.columns @ c + e[:len(s)] * solved.sigma
                 priors = {t: (float(c[curve.terms.index(t)] + noise_t * w), w)
                           for (t, (_, w)), noise_t in zip(s.priors.items(), e[len(s):])}
@@ -740,7 +789,10 @@ class _DataProblem(Problem):
         seen = self._cache.setdefault("residuals", {})
         for z in (x, y):
             if z.tobytes() not in seen:
-                seen[z.tobytes()] = self.residual(z)
+                try:
+                    seen[z.tobytes()] = self.residual(z)
+                except ValueError:                          # the model has no value there
+                    return False
         difference = np.abs(seen[x.tobytes()] - seen[y.tobytes()])
         return bool(np.max(difference, initial=0.0) < _SAME)
 
@@ -809,7 +861,9 @@ class _DataProblem(Problem):
         return np.nan, np.nan
 
     def sets(self, r):
-        return {s.name: (float(r[p] @ r[p]), p.stop - p.start)
+        idle = np.array(self.idle_rows, int)
+        return {s.name: (float(r[p] @ r[p]),
+                         p.stop - p.start - int(np.sum((idle >= p.start) & (idle < p.stop))))
                 for s, p in zip(self.data, self.slices().values())}
 
     def advice(self, x, directions, match=None):
@@ -866,6 +920,8 @@ class _DataProblem(Problem):
             else:
                 out += _overlaps(s, self.solved(x, s))
             total = float(residual @ residual)
+            if isinstance(s, SpinTensors):
+                n = s.printed().shape[1]
             if s.known and len(self.data) > 1 and n >= 5 and total > 2 * n:
                 out.append(f"{name}: chi2 = {total:.3g} for {n} points; its sigma is too small or "
                            "the model misses something.")
@@ -874,6 +930,8 @@ class _DataProblem(Problem):
 
 def _overlaps(s: DataSet, solved: _Solved) -> list[str]:
     """A sentence if linear terms of a set cannot be told apart, e.g. two lines at one energy."""
+    if s.kind == "spin-tensors":         # its terms are what no data can show
+        return []
     a = solved.design
     norm = np.linalg.norm(a, axis=0)
     present = np.flatnonzero(norm > 1e-6 * norm.max(initial=0.0))
@@ -923,12 +981,15 @@ class DataResult(FitResult):
     susceptibility: emu/mol). weak : parameters without error bar because their linear error
     exceeds half of their range. notes : what was assumed; warnings : what needs attention.
     advice : what looks wrong in the input (:func:`starkfield.check.advice`), suggestions only.
+    edge : the search stopped where a level comes too close to that of hyperfine data for second
+    order, and chi2 falls beyond: what to do, else "".
     stopped : the time limit alone ended the fit before a minimum: its point says nothing about the
     model, and the fit has to be finished first.
     """
 
     advice: list = None
     stopped: bool = False
+    edge: str = ""
     check_seconds: float | None = None    # limit of the check of the angle of x, after max_seconds
     information: dict = None
     sigmas: dict = None
@@ -1584,6 +1645,7 @@ class DataFit:
         sets = [data] if isinstance(data, DataSet) else list(data)
         if not sets or not all(isinstance(s, DataSet) for s in sets):
             raise ValueError("data must be one data set or a list of them")
+        sets = with_priors(sets, hamiltonian.ion)
         if len({s.name for s in sets}) < len(sets):
             raise ValueError("give each data set a name of its own (name=)")
         if not (np.isfinite(k) and k > 0):
@@ -1814,7 +1876,7 @@ class DataFit:
         enough of both, the best points of a screen of the bounds.
         """
         n_h = len(problem.ham_names)
-        own = [v[0] for s in problem.data for v in s.parameters.values()]
+        own = list({n: v[0] for s in problem.data for n, v in s.parameters.items()}.values())
         points = [] if x0 is None else [x0]
         levels = [s for s in problem.data if s.name in problem.level_problems]
         spectra = [s for s in problem.data if isinstance(s, _Spectrum)]
@@ -2232,7 +2294,7 @@ def _screen(problem: _DataProblem, seed: int, keep: int, n_screen: int) -> list[
     """The ``keep`` best of ``n_screen`` Sobol points in the bounds of the Hamiltonian
     parameters; the own parameters of the sets at their start values."""
     n_h = len(problem.ham_names)
-    own = [v[0] for s in problem.data for v in s.parameters.values()]
+    own = list({n: v[0] for s in problem.data for n, v in s.parameters.items()}.values())
     unit = qmc.Sobol(n_h, scramble=True, seed=seed).random_base2(
         int(np.ceil(np.log2(max(n_screen, keep)))))
     lo, hi = problem.lo[:n_h], problem.hi[:n_h]
@@ -2331,7 +2393,8 @@ def _settle(problem: _DataProblem, found: Search) -> Search:
 
 
 _WARNED = ("powder average not converged", "level", "parameters at an exact degeneracy",
-           "no state in the window")          # notes of a set that need attention
+           "no state in the window", "the sign of A", "close levels",
+           "the quadrupole coupling holds")   # notes of a set that need attention
 
 
 def _said(problem: _DataProblem, x: np.ndarray) -> tuple[list[str], list[str]]:
@@ -2350,6 +2413,7 @@ def _said(problem: _DataProblem, x: np.ndarray) -> tuple[list[str], list[str]]:
             (warnings if attention else notes).append(text)
         notes += [f"Prior used: {s.name}.{t} = {v:g} +- {w:g}."
                   for t, (v, w) in s.priors.items()]
+    warnings += opposite_signs(problem.data)
     if problem.model(x).moved:
         warnings.append("Parameters at an exact degeneracy (e.g. a start at zero or at a cubic "
                         "point) have no derivatives; the calculation was made a tiny step away.")
@@ -2403,6 +2467,8 @@ def _result(problem: _DataProblem, found: Search, searched: str,
             f"The sigma of {', '.join(estimated)} was estimated from the residuals, while "
             f"{', '.join(far)} lie far outside the sigma given for them: how much each set "
             f"counts against the others is uncertain. Give sigma= for {', '.join(estimated)}.")
+    if not timed and (out.misfit or not out.optimality.is_minimum()):
+        out.edge = _edge(problem, x, match)
     factors = problem.row_factors(out.misfit)
     r = problem.residual(x, match)
     jacobian = first_order(problem, x, match, r, problem.jacobian(x, match))
@@ -2477,6 +2543,29 @@ def _result(problem: _DataProblem, found: Search, searched: str,
     return out
 
 
+def _edge(problem: _DataProblem, x: np.ndarray, match) -> str:
+    """The reason if a small step downhill from x is one that second order in hyperfine data
+    forbids, else ""."""
+    if not any(isinstance(s, (HyperfineTransitions, SpinTensors)) for s in problem.data):
+        return ""
+    r, jacobian = problem.residual(x, match), problem.jacobian(x, match)
+    length = np.linalg.norm(jacobian, axis=0)
+    length = np.where(length > 0, length, np.inf)
+    downhill = (-np.linalg.lstsq(jacobian / length, r, rcond=1e-8)[0] / length,
+                -(jacobian / length).T @ r / length)
+    size = np.maximum(np.abs(x), 1e-2 * np.abs(x).max(initial=1e-12))
+    try:
+        for step in downhill:
+            step = step / max(1.0, np.max(np.abs(step) / size))
+            for part in (1e-4, 1e-3, 1e-2):
+                problem.residual(np.clip(x + part * step, problem.lo, problem.hi))
+    except ValueError as error:                         # another one: the model has no value there
+        return str(error) if isinstance(error, TooClose) else ""
+    finally:
+        problem.residual(x, match)                      # the notes of the sets are those at x
+    return ""
+
+
 def _rarely_text(hits: int) -> str:
     return (f"The search reached this solution {hits} time{'s' if hits != 1 else ''} only, "
             "too rarely to rule out that it has missed a better one (lines without assignment "
@@ -2549,7 +2638,7 @@ def _information(problem: _DataProblem, result: DataResult, jacobian: np.ndarray
     for s, (case, part) in zip(problem.data, problem.slices().items()):
         rows = np.ones(len(jacobian), bool)
         rows[part] = False
-        own = np.array([n in s.parameters for n in names], bool)
+        own = np.array([n in problem.only_of(s) for n in names], bool)
         covariance = covariance_matrix(jacobian[rows], int(rows.sum() - (~own).sum()),
                                        active | own)
         covariance = _claims.sandwich(jacobian[rows], covariance, factors[rows])
@@ -2633,7 +2722,8 @@ def _culprit(problem: _DataProblem, result: DataResult) -> str | None:
             return None
         spare = max(sum(n for _, _, n in rest._spare_rows(local.x, local.match)), 1.0)
         found.append((local.chi2 / spare, spare, s.name))
-        kept = [n not in s.parameters and n not in result.optimality.active for n in rest.names]
+        alone = problem.only_of(s)
+        kept = [n not in alone and n not in result.optimality.active for n in rest.names]
         jacobian = rest.jacobian(local.x, local.match)[:, kept]
         if any(kept) and len(scaled_svd(jacobian)[3]):
             open_.add(s.name)

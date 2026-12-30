@@ -183,6 +183,18 @@ g_J of 2F7/2: 1.1432
 - `g_n = mu/I` has the sign of the nuclear moment, and the nuclear Zeeman term has a minus sign.
 - `A` changes sign with the nuclear moment: 171Yb and 173Yb show both cases. `Q` is symmetric and traceless.
 
+Terms of rank 3 and 4 in `I` (`octupole`, `hexadecapole` of `SpinHamiltonian`, GHz like `A`; zero when `None`):
+
+    H_3 = sum_aq octupole[a, q] S_a O_3q(I),    H_4 = sum_q hexadecapole[q] O_4q(I)
+
+| Item | Convention |
+|---|---|
+| `O_kq` | `O_k0 = C_k0`, `O_kq = C_kq + (-1)^q C_k,-q`, `O_kqi = i (C_kq - (-1)^q C_k,-q)`, `C_kq` the Racah tensor of `I` with `C_kk = (-1)^k sqrt((2k)!)/(2^k k!) I+^k` |
+| Order | `0, 1, 1i, ..., k, ki`: the order and phases of `B{k}{q}`, `B{k}{q}i` of the crystal field |
+| `octupole[a, q]` | `a` = x, y, z of `S`; 3 x 7; needs `I >= 3/2` and a doublet |
+| `hexadecapole[q]` | 9 numbers; needs `I >= 2` |
+| `rotated(R)` | turns both with the ion; `S` keeps its axes |
+
 ```python
 from starkfield.hyperfine import isotope, spin_hamiltonian
 
@@ -197,6 +209,135 @@ for name in ("171Yb", "173Yb"):
 171Yb g_n = 0.9846  g_z = 1.143  A_z = 0.847 GHz
 173Yb g_n = -0.2712  g_z = 1.143  A_z = -0.235 GHz
 ```
+
+### Spin Hamiltonians from a paper
+
+`SpinHamiltonian.from_tensors` takes GHz and GHz/T; papers print MHz and MHz/T.
+
+| Item | Convention |
+|---|---|
+| `M` | for papers with `H = B.M.I + I.Q.I`: GHz/T, first index the field; `g_n = -M/mu_N` |
+| `g`, `A` | first index of `g` the field, of `A` the nuclear spin; `S.A.I` papers print the transposed `A` |
+| `principal(values, angles)` | `R diag(values) R^T`, degrees, `R = Rz(a) Ry(b) Rz(c)` active; `passive=True` for `R^T` |
+| `rotated(R)` | turns the ion, `r -> R r`, as `field.rotate` (which takes radians); `S` keeps its axes |
+| `image(axis)` | the other site of a pair made by a twofold axis; the levels differ for a general field |
+| `branching(lower, upper, B)` | rows the lower, columns the upper levels, ascending energy; both of the same site |
+
+A paper prints one of the two subsites, not always the one of its field: compare a printed splitting at a
+printed field with `image`. For an electronic singlet, the levels at every field fix a symmetric `M` and `Q` only
+up to 8 solutions, `M O` and `O^T Q O` with `O` a sign change along principal axes of `M` (`equivalents`). All have
+the same levels, and a linearly polarised RF field drives their lines with the same strengths; those with `det M`
+reversed exchange the two circular senses. Their optical branching ratios differ (at `B = 0` the sign of `M` as a
+whole does not matter). Tensors from a paper are therefore taken as `signs_known=False`; `match_branching` chooses
+among the solutions from a measured table. The common sign of `M` of two states does not show in levels, linear RF
+or branching ratios; circularly polarised RF would show it.
+
+```python
+from starkfield.hyperfine import SpinHamiltonian, principal
+
+M = principal([0.0118, 0.00475, -0.00583], [-153.2, -68.3, 10.1])        # GHz/T
+Q = principal([2.736e-3, -2.736e-3, -12.382e-3], [-171.7, -51.2, 49.4])  # GHz
+eu = SpinHamiltonian.from_tensors(I=2.5, Q=Q, M=M)
+others = eu.equivalents()
+B = (0.3, -0.2, 0.5)
+print(len(others), "solutions, largest difference of a level (kHz):",
+      round(1e6 * max(abs(o.system().levels(B) - eu.system().levels(B)).max() for o in others), 3))
+```
+
+```text
+8 solutions, largest difference of a level (kHz): 0.0
+```
+
+### Records of the library
+
+`library.load(id)` returns numbers as printed. The record builds the objects from them by its field `recipe`, so
+that no rotation, sign or unit is written by hand. A warning names every choice that the paper does not make.
+
+| Call | Result |
+|---|---|
+| `spin_hamiltonian(g_n=None)` | `SpinHamiltonian`, GHz and GHz/T, axes of `record.frame`; `g_n`: the printed value, else from `isotope` (also where the paper neglects the term); none where the paper prints M; `octupole` and `hexadecapole` where the paper fits them |
+| `parameters()` | dict in cm^-1 for `Hamiltonian(Ion(record.ion), record.point_group).solve`; M2, M4, P4, P6 from the LaF3 ratios |
+| `axis("C2")`, `axis("D1")`, `axis("D2")` | unit vector in the frame of what is built; only what the paper prints |
+| `crystal_axes()` | rotation with rows D1, D2, b (the nearest rotation of the printed directions): `spin_hamiltonian().rotated(crystal_axes())` |
+
+- D1 and D2 are axes: two papers may choose opposite senses, and both reversed is the other subsite.
+- The D1, D2, C2 of arXiv:1711.01814 are orthogonal only to 5e-5, which `rotated` refuses. `crystal_axes()` takes
+  the nearest rotation and the log says how far off the printed ones are.
+- A recipe is checked when it is used: a wrong name, key or unit raises a `ValueError` with the id of the record.
+- The records `*-cawo4-z1-mair2026` leave out the strain term of their paper, which depends on the sample (a warning says so).
+- A praseodymium record with undefined Euler angles is built in its principal axes and has no `axis`.
+- A crystal-field record of Er3+:Y2SiO5 gives g tensors with xz and yz opposite to the tables of its paper; multiply
+  the odd-q parameters by -1 for their orientation.
+
+### Hyperfine data in a joint fit
+
+`HyperfineTransitions` and `SpinTensors` of `starkfield.fit.hyperfine_sets`.
+
+| Item | Convention |
+|---|---|
+| States | numbered from 0 by ascending energy among all states of the group at that field, equal energies counted each; the assignment follows this order |
+| Units | frequencies and errors in MHz unless `unit` says otherwise; `B` in tesla, in the axes of the crystal field |
+| `site` | rotation `R`, `r -> R r`, from the ion of the crystal field to the one measured, as `rotated(R)`; the field that ion feels is `R^T B` |
+| Tensors | first index of `g` the field, of `A` the nuclear spin; compared after the best rotation of `S`, which takes 3 of the 18 numbers of `g` and `A`. Only distinct numbers are data: a symmetric tensor holds 6, an axial one 2, zeros set by the form or the site symmetry none |
+| Signs of a paper | `g`, `g_n` reversed together keep all levels; `A`, `Q` reversed together keep all intervals and reverse their order (exactly only if `octupole` and `hexadecapole` are reversed too; the fit does not compare these two). With `signs_known=False` (default of `from_tensors`) the best of these four is compared and noted, with `True` the signs count. Without `A` among the parts, `det g` does not count, and the sign of `Q` (and of `g_n` in a doublet) is also tried reversed alone, since only `A` could show it; where one of them is taken reversed, a warning says so if the tensors hold an `A` with which their levels are not those of the solution. `g` reversed against a `g_n` of the sign of the nucleus changes the levels at a field (a warning says so) |
+| Error of `Q` | one number is that of xy, xz and yz; the diagonal has sqrt(2) times it; the trace is not compared |
+| Error of `g`, `A` | of the printed number; one that stands at n places of the tensor (xy = yx, or xx = yy of an axial one) gets sqrt(n) times it at each, so that it counts once |
+| Sign of `A` | follows from the nuclear moment. For the lines of a paper with `A > 0` and a negative moment (167Er), state n of the paper, counted from 0, is `2(2I + 1) - 1 - n` |
+| `gamma_inf`, `R_Q` | comparing `Q` needs a nucleus with `gamma_inf`; `gamma_inf = 1` switches the lattice off |
+
+### Optical lines between hyperfine levels
+
+`HyperfineLines` of two crystal-field levels, or of two spin Hamiltonians.
+
+| Item | Convention |
+|---|---|
+| Tables | `[upper, lower]`, states of each group by ascending energy from 0; `branching` has the upper level as row |
+| `ed`, `md` | `<u|-D|l>` in cm and `<u|mu|l>/mu_B` of the electrons, as in `Transitions`; the nucleus does not couple to light |
+| `from_tensors` | doublets in the states `m_S = -1/2, +1/2` of each tensor's `S`; two singlets take one vector `(3,)` |
+| Time reversal | between Kramers doublets: electric `a0 + i a.sigma`, magnetic `i m0 + m.sigma`, real `a0, a, m0, m`, one common phase |
+| `frequency` | GHz from `centre`, the crystal-field energy between the lowest levels of the two groups |
+| Degeneracy | states closer than 1 kHz (or than rounding) share their strengths evenly |
+| `pol`, `k` | a travelling wave; in a standing wave, as in a cavity, `E.d` and `mu.B` add differently |
+| Signs | tensors with `signs_known=False` log that the strengths depend on the signs of `g` and the axes of `S` |
+| `cyclicity` | `1/(1 - beta)`, `beta` the fraction of the decays of the upper state that returns to the lower level; decay inside the two groups only |
+| Reversed field | `strength(E, k, -B)` of a line `i -> f` is `strength(conj(E), -k, B)` of the line of the time-reversed states |
+
+With electric dipole alone, or magnetic alone, `-B` leaves the strengths of linearly polarised light unchanged. With
+both they interfere, and only reversing `k` as well restores them.
+
+### Clock points
+
+`clock_points`, `spread` and `draw_tensors`.
+
+| Item | Convention |
+|---|---|
+| Frequency | spin: `E(upper) - E(lower)`, GHz; optical: from the centre of the line, `E_u - E_l` |
+| `lower`, `upper` | states by ascending energy at the field of the point, from 0; optical: of each group |
+| `curvature` | second derivative `d2f/dB_a dB_b`, GHz/T^2 = kHz/mT^2; `bend` its largest eigenvalue in size |
+| Other units | 1 Hz/G^2 = 0.1 GHz/T^2, 1 kHz/G = 0.01 GHz/T; papers that print half of `bend` exist |
+| `width` | standard deviation `sqrt(g.S.g + tr(CSCS)/2)` for field noise of covariance `S` (T^2), static during a measurement; for the noise of the search that of 4000 diagonalised fields where this is off by more than 10 % (`exact`) |
+| Spin `strength` | `\|<u\|dH/dB_a\|l>\|` for a = x, y, z, GHz/T: a field `b cos(2 pi f t)` along a has the Rabi frequency `b` times this |
+| `perturbations` | Hermitian matrices in GHz per unit in the basis of the system; optical: (lower, upper) |
+| `-B` | listed once, `mirrored=True`, where time reversal gives the point there |
+| `ring`, `shape` | a direction along which the frequency does not change, and whether the point is one of a `"ring"`, a `"sphere"` or a `"line"` of points; listed once |
+| `doubt` | (estimated error in GHz, sentence) where crystal-field levels left out of a second-order system come close, by the rule of `hyperfine_levels`; points with coupling/gap above 0.3 are not listed |
+| Bare `g_n` | tensors of a doublet from a paper mostly have the `g_n` of the nucleus alone. The other crystal-field levels change it (167Er3+: principal values of 0.7 to 8 in Y2SiO5 and up to 22 in CaWO4 from published fields, against 0.16), so points away from zero field move or vanish; `notes` says so |
+| Zero field | a line between states that split there is listed if it has no slope in any direction; `curvature` is NaN if it depends on the direction other than by one tensor |
+
+## EPR field sweeps
+
+`field_swept_spectrum` returns, for each swept field B, absorption per unit of B with `method="lines"` (area
+probability x population difference / \|d nu/dB\| of each resonance) and the sum over all pairs of levels of probability x
+population difference x shape(nu - E_j + E_i, `width_GHz`) with `method="fields"`. The two are in the same units: where
+the slope and the probability are constant across the width they are the same function. Probability is \|<j\|b1.dH/dB\|i>\|^2
+in (GHz/T)^2 and the shape has unit area in GHz. With `T=None` every pair has the population difference 1/dim.
+
+## Refractive index
+
+`n` is the refractive index of the host at the photon energy and `local` the local-field factor of the electric dipole
+(`"virtual"` (n^2 + 2)/3, `"empty"` 3 n^2/(2 n^2 + 1), `"none"` 1). Absorption goes as L^2/n (electric) and n (magnetic),
+emission as n L^2 and n^3. In a biaxial crystal such as Y2SiO5 `n` is the index for the polarisation of the light: make
+one call of `predict`, or of a spectrum, per polarisation with its own `n`. No Sellmeier formula is built in.
 
 ## Scattering
 

@@ -1,0 +1,50 @@
+{
+ "id": "pr141-y2sio5-1-3h4-fraval2003",
+ "ion": "Pr3+",
+ "isotope": "141Pr",
+ "host": "Y2SiO5",
+ "site": "1",
+ "point_group": null,
+ "level": "3H4",
+ "kind": "spin_hamiltonian",
+ "values": {
+  "E": {"value": 0.5624, "error": null, "unit": "MHz"},
+  "D": {"value": 4.4450, "error": null, "unit": "MHz"},
+  "gx": {"value": 2.86, "error": null, "unit": "kHz/G"},
+  "gy": {"value": 3.05, "error": null, "unit": "kHz/G"},
+  "gz": {"value": 11.56, "error": null, "unit": "kHz/G"},
+  "alpha": {"value": -99.7, "error": null, "unit": "deg"},
+  "beta": {"value": 55.7, "error": null, "unit": "deg"},
+  "gamma": {"value": -40, "error": null, "unit": "deg"}
+ },
+ "error_kind": null,
+ "fixed": {},
+ "convention": "H = B.M.I + I.Q.I (Eq. 1, p. 1), spin I = 5/2. Q = R(alpha, beta, gamma) diag(-E, E, D) R^T and M = R(alpha, beta, gamma) diag(gx, gy, gz) R^T with the same R (Eq. 2, p. 1). The paper does not define R.",
+ "angles": "(alpha, beta, gamma) = (-99.7, 55.7, -40); order of axes and sense are not defined in this paper, which cites Longdell, Sellars, Manson, Phys. Rev. B 66, 035101 (2002) (not opened).",
+ "frame": "'for the crystal aligned with the C2 axis in the y direction, and the z axis is the direction of linear polarization of the praseodymium optical transitions' (p. 1).",
+ "temperature_K": 1.2,
+ "source": {
+  "doi": "10.1103/PhysRevLett.92.077601",
+  "arxiv": "quant-ph/0306169",
+  "table": "no table: Eq. 2 and the text below it",
+  "page": 1,
+  "version": "arXiv v1 (25 Jun 2003); the DOI is from the arXiv listing, the journal version was not opened"
+ },
+ "status": "disputed",
+ "check": "The printed clock field {732, 173, -219} G (783 G) of the 8.63 MHz line does not follow from the printed tensors in any axes: the nearest critical point is at 752 G and 8.647 MHz (802 G with gx and gy exchanged).",
+ "notes": [
+  "The zero-field splittings of these E and D, 10.19 and 17.31 MHz, agree with Fig. 2 (p. 2) as far as it can be read.",
+  "M and Q share one R, so the size of the field and the frequency of a critical point do not depend on how R is defined; the dispute does not rest on the missing definition.",
+  "The paper does not say which optical polarisation the z axis is, nor where x points.",
+  "The isotope is the one the paper calls the naturally occurring one, with nuclear spin 5/2.",
+  "The paper does not state the point group of the site, and prints no uncertainties.",
+  "The miss is small: at 783 G along the principal y axis the line is at 8.649 MHz with a slope of 0.13 kHz/G (computed; the paper prints 8.63 MHz)."
+ ],
+ "second_reader": true,
+ "recipe": {
+  "M": {"principal": ["gx", "gy", "gz"]},
+  "Q": {"principal": ["-E", "E", "D"]},
+  "no_axes": "the paper puts C2 along y of its laboratory, but the tensors are built in their principal axes",
+  "warning": "built in the principal axes of M and Q, which they share, because the paper does not define its Euler angles: levels at zero field, frequencies and sizes of field hold, a direction of the laboratory does not"
+ }
+}

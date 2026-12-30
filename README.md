@@ -86,7 +86,10 @@ There is also a command line: `starkfield template --out yb.txt`, then `starkfie
 | Optical lines (magnetic and electric dipole, Judd-Ofelt), neutron spectra | `optical`, `neutron` |
 | Strain, stress and electric fields | `response` |
 | EPR: resonance fields, field-swept and powder spectra | `epr` |
-| Hyperfine levels, spin Hamiltonians, clock transitions | `hyperfine` |
+| Hyperfine levels, spin Hamiltonians (calculated or from a paper) | `hyperfine` |
+| Clock transitions (ZEFOZ), spin and optical, with width under field noise | `clock` |
+| Strengths, branching and cyclicity of the optical lines between hyperfine levels | `hyperfine_lines` |
+| Published parameter sets with source and status | `library` |
 | Structures: CIF files, ligands, point charges, superposition model | `cif`, `environment`, `ligand_field` |
 | Coupling to phonons, nuclear diffraction | `phonon`, `diffraction` |
 | Problem and project files, matrix export, command line, plots | `io`, `export`, `cli`, `plot` |
@@ -95,7 +98,8 @@ There is also a command line: `starkfield template --out yb.txt`, then `starkfie
 
 - [Manual](https://github.com/mccoylim/starkfield/blob/main/docs/manual.tex) (LaTeX source; its fonts are in TeX Live, collection fontsextra)
 - Tutorials: [levels](https://github.com/mccoylim/starkfield/blob/main/docs/tutorial_levels.md), [fits](https://github.com/mccoylim/starkfield/blob/main/docs/tutorial_fit.md),
-  [predictions](https://github.com/mccoylim/starkfield/blob/main/docs/tutorial_predict.md)
+  [predictions](https://github.com/mccoylim/starkfield/blob/main/docs/tutorial_predict.md),
+  [from a paper to a quantum memory](https://github.com/mccoylim/starkfield/blob/main/docs/tutorial_memory.md)
 - [Conventions](https://github.com/mccoylim/starkfield/blob/main/docs/conventions.md): units, operators, parameter names
 - [Published analyses repeated](https://github.com/mccoylim/starkfield/blob/main/docs/literature.md), with the scripts in `examples/`
 - [Comparison with PyCrystalField, qlanth and YouZhiSan](https://github.com/mccoylim/starkfield/blob/main/docs/parity.md), feature by feature

@@ -1,0 +1,52 @@
+{
+ "id": "er167-cawo4-z1-marsh2026",
+ "ion": "Er3+",
+ "isotope": "167Er",
+ "host": "CaWO4",
+ "site": "Ca",
+ "point_group": "S4",
+ "level": "Z1 (Jeff = 15/2)",
+ "kind": "spin_hamiltonian",
+ "values": {
+  "g_xx": {"value": 8.3, "error": 0.1, "unit": "1"},
+  "g_yy": {"value": 8.3, "error": 0.1, "unit": "1"},
+  "g_zz": {"value": 1.262, "error": 0.003, "unit": "1"},
+  "A_xx": {"value": -871.09, "error": 0.04, "unit": "MHz"},
+  "A_yy": {"value": -871.09, "error": 0.04, "unit": "MHz"},
+  "A_zz": {"value": -128.3, "error": 0.2, "unit": "MHz"},
+  "Q_xx": {"value": 1.68, "error": 0.02, "unit": "MHz"},
+  "Q_yy": {"value": 1.68, "error": 0.02, "unit": "MHz"},
+  "Q_zz": {"value": -3.36, "error": 0.04, "unit": "MHz"}
+ },
+ "error_kind": null,
+ "fixed": {},
+ "convention": "H = mu_B B.g.S - mu_n g_n B.I + I.A.S + I.Q.I (Eq. 1, p. 3), S = 1/2, I = 7/2. g, A and Q are diagonal with equal x and y entries because of the S4 site; Q is traceless.",
+ "angles": null,
+ "frame": "The crystallographic a, b, c axes (p. 3 and Fig. 2, p. 2); z is c, the axis of the S4 site; Table II gives fields along c as (0, 0, Bz).",
+ "temperature_K": 0.05,
+ "source": {
+  "doi": "10.1103/pg5m-hk2n",
+  "arxiv": "2601.16362",
+  "table": "no table: the three matrices after 'The parameters obtained from our fit are as follows'",
+  "page": 4,
+  "version": "arXiv v1 (22 Jan 2026); the DOI is from the arXiv listing, the journal version was not opened"
+ },
+ "status": "recomputed",
+ "check": "With g_n = -0.1618, which the paper does not print, the five critical fields of Table II follow to 0.0012 T, the frequencies there to 0.06 MHz and |S2| to the printed digits. With the -0.1607 of starkfield.isotope the fields are 4.222, 1.574, 1.592, 1.986 and 2.003 T, off by 0.005 to 0.014 T. The zero-field frequencies of Table I agree only to 1.0 MHz.",
+ "notes": [
+  "g_n is not printed; -0.1618 is inferred from the critical fields of Table II, not a number from this paper. |S2| at a given field is no test of it: at 4.208 T it runs from 1.41 to 1.07 GHz/T^2 within the rounding of Q_xx.",
+  "The |S2| of Table II are in 10^-3 GHz/T^2 (MHz/T^2), not in GHz/T^2 as its header says; they are half the largest eigenvalue of the second derivative.",
+  "Table I gives |S2| of the zero-field clock line as the full second derivative (127.8e3 GHz/T^2), twice the S2 that the text defines (p. 3).",
+  "The paper does not say what the figures in parentheses are.",
+  "The paper's temperature is a base temperature of about 50 mK (p. 2).",
+  "A_zz = -130.49 MHz and Q_xx = 1.697 MHz, the rest as printed, give all four lines of Table I to 0.08 MHz (computed): Table I may come from another parameter set than the printed one.",
+  "arXiv:1710.09014 (p. 2), a study of 167Er in Y2SiO5, prints g_n = -0.1618."
+ ],
+ "second_reader": true,
+ "recipe": {
+  "g": ["g_xx", "g_xx", "g_zz"],
+  "A": ["A_xx", "A_xx", "A_zz"],
+  "Q": ["Q_xx", "Q_xx", null],
+  "g_n_note": "the critical fields of the paper follow with g_n = -0.1618, which arXiv:1710.09014 (p. 2) prints for 167Er: spin_hamiltonian(g_n=-0.1618)"
+ }
+}

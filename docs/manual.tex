@@ -38,7 +38,7 @@
 
 \title{starkfield\\[0.3em]\large A manual with worked examples}
 \author{}
-\date{Version 1.3.0}
+\date{Version 1.4.0}
 
 \begin{document}
 \maketitle
@@ -129,7 +129,8 @@ Parameters always travel as plain dictionaries such as \verb|{"B20": 300.0}|. Se
 \code{solve((free, field))}. A name that the program does not know, or that the symmetry forbids, raises an error. Nothing is ignored silently.
 
 Two tutorials complement this manual. \code{docs/tutorial\_levels.md} starts from a published field, and \code{docs/tutorial\_fit.md} from measured
-levels. \code{docs/conventions.md} is a page to look things up.
+levels. \code{docs/tutorial\_memory.md} goes from published spin Hamiltonians to the transitions and fields of three quantum memories.
+\code{docs/conventions.md} is a page to look things up.
 
 \section{The free ion}
 \label{sec:freeion}
@@ -695,6 +696,81 @@ These quantities limit the accuracy of a calculated $A$ or $Q$. Compare with a m
 
 \listing{quadrupole}
 
+\subsection{Tensors from a paper}
+\label{sec:published}
+
+Papers on Eu$^{3+}$ and Pr$^{3+}$ give an electronic singlet as $H=\mathbf B\cdot M\cdot\mathbf I+\mathbf I\cdot Q\cdot\mathbf I$, each tensor as three principal values and three Euler angles. \code{principal} builds the tensor and \code{SpinHamiltonian.from\_tensors} takes it, in GHz and GHz/T. Two things in such a table do not follow from any level.
+
+\textbf{The subsite.} A crystal with a twofold axis, such as Y$_2$SiO$_5$, holds two copies of a site, turned into each other by it. A table prints one of them, and a field in a general direction tells them apart. \code{image} gives the other. Near the twofold axis, and near the plane normal to it, a table of branching ratios cannot tell them apart.
+
+\textbf{The signs.} Change the signs of $\mathbf I$ along principal axes of $M$, $M'=MO$ and $Q'=O^{\mathrm T}QO$: all levels stay, at every field, and $M'$ is still symmetric. There are eight such solutions for each state~\cite{cruzeiro2018}. A linearly polarised RF field drives their lines with the same strengths. Those that reverse $\det M$ exchange the two senses of a circularly polarised one. The strengths of the optical lines between two states differ among the solutions. \code{branching} warns when it does not know the signs, and \code{match\_branching} chooses them from a measured table. It warns when the table does not decide or when no solution fits. Give it the standard error of one ratio as \code{error} if you know it.
+
+\listing{published}
+
+The tensors of Ma et al.~\cite{ma2018} give 12.457\,MHz at their clock field only after the turn about $b$. The measured table of the listing is from~\cite{chen2025}. Its authors fitted the 36 ratios to 21 measured Rabi frequencies, with four weak elements set to zero and start values from spin Hamiltonians. The listing uses only the 21 measured elements. They pick one pair of solutions with an rms of 1.4 points and at most 2.4, and the next pair has 11.4. The second table is for the clock transition~\cite{lv2025}. The tensors as printed differ from it by up to 85 points, and the chosen pair agrees with all 36 entries to 1.1 points. That table is calculated from the tensors of~\cite{ma2018}. The agreement therefore recovers the sign choice of its authors and is no measurement. The $M$ of the ground state of the chosen pair is also the closest to the one of an independent fit that chose with a zero-field table~\cite{cruzeiro2018}. The field of the clock transition is the one that the tensors give: the direction printed with the table of~\cite{lv2025} does not reproduce it in the axes of~\cite{ma2018}.
+
+\subsection{Records of published parameters}
+\label{sec:library}
+
+\code{library} holds published parameter sets, one record per set, with the numbers as printed and their source. \code{library.search} lists them by ion, host and kind, and \code{library.load} returns one. You need not turn its numbers into tensors yourself. \code{spin\_hamiltonian()} builds the \code{SpinHamiltonian} of a record in GHz and GHz/T, \code{parameters()} the crystal-field parameters in cm$^{-1}$ that \code{Hamiltonian.solve} takes, and \code{axis("C2")} the twofold axis that the paper prints, in the same frame, so that \code{record.spin\_hamiltonian().image(record.axis("C2"))} is the other subsite. Some papers also give \code{D1} and \code{D2}. These are axes of polarisation, so their sense is the choice of each paper, and reversing both is the other subsite.
+
+What a paper does not give is not filled in silently. A warning says which $g_n$ was taken from the isotope table, which free-ion parameters follow from ratios, and where a record is open to doubt. Three cases deserve care. The paper of the praseodymium record does not define its Euler angles, so the tensors are built in their principal axes: levels at zero field and sizes of fields hold, directions of the laboratory do not. The paper that calculates the $^{167}$Er tensors in Y$_2$SiO$_5$ takes its magnetic hyperfine constant positive, although the nuclear moment of $^{167}$Er is negative. Reversing $A$ alone moves zero-field lines, and reversing $A$ and $Q$ together keeps every interval and inverts the order of the levels, so printed frequencies do not decide. The warning of each record gives the numbers. The two fits of $^{151}$Eu$^{3+}$ describe one site. In the axes $(D_1,D_2,b)$ and for the same subsite, a transition frequency at 1\,T differs between them by up to 4.4\,MHz for $^7$F$_0$ and 4.6\,MHz for $^5$D$_0$. \code{crystal\_axes()} gives the rotation to these axes, so that \code{record.spin\_hamiltonian().rotated(record.crystal\_axes())} is the ion in them. Where the printed directions are not quite orthogonal, as those of Ma et al., it takes the nearest rotation and says so.
+
+\listing{library}
+
+\subsection{Terms of rank 3 and 4 in the nuclear spin}
+\label{sec:higherrank}
+
+At zero field, the hyperfine spectra of $^{167}$Er in CaWO$_4$ show two terms that Eq.~\eqref{eq:spinham} lacks~\cite{mair2026} (a preprint of one group),
+\begin{equation}
+ H_3=\sum_{a=x,y,z}\sum_q c_{aq}\,S_a\,O_{3q}(\mathbf I),\qquad H_4=\sum_q h_q\,O_{4q}(\mathbf I).
+\end{equation}
+$O_{kq}$ are the real Racah operators of the nuclear spin, in the order and with the phases of the crystal-field parameters, $q=0,1,1\mathrm i,\dots,k,k\mathrm i$ (conventions.md). \code{SpinHamiltonian} holds $c_{aq}$ as \code{octupole} ($3\times7$) and $h_q$ as \code{hexadecapole} (9 numbers), in GHz like $A$; papers print MHz or kHz. A term of rank $k$ needs $I\ge k/2$, and an electronic singlet has no $H_3$. For a fourfold axis, \code{tetragonal\_octupole} and \code{tetragonal\_hexadecapole} build the two arrays from $(\alpha_{00},\alpha_{11},\alpha_{31})$ and $(d_0,d_4)$ of that paper.
+
+\code{spin\_hamiltonian} fills both from the second-order hyperfine interaction through the other crystal-field levels. With them the tensors of a Kramers doublet or a singlet give the levels of second order at zero field exactly. For non-Kramers doublets and close pairs of singlets, terms such as $S_xI_aI_b$ are still missing. They can be large (28\,MHz for a pair of $^{165}$Ho levels, and more for a doublet), and \code{residual} gives their size. At a field, terms linear in $B$ and quadratic in $\mathbf I$ are missing for every ion: 0.1 to 0.6\,MHz (rms) at 10\,mT and 1 to 9\,MHz at 0.1\,T for $^{167}$Er in CaWO$_4$, more than the two terms bring. Use \code{hyperfine\_levels} there, and \code{method="truncated"} where it warns that second order is not enough. These are the second-order values only: a part of first order in the nuclear octupole and hexadecapole moments is not calculated. So compare them with measured values with care.
+
+\listing{higherrank}
+
+The first two lines use the printed values: without the two terms the pairs are degenerate. The record leaves out the strain term of the paper, which depends on the sample.
+
+\subsection{Optical lines between hyperfine levels}
+\label{sec:hflines}
+
+\code{HyperfineLines} gives the strength of every line between the hyperfine levels of two crystal-field levels, at any field. It takes a level scheme with the intensity parameters of Section~\ref{sec:optical}, or two spin Hamiltonians from a paper with the dipole matrices between their states (\code{from\_tensors}). Light acts on the electrons only, so the dipole is $D\otimes1$ (and $\mu\otimes1$) between states of electron and nucleus. A line that the nucleus forbids is weak, and it needs these states accurately. Each of the two levels therefore gets a model space: the levels of its $J$ multiplet and every level closer than 500\,cm$^{-1}$ to one in the space. Inside it the hyperfine and Zeeman terms $V$ act to all orders. The levels outside are folded into the Hamiltonian in second order and enter a state to first order,
+\[|\Psi\rangle=|p\rangle+\sum_r|r\rangle\frac{\langle r|V|p\rangle}{E_p-E_r},\]
+with $p$ in the space and $r$ outside, so that the dipole between two states is linear in the field. \code{method="full"} diagonalises all levels instead. Up to 7\,T the two agreed to $10^{-4}$ of a strength, for lines above $10^{-3}$ of the strongest, and to 10\,kHz in the line positions. This was tested for $^{167}$Er and Er without a nucleus in CaF$_2$ and for $^{171}$Yb, $^{141}$Pr and $^{151}$Eu in crystal fields without symmetry. A warning is logged when the levels outside have a weight above $10^{-5}$ in a state. For $^{167}$Er, with $128\times112$ states in the two spaces, a field costs about 3\,ms, and about 7\,s with \code{"full"}.
+
+A table is indexed by the upper and then the lower state, both by ascending energy. \code{strength} takes the polarisation and direction of \code{Transitions.intensity} and describes a travelling wave. \code{branching} is the fraction of the decay of an upper state that ends in each lower state, of all light or of one polarisation and direction. \code{lambda\_ratio} compares the two legs of a $\Lambda$ system. \code{cyclicity} is the mean number of cycles $1/(1-\beta)$, with $\beta$ the fraction of the decay that returns to the starting state. Only decay within the two crystal-field levels is counted. Degenerate states share their strengths evenly.
+
+With tensors from a paper the strengths depend on the signs of $g$ and on the axes of $S$ in which the dipole matrices are given. Papers often print magnitudes. A warning says so until both tensors have \code{signs\_known=True}. The $g$ tensors of the two doublets of Nd$^{3+}$:YVO$_4$, both negative, give the branching ratios 0.270 and 0.278 that are printed for them~\cite{afzelius2010}.
+
+\listing{hflines}
+
+\subsection{Clock points of spin and optical transitions}
+\label{sec:clock}
+
+\code{clock\_points} searches every pair of levels at once for fields where a frequency has no first-order Zeeman shift. It takes a spin system or a spin Hamiltonian, or the \code{HyperfineLines} of Section~\ref{sec:hflines}, whose frequencies are optical: the centre of the line plus the energy of the upper state minus that of the lower one. All pairs share one diagonalisation per field, and the slopes and curvatures come from perturbation theory, as in \code{find\_zefoz}. For each point the list holds the field, the frequency, the curvature $C_{ab}=\partial^2\nu/\partial B_a\partial B_b$ (in GHz/T$^2$, which is kHz/mT$^2$), the drive strength, and the width that a field noise makes. The drive strength of a spin transition between degenerate levels is that from one state of the lower level into the upper level as a whole. For Gaussian noise of covariance $S$ and a slope $g$ left at the field, the standard deviation of the frequency is, to second order,
+\[\sigma_\nu=\sqrt{g^{\mathrm T}Sg+\tfrac12\,\mathrm{tr}(CSCS)},\]
+and its mean moves by $\mathrm{tr}(CS)/2$. This is the spread of a line under noise that is static during one measurement. It is not a coherence time $T_2$. Some papers print half of the second derivative and call it the curvature.
+
+The second order fails where the noise reaches across an anticrossing. For the noise given to the search, every point is therefore compared with 200 random fields that are diagonalised, and where the width is off by more than 10\,\% the list gives that of 4000 such fields and says so.
+
+The sharpest points lie at anticrossings, often less than 0.1\,mT wide, where a random field hardly ever falls. Part of the search therefore starts on the anticrossings of neighbouring levels and moves along them. Still, no search from random fields finds every point for certain. It runs in two independent halves, and the list ends with a sentence on how many points each half found and how many both did. If the halves differ, search with more \code{starts}. For spin transitions, against an independent search with twenty times as many starts per pair, the default missed 1\,\% of the points of 22 test cases with 493 points, and 3 of 40 in the worst run. In 3 of 66 runs the halves agreed although a point was missing. The column \code{hits} counts the random starts that ended at a point. A point with 0 hits was found only by the later starts, on anticrossings and near other points; it is no less a clock point.
+
+Optical lines are harder, above all where both states have an anticrossing at nearly the same field, and agreeing halves are no proof there. Of six lines of $^{141}$Pr:Y$_2$SiO$_5$ the default of 200 starts missed a point in 12 of 20 runs, in 5 of them with agreeing halves. Of five lines of $^{167}$Er:Y$_2$SiO$_5$ it missed 2 to 14\,\% of the points, and every run warned. With 800 to 1000 starts, 0 to 2\,\% were missed. Give \code{starts=1000} for optical lines.
+
+Where two levels are very close, or a system spans a wide range of energies, as with every level of an ion (\code{method="full"}), rounding can change a slope by more than the \code{tolerance}. No point is listed there, and the notes say at how many places the slope came out below the tolerance all the same. A constant added to $H_0$ changes nothing.
+
+A level scheme enters in second order: the chosen levels exactly, all others by perturbation. A field can bring another crystal-field level so close that this fails. The search applies the rule of \code{hyperfine\_levels} to every point. Where the error may matter the table gives its estimate and the notes name the level and the remedy; where coupling/gap exceeds 0.3 the point is left out, and the notes say how many were. The same holds for the samples of \code{spread}.
+
+A point of an axially symmetric system lies on a ring, and one of an isotropic system on a sphere. Each is listed once, with its $|\mathbf B|$ and a direction \code{ring} along it. Very small or very sharp rings can escape this (see \code{ClockPoint}). A point that is also at $-\mathbf B$ by time reversal is listed once. At zero field degenerate levels may split at first order; the notes say which levels do, and how fast. A line between split states can still have no slope there, such as $F=0$ to $F=1$, $m=0$ of an isotropic doublet with $I=1/2$. It is listed, with its curvature if one tensor describes all directions of the field. The fields are those of the magnetic subsite that the tensors describe; another subsite has their images under the operation that connects the two.
+
+\code{spread} follows a point through tensors changed within their errors, in small steps from the nominal tensors, so that it does not jump to a neighbouring point. If most samples lose the point on the way, no scatter is given. \code{draw\_tensors} draws the tensors from the printed errors of a library record, each value on its own, since papers do not give the correlations. A number that the site symmetry puts in two places, such as $g_{xx}=g_{yy}$ of an $S_4$ site, is one value. With the tensors of the other subsite (\code{like}), the direction of its two-fold axis stays as printed. With \code{perturbations}, a matrix of the change of $H$ per unit of strain, electric field or another quantity, each point also has $\mathrm d\nu$ per unit. The matrices of \code{response} are in the basis of the ion and are first turned into that of the system.
+
+The clock fields printed for $^{167}$Er:Y$_2$SiO$_5$ in arXiv:1201.4610 (Table~IV) do not hold for the real ion: they follow with one sign of the nuclear Zeeman term in the levels and the other in their slopes. With the physical sign, that of the library record \code{er167-y2sio5-2-z1-mcauslan2012}, the points of site 2 below 1\,T lie 0.3 to 61\,mT away.
+
+\listing{clock}
+
 \section{Resonance fields and EPR spectra}
 \label{sec:epr}
 
@@ -706,7 +782,7 @@ These are the line positions of ruby at 9.5\,GHz. The National Bureau of Standar
 
 \code{resonance\_fields} returns every field up to \code{b\_max} at which two levels differ by the microwave frequency. None is missed. A part of the field range is discarded only by an inequality: the difference of two levels cannot change faster than the spread of the eigenvalues of $\mathrm dH/\mathrm dB$, and second-order perturbation theory bounds its curvature while the levels stay apart. A transition that resonates twice is therefore found twice. Where the difference only touches the frequency, or misses it by less than \code{tolerance}, the line is marked \code{tangent}. At the two ends of the field range, a root outside by less than \code{tolerance} in frequency is returned at the end as an ordinary line.
 
-Each line has the transition probability $|\langle j|\mathbf b_1\cdot\mathrm dH/\mathrm d\mathbf B|i\rangle|^2$, with the microwave field $\mathbf b_1$ averaged over the directions normal to the static field unless you give one. In a field sweep its area is this probability, times the difference of the populations, divided by $|\mathrm d\nu/\mathrm dB|$~\cite{aasa1975}. \code{field\_swept\_spectrum} draws these lines with a width in mT or in GHz, as absorption or derivative, for one direction or for a powder, and adds several species with weights, for example isotopes. A powder needs enough directions for neighbouring lines to overlap: if the resonance field runs over a range $W$, take \code{powder} of at least $3W$ divided by the width, and compare two values. A line at a turning point, where $\mathrm d\nu/\mathrm dB=0$, has no area in this approximation and is left out with a warning. For a spin system of an ion, the three functions warn if second order in the other crystal-field levels can be wrong at the fields of the lines.
+Each line has the transition probability $|\langle j|\mathbf b_1\cdot\mathrm dH/\mathrm d\mathbf B|i\rangle|^2$, with the microwave field $\mathbf b_1$ averaged over the directions normal to the static field unless you give one. In a field sweep its area is this probability, times the difference of the populations, divided by $|\mathrm d\nu/\mathrm dB|$~\cite{aasa1975}. \code{field\_swept\_spectrum} draws these lines with a width in mT or in GHz, as absorption or derivative, for one direction or for a powder, and adds several species with weights, for example isotopes. A powder needs enough directions for neighbouring lines to overlap: if the resonance field runs over a range $W$, take \code{powder} of at least $3W$ divided by the width, and compare two values. A line at a turning point, where $\mathrm d\nu/\mathrm dB=0$, has no area in this approximation and is left out with a warning. For clock transitions use \code{method="fields"}: it diagonalises at every swept field and sums all pairs of levels with the line shape in frequency (\code{width\_GHz}). There the lines lose intensity, or count too much just beyond the turning point, and this sum is right, at one diagonalisation per field and direction. Fits use the lines. For a spin system of an ion, the three functions warn if second order in the other crystal-field levels can be wrong at the fields of the lines.
 
 \section{Spectra in a field, and fits of field maps}
 \label{sec:infield}
@@ -801,6 +877,26 @@ A field-swept EPR curve is data of the kind \code{epr-spectrum}, calculated by t
 
 \listing{eprfit}
 
+\subsection{Hyperfine lines and spin-Hamiltonian tensors}
+\label{sec:jointhf}
+
+Levels alone leave most crystal fields of low symmetry open. The tensors $g$, $A$, $Q$ of a level and its hyperfine frequencies say more, and \code{DataFit} takes both beside all other data. \code{fit.hyperfine\_sets.HyperfineTransitions} (kind \code{hyperfine-lines}) holds frequencies in MHz at a field, each assigned to its two states, which are numbered by energy from 0. \code{SpinTensors} (kind \code{spin-tensors}) holds a \code{SpinHamiltonian}, for example from the library. Both follow from the effective Hamiltonian of Section~\ref{sec:hyperfine}, with the other levels in second order and the nuclear Zeeman term included. They are for Python; files and the window do not have them yet.
+
+A \code{Nucleus} holds $\langle r^{-3}\rangle$, $\kappa$, $R_Q$ and $\gamma_\infty$. They stay at the values you give unless \code{free} names them with bounds, and are then parameters such as \code{173Yb.r3}, one for all data of the isotope. A \code{prior} counts as one datum. Two isotopes of one ion have constants of their own, although $\langle r^{-3}\rangle$ is the same for both; \code{ties} cannot join them, so compare the two results.
+
+\listing{jointhf}
+
+A rotation of the effective spin changes the nine numbers of $g$ and of $A$ and no level. \code{SpinTensors} therefore compares after the rotation that fits best, the lowest of all minima also when each element has its own error: $g$ and $A$ together are 18 numbers and count as 15 data. Only distinct printed numbers are data: a tensor in symmetric form holds six, an axial one ($g_\perp$, $g_\parallel$) two, and zeros set by the form or by the symmetry of the site none. Give for each the error of the printed number. An axial $Q$ printed without trace is one number, $Q_{zz}=-2Q_{xx}$: with errors element by element, give $Q_{zz}$ twice the error of $Q_{xx}$ and $Q_{yy}$. The trace of $Q$ does not count, and for a singlet neither do the signs of \code{equivalents()} unless \code{signs\_known} is set.
+
+Five things to look at before a fit:
+\begin{itemize}
+\item \textbf{The signs of a paper.} $g$ and $g_n$ reversed together keep all levels. $A$ and $Q$ reversed together keep all intervals and turn the order of the states upside down. Papers often print $|g|$ and $|A|$, and $A>0$ for $^{167}$Er, whose moment is negative; in \code{starkfield} the sign follows from the moment. Tensors with \code{signs\_known=False}, the default of \code{from\_tensors}, are compared with the best of these four choices, and a note says which. Where $A$ is not among the data, nothing compared shows the sign of $Q$ relative to it (nor, for a doublet, that of $g_n$), and each is tried reversed on its own. Where one is taken reversed and the tensors given hold an $A$ with which their levels are then not those of the solution, a warning says so: compare $A$ too. The sign of $g_n$ is that of the nucleus: if $g$ fits only reversed while the $g_n$ given with it does not, the levels at a field differ, and a warning says so. A warning also comes if two sets of one isotope need opposite choices for $A$ and $Q$, or two sets without $A$ of one element opposite signs of $Q$. Set \code{signs\_known=True} if the signs were measured. The lines of such a paper you number from the top yourself.
+\item \textbf{The assignment.} It is held by the order of energies. A line given to the wrong states pulls the fit to a wrong field; nothing looks for a better assignment. A start on the other side of a level crossing compares the wrong level and can end there, with a misfit. Use several starts.
+\item \textbf{The second magnetic site.} \code{site} is the rotation that turns the ion of the crystal field into the one measured, as in \code{SpinHamiltonian.rotated}.
+\item \textbf{Close levels.} Second order needs a coupling (hyperfine, and Zeeman at the field) small against the gap to the next level. If coupling/gap exceeds 0.3, the program refuses and names the level to treat together with the first (\code{level=(0, 1)}); from 0.1 on, or if the estimated error passes 10~MHz or 5\,\% of the spread of the levels, it warns with that error and the remedy. A fit that stops at the limit says so and names the level. The field counts: for a model of $^{167}$Er in $C_1$ with the next level 30\cm\ away second order moves the lines by less than 0.01~MHz at zero field, 0.07 at 36~mT, 0.7 at 0.1~T and 60 at 0.5~T.
+\item \textbf{A truncated basis.} The states that \code{truncate} leaves out push the hyperfine levels too, and nothing estimates how much; the fit only says that they are missing. For $^{167}$Er in that model, a basis cut at 20\,000\cm\ (78 of 364 states) moves four zero-field lines of 948, 819, 569 and 1144~MHz by 14, 17, 16 and $-45$~MHz. Repeat a fit in the whole basis before trusting frequencies.
+\end{itemize}
+
 \subsection{Checks of the input}
 \label{sec:checks}
 
@@ -832,7 +928,7 @@ The work runs through six pages: ion and site, parameters, data, fit, result and
 \section{Predicting a measurement}
 \label{sec:predict}
 
-\code{starkfield predict} (\code{predict.predict}) says what the next measurement would see: levels with $g$ values, magnetisation, susceptibility, $\chi T$, $1/\chi$, heat capacity, neutron, absorption and emission spectra, line energies against the field, and EPR resonance fields against the direction of the field. The source is a problem file or the result of a fit. It adds no physics: it evaluates the data kinds of the fit, so a prediction is what a fit would calculate.
+\code{starkfield predict} (\code{predict.predict}) says what the next measurement would see: levels with $g$ values, magnetisation, susceptibility, $\chi T$, $1/\chi$, heat capacity, neutron, absorption and emission spectra, line energies against the field, and EPR resonance fields against the direction of the field. The source is a problem file or the result of a fit. It adds no physics: it evaluates the data kinds of the fit, so a prediction is what a fit would calculate. For optical spectra give the refractive index of the host (\code{n}, \code{-{}-n}) and, for a local field other than that of the virtual cavity, \code{local}; a biaxial crystal has an index for each polarisation, so make one call per polarisation.
 
 \textbf{Before a fit,} a problem file gives the values as they are written, in their own axes. Give the errors of published parameters (\code{-{}-error B20=12}) to get a band. They are taken as independent, and published errors are usually correlated, so the band can be too wide or too narrow.
 
@@ -985,6 +1081,7 @@ quoted value. This is no claim that they were read. Remarks say where a value wa
 
 \bibitem{aasa1975} R. Aasa and T. V\"anng\aa rd, J. Magn. Reson. 19, 308 (1975).
 \bibitem{abragam1970} A. Abragam and B. Bleaney, \emph{Electron Paramagnetic Resonance of Transition Ions} (Clarendon Press, Oxford, 1970).
+\bibitem{afzelius2010} * M. Afzelius et al., J. Lumin. 130, 1566 (2010). Values from the preprint arXiv:1002.2917.
 \bibitem{auzel1983} F. Auzel and O. L. Malta, J. Physique 44, 201 (1983). \doi{10.1051/jphys:01983004402020100}
 \bibitem{brown2004} P. J. Brown, in \emph{International Tables for Crystallography}, Vol. C, Sec. 4.4.5 (2004). Not read. The coefficients come from the web tables of the Institut Laue-Langevin.
 \bibitem{buchanan1967} * R. A. Buchanan, K. A. Wickersheim, J. J. Pearson and G. F. Herrmann, Phys. Rev. 159, 245 (1967). \doi{10.1103/PhysRev.159.245}
@@ -995,8 +1092,10 @@ quoted value. This is no claim that they were read. Remarks say where a value wa
 \bibitem{chang1978} * T. Chang, D. Foster and A. H. Kahn, NBS Special Publication 260-59 (National Bureau of Standards, 1978).
 \bibitem{chang1982} N. C. Chang, J. B. Gruber, R. P. Leavitt and C. A. Morrison, J. Chem. Phys. 76, 3877 (1982). \doi{10.1063/1.443530}
 \bibitem{chen2008} X. Y. Chen, G. K. Liu, J. Margerie and M. F. Reid, J. Lumin. 128, 421 (2008). \doi{10.1016/j.jlumin.2007.09.011}
+\bibitem{chen2025} * J. Chen and M. Afzelius, arXiv:2507.05140v1 (2025). Preprint.
 \bibitem{cheng2016} * J. Cheng, J. Wen, Y. Chen, M. Yin and C.-K. Duan, J. Rare Earths 34, 1048 (2016). \doi{10.1016/S1002-0721(16)60133-3}.
 \bibitem{chibotaru2012} L. F. Chibotaru and L. Ungur, J. Chem. Phys. 137, 064112 (2012). \doi{10.1063/1.4739763}
+\bibitem{cruzeiro2018} * E. Zambrini Cruzeiro et al., Phys. Rev. B 97, 094416 (2018). Values from the preprint arXiv:1710.07591v2.
 \bibitem{gaudet2015} * J. Gaudet et al., Phys. Rev. B 92, 134420 (2015). \doi{10.1103/PhysRevB.92.134420}. Values from the preprint arXiv:1507.08200v1.
 \bibitem{goodman2010} J. Goodman and J. Weare, Commun. Appl. Math. Comput. Sci. 5, 65 (2010). \doi{10.2140/camcos.2010.5.65}
 \bibitem{gualtieri1971} * J. G. Gualtieri and G. P. de Lhery, J. Chem. Phys. 55, 1541 (1971). \doi{10.1063/1.1676277}
@@ -1011,6 +1110,9 @@ quoted value. This is no claim that they were read. Remarks say where a value wa
 \bibitem{kiss1962} * Z. J. Kiss, Phys. Rev. 127, 718 (1962). \doi{10.1103/PhysRev.127.718}
 \bibitem{kulpa1975} * S. M. Kulpa, J. Phys. Chem. Solids 36, 1317 (1975). \doi{10.1016/0022-3697(75)90210-3}
 \bibitem{lovesey1984} S. W. Lovesey, \emph{Theory of Neutron Scattering from Condensed Matter}, Vol. 2 (Clarendon Press, Oxford, 1984).
+\bibitem{lv2025} * Y.-C. Lv, Y.-J. Zhu, Z.-Q. Zhou, C.-F. Li and G.-C. Guo, arXiv:2511.12537v2 (2025). Preprint.
+\bibitem{ma2018} * Y. Ma et al., J. Lumin. 202, 32 (2018). Values from the preprint arXiv:1711.01814v2.
+\bibitem{mair2026} * G. W. Mair et al., arXiv:2611.38235v2 (2026). A preprint.
 \bibitem{matmon2016} * G. Matmon et al., Phys. Rev. B 94, 205132 (2016). \doi{10.1103/PhysRevB.94.205132}
 \bibitem{moull2024} * M. D. Moull et al., arXiv:2409.15622v2 (2024). \doi{10.48550/arXiv.2409.15622}. Preprint.
 \bibitem{newman1989} D. J. Newman and B. Ng, Rep. Prog. Phys. 52, 699 (1989). \doi{10.1088/0034-4885/52/6/002}

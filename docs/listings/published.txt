@@ -1,0 +1,6 @@
+printed tensors: 17.003 MHz
+their image    : 12.457 MHz
+no first-order shift at 1.2618 T, 12.457 MHz
+best solution: rms 0.014, largest 0.024; next: rms 0.114
+as printed   : up to 0.845 from the calculated table
+best solution: up to 0.011 from the calculated table

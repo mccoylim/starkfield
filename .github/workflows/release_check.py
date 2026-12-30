@@ -84,6 +84,7 @@ def smoke(checkout: Path) -> None:
             no_qt.append(name)
 
     # one look into every kind of data file
+    from starkfield import library
     from starkfield.formfactor import form_factor
     from starkfield.hyperfine import isotope
     from starkfield.radial import radial_integrals, spin_orbit
@@ -93,6 +94,7 @@ def smoke(checkout: Path) -> None:
             starkfield.Shell("spdf".index(letter), n)
     assert abs(form_factor("Yb3+", 0.0) - 1) < 5e-3     # fitted coefficients: not exactly 1
     assert radial_integrals("Er3+")[2] > 0 and spin_orbit("Ni2+") > 0 and isotope("171Yb")
+    assert all(library.load(name).values for name in library.search())
 
     levels = starkfield.Hamiltonian(starkfield.Ion("Er3+"), "D2d").solve(
         [starkfield.free_ion("Er3+"), {"B40": 400.0}])

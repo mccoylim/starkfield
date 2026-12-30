@@ -7,6 +7,7 @@ import contextlib
 import hashlib
 import io
 import json
+import re
 import runpy
 from dataclasses import replace
 from functools import lru_cache
@@ -14,10 +15,11 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+from scipy.linalg import eigh
 
 from starkfield import Hamiltonian, Ion, LevelFit, PointGroup
 from starkfield.angular import wigner3j
-from starkfield.constants import G_S, K_B, MU_B
+from starkfield.constants import G_S, H_SI, K_B, MU_B, MU_B_SI
 from starkfield.fit import infield
 from starkfield.magnetism import zeeman_operators
 
@@ -1027,3 +1029,368 @@ def test_kerse2_without_start(seed):
             value = value[0] if table == "TABLE_I" else value
             found = abs(solution["params"][name] * example["TO_MEV"][name])
             assert found == pytest.approx(abs(value), rel=tolerance), (table, name)
+
+
+# ---- docs/tutorial_memory.md and its scripts, examples/16 to 18
+MEMORY = {"1": "16_eu_yso_memory", "2": "17_nd_yvo4_lambda", "3": "18_er_cawo4_memory"}
+
+
+@lru_cache(maxsize=None)
+def shown(name):
+    """(what main() returns, what it prints)."""
+    main = runpy.run_path(str(EXAMPLES / f"{name}.py"))["main"]
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        result = main()
+    return result, out.getvalue()
+
+
+@pytest.mark.parametrize("part", list(MEMORY))
+def test_memory_page_quotes_the_script(part):
+    """Every block of the page that is not the output of its own code is a piece of what the script
+    of that part prints."""
+    from test_docs import BLOCK, assert_same, page
+    text = page("tutorial_memory").split("\n## ")[int(part)]
+    blocks = re.findall(r"```text\n(.*?)```", BLOCK.sub("", text), re.S)
+    assert blocks
+    printed = shown(MEMORY[part])[1].splitlines()
+    for block in blocks:
+        first, size = block.split("\n", 1)[0].split()[:2], len(block.splitlines())
+        starts = [i for i, line in enumerate(printed) if line.split()[:2] == first]
+        assert starts, f"not printed:\n{block}"
+        for i in starts:
+            try:
+                assert_same(block, "\n".join(printed[i:i + size]))
+                break
+            except AssertionError:
+                if i == starts[-1]:
+                    raise
+
+
+def test_eu_yso_memory():
+    r = shown("16_eu_yso_memory")[0]
+    # fitted (Ma et al.), and measured in another study: arXiv:1710.07591, Table II, p. 8
+    close(r["7F0"], [46.18, 34.54])
+    close(r["5D0"], [75.03, 101.65])
+    np.testing.assert_allclose(r["7F0"], [46.25, 34.54], atol=0.1)
+    # only the image of the printed tensors has the line that Lv et al. measure at 12.456 MHz
+    printed, image = r["at Ma field"]
+    assert abs(image - 12.456) < 0.005 < 1 < abs(printed - 12.456)
+    rms, largest, second = r["match"]
+    assert rms < 0.02 and largest < 0.03 and second > 5 * rms and r["printed"] > 0.5
+    assert r["zero chosen"] <= 0.03 < 0.1 < r["zero printed"]        # errors of that table: 3 points
+
+    size, MHz, width_Hz, bend = r["clock"]
+    assert abs(size - 1.261) < 0.001          # Ma et al., Fig. 5: 0.8 mT apart, their last digit is 1 mT
+    close(MHz, 12.456)                                           # Lv et al., p. 2
+    assert 0.95 < 1.2968 / size < 1.05                           # their field, Ma's coil below 5 %
+    assert r["Lv angles"][1] < 2 < 30 < r["Lv angles"][0]
+
+    offsets = r["offsets"]
+    assert offsets["at the point"][2] == pytest.approx(width_Hz, rel=1e-3)
+    for i in (1, 2):                                    # first order in the offset: ten times each
+        assert offsets["tilted by 1 deg"][i] / offsets["tilted by 0.1 deg"][i] == pytest.approx(
+            10, rel=0.05)
+    assert offsets["1 mT across"][1] > 40 * width_Hz
+    *_, at_point, nominal, _ = r["spread"]
+    assert at_point < 1 < 20 < nominal                           # kHz: the point moves, not f
+
+    assert r["Lv table"] <= 0.015 < 0.5 < r["Lv table, printed"]    # their table has two digits
+    assert r["Lv splittings"][0] < 0.02 and 0.5 < r["Lv splittings"][1] < 1.5
+    close(r["nearest"][2, 2], 0.27)
+    close(r["3g-3e to 5g-4e, Lv"], 0.87, 1)
+    close(r["D2 reversed"], 5.8, 1)
+    assert r["other subsite"] == pytest.approx(r["Lv angles"][1], abs=1e-6)
+    assert 5 < r["Ma angle"] < 8                            # their own print of the direction
+    splittings, lines = r["draws move"]                          # kHz, against their 14 kHz
+    assert 2.5 < lines / r["fit error"] < 3.5 < splittings / r["fit error"] < 4.5
+
+
+def test_nd_yvo4_lambda():
+    r = shown("17_nd_yvo4_lambda")[0]
+    g = {"ground": (0.915, 2.361), "excited": (1.130, 0.280)}       # (par, perp), Afzelius p. 3
+
+    def closed_form(degrees, sign=1):
+        t = np.radians(degrees)
+        a, b = (np.arctan2(perp * np.sin(t), par * np.cos(t)) for par, perp in g.values())
+        return np.tan((a - sign * b) / 2) ** 2
+
+    for degrees, (tensor, crystal) in r["R"].items():
+        assert tensor == pytest.approx(closed_form(degrees), abs=1e-9)
+        assert crystal == pytest.approx(tensor, abs=0.015)      # no g value goes into this one
+    close([r["R"][45][0], r["R"][51][0]], [0.270, 0.278], 3)    # printed, p. 4
+    assert abs(r["R"][45][1] - 0.29) < 2 * 0.02                 # measured, p. 5
+    best, value, low, high = r["maximum"]
+    assert abs(best - 51) < 1 and abs(value - 0.278) < 0.001 and low < 45 < 51 < high
+    assert r["wrong"][0] == pytest.approx(closed_form(45, -1), abs=1e-9)
+    assert min(r["wrong"]) > 0.7
+
+    t = np.radians(45)
+    ground, excited = (MU_B_SI * 0.31 * np.hypot(par * np.cos(t), perp * np.sin(t))
+                       / H_SI / 1e9 for par, perp in g.values())
+    np.testing.assert_allclose(r["splittings"], (ground, excited), rtol=1e-3)
+    close(r["positions"], [-5.67, -2.10, 2.10, 5.67])
+    ratios = list(r["polarisation"].values())
+    assert ratios[1] == pytest.approx(1 / ratios[0], rel=0.01) and 1 < ratios[2] < ratios[1]
+    alone, every = r["cycles"][45]
+    assert alone == pytest.approx(1 + 1 / r["R"][45][1], rel=0.02) and every < alone
+    assert r["cycles"][0][1] == pytest.approx(r["limit"], rel=0.02)
+    close(r["cycles with f"], 1 / (1 - 0.5 * (1 - 1 / r["cycles"][0][1])), 6)
+
+
+def test_nd_yvo4_decay_across_c_over_along_c():
+    """In a uniaxial crystal (c = z) the absorption depth of a wave goes as |d|^2 / n, and the decay
+    rate of a dipole is the sum over the two waves of every direction s of n^3 |d.e|^2, with
+    e.eps.e = 1 and (1 - s s^T) e = eps e / n^2. The factor of the script, from the ratio of the
+    depths to the ratio of the decay rates across and along c, against that sum."""
+    r = shown("17_nd_yvo4_lambda")[0]
+    ns = runpy.run_path(str(EXAMPLES / "17_nd_yvo4_lambda.py"))
+    n_o, n_e = ns["N_O"], ns["N_E"]
+    at = 0.879 ** 2                    # um^2: the Sellmeier equation of the data sheet at 879 nm
+    assert n_o == pytest.approx(np.sqrt(3.77834 + 0.069736 / (at - 0.04724) - 0.0108133 * at),
+                                abs=0.005)
+    assert n_e == pytest.approx(np.sqrt(4.59905 + 0.110534 / (at - 0.04813) - 0.0122676 * at),
+                                abs=0.005)
+    eps = np.diag([n_o ** 2, n_o ** 2, n_e ** 2])
+    nodes, weights = np.polynomial.legendre.leggauss(30)
+    rate = np.zeros(3)
+    for c, weight in zip(nodes, weights):
+        for phi in np.linspace(0, 2 * np.pi, 40, endpoint=False):
+            s = np.array([np.sqrt(1 - c * c) * np.cos(phi), np.sqrt(1 - c * c) * np.sin(phi), c])
+            over_n2, e = eigh(np.eye(3) - np.outer(s, s), eps)
+            rate += weight * (e[:, 1:] ** 2 @ over_n2[1:] ** -1.5)      # the first is s itself
+    factor = rate[0] / rate[2] * n_o / n_e
+    assert r["decay over depth"] == pytest.approx(factor, rel=1e-9)
+    depth = (0.070 + 0.025) / (0.75 + 2.62)                             # sigma over pi, p. 5
+    assert r["limit"] == pytest.approx(1 + 1 / (2 * factor * depth), rel=1e-9)
+    close(r["limit"], 19.6, 1)
+
+
+def test_er_cawo4_memory():
+    r = shown("18_er_cawo4_memory")[0]
+    # Marsh et al., Table II: field (T), MHz, |S2| (1e-3 GHz/T^2)
+    table = {(5, 6): (1.569, 449.6, 2.04), (13, 14): (1.587, 441.8, 1.93),
+             (14, 15): (1.980, 445.6, 1.24), (6, 7): (1.997, 455.4, 1.26),
+             (12, 14): (4.208, 77.40, 1240)}
+    for pair, (field, MHz, S2) in table.items():
+        size, found, half = r["table"][pair]
+        assert abs(size - field) < 0.0015 and abs(found - MHz) < 0.07
+        assert half == pytest.approx(S2, rel=0.005)
+
+    zero = r["zero"]
+    assert set(zero) == {("marsh2026", 0, 15), ("mair2026", 4, 11), ("mair2026", 3, 12),
+                         ("mair2026", 0, 15)}
+    close(zero["mair2026", 4, 11][0], 3.0266, 4)                 # p. 11
+    close(zero["mair2026", 0, 15][0], 3.4849, 4)
+    # |S2| without the strain term, as the record states it (the paper, with it: 3.96 and 3.82)
+    close([1e-3 * zero["mair2026", a, b][1] for a, b in ((3, 12), (4, 11))], [3.87, 3.76])
+    close(r["pairs"]["mair"], [0.86, 0.55])                      # measured, Mair et al.
+    assert max(np.abs(r["pairs"]["marsh"])) < 1e-6
+    moment, missing = r["zero change"]
+    assert moment < 0.005 and missing < 0.02       # the terms that the tensors lack, at zero field
+
+    ratio = {key: total[2] / total[3] for key, total in r["residual"].items()}   # (uT left, noise)
+    assert ratio[0, 7] == pytest.approx(17, rel=0.05)            # p. 11
+    assert ratio[17, 7] < r["measured ratio"] < ratio[10, 7] < 9 < ratio[10, 14]
+
+    # the crystal fields: g_n across c, as in test_rank34
+    close([r["g_n"]["Bernal"][0], r["g_n"]["Gualtieri"][0]], [-6.51, -21.56])
+    moved = r["moved"]
+    assert any(abs(B - 113.2) < 0.1 for B, _ in moved[4, 5]["bare"])
+    for name in ("Bernal", "Gualtieri"):
+        assert max(B for B, _ in moved[4, 5][name]) < 10         # no point near 113 mT
+        for pair in ((5, 6), (13, 14), (6, 7), (14, 15)):        # none near 1.6 or 2 T
+            assert max(B for B, f in moved[pair][name] if f > 100) < 500
+        # two points of a line near 10 MHz at 2.65 T, where second order has failed
+        assert all(B > 2500 for B, f in moved[13, 14][name] if f < 100)
+        assert 49 < min(B for B, _ in moved[5, 6][name]) < 56
+        assert max(r["own (4, 5)"][name]) < 10 and r["own high"][name] < 0.6
+        for mT, _, _, width, turned, _ in r["own"][name]:
+            assert 40 < mT < 60 and width < 5 and turned > 90 * width
+    mT, MHz, drive, difference = r["chosen"]
+    assert abs(mT - 49.7) < 0.1 and drive > 10 and difference > 0.01
+    assert 0.3 < r["spread"] < 1 and 40 < r["reversed"] < 47   # mT
+
+    assert min(r["second order off"]) > 20                       # MHz, at 1.57 and 2.65 T
+    slopes = r["slopes"]          # 0 deg, 45 deg, mean, g_n read, second order (2), read (2)
+    assert slopes["bare", 0.2][2] < 30 and slopes["bare", 1.0][2] < 3
+    for name in ("Bernal", "Gualtieri"):
+        true = r["g_n"][name][0]
+        assert slopes[name, 0.2][2] > 2 * slopes["bare", 0.2][2]     # tells them apart
+        assert slopes[name, 0.2][3] == pytest.approx(true, rel=0.1)  # reads g_n back
+        assert abs(slopes[name, 1.0][3] / true - 1) > 0.15           # which 1 T does not
+    assert r["line"][1] > 0.5 and r["line"][2] > 0.02            # the line can be seen
+    for degrees, (low, high) in r["off azimuth"].items():
+        assert low > 3 * degrees and high < 30 * degrees         # Hz: a kink in azimuth
+
+
+def advice_eu(r):
+    """The numbers that part 1 states in its own words, from the script's results."""
+    size, MHz, width, _ = r["clock"]
+    splittings, lines = r["draws move"]
+    at_point = r["offsets"]["at the point"][1]
+    times = min(r["offsets"][name][1] for name in ("|B| 1 mT too large", "tilted by 0.1 deg"))
+    much = r["offsets"]["tilted by 1 deg"][1] / at_point
+    gap = 100 * (1.2968 / size - 1)                             # measured by Lv et al.
+    return {
+        "width at the point": f"the width is {width:.3f} Hz",
+        "measured above": f"{gap:.1f} % above the calculation",
+        "axes": f"agree to {r['Lv angles'][1]:.1f} degrees",
+        "D2 reversed": f"the gap is {r['D2 reversed']:.1f} degrees",
+        "other subsite": f"it is {r['other subsite']:.1f} degrees again",
+        "Ma's vector": f"{r['Ma angle']:.1f} degrees in D1, D2, b",
+        "what to trust": f"{gap:.1f} % in size and {r['Lv angles'][1]:.1f} degrees",
+        "branching": f"the chosen signs to {100 * r['Lv table']:.1f} points",
+        "splittings": f"within {r['Lv splittings'][0]:.2f} MHz in the ground and "
+                      f"{r['Lv splittings'][1]:.1f} MHz",
+        "close pairs": f"{r['close'][0]} of the 630 pairs",
+        "strong pairs": f"{r['close'][1]} of them with both lines",
+        "neighbour": f"neighbour {r['nearest'][2, 2]:.2f} MHz away",
+        "their neighbour": f"two lines are {r['3g-3e to 5g-4e, Lv']:.2f} MHz apart",
+        "too wide": f"by a factor of {lines / r['fit error']:.0f} to {splittings / r['fit error']:.0f}",
+        "offsets": f"about {10**round(np.log10(times / at_point)):.0f} times larger",
+        "1 degree": f"more than {10**int(np.log10(much))} times larger",
+        "line to measure": f"the {MHz:.2f} MHz line",
+        "echo, cited": "T2 = 18.7 +- 0.7 s",                 # Lv et al., p. 2
+    }
+
+
+def advice_nd(r):
+    best, _, low, high = r["maximum"]
+    cycles = r["cycles"][0][1]
+    return {
+        "good angles": f"from {low:.0f} to {high:.0f} degrees is within 5 %",
+        "lines apart": f"at least {np.diff(r['positions']).min():.1f} GHz apart",
+        "splittings": f"({r['splittings'][0]:.2f} and {r['splittings'][1]:.2f} GHz at 0.31 T)",
+        "cycles": f"the number to about {cycles:.0f}",
+        "what f takes": f"most of the {cycles:.0f} away",
+    }
+
+
+def advice_er(r):
+    G = r["zero"]["mair2026", 4, 11]                 # GHz, |S2|, width at 7 and 14 uT, drive
+    K = r["zero"]["marsh2026", 0, 15]
+    G2 = r["zero"]["mair2026", 3, 12]
+    total = {key: row[2] / row[3] for key, row in r["residual"].items()}
+    names = ("Bernal", "Gualtieri")
+
+    def nuclear(pair, name):                         # the points near 400 to 500 MHz, mT
+        return max(B for B, f in r["moved"][pair][name] if f > 100)
+
+    pairs = ((13, 14), (6, 7), (14, 15), (5, 6))
+    new = [nuclear(pair, name) for pair in pairs for name in names]
+    factors = [nuclear(pair, "bare") / nuclear(pair, name) for pair in pairs for name in names]
+    crossing = [B for B, f in r["moved"][13, 14]["Gualtieri"] if f < 100]
+    low = [min(r["moved"][5, 6][name]) for name in ("bare", *names)]           # (mT, MHz)
+    shifts = [abs(B - low[0][0]) for B, _ in low[1:]]
+    own = [row for name in names for row in r["own"][name]]      # mT, az, MHz, w, turned, shift
+    moves = [abs(row[5]) for row in own]
+    every = [B for B, _ in low] + [row[0] for row in own]
+    (one, five), slopes = (r["off azimuth"][d] for d in (1, 5)), r["slopes"]
+    at_02 = {name: slopes[name, 0.2] for name in names}  # 0, 45, mean, read, second (2), read (2)
+    true = {name: r["g_n"][name][0] for name in names}
+    short = {name: 100 * (1 - at_02[name][3] / true[name]) for name in names}
+    alone = max(100 * abs(1 - g / true[name]) for name in names for g in at_02[name][6:])
+    second = max(abs(at_02[name][4 + i] - at_02[name][i]) for name in names for i in (0, 1))
+    at_1 = [slopes[name, 1.0][3] for name in names]
+    zeeman = 8.3 * MU_B_SI / H_SI / 1e9              # GHz/T across c, g of Marsh et al.
+    manual = (Path(__file__).parents[1] / "docs" / "manual.tex").read_text(encoding="utf-8")
+    a, b, c, d = re.search(r"(\S+) to (\S+)\\,MHz \(rms\) at 10\\,mT and (\S+) to (\S+)\\,MHz at "
+                           r"0\.1\\,T", manual).groups()
+    T2 = r["measured T2"]
+    return {
+        "G width": f"({1e6 * G[2]:.2f} kHz wide at 7 uT, {1e6 * G[3]:.1f} kHz at 14 uT)",
+        "K width": f"({1e6 * K[2]:.1f} to {1e6 * K[3]:.0f} kHz)",
+        "G lines": f"two lines at {G[0]:.4f} and {G2[0]:.4f} GHz, {1e3 * (G2[0] - G[0]):.1f} MHz",
+        "G": f"G at {G[0]:.3f} GHz",
+        "K": f"K near {K[0]:.3f} GHz",
+        "K derivative": f"{2e-3 * K[1]:.1f} MHz/mT^2",
+        "residual": f"from {total[0, 7]:.0f} to {total[10, 7]:.1f}",
+        "residual, 14 uT": f"it gives {total[10, 14]:.1f}",
+        "measured": f"{T2['G']} and {T2['K']} us in their 34 ppm sample",
+        "measured again": f"{T2['G']} us for G and {T2['K']} us for K",
+        "terms missing": f"{a} to {b} MHz at 10 mT and {c} to {d} MHz at 0.1 T",
+        "moved to": f"move to {min(new) / 1e3:.1f} to {max(new) / 1e3:.1f} T",
+        "by a factor": f"a factor of {min(factors):.0f} to {max(factors):.0f}",
+        "(4, 5)": f"(4, 5) at {sorted(B for B, _ in r['moved'][4, 5]['bare'])[1]:.0f} mT",
+        "(5, 6) moves": f"by {min(shifts):.0f} to {max(shifts):.0f} mT",
+        "crossing": f"(13, 14) near {np.mean(crossing) / 1e3:.2f} T",
+        "shift off azimuth": f"{round(min(moves), -2):.0f} to {round(max(moves), -2):.0f} kHz away",
+        "field to try": f"near {5 * round(min(low)[0] / 5):.0f} to {5 * round(max(low)[0] / 5):.0f} "
+                        "mT",
+        "frequency to try": f"at about {min(f for _, f in low):.0f} to "
+                            f"{max(f for _, f in low):.0f} MHz",
+        "scan": f"from about {10 * np.floor(min(every) / 10):.0f} to "
+                f"{10 * np.ceil(max(every) / 10):.0f} mT",
+        "full systems": f"at {min(row[0] for row in own):.0f} to {max(row[0] for row in own):.0f} mT "
+                        f"and {min(row[2] for row in own):.0f} to {max(row[2] for row in own):.0f} MHz",
+        "period": "azimuth over 90 degrees",             # S4: the pattern repeats four times
+        "field step": f"by about {r['step']:.1f} mT",
+        "azimuth step": f"gives {one[0]:.0f} to {one[1]:.0f} Hz, 5 degrees {round(five[0], -1):.0f} "
+                        f"to {round(five[1], -1):.0f} Hz",
+        "Zeeman across c": f"{round(1.57 * zeeman, -1):.0f} to {round(2.65 * zeeman, -1):.0f} GHz",
+        "Z2": f"Z2 is at {round(r['Z2']['Bernal'], -1):.0f} GHz (Bernal) and "
+              f"{round(r['Z2']['Gualtieri'], -1):.0f} GHz",
+        "slope, bare": f"{slopes['bare', 0.2][2]:.0f} MHz/T with the bare g_n",
+        "slopes": f"{at_02['Bernal'][2]:.0f} or {at_02['Gualtieri'][2]:.0f} MHz/T",
+        "read back": f"{short['Bernal']:.0f} % (Bernal) or {short['Gualtieri']:.0f} % (Gualtieri)",
+        "one azimuth": f"off by {alone:.0f} %",
+        "second order": f"off by up to {second:.0f} MHz/T",
+        "at 1 T": f"({at_1[0]:.1f} for {true['Bernal']:.1f}, {at_1[1]:.0f} for "
+                  f"{true['Gualtieri']:.0f})",
+        "Zeeman at 1 T": f"about {zeeman:.0f} GHz",
+        # cited from the papers, not computed here
+        "Mair's ratio": "approximately 17 times longer",     # p. 11
+        "their reason": "may be attributed",
+        "their field": "9 to 17 uT",
+        "their 50 ppm sample": "414 and 36 us",
+        "spin temperature": "13 mK",                         # p. 7
+        "Marsh's estimate": "more than 3 s",                 # p. 6
+        "Marsh's spectra": "between 2.6 and 3.8 GHz",        # Fig. 3, p. 4
+        "measured Z2": "about 600 GHz is quoted",             # Mair et al., p. 3
+    }
+
+
+ADVICE = {"1": advice_eu, "2": advice_nd, "3": advice_er}
+
+
+@pytest.mark.parametrize("part", list(ADVICE))
+def test_memory_page_advice_follows_from_the_script(part):
+    """The numbers in the prose, not only those in the grey blocks: name -> text that the page must
+    have, made from what the script of that part returns (and a few cited from the papers)."""
+    from test_docs import BLOCK, page
+    text = page("tutorial_memory").split("\n## ")[int(part)]
+    prose = " ".join(re.sub(r"```.*?```", "", BLOCK.sub("", text), flags=re.S).split())
+    missing = {name: said for name, said in ADVICE[part](shown(MEMORY[part])[0]).items()
+               if " ".join(said.split()) not in prose}
+    assert not missing, missing
+    # said twice on part 3: both times the same number, which the table above then holds
+    assert len(set(re.findall(r"\(4, 5\) at (\d+) mT", prose))) == (1 if part == "3" else 0)
+
+
+@pytest.mark.slow
+def test_er_cawo4_memory_with_every_state():
+    """Part 3 quotes slopes computed in the ground multiplet and (5, 6) points of second order:
+    all 2912 states of both crystal fields give the same."""
+    from test_rank34 import er_cawo4, er_cawo4_bernal
+
+    from starkfield import library
+    from starkfield.hyperfine import hyperfine_levels, spin_hamiltonian
+
+    r = shown("18_er_cawo4_memory")[0]
+    every = run("18_er_cawo4_memory", True)
+    for key, row in r["slopes"].items():                          # MHz/T and g_n
+        assert every["slopes"][key] == pytest.approx(row, abs=0.05)
+    assert every["second order off"] == pytest.approx(r["second order off"], abs=0.5)
+
+    Q = library.load("er167-cawo4-z1-marsh2026").spin_hamiltonian(g_n=-0.1618).Q
+    for name, scheme in (("Bernal", er_cawo4_bernal()), ("Gualtieri", er_cawo4())):
+        lattice = Q - spin_hamiltonian(scheme, 0, "167Er", lattice=np.zeros((3, 3))).Q
+        for mT, azimuth, MHz, *_ in r["own"][name]:
+            a = np.radians(azimuth)
+            along = np.array([np.cos(a), np.sin(a), 0])
+            fields = np.array([(1e-3 * mT + d) * along for d in (-1e-4, 0, 1e-4)])
+            E = hyperfine_levels(scheme, "167Er", 0, fields, method="full", lattice=lattice).energies
+            low, middle, high = 1e3 * (E[:, 6] - E[:, 5])
+            assert abs(1e-4 * (low - high) / (2 * (low - 2 * middle + high))) < 1e-4       # tesla
+            assert abs(middle - MHz) < 0.1

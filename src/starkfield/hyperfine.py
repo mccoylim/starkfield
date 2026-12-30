@@ -39,21 +39,26 @@ from contextvars import ContextVar
 from collections.abc import Sequence
 from dataclasses import dataclass, field, replace
 from functools import cached_property, lru_cache
+from itertools import product as cartesian
 from importlib.resources import files
-from math import pi, sqrt
+from math import factorial, pi, sqrt
 
 import numpy as np
 from scipy import sparse
 from scipy.linalg import eigh
 from scipy.optimize import least_squares
+from scipy.special import chdtri
 
+from ._rotations import euler_matrix, rotation_matrix, su2_from_rotation, wigner_d_su2
 from .constants import A0_ANGSTROM, C_SI, E_SI, GHZ, H_SI, MU_0, MU_B, MU_B_SI, MU_N
 from .levels import finite_vector, rounding
 from .magnetism import zeeman_operators
 from .radial import radial_integrals
 from .shell import reduced_c
 
-__all__ = ["isotope", "hyperfine_levels", "spin_hamiltonian", "SpinSystem", "find_zefoz"]
+__all__ = ["isotope", "hyperfine_levels", "spin_hamiltonian", "SpinHamiltonian", "SpinSystem",
+           "find_zefoz", "principal", "branching", "match_branching", "BranchingMatch",
+           "tetragonal_octupole", "tetragonal_hexadecapole"]
 
 log = logging.getLogger(__name__)
 
@@ -152,6 +157,96 @@ def _hermitian_parts(m):
     return (m + m.conj().T) / 2, (m - m.conj().T) / 2j
 
 
+# ---------------------------------------------------------------- ranks 3 and 4 in I
+
+@lru_cache(maxsize=None)
+def _rank_operators(I: float, k: int) -> np.ndarray:
+    """The 2k+1 Hermitian operators of rank k of a spin I, m ascending: C_k0, then for q = 1..k
+    C_kq + (-1)^q C_k,-q and i (C_kq - (-1)^q C_k,-q). C_kq are the Racah-normalised operator
+    equivalents, those of ``B{k}{q}`` and ``B{k}{q}i`` of a crystal field."""
+    ix, iy, _ = _spin(I)
+    plus, minus = ix + 1j * iy, ix - 1j * iy
+    norm = (-1) ** k * sqrt(factorial(2 * k)) / (2**k * factorial(k))
+    top = norm * np.linalg.matrix_power(plus, k)                                          # C_kk
+    pairs = []
+    for q in range(k, 0, -1):
+        pairs = [top + top.conj().T, 1j * (top - top.conj().T)] + pairs
+        top = (minus @ top - top @ minus) / sqrt((k + q) * (k - q + 1))                # C_k,q-1
+    out = np.array([top, *pairs])
+    out.setflags(write=False)
+    return out
+
+
+def _rank_turn(R: np.ndarray, k: int) -> np.ndarray:
+    """M with U O_n U^+ = sum_m M_mn O_m for :func:`_rank_operators`, U the proper rotation R."""
+    ops = _rank_operators(k / 2, k)                        # the smallest spin that has this rank
+    u = wigner_d_su2(k / 2, su2_from_rotation(R))
+    turned = u @ ops @ u.conj().T
+    overlap = np.einsum("mij,nji->mn", ops, turned).real
+    return overlap / np.einsum("mij,mji->m", ops, ops).real[:, None]
+
+
+def _high_rank(I, octupole, hexadecapole, singlet) -> list:
+    """[octupole (3, 7), hexadecapole (9,)], checked; None where not given."""
+    out = []
+    for value, name, k, shape in ((octupole, "octupole", 3, (3, 7)),
+                                  (hexadecapole, "hexadecapole", 4, (9,))):
+        if value is not None:
+            if I < k / 2:
+                raise ValueError(f"a {name} needs a nuclear spin of at least {k / 2:g}, but I = "
+                                 f"{I:g}: leave it out")
+            if singlet and name == "octupole":
+                raise ValueError("an electronic singlet has no octupole (time reversal forbids "
+                                 "it): leave it out, or give g or A")
+            value = _tensor(value, name, shape)
+        out.append(value)
+    return out
+
+
+def _elements_by_name(label, value, rows, k) -> str:
+    """The elements of an ``octupole`` or ``hexadecapole`` (GHz) that are not zero, in MHz."""
+    if value is None:
+        return ""
+    value = np.atleast_2d(value)
+    small = max(1e-9 * np.abs(value).max(), 1e-12)                  # rounding, and below 1 mHz
+    names = [f"O{k}{q}{imag}" for q in range(k + 1) for imag in (("",) if q == 0 else ("", "i"))]
+    found = [f"{row}{name} {1e3 * x:.5g}" for row, line in zip(rows, value)
+             for name, x in zip(names, line) if abs(x) > small]
+    return f"{label} (MHz): {', '.join(found)}" if found else ""
+
+
+def tetragonal_octupole(alpha_00: float, alpha_11: float, alpha_31: float) -> np.ndarray:
+    """``octupole`` of a tetragonal site from the three coefficients of G. W. Mair et al.,
+    arXiv:2611.38235v2, Eq. 3 (a preprint of one group), in the unit given.
+
+    H = alpha_00 S_z C_30 + alpha_11 / sqrt 2 (S_x O_31 - S_y O_31i)
+        - alpha_31 / sqrt 2 (S_x O_33 + S_y O_33i), with the operators O_kq of
+    :class:`SpinHamiltonian`. x and y are the axes of the crystal field; a turn of 45 degrees about
+    z reverses alpha_31. A site of S4 symmetry may have two more, beta_11 and beta_31 (Eq. S50),
+    which are zero in D2d with these axes.
+
+    >>> tetragonal_octupole(0.0, 0.0, 1.0)[:, 5:].round(4).tolist()
+    [[-0.7071, 0.0], [0.0, -0.7071], [0.0, 0.0]]
+    """
+    out = np.zeros((3, 7))
+    out[2, 0] = alpha_00
+    out[0, 1], out[1, 2] = alpha_11 / sqrt(2), -alpha_11 / sqrt(2)
+    out[0, 5] = out[1, 6] = -alpha_31 / sqrt(2)
+    return out + 0.0
+
+
+def tetragonal_hexadecapole(d_0: float, d_4: float) -> np.ndarray:
+    """``hexadecapole`` of a tetragonal site, d_0 C_40 + d_4 (C_44 + C_4,-4), in the unit given.
+    d_0 and d_4 are the d_par and d_perp of G. W. Mair et al., arXiv:2611.38235v2, Eq. 4.
+
+    >>> tetragonal_hexadecapole(1.0, 2.0).tolist()
+    [1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 2.0, 0.0]
+    """
+    out = np.zeros(9)
+    out[0], out[7] = d_0, d_4
+    return out
+
+
 # ---------------------------------------------------------------- couplings
 
 def _n_operator(ion) -> list:
@@ -246,6 +341,40 @@ class Transition:
         bend = np.abs(np.linalg.eigvalsh(self.curvature)).max()
         return float(np.linalg.norm(self.gradient) * abs(dB) + bend * dB**2 / 2)
 
+    def width(self, noise) -> float:
+        """Standard deviation (GHz) of the frequency under Gaussian field noise, to second order:
+        sqrt(g.S.g + tr(CSCS)/2), with gradient g, curvature C and covariance S of the field.
+
+        noise : standard deviation per component in tesla, or the covariance (3, 3) in T^2. It
+        holds at any field while the noise is small against the field scale on which the curvature
+        changes, such as the width of an anticrossing. This is the spread of the line for slow
+        noise (static during one measurement), not a coherence time T2.
+        """
+        return _width(self.gradient, self.curvature, noise)
+
+
+def _width(gradient, curvature, noise) -> float:
+    """The formula of :meth:`Transition.width`."""
+    S = _covariance(noise)
+    CS = curvature @ S
+    return float(np.sqrt(np.maximum(gradient @ S @ gradient + np.trace(CS @ CS) / 2, 0.0)))
+
+
+def _covariance(noise) -> np.ndarray:
+    """The covariance (3, 3) of the field noise, T^2, from a standard deviation or a matrix."""
+    if noise is None:
+        raise ValueError("give noise: the standard deviation of the field in tesla (one number for "
+                         "all three components) or its 3 x 3 covariance in T^2")
+    S = np.asarray(noise, float)
+    if S.ndim == 0 and np.isfinite(S) and S >= 0:
+        return S**2 * np.eye(3)
+    if (S.shape != (3, 3) or not np.isfinite(S).all()
+            or np.abs(S - S.T).max() > 1e-8 * np.abs(S).max()
+            or np.linalg.eigvalsh(S).min() < -1e-8 * np.abs(S).max()):
+        raise ValueError("noise is a standard deviation in tesla (a number, not negative) or a "
+                         f"symmetric, positive 3 x 3 covariance in T^2, not {noise!r}")
+    return (S + S.T) / 2
+
 
 class SpinSystem:
     """H(B) = H0 + sum_a B_a H1[a] + sum_ab B_a B_b H2[a][b], in GHz and tesla.
@@ -267,8 +396,12 @@ class SpinSystem:
 
     @classmethod
     def from_tensors(cls, g=None, A=None, I: float = 0.0, Q=None, g_n=0.0, splitting=None,
-                     quadratic=None, quadratic_spin=None) -> SpinSystem:
+                     quadratic=None, quadratic_spin=None, octupole=None,
+                     hexadecapole=None) -> SpinSystem:
         """H = mu_B B.g.S + D.S + I.A.S + I.Q.I - mu_N B.g_n.I + B.X.B + B.Y.B.S, S = 1/2.
+
+        ``octupole`` (3, 7) and ``hexadecapole`` (9,) in GHz add the terms of rank 3 and 4 in I
+        that :class:`SpinHamiltonian` states.
 
         First index of g (field) and A (nuclear spin): laboratory axes; second: axes of S.
         A, Q (symmetric), splitting D (a vector) in GHz; g_n is a number or a tensor; ``quadratic`` X
@@ -293,6 +426,12 @@ class SpinSystem:
         h0 = (np.kron(np.tensordot(d, s, 1), one_i)
               + sum(np.kron(np.tensordot(A[a], s, 1), nuclear[a]) for a in range(3))
               + np.kron(one_s, np.einsum("ab,aij,bjk->ik", Q, nuclear, nuclear)))
+        octupole, hexadecapole = _high_rank(I, octupole, hexadecapole, singlet)
+        if octupole is not None:
+            ops = _rank_operators(I, 3)
+            h0 = h0 + sum(np.kron(s[a], np.tensordot(octupole[a], ops, 1)) for a in range(3))
+        if hexadecapole is not None:
+            h0 = h0 + np.kron(one_s, np.tensordot(hexadecapole, _rank_operators(I, 4), 1))
         h1 = [_MU_B * np.kron(np.tensordot(g[a], s, 1), one_i)
               - _MU_N * np.kron(one_s, np.tensordot(g_n[a], nuclear, 1)) for a in range(3)]
         h2 = None
@@ -304,12 +443,13 @@ class SpinSystem:
             h2 = (h2 + h2.transpose(1, 0, 2, 3)) / 2
         return cls(h0, h1, h2)
 
-    def _check(self, fields, energies) -> None:
+    def _check(self, fields, energies, **remedy) -> None:
         """Say what the levels left out can do at the worst of these fields, with the energies there;
         again only where it is ten times as much, or where second order does not hold."""
         if self._near is None:
             return
-        error, doubt = max((self._near.doubt(b, np.ptp(e)) for b, e in zip(fields, energies)),
+        error, doubt = max((self._near.doubt(b, np.ptp(e), **remedy)
+                             for b, e in zip(fields, energies)),
                            key=lambda one: one[0], default=(0.0, ""))
         if doubt and error > 10 * self._told:
             self._told = error
@@ -334,10 +474,8 @@ class SpinSystem:
     def transition(self, lower: int, upper: int, B=(0.0, 0.0, 0.0)) -> Transition:
         """Frequency E_upper - E_lower with its first and second field derivatives.
 
-        Hellmann-Feynman and second-order perturbation theory, exact at the field given:
-        dE_n/dB_a = <n|D_a|n>, D_a = dH/dB_a, and d2E_n/dB_a dB_b = 2 <n|H2_ab|n>
-        + 2 Re sum_m <n|D_a|m><m|D_b|n>/(E_n - E_m). ``ValueError`` if a level is degenerate at B,
-        where these derivatives do not exist.
+        Hellmann-Feynman and second-order perturbation theory, exact at the field given.
+        ``ValueError`` if a level is degenerate at B, where these derivatives do not exist.
         """
         out, energies = self._transition(lower, upper, _field(B))
         self._check([out.B], [energies])
@@ -352,20 +490,40 @@ class SpinSystem:
         return Transition(lower, upper, B, frequency, g1 - g0, c1 - c0), energies
 
     def _derivatives(self, n, B, energies, vectors):
-        gap = energies[n] - energies
-        gap[n] = np.inf
-        if np.abs(gap).min() <= rounding(energies):
+        gradient, curvature, _, inverse = _derivatives(self.H1, self.H2, B[None], energies[None],
+                                                       vectors[None], np.array([n]))
+        if np.count_nonzero(inverse == 0) > 1:
             raise ValueError(f"level {n} is degenerate at B = {B} T; its derivatives are undefined")
-        state = vectors[:, n]
-        images = np.array([h @ state for h in self.H1])
-        curvature = np.zeros((3, 3))
-        if self.H2 is not None:
-            h2 = np.einsum("abij,j->abi", self.H2, state)
-            images = images + 2 * np.einsum("b,abi->ai", B, h2)
-            curvature += 2 * np.einsum("i,abi->ab", state.conj(), h2).real
-        elements = images @ vectors.conj()                                    # <m|D_a|n>
-        curvature += 2 * np.real((elements.conj() / gap) @ elements.T)
-        return elements[:, n].real, curvature
+        return gradient[0], curvature[0]
+
+
+def _images(H1, H2, B, states) -> np.ndarray:
+    """dH/dB_a |state> at the field of each state: B (M, 3), states (M, N), result (3, N, M)."""
+    out = np.array([h @ states.T for h in H1])
+    return out if H2 is None else out + 2 * np.einsum("mb,abij,mj->aim", B, H2, states,
+                                                      optimize=True)
+
+
+def _derivatives(H1, H2, B, energies, vectors, n):
+    """First and second field derivatives of level n[i] at the field B[i], for M fields at once:
+    dE_n/dB_a = <n|D_a|n>, D_a = dH/dB_a, and d2E_n/dB_a dB_b = 2 <n|H2_ab|n>
+    + 2 Re sum_m <n|D_a|m><m|D_b|n>/(E_n - E_m).
+
+    energies (M, N) and vectors (M, N, N) are those of H(B). Returns (gradient (M, 3), curvature
+    (M, 3, 3), <m|D_a|n> (M, N, 3), 1/(E_n - E_m) (M, N)). The last is 0 for n and for states equal
+    to it within rounding: with more than one 0 the level is degenerate and has no such derivatives.
+    """
+    row = np.arange(len(n))
+    state = vectors[row, :, n]
+    images = _images(H1, H2, B, state)
+    elements = vectors.conj().transpose(0, 2, 1) @ images.transpose(2, 1, 0)
+    gap = energies[row, n][:, None] - energies
+    same = np.abs(gap) <= rounding(1.0) * np.abs(energies).max(axis=1, keepdims=True)
+    inverse = np.where(same, 0.0, 1 / np.where(same, 1.0, gap))
+    curvature = 2 * (elements.conj().transpose(0, 2, 1) @ (inverse[..., None] * elements)).real
+    if H2 is not None:
+        curvature += 2 * np.einsum("mi,abij,mj->mab", state.conj(), H2, state, optimize=True).real
+    return elements[row, n].real, curvature, elements, inverse
 
 
 def _field(B) -> np.ndarray:
@@ -772,6 +930,11 @@ class _Near:
                    across, outside, np.array([inner.conj().T @ m for m in moments]), third0, third1,
                    third2)
 
+    def rotated(self, axial) -> _Near:
+        """For fields in turned axes."""
+        return replace(self, **{name: np.tensordot(axial, getattr(self, name), 1)
+                                for name in ("across", "outside", "group")})
+
     def judge(self, B=(0.0, 0.0, 0.0)) -> tuple[np.ndarray, float]:
         """(coupling/gap of each of ``levels``, estimated error in GHz) at a field."""
         ratio, error = self._judge(B)
@@ -936,23 +1099,44 @@ def _second_order_system(scheme, group, couplings: _Couplings) -> SpinSystem:
 class SpinHamiltonian:
     """H = mu_B B.g.S + D.S + I.A.S + I.Q.I - mu_N B.g_n.I + B.X.B + B.Y.B.S + constant, S = 1/2.
 
+    Two terms of higher rank in I may follow (GHz, None: none):
+    sum_an ``octupole``[a, n] S_a O_3n + sum_n ``hexadecapole``[n] O_4n.
+
+    O_kn are the 2k+1 Hermitian operators of rank k of I, n in the order of the names of
+    crystal-field parameters, k0, k1, k1i, ..., kk, kki, and with their phases:
+    O_k0 = C_k0, O_kq = C_kq + (-1)^q C_k,-q, O_kqi = i (C_kq - (-1)^q C_k,-q).
+    C_kq are the Racah-normalised operator equivalents (C_20 = (3 I_z^2 - I(I+1))/2,
+    C_kk = (-1)^k sqrt((2k)!) / (2^k k!) I_+^k). So ``octupole`` has shape (3, 7), rows S_x, S_y,
+    S_z, and ``hexadecapole`` 9 numbers; both cover a site without symmetry. Rank k needs I >= k/2,
+    and a singlet has no octupole. :func:`tetragonal_octupole` and
+    :func:`tetragonal_hexadecapole` make them for tetragonal sites. From a crystal field they hold
+    the second order of the hyperfine interaction only; the first-order parts of the nuclear
+    octupole and hexadecapole moments are not calculated.
+
     A, Q (symmetric, traceless) and D (``splitting``) in GHz, X (``quadratic``) in GHz/T^2.
     B.Y.B.S = sum_abc B_a B_b Y_abc S_c with Y (``quadratic_spin``) in GHz/T^2 is the quadratic
     Zeeman splitting. Time reversal forbids it for a Kramers doublet, but it is the leading effect
     of a field normal to the axis of g of a non-Kramers doublet or pair.
-    First index of g and A: laboratory (crystal-field) axes; last index of g, A and Y: axes of the
-    effective spin. For a singlet g, A, D and Y are None.
+    First index of g and A: laboratory (crystal-field) axes; last index of g, A and Y and first of
+    ``octupole``: axes of the effective spin. For a singlet g, A, D, Y and ``octupole`` are None.
 
     ``residual`` : what this form leaves out of the second-order effective Hamiltonian, as the
     largest eigenvalue at B = 0 (GHz), per tesla (GHz/T) and per tesla squared (GHz/T^2), the last
-    two for the worst field components. For an even number of electrons the first two include terms
-    like S_x I_a I_b and B_a I_b S_x, which have no place in the tensors above.
+    two for the worst field components. At B = 0 nothing is left for a Kramers doublet or a
+    singlet. At a field the terms B_a S_b I_c I_d (Zeeman with quadrupole interaction) are left,
+    which ``residual`` per tesla measures. For an even number of electrons the first two also
+    include terms like S_x I_a I_b and B_a I_b S_x, which have no place in the tensors above.
 
     ``open_shell_only`` : Q lacks the lattice part (neither ``gamma_inf`` nor ``lattice`` was
     given) and can have the wrong sign, see :func:`hyperfine_levels`.
 
     ``near`` : the crystal-field levels left out, kept to warn if the field makes them count. None
     for tensors from a paper.
+
+    ``signs_known`` : the signs of the principal values of g_n and the axes of Q that go with them
+    are right. True from :func:`spin_hamiltonian`. Levels do not show them (:meth:`equivalents`),
+    so it is False for tensors from a paper (:meth:`from_tensors`) unless you say otherwise, and
+    :func:`branching` then warns.
     """
 
     I: float
@@ -963,9 +1147,135 @@ class SpinHamiltonian:
     splitting: np.ndarray | None
     quadratic: np.ndarray
     quadratic_spin: np.ndarray | None
-    residual: tuple[float, float, float]
+    residual: tuple[float, float, float] | None
     open_shell_only: bool = False
+    signs_known: bool = False
     near: _Near | None = field(default=None, repr=False)
+    octupole: np.ndarray | None = None
+    hexadecapole: np.ndarray | None = None
+
+    @classmethod
+    def from_tensors(cls, I: float, g=None, A=None, Q=None, g_n=None, M=None, *,
+                     signs_known: bool = False, octupole=None,
+                     hexadecapole=None) -> SpinHamiltonian:
+        """The tensors of a paper, in GHz and GHz/T (divide MHz and MHz/T by 1000).
+
+        H = mu_B B.g.S + I.A.S + I.Q.I - mu_N B.g_n.I. The first index of g belongs to the field
+        and that of A to the nuclear spin; papers that write S.A.I print the transposed A. Q is
+        symmetric and taken as given (a trace only shifts all levels). Give the nuclear Zeeman
+        term as ``g_n`` (a number or a tensor) or, for papers with H = B.M.I, as ``M`` (GHz/T):
+        g_n = -M/mu_N. Without g and A the state is an electronic singlet. ``octupole`` (3, 7) and
+        ``hexadecapole`` (9,), GHz, are the terms of rank 3 and 4 that the class states.
+        :func:`principal` makes a tensor from principal values and Euler angles. Some papers give M
+        in kHz/G: 1 kHz/G = 0.01 GHz/T. A warning asks about the units if an entry of M is above
+        1 GHz/T or one of Q above 1 GHz.
+
+        >>> M = principal([0.0118, 0.00475, -0.00583], [-153.2, -68.3, 10.1])     # GHz/T
+        >>> Q = principal([2.736e-3, -2.736e-3, -12.382e-3], [-171.7, -51.2, 49.4])
+        >>> eu = SpinHamiltonian.from_tensors(I=2.5, Q=Q, M=M)
+        >>> np.round(np.sort(1e3 * np.diff(eu.system().levels())[1::2]), 2).tolist()    # MHz
+        [34.54, 46.18]
+        """
+        _check_spin(I)
+        if M is not None:
+            if g_n is not None:
+                raise ValueError("give g_n or M, not both: they are the same term, g_n = -M/mu_N")
+            M = _tensor(M * np.eye(3) if np.ndim(M) == 0 else M, "M")
+            if np.abs(M).max() > 1.0:
+                log.warning("M has entries up to %.3g GHz/T: is that so? Only strongly enhanced "
+                            "singlets reach this. Papers often print MHz/T (divide by 1000) or "
+                            "kHz/G (multiply by 0.01).", np.abs(M).max())
+            g_n = -M / _MU_N
+        singlet = g is None and A is None
+        g_n = 0.0 if g_n is None else g_n
+        g_n = _tensor(g_n * np.eye(3) if np.ndim(g_n) == 0 else g_n, "g_n")
+        Q = _tensor(Q, "Q")
+        if np.abs(Q - Q.T).max() > 1e-6 * np.abs(Q).max():
+            raise ValueError("Q must be symmetric")
+        if np.abs(Q).max() > 1.0:
+            log.warning("Q has entries up to %.3g GHz: is that so? Papers often print MHz (divide "
+                        "by 1000).", np.abs(Q).max())
+        octupole, hexadecapole = _high_rank(I, octupole, hexadecapole, singlet)
+        for name, value, usual in (("octupole", octupole, 3e-3),
+                                   ("hexadecapole", hexadecapole, 1e-4)):
+            if value is not None and np.abs(value).max() > usual:
+                log.warning("%s has entries up to %.3g GHz: is that so? They are usually below %g "
+                            "GHz; papers print MHz or kHz (divide by 1000 or by 1e6).",
+                            name, np.abs(value).max(), usual)
+        return cls(I, None if singlet else _tensor(g, "g"), None if singlet else _tensor(A, "A"),
+                   Q, g_n, None if singlet else np.zeros(3), np.zeros((3, 3)),
+                   None if singlet else np.zeros((3, 3, 3)), None, signs_known=signs_known,
+                   octupole=octupole, hexadecapole=hexadecapole)
+
+    def rotated(self, R) -> SpinHamiltonian:
+        """The same ion in turned axes: r -> R r, as :func:`starkfield.field.rotate` turns a field.
+
+        R is an orthogonal 3 x 3 matrix. B, I and the field index of g are axial vectors, so an
+        improper R (a mirror, the inversion) acts on them as -R. The axes of the effective spin S,
+        and with them D, do not turn, so a g that was symmetric is in general not symmetric
+        afterwards. ``residual`` is kept: its field components were those of the old axes.
+        """
+        R = _tensor(R, "R")
+        if np.abs(R @ R.T - np.eye(3)).max() > 1e-6:
+            raise ValueError("R must be orthogonal (a rotation or a reflection): R R^T is not 1")
+        axial = np.sign(np.linalg.det(R)) * R
+        changes = {name: R @ getattr(self, name) @ R.T for name in ("Q", "g_n", "quadratic")}
+        if self.g is not None:
+            changes.update(g=axial @ self.g, A=axial @ self.A,
+                           quadratic_spin=np.einsum("ai,bj,ijc->abc", R, R, self.quadratic_spin))
+        if self.near is not None:
+            changes["near"] = self.near.rotated(axial)
+        if self.octupole is not None:
+            changes["octupole"] = self.octupole @ _rank_turn(axial, 3).T
+        if self.hexadecapole is not None:
+            changes["hexadecapole"] = _rank_turn(axial, 4) @ self.hexadecapole
+        return replace(self, **changes)
+
+    def image(self, axis) -> SpinHamiltonian:
+        """The other site of a pair made by a twofold axis: :meth:`rotated` by 180 degrees about it.
+
+        In a crystal with such an axis (b in Y2SiO5) a paper prints the tensors of one of the two
+        magnetic subsites; a field off the axis and off the plane normal to it tells them apart.
+        """
+        n = finite_vector(axis, "axis", nonzero=True)
+        n = n / np.linalg.norm(n)
+        return self.rotated(2 * np.outer(n, n) - np.eye(3))
+
+    def equivalents(self) -> list[SpinHamiltonian]:
+        """The tensors with symmetric M that have the same levels at every field, these first.
+
+        H = B.M.I + I.Q.I has the same levels at every field for M' = M O, Q' = O^T Q O with any
+        orthogonal O, because O only renames the axes of I (with time reversal for det O = -1).
+        A ``hexadecapole`` is turned with them.
+        M' has to stay symmetric, so O changes the signs of I along principal axes of M: 8
+        solutions, four 180-degree turns, each with and without M' -> -M, which mirrors the field
+        (E. Zambrini Cruzeiro et al., arXiv:1710.07591, App. B). If two principal values of M
+        have the same size, more turns fit and a warning says so; a warning also says so if two
+        agree within 5 %, for then far more tensors fit the levels within a measurement error.
+        An asymmetric g_n keeps its left singular vectors. Copies are left out; all but the first
+        have ``signs_known=False``.
+
+        All of these also give the same strengths of the lines that a linearly polarised RF field
+        drives. A circularly polarised one tells those with det M reversed from the others: they
+        exchange its two senses. Among the rest, the relative strengths of the optical lines to
+        another state can choose (:func:`match_branching`).
+        """
+        if self.g is not None:
+            raise ValueError("equivalents() is for an electronic singlet: with an electron spin "
+                             "the levels also depend on g and A, which follow other rules")
+        if self.I < 1:
+            raise ValueError(f"equivalents() is for a nuclear spin of at least 1, not {self.I:g}: "
+                             "below that there is no quadrupole tensor whose axes are in question")
+        found = _equivalents(self)
+        size = _axes(self)[0]
+        apart = -np.diff(size)
+        close = (apart > 1e-6 * size[0]) & (apart <= 0.05 * size[:-1])
+        if close.any():
+            log.warning("two principal values of g_n (M) differ by only %.1f %%: Q is then badly "
+                        "fixed by the levels, since far more than these %d tensors agree with them "
+                        "within a measurement error. Check Q against another measurement.",
+                        100 * np.min((apart / size[:-1])[close]), len(found))
+        return found
 
     def __repr__(self) -> str:
         def text(tensor, scale=1.0):
@@ -979,9 +1289,15 @@ class SpinHamiltonian:
         note = " (open shell only)" if self.open_shell_only else ""
         lines += [f"  Q = {text(self.Q, 1e3)} MHz{note}", f"  g_n = {text(self.g_n)}",
                   f"  X = {text(self.quadratic, 1e3)} MHz/T^2"]
+        higher = [_elements_by_name("octupole", self.octupole, ("Sx ", "Sy ", "Sz "), 3),
+                  _elements_by_name("hexadecapole", self.hexadecapole, ("",), 4)]
+        if any(higher):
+            lines += ["  " + "; ".join(part for part in higher if part)]
         if self.g is not None and np.abs(self.quadratic_spin).max() > 1e-9:
             lines += ["  Y = " + ", ".join(f"S{c} {text(self.quadratic_spin[:, :, i], 1e3)}"
                                            for i, c in enumerate("xyz")) + " MHz/T^2"]
+        if self.residual is None:
+            return "\n".join(lines) + ")"
         lines += ["  residual {:.2g} MHz, {:.2g} MHz/T, {:.2g} MHz/T^2)".format(
             *(1e3 * x for x in self.residual))]
         return "\n".join(lines)
@@ -989,7 +1305,8 @@ class SpinHamiltonian:
     def system(self) -> SpinSystem:
         """The :class:`SpinSystem` of these tensors: levels, transitions, ZEFOZ search."""
         system = SpinSystem.from_tensors(self.g, self.A, self.I, self.Q, self.g_n, self.splitting,
-                                         self.quadratic, self.quadratic_spin)
+                                         self.quadratic, self.quadratic_spin, self.octupole,
+                                         self.hexadecapole)
         system._near = self.near
         return system
 
@@ -1002,7 +1319,10 @@ def spin_hamiltonian(scheme, level: int | tuple[int, int], isotope, *, r3: float
     ``level`` is a level index, or two indices of close singlets. The other arguments are those of
     :func:`hyperfine_levels`. All other crystal-field levels enter to second order: Q includes the
     pseudo-quadrupole term and g_n the enhancement by the second-order hyperfine-Zeeman term.
-    X and Y are the quadratic Zeeman shift and splitting.
+    X and Y are the quadratic Zeeman shift and splitting. The second order also gives terms of
+    rank 3 (I >= 3/2, not for a singlet) and rank 4 (I >= 2) in I, the ``octupole`` and
+    ``hexadecapole`` of :class:`SpinHamiltonian`; the first-order parts of the nuclear octupole
+    and hexadecapole moments are not included.
 
     Without ``gamma_inf`` or ``lattice``, Q of a nucleus with I >= 1 has no lattice part and can
     have the wrong sign: a warning is logged and the result says ``open_shell_only``.
@@ -1029,13 +1349,15 @@ def spin_hamiltonian(scheme, level: int | tuple[int, int], isotope, *, r3: float
         frame = _spin_frame(fitted.g, fitted.splitting, scheme.ion.n % 2 == 1)
         fitted = replace(fitted, g=fitted.g @ frame, A=fitted.A @ frame,
                          splitting=frame.T @ fitted.splitting,
-                         quadratic_spin=fitted.quadratic_spin @ frame)
+                         quadratic_spin=fitted.quadratic_spin @ frame,
+                         octupole=None if fitted.octupole is None else frame.T @ fitted.octupole)
     _warn_open_shell(scheme, [nucleus], options)
     return replace(fitted, open_shell_only=_open_shell_only(scheme, nucleus, options))
 
 
 def _project(system: SpinSystem, size: int, I: float) -> SpinHamiltonian:
-    """Tensors by trace orthogonality of the operators 1, S_a, I_a, S_a I_b and [I_a I_b]."""
+    """Tensors by trace orthogonality of the operators 1, S_a, I_a, S_a I_b, [I_a I_b], S_a O_3n
+    and O_4n (:func:`_rank_operators`)."""
     nuclear, n_i = _spin(I), round(2 * I) + 1
     one_s, one_i = np.eye(size), np.eye(n_i)
     norm = n_i * I * (I + 1) / 3                                              # tr I_z^2
@@ -1064,8 +1386,19 @@ def _project(system: SpinSystem, size: int, I: float) -> SpinHamiltonian:
         bend = np.array([[[trace(x, one_i, h) for x in s] for h in row]
                          for row in system.H2]) * 2 / n_i
     chi = tensor(lambda a, b: trace(one_s, one_i, system.H2[a, b])) / (size * n_i)
+
+    def along(electron, ops):                       # coefficients of electron x ops[n] in H0
+        return np.array([trace(electron, op, system.H0) / np.trace(op @ op).real
+                         for op in ops]) / np.trace(electron @ electron).real
+
+    octupole = hexadecapole = None
+    if I >= 1.5 and size == 2:
+        octupole = np.array([along(x, _rank_operators(I, 3)) for x in _spin(0.5)])
+    if I >= 2:
+        hexadecapole = along(one_s, _rank_operators(I, 4))
     out = SpinHamiltonian(I, g, coupling, quadrupole, g_n, splitting, chi, bend,
-                          (0.0, 0.0, 0.0))
+                          (0.0, 0.0, 0.0), signs_known=True, octupole=octupole,
+                          hexadecapole=hexadecapole)
     model = out.system()
     mean = np.trace(system.H0).real / system.dim * np.eye(system.dim)
     static = np.linalg.norm(system.H0 - mean - model.H0, 2)
@@ -1093,11 +1426,269 @@ def _spin_frame(g: np.ndarray, splitting: np.ndarray, kramers: bool) -> np.ndarr
     return np.column_stack([x, np.cross(z, x), z])
 
 
+# ---------------------------------------------------------------- published spin Hamiltonians
+
+def principal(values, angles, convention: str = "zyz", passive: bool = False) -> np.ndarray:
+    """R diag(values) R^T: a tensor from its principal values and Euler angles in degrees.
+
+    R = Rz(a) Ry(b) Rz(c) for ``convention="zyz"`` and Rz(a) Rx(b) Rz(c) for "zxz", all active
+    rotations, ``angles`` = (a, b, c). ``passive=True`` uses R^T in place of R. Papers differ, so
+    check the tensor against a number that the paper prints. Two that write M = R diag(g1, g2, g3)
+    R^T and Q = R diag(-E, E, D) R^T for 151Eu3+:Y2SiO5: arXiv:1711.01814 (eqs. 5-7) with the
+    active matrices, the default, and arXiv:1710.07591 (App. A) with the signs of all sines
+    reversed and R = Rz(c) Ry(b) Rz(a), that is R = Rz(c)^T Ry(b)^T Rz(a)^T with the active
+    matrices: ``passive=True`` with "zyz" and the angles as printed.
+
+    >>> (principal([1.0, 2.0, 3.0], [90, 0, 0]).round(6) + 0.0).tolist()
+    [[2.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 3.0]]
+    """
+    values = finite_vector(values, "values")
+    a, b, c = np.radians(finite_vector(angles, "angles (degrees)"))
+    if convention == "zyz":
+        R = euler_matrix(a, b, c)
+    elif convention == "zxz":
+        z, x = (0, 0, 1), (1, 0, 0)
+        R = rotation_matrix(z, a) @ rotation_matrix(x, b) @ rotation_matrix(z, c)
+    else:
+        raise ValueError(f"convention must be 'zyz' or 'zxz', not {convention!r}")
+    if passive:
+        R = R.T
+    return R @ np.diag(values) @ R.T
+
+
+def _axes(h: SpinHamiltonian) -> tuple[np.ndarray, np.ndarray]:
+    """(sizes of the principal values of g_n, largest first; the axes as rows)."""
+    g = h.g_n
+    if np.abs(g - g.T).max() <= 0.01 * np.abs(g).max():
+        # not the singular axes: values a and -a have one size, and any axes in their plane
+        values, vectors = np.linalg.eigh((g + g.T) / 2)
+        order = np.argsort(-np.abs(values), kind="stable")
+        return np.abs(values)[order], vectors[:, order].T
+    _, size, rows = np.linalg.svd(g)
+    return size, rows
+
+
+def _turns(h: SpinHamiltonian) -> list[np.ndarray]:
+    """The 8 sign changes of I along the axes of g_n, none first."""
+    rows = _axes(h)[1]
+    return [rows.T @ np.diag(signs) @ rows for signs in cartesian((1.0, -1.0), repeat=3)]
+
+
+def _turns_into(one: SpinHamiltonian, other: SpinHamiltonian, turn: np.ndarray) -> bool:
+    """Whether renaming the axes of I by ``turn`` makes the tensors of ``one`` those of ``other``."""
+    a, b = _renamed_hexadecapole(one, turn), other.hexadecapole
+    if a is not None or b is not None:
+        a, b = (np.zeros(9) if x is None else x for x in (a, b))
+        if np.abs(a - b).max() > 1e-9 * np.abs(b).max():
+            return False
+    return bool(np.abs(one.g_n @ turn - other.g_n).max() <= 1e-9 * np.abs(other.g_n).max()
+                and np.abs(turn.T @ one.Q @ turn - other.Q).max() <= 1e-9 * np.abs(other.Q).max())
+
+
+def _renamed_hexadecapole(h: SpinHamiltonian, turn: np.ndarray):
+    """The hexadecapole after the axes of I are renamed by ``turn``, as Q' = turn^T Q turn."""
+    if h.hexadecapole is None:
+        return None
+    return _rank_turn(np.sign(np.linalg.det(turn)) * turn.T, 4) @ h.hexadecapole
+
+
+def _equivalents(h: SpinHamiltonian) -> list[SpinHamiltonian]:
+    """:meth:`SpinHamiltonian.equivalents` for a singlet of any spin."""
+    size = _axes(h)[0]
+    if h.I and np.min(-np.diff(size)) <= 1e-6 * size[0]:
+        log.warning("two principal values of g_n have the same size: any turn of the nuclear spin "
+                    "among their axes gives the same levels, and only a few of these are listed")
+    if np.abs(h.g_n - h.g_n.T).max() > 0.01 * size[0]:
+        log.warning("g_n (M) is not symmetric: then the levels allow any turn of the nuclear spin, "
+                    "and only the sign changes along its right singular axes are listed")
+    return _sign_choices(h)
+
+
+def _sign_choices(h: SpinHamiltonian) -> list[SpinHamiltonian]:
+    """The tensors of :func:`_equivalents`, without its warnings."""
+    found = [h]
+    for turn in _turns(h):
+        new = replace(h, g_n=h.g_n @ turn, Q=turn.T @ h.Q @ turn,
+                      hexadecapole=_renamed_hexadecapole(h, turn), signs_known=False)
+        if not any(_turns_into(new, old, np.eye(3)) for old in found):
+            found.append(new)
+    return found
+
+
+def _check_pair(lower, upper) -> None:
+    for state in (lower, upper):
+        if not isinstance(state, SpinHamiltonian):
+            raise ValueError("the two states are SpinHamiltonian objects, from spin_hamiltonian() "
+                             "or SpinHamiltonian.from_tensors()")
+        if state.g is not None:
+            raise ValueError("branching ratios need two electronic singlets: with an electron spin "
+                             "the strengths also depend on its states")
+    if lower.I != upper.I:
+        raise ValueError("both states belong to one nucleus, but their spins are "
+                         f"{lower.I:g} and {upper.I:g}")
+
+
+def _nuclear_states(h: SpinHamiltonian, B) -> tuple[np.ndarray, np.ndarray]:
+    """(eigenvectors, average) of a singlet at B: ``average`` @ x takes the mean of x over the
+    levels of the same energy (closer than 1e-9 of the largest energy)."""
+    energies, vectors = eigh(h.system().hamiltonian(B))
+    return vectors, _shared(energies, 1e-9 * np.abs(energies).max())
+
+
+def _shared(energies: np.ndarray, resolution: float) -> np.ndarray:
+    """The matrix that takes the mean over the states of one level: ascending ``energies`` closer
+    than ``resolution`` to their neighbour are one level."""
+    group = np.cumsum(np.diff(energies, prepend=energies[0]) > resolution)
+    same = group[:, None] == group
+    return same / same.sum(axis=1, keepdims=True)
+
+
+def _strengths(lower, upper) -> np.ndarray:
+    """|<upper j|lower i>|^2 of two results of :func:`_nuclear_states`."""
+    (v, mean_v), (w, mean_w) = lower, upper
+    return mean_v @ np.abs(v.conj().T @ w) ** 2 @ mean_w.T
+
+
+def branching(lower: SpinHamiltonian, upper: SpinHamiltonian, B=(0.0, 0.0, 0.0)) -> np.ndarray:
+    """Relative strengths |<upper j|lower i>|^2 of the optical lines between two singlets.
+
+    ``lower`` and ``upper`` are two electronic singlets of one nucleus, for example 7F0 and 5D0 of
+    Eu3+, in the same axes and of the same site; B in tesla. Row i is level i of the lower state
+    and column j level j of the upper one, both by ascending energy, so rows and columns sum to 1.
+    The electronic factor of the transition dipole is taken as common to all lines. That fails for
+    close singlets, which the hyperfine coupling mixes (errors of the order of its matrix element
+    between them divided by their gap), and for lines that are allowed only through such mixing.
+    Levels of equal energy (B = 0 for a half-integer spin) share their strength evenly:
+    tr(P_i P_j) / (d_i d_j) with the projectors P and degeneracies d. Nearly equal principal values
+    of M leave Q badly fixed by the levels, and with it the ratios
+    (:meth:`SpinHamiltonian.equivalents`).
+
+    If ``signs_known`` is False for either state, the other solutions of
+    :meth:`SpinHamiltonian.equivalents` are tried as well. They have the same levels, and a warning
+    says by how much an entry can differ, if by more than 0.01.
+    """
+    _check_pair(lower, upper)
+    B = _field(B)
+    table = _strengths(_nuclear_states(lower, B), _nuclear_states(upper, B))
+    if lower.signs_known and upper.signs_known:
+        return table
+    others = [[_nuclear_states(one, B) for one in ([h] if h.signs_known else _equivalents(h))]
+              for h in (lower, upper)]
+    change = max(np.abs(_strengths(a, b) - table).max() for a in others[0] for b in others[1])
+    if change > 0.01:
+        log.warning("the signs of these tensors are not known: other solutions with the same "
+                    "levels change a branching ratio by up to %.2f. match_branching() chooses "
+                    "among them from a measured table.", change)
+    return table
+
+
+@dataclass(frozen=True, eq=False)
+class BranchingMatch:
+    """One solution of :func:`match_branching`: rms and largest deviation from the measured
+    entries, and the two states with ``signs_known=True``."""
+
+    rms: float
+    largest: float
+    lower: SpinHamiltonian
+    upper: SpinHamiltonian
+
+    def __repr__(self) -> str:
+        return f"BranchingMatch(rms = {self.rms:.3g}, largest = {self.largest:.3g})"
+
+
+def match_branching(lower: SpinHamiltonian, upper: SpinHamiltonian, measured,
+                    *, error: float | None = None) -> list[BranchingMatch]:
+    """The sign solutions of two singlets, ordered by their fit to measured branching ratios.
+
+    ``measured`` is a list of (B, table) pairs: B in tesla and the table as :func:`branching`
+    returns it (fractions, rows the lower and columns the upper levels by ascending energy), with
+    NaN for entries that were not measured. At B = 0 a table of doublets becomes such a table by
+    ``np.kron(table, np.ones((2, 2)) / 2)``.
+
+    All pairs of :meth:`SpinHamiltonian.equivalents` are compared, whatever ``signs_known`` says.
+    Two pairs that differ by one renaming of the axes of I in both states (g_n O and O^T Q O) are
+    one entry: their levels and branching ratios agree at every field. -M for both states is such a
+    renaming, so the common sign of M is not chosen here (the listed one keeps the signs of
+    ``upper`` where it can). There are up to 32 entries, ordered by rms deviation. Nothing is
+    fitted: the tensors stay as given, and the choice is one of these.
+
+    ``error`` is the standard error of one measured ratio, as a fraction. With n measured entries
+    and s = ``error``, or without it s = the rms of the first entry (at least 0.01), a warning says
+    that the table does not decide if n (rms2^2 - rms1^2) < L s^2, with L = 9, or 36 without
+    ``error``. Another says that none fits: if n rms1^2 / error^2 is beyond the 0.1 % point of
+    chi2 for n, or without ``error`` if rms1 > 0.05. The limits L were chosen by simulating
+    151Eu3+:Y2SiO5 with 4 to 36 entries and 1 to 10 points of noise, so that a wrong first entry
+    without a warning stays below 1 % of trials; with few entries or much noise the right one is
+    often warned about too. Give ``error`` if you know it: it warns less.
+
+    A good match does not prove the subsite: for a field near the twofold axis of the site
+    (:meth:`SpinHamiltonian.image`) or near the plane normal to it, the other subsite fits as well.
+    Nearly equal principal values of M leave Q badly fixed by the levels, and with it the choice
+    (:meth:`SpinHamiltonian.equivalents`).
+    """
+    _check_pair(lower, upper)
+    size = round(2 * lower.I) + 1
+    try:
+        data = [(_field(B), np.array(table, float)) for B, table in measured]
+    except (TypeError, ValueError):
+        raise ValueError("measured is a list of (B, table) pairs: B in tesla (three numbers) and "
+                         f"a {size} x {size} table of branching ratios") from None
+    if any(table.shape != (size, size) for _, table in data):
+        raise ValueError(f"each measured table must be {size} x {size}, NaN where not measured")
+    values = np.array([table for _, table in data])
+    known = ~np.isnan(values)
+    if not known.any():
+        raise ValueError("measured holds no number")
+    if not ((values[known] >= -0.05) & (values[known] <= 1.05)).all():
+        worst = values[known][np.argmax(np.abs(values[known] - 0.5))]
+        raise ValueError(f"branching ratios are fractions from 0 to 1, but one is {worst:g}: were "
+                         "they given in percent? Divide by 100.")
+    if error is not None and not (isinstance(error, (int, float, np.number)) and 0 < error < 0.5):
+        raise ValueError("error is the standard error of one ratio as a fraction (0.03 for 3 "
+                         f"points), not {error!r}")
+    solutions = [[(one, [_nuclear_states(one, B) for B, _ in data]) for one in _equivalents(h)]
+                 for h in (lower, upper)]
+    turns = _turns(lower) + _turns(upper)
+    found = []
+    for (b, up), (a, low) in cartesian(solutions[1], solutions[0]):       # keep the upper as given
+        if any(_turns_into(a, m.lower, turn) and _turns_into(b, m.upper, turn)
+               for m in found for turn in turns):
+            continue                        # the same pair with other names of the axes of I
+        tables = np.array([_strengths(v, w) for v, w in zip(low, up)])
+        deviation = (tables - values)[known]
+        found.append(BranchingMatch(float(np.sqrt(np.mean(deviation**2))),
+                                    float(np.abs(deviation).max()),
+                                    replace(a, signs_known=True), replace(b, signs_known=True)))
+    found.sort(key=lambda m: m.rms)
+    entries, best = int(known.sum()), found[0].rms
+    if error is None:
+        s, limit = max(best, 0.01), 36.0
+        if best > 0.05:
+            log.warning("no solution fits the measured table well (rms %.2f at best): noise of "
+                        "that size (then give error=), or a wrong field, axes, site or order of "
+                        "the rows", best)
+    else:
+        s, limit = error, 9.0
+        chi2 = entries * (best / error) ** 2
+        if chi2 > chdtri(entries, 0.001):
+            log.warning("no solution fits the measured table within its error (chi2 = %.0f for "
+                        "%d entries): check error=, the field, the axes, the site and the order of "
+                        "the rows", chi2, entries)
+    if len(found) > 1 and entries * (found[1].rms**2 - best**2) < limit * s**2:
+        log.warning("the measured table does not decide: the second solution fits nearly as well "
+                    "(rms %.3f against %.3f)", found[1].rms, best)
+    return found
+
+
 # ---------------------------------------------------------------- ZEFOZ
 
 def find_zefoz(system: SpinSystem, lower: int, upper: int, b_max: float, directions=None,
                starts: int = 50, tolerance: float = 1e-6, seed: int = 0) -> list[Transition]:
     """Fields where the transition frequency has zero first-order Zeeman shift (ZEFOZ points).
+
+    Use it for one transition between levels that are nowhere close to others;
+    :func:`~starkfield.clock.clock_points` is for all pairs, sharp points at anticrossings, optical
+    lines, widths under noise and errors.
 
     Solves gradient = 0 by least squares, with the curvature tensor as the Jacobian, from B = 0 and
     ``starts`` random points; a point missed by every start is not found, so an empty list is no

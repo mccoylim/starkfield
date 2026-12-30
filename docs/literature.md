@@ -27,6 +27,7 @@ multiplet centre reproduces exactly; "dof" is informative levels minus centres a
 | 12 Nd3+:NdGaO3, field maps | Hiraishi 2026 data, Novak 2013 field | slopes of optical lines, GHz/T | 13.58 (b, pi), 12.82 (c, pi), 23.20 (c, sigma), from the published field | ratios 0.93-1.00, 1.11-1.18, 0.93-1.04; R1 split 9.6-12.7 GHz at B = 0 if sigma and pi share a position without exchange | b pi agrees, c pi does not; moment and spin exchange not told apart; a bending c sigma branch is not explained |
 | 13 Yb3+:CaF2, uniaxial stress | Calvo 1974 | two stress coefficients of g, 10^-6 per kg/cm^2 | 2.10, -0.60 measured | point charges 3.65, -1.13; shielded 1.47, -0.43; nothing fitted | signs agree; ratio agrees if the ligands follow the crystal (internal strain not modelled); sizes are off by factors 0.7-1.9; the paper's trigonal calculation has a factor 2 |
 | 14 Er3+:KErSe2, neutron spectra and susceptibility | Scheie 2020, the authors' data files | six parameters, two minima | Tables I and II; reduced chi^2 31.9 and 29.8 (another count of points) | fits from them: Table I within 0.8 %, Table II within 1.6 %; neutron chi^2 ratio 0.94 | not determined: both fit; with the paper's temperature factor, added after the first fit |
+| 15 167Er3+:Y2SiO5, hyperfine lines | Horvath 2019 (preprint) | 13 lines, MHz; largest g of Z1 | 5.3; 14.11 | 5.4 and 14.11 in the paper's basis of two multiplets, three nuclear numbers fitted; 28 and 13.75 with all states | their g follows in their basis; their lines only with r3 = 10.50, not the printed 10.69; their field does not carry over to the whole basis |
 
 The parameter counts differ in case 3 (see there). In the other rows that compare rms, both sides
 have the same data and the same number of crystal-field parameters.
@@ -557,6 +558,145 @@ be compared.
   each elastic peak fitted too (`elastic_shift`) no parameter changes by more than 1.1 %; at 1.8 K,
   where only one side of the peak is kept, it ends on its limit.
 
+## 15. 167Er3+ in Y2SiO5, hyperfine structure at a C1 site (`15_er_y2sio5_hyperfine.py`, `--full`)
+
+The paper fits 27 crystal-field and five free-ion numbers and two hyperfine couplings to 95 data. Its
+stated deviations follow from its tables (51.23 and 5.26 MHz; 13.9 cm^-1 from the whole numbers
+printed, against 13.8).
+
+| | paper | printed field, basis of the paper | printed field, all states | joint fit, all states, levels to 3 cm^-1 |
+|---|---|---|---|---|
+| certain levels, cm^-1 | 13.8 | - | 20.4 | 6.8 |
+| largest g of Z1 | 14.11 | 14.11 | 13.75 | - |
+| 13 lines against measurement, MHz | 5.3 | 5.4 | 28.3 | 0.9 |
+| zero-field levels of Z1 against the measured spin Hamiltonian, MHz | 51.2 | 51.2 | 128 | 43 |
+| nuclear numbers fitted | - | r3 10.50, R_Q 1.37, kappa -0.21 | R_Q 1.46 (r3 = 10.69 as printed) | r3 10.72, gamma_inf -96 |
+
+- **The basis.** The supplement (PDF p. 8) says that the hyperfine structure is calculated in the
+  states of 4I15/2 and 4I13/2 alone. In that basis the printed field gives the paper's g of Z1 with no
+  number fitted. With all 364 states the lines are 28 MHz off, and 26 MHz with r3, R_Q and kappa all
+  fitted. The printed field is therefore one for the small basis; use `truncate=9000` with it.
+- **The lines follow only in part.** With r3, R_Q and kappa fitted to them, the 13 lines that the paper
+  calculates follow to 0.44 MHz and its zero-field levels to 0.33 MHz, but r3 is then 10.50 and not
+  10.69, the value of its printed coupling. With 10.69 held they follow to 4.3 MHz, about its misfit to
+  the measured lines (5.3), and with kappa = 0 as well to 12.7 MHz. The three numbers are fixed by Z1 and
+  Y1 together: fitted to the Z1 lines alone (11.84, 1.33, 0.25) they miss those of Y1 by 54 MHz.
+- **A check of these three numbers.** The later paper arXiv:2206.09080 (Tables III and V) uses the same
+  basis (p. 5). Take a_l > 0 as printed, for which the 13 lines follow to 0.17 MHz (r3 10.496, R_Q 0.631,
+  kappa -0.212), and scale r3 with its printed a_l and r3 (1 - R_Q) with its a_Q. With no number fitted,
+  g g^T of Z1 and Y1 of both sites then follows to 0.09 % of the largest element, A g^T to 0.16 % and Q to
+  0.10 MHz of 4.2 to 6.3. So the operator of the authors differs from ours by fixed numbers: 1.8 % in
+  the conversion of a_l, and kappa. The papers do not print it, and the cause is open. The tensors
+  printed in the supplement of the earlier paper follow less well (A g^T to 2.2 %, Q to 2.1 MHz of 9.6).
+- **What does not matter.** With all states the largest g of Z1 is 13.75. It is 13.74 without M and P or
+  without T2, 13.75 without all T_i, 13.82 without alpha, beta and gamma, 13.57 for k = 0.98, 13.20 for
+  4I15/2 as a pure multiplet, and 13.44 to 14.02 in 24 draws within the printed errors of the field.
+  M and P move Y by 28 cm^-1 against Z: Y is 24 cm^-1 too high with the ratios assumed here and 4 too
+  low without them.
+- **Not explained.** kappa = -0.21 is a fitted number: the paper does not print its hyperfine operator.
+  It says that the small basis has 224 states (PDF p. 8); the two multiplets have 30 x 8 = 240.
+  A_zz = A_yz = 586.95 MHz in its calculated tensor of Z1 looks like a misprint.
+- **The joint fit** has no error bars: the data do not determine the 27 parameters (B40 = 805, printed
+  1131), and the measured A tensor of Z1 is missed by 76 MHz rms. It is one local minimum from one
+  start. With the levels to 14 cm^-1 the fit ends where Z2 lies 0.36 cm^-1 above Z1 (42 measured);
+  second order does not hold there, and that field is no result.
+
+## 16. 151Eu3+:Y2SiO5, clock field and optical lines (`16_eu_yso_memory.py`)
+
+The tensors are those of Ma et al. (arXiv:1711.01814, Table 1), fitted by their authors. The sign choice uses the 21 bold
+entries of the branching table of arXiv:2507.05140. The page is `tutorial_memory.md`, part 1.
+
+| | paper | starkfield |
+|---|---|---|
+| zero-field splittings of 7F0, MHz (the fit's own data) | 46.18, 34.54 (arXiv:1711.01814) | 46.18, 34.54 |
+| the same, measured in another study | 46.25, 34.54 (arXiv:1710.07591, Table II, p. 8) | 46.18, 34.54 |
+| zero-field branching of that study, not used for the sign choice | errors 3 points | within 2.6 points (printed signs: 14.6) |
+| branching at (-30.8, 227, 0) mT, the data that choose the signs | arXiv:2507.05140, Table II | rms 1.4 points, next solution 11.4 |
+| clock field, T (given by Ma et al. with their ref. [13], Fig. 5, p. 12) | 1.261 | 1.2618; 12.457 MHz with the image of the printed tensors, 17.00 MHz at that field without |
+| clock field measured, T; frequency, MHz (arXiv:2511.12537, p. 2) | 1.2968 +- 0.0002; 12.456 | 1.2618 (2.8 % below); 12.457 |
+| branching at the clock field (arXiv:2511.12537, Table I, calculated there) | two digits | within 1.1 points |
+| ground splittings there, MHz (Fig. 2a, calculated there) | 0.890, 40.473, 12.456, 11.674, 39.410 | within 0.01 MHz |
+| excited splittings there, MHz | 23.871, 55.993, 23.265, 79.902, 21.905 | 23.98, 56.07, 23.86, 79.88, 20.81: up to 1.1 MHz apart |
+
+The direction that Lv et al. print is 1.6 degrees from ours if their D1 and D2 are -D2 and D1 of Ma et al. Neither paper
+states that relation; it is our inference, and the comparison does not fix it (5.8 degrees with D2 alone reversed; D1, D2 =
+D2, -D1 gives 1.6 degrees for the other subsite). Independent draws of the printed errors of Ma et al. move the eight fitted
+lines, at the 80 mT of the spectra (p. 5), by 41 kHz and the splittings by 58 kHz (rms, median), against their fit error of
+14 kHz per peak (p. 8): too wide by a factor of 3 to 4.
+
+## 17. Nd3+:YVO4, Lambda system (`17_nd_yvo4_lambda.py`)
+
+g of Z1 and Y1 and R = weaker over stronger pi line: arXiv:1002.2917. Crystal field: Anderson et al., Phys. Rev. B 50,
+14802 (1994), Table IV, x in a mirror plane, fitted to levels only. The page is `tutorial_memory.md`, part 2.
+
+| | paper | starkfield |
+|---|---|---|
+| R at 45 and 51 degrees, calculated there from the same g | 0.270, 0.278 (p. 4) | 0.270, 0.278 (g tensors) |
+| R at 45 degrees, 0.31 T, measured | 0.29 +- 0.02 (p. 5) | 0.270 (g tensors), 0.270 (crystal field, middle of 30 random sets) |
+| g of Z1 (par, perp) from the crystal field, not fitted to them | 0.915, 2.361 (p. 3) | 0.878, 2.381 |
+| g of Y1 (par, perp) | 1.130, 0.280 (p. 3) | 1.148, 0.306 |
+| R at 45 degrees with the x axis on a two-fold axis | - | 0.78 (g tensors), 0.86 (crystal field) |
+
+## 18. 167Er3+:CaWO4, clock points (`18_er_cawo4_memory.py`)
+
+J. A. Marsh et al., arXiv:2601.16362, and G. Mair et al., arXiv:2611.38235 (a preprint of one group). Both sets were fitted
+by their authors, with the g_n of the bare nucleus (-0.1618; Marsh et al. do not print the number). Table II of Marsh et al.
+is calculated there, so agreeing with it only checks that their tensors are read right. The page is `tutorial_memory.md`,
+part 3.
+
+| | paper | starkfield |
+|---|---|---|
+| five clock points, field in T (Marsh, Table II, p. 5) | 1.569, 1.587, 1.980, 1.997 (a); 4.208 (c) | 1.568, 1.587, 1.979, 1.996; 4.207 |
+| their frequencies, MHz | 449.6, 441.8, 445.6, 455.4, 77.40 | 449.54, 441.76, 445.60, 455.41, 77.38 |
+| their half second derivatives, 1e-3 GHz/T^2 (the header of the table says GHz/T^2) | 2.04, 1.93, 1.24, 1.26, 1240 | 2.04, 1.93, 1.24, 1.26, 1239 |
+| zero-field clock line near 3.4844 GHz (Marsh, Table I) | 3.4844 | 3.4844 |
+| its S2, MHz/mT^2 (Marsh, Table I, p. 5) | 127.8 | 63.9 as half the second derivative (p. 3 defines it so), 127.8 as the derivative itself |
+| clock line G, GHz; half second derivatives, MHz/mT^2 (Mair, p. 11; with the strain term) | 3.0266; 3.96, 3.82 | 3.0266 and 3.0280; 3.87, 3.76 (without the strain term) |
+| splittings of the m_F = +-2 pairs, MHz | 0.86, 0.55 | 0.86, 0.55 |
+| curvature of K over G at zero field | about 17 | 17.3 (lines (0, 15) over (4, 11)) and 16.8 (over (3, 12)) |
+
+With the g_n that a crystal field gives in place of the bare one (Bernal: -6.5 across c; Gualtieri and de Lhery: -21.6), and
+everything else as Marsh et al. measured it, the four points of Table II near 1.6 and 2 T move to 0.12 to 0.32 T, the point
+of (4, 5) near 113 mT is gone, and that of (5, 6) moves from 49.7 to 51.0 and 55.6 mT. These are not measurements either;
+they show how much the field of a clock point rests on g_n. Above about 1 T second order itself fails (in the field of
+Gualtieri and de Lhery it is off by 28 MHz on (5, 6) at 1.57 T), so no spin Hamiltonian or second-order calculation places
+a clock point there. The slope of the nuclear line (3, 4) near 0.2 T across c reads g_n back to 4 % and 9 % for the two
+crystal fields (all 2912 states, the mean of two azimuths); at 1 T it no longer does.
+
+## Hyperfine terms of rank 3 and 4 in CaWO4 (`tests/test_rank34.py`)
+
+Mair et al., arXiv:2611.38235v2, a preprint of one group. The values of Table II (rows "Eq. (8)") in
+the paper's Hamiltonian, with g from arXiv:2106.14974 (Er) and arXiv:2504.01592 (Yb), give:
+
+| | paper | starkfield |
+|---|---|---|
+| zero-field levels, largest difference from the column E_fit of Table S1, MHz: 167Er, 171Yb, 173Yb | - | 0.006, 0.018, 0.060 |
+| 167Er, splittings of the m_F = +-2 pairs, MHz | 0.86 and 0.55 | 0.86 and 0.55 |
+| clock transition, GHz | 3.0266 | 3.0266 |
+| its curvature, MHz/mT^2, m_F = -2 and +2 | 3.96 and 3.82 | 3.96 and 3.82 |
+| transition near 3.485 GHz: its curvature over that of the clock transition | 17 | 16.7 and 17.3 |
+
+- **One sign does show.** Without the hexadecapole the sign of alpha_31 changes no frequency, as the paper
+  says (p. 8). With it, the levels fix the sign of alpha_31 d_perp: with alpha_31 reversed alone, the pairs
+  split by 0.66 and 0.75 MHz. The caption of Table II, which calls the sign of alpha_31 indeterminate, holds
+  only if d_perp is reversed too.
+- **alpha_00.** The paper sets it to zero. At zero field A_par, P_par, A_perp and alpha_11 take up its
+  effect, so the fitted A_par and P_par hold the unknown alpha_00 too (15 and -1.9 MHz per MHz of it).
+- **Second order.** The terms that second order gives from the crystal field of Bernal (J. Chem. Phys.
+  55, 2538 (1971), as quoted in arXiv:cond-mat/0703364) are of the size of the fitted ones:
+  |alpha_31 + i beta_31| = 0.027 (fitted alpha_31 0.030) and |d_4| = 5.0e-4 MHz (fitted d_perp
+  4.6e-4). Table I of the paper (p. 5) puts upper bounds of about 1e-2 (rank 3) and 1e-5 MHz (rank 4)
+  on second order. Our rank 4 is 50 times its bound. A diagonalisation of all states, without
+  perturbation theory, gives the same pair splittings within 0.01 MHz, and a separate calculation with J
+  operators in 4I15/2 alone gives |d_4| = 3.0e-4 to 3.9e-4 MHz (3.2e-4 here with the same states).
+- **Why the bound fails.** The paper prints no formula for it. P_true^2 / gap = 8e-6 MHz would fit (our
+  reconstruction). But the P of the ground doublet is what remains after the parts of the 4f electrons and of
+  the lattice nearly cancel. The lattice part does not connect electronic levels, the 4f part does, with
+  elements up to 28 MHz.
+- **The field matters.** With the field of Gualtieri and de Lhery, which gives A_par of the other sign
+  than the paper reads, both sizes are 3 to 4 times larger. The fitted values are therefore not shown
+  to be those of nuclear moments, and second order from a known field is not yet a prediction of them.
+
 ## What the papers say about their own fits
 
 | Paper | Objective and weights | Data counted | rms | Where |
@@ -577,6 +717,8 @@ be compared.
 | Hiraishi 2026 | no fit: line positions calculated from published parameters; one exchange constant adjusted | - | none | arXiv:2511.07747, Sec. III, Fig. 4 |
 | Calvo 1974 | A and B of dg/g = A sin^2(theta) + B fitted to the angular dependence; calculation by point charges, not fitted | 2 coefficients | none | Fig. 1, Eq. (2), Table I |
 | Scheie 2020 | reduced chi^2 of the neutron cuts; errors: the range of B20 over which chi^2 stays within one of its minimum, all else refitted | cuts at 1.8, 15 and 100 K | reduced chi^2 31.9, 29.8 (two models) | Appendices B and D |
+| Horvath 2019 | weighted chi^2, weights not printed; levels, spin Hamiltonians sampled at 0.05 T, and lines | 95 | 13.8 cm^-1, 51.2 MHz, 5.3 MHz (standard deviations) | arXiv:1809.01058v2, supplement, PDF pp. 8-9 |
+| Mair 2026 | global weighted least squares of the levels that follow from the zero-field frequencies; 171Yb solved exactly | count not printed | 167Er transitions: 0.47, 0.08 and 0.06 MHz (Eq. 1, with rank 3, with ranks 3 and 4) | arXiv:2611.38235v2, pp. 7-9 |
 
 ## Not done
 

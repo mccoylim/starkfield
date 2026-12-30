@@ -121,6 +121,26 @@ at zero field or in the field `B` (tesla), and `inverse_susceptibility`.
 `hyperfine.py` : `isotope` (sourced table), `hyperfine_levels` (second order, truncated with error estimate, or all states;
 nuclear Zeeman, lattice and open-shell quadrupole), `spin_hamiltonian` (g, A, Q, g_n tensors of a doublet, pair or singlet),
 `SpinSystem` (levels and field derivatives of transitions), `find_zefoz`. Energies in GHz.
+Published tensors: principal values with Euler angles, subsite image, the 8 sign solutions of a singlet, branching ratios
+between two singlets and the choice of the solution from a measured table.
+Ranks 3 and 4 in I (`SpinHamiltonian.octupole`, `.hexadecapole`): GHz, real Racah operators in the order and phases of
+`B{k}{q}`, `B{k}{q}i`. No general framework for any rank. An octupole only for a doublet. Code that rebuilds a SpinHamiltonian
+from g, A and Q carries both or says that it drops them.
+`_derivatives` is the only code for field derivatives of hyperfine levels.
+
+`clock.py` : `clock_points`, `ClockPoint`, `ClockPoints`, `spread`, `draw_tensors`. Anticrossings are surfaces in field space: `_slide`
+steps along them and `_settle` returns to the surface after each step. Zero field by degenerate perturbation theory
+(`_zero_field`). `spread` interpolates the matrices from the nominal system to each sample. No claim of completeness anywhere.
+`_Side` takes the middle of the spectrum out of H0 (`_Model.offset` adds it back to frequencies). The search ignores rounding; ends
+where it can change the slope by more than the tolerance are kept apart (`_Found.hidden`) and only counted.
+
+`hyperfine_lines.py` : `HyperfineLines` (two crystal-field levels, or two published spin Hamiltonians) and `LinesAtField`. A model
+space of whole J multiplets and every level within 500 cm^-1; levels outside in second order in the energies and first order in
+the states, so that the dipole is linear in B. Degenerate states share their strengths evenly.
+
+`library.py` : published parameter records (`data/library/*.json`), `search` and `load`. Numbers as printed, nothing
+converted; `recipe` (data) says how they make a SpinHamiltonian or a parameter dict; a missing statement is null with a note;
+status transcribed, recomputed or disputed; loading a disputed record logs one warning.
 
 `optical.py` : `Transitions(scheme, A=None)`: magnetic-dipole line and oscillator strengths, A rates, branching ratios; Judd-Ofelt
 (Omega_2,4,6; U^2
@@ -222,6 +242,12 @@ from code with an incompatible licence, and its docstring names that source and 
   dense to tell apart (`Lines.crowding` below 0.2);
 - `EPRSpectrum` : one field-swept curve as by `epr.field_swept_spectrum` (both use `epr._Sweep`, which also gives the
   derivative by perturbation theory), without hyperfine structure.
+- `HyperfineTransitions`, `SpinTensors` (`fit/hyperfine_sets.py`) : hyperfine frequencies and the tensors g, A, Q, M of a level, from
+  the second-order effective Hamiltonian with analytic slopes. The best turn O of the effective spin is found at every
+  evaluation (24 or 48 starts where each element has its own error) and its three angles are linear terms; this equals
+  comparing g g^T, A A^T, g A^T and one sign, and keeps the errors of g and A as given. The degrees of freedom count distinct
+  printed numbers less what the turns absorb of them. Constants of a nucleus belong to the isotope, not to a data set. Where a
+  level comes too close for second order (coupling/gap above 0.3) there is no value, and the search shortens its step.
 A `DataSet` has a `name`, `sigma`, its own nonlinear parameters (`<name>.fwhm` ...) with start and bounds, and linear terms (scale,
 backgrounds, a lattice heat capacity) that are eliminated inside each evaluation, each with an optional prior (value, sigma).
 `kind` registers the class under a name (entry-point group `starkfield.datasets`), so that a laboratory can add its own.

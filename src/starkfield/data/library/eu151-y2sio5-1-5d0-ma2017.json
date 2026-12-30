@@ -1,0 +1,76 @@
+{
+ "id": "eu151-y2sio5-1-5d0-ma2017",
+ "ion": "Eu3+",
+ "isotope": "151Eu",
+ "host": "Y2SiO5",
+ "site": "1",
+ "point_group": null,
+ "level": "5D0",
+ "kind": "spin_hamiltonian",
+ "values": {
+  "alpha_M": {"value": -79.51, "error": 0.29, "unit": "deg"},
+  "beta_M": {"value": 89.65, "error": 0.29, "unit": "deg"},
+  "gamma_M": {"value": -68.670, "error": 0.072, "unit": "deg"},
+  "g1": {"value": 9.59, "error": 0.17, "unit": "MHz/T"},
+  "g2": {"value": 9.444, "error": 0.047, "unit": "MHz/T"},
+  "g3": {"value": 10.189, "error": 0.062, "unit": "MHz/T"},
+  "alpha_Q": {"value": 35.4201, "error": 0.056, "unit": "deg"},
+  "beta_Q": {"value": -30.44, "error": 0.16, "unit": "deg"},
+  "gamma_Q": {"value": 1.3725, "error": 0.0003, "unit": "deg"},
+  "E": {"value": 5.8713, "error": 0.0002, "unit": "MHz"},
+  "D": {"value": 27.18611, "error": 0.00001, "unit": "MHz"},
+  "theta_C2": {"value": 3.20, "error": 0.44, "unit": "deg"},
+  "phi_C2": {"value": 331.76, "error": 0.59, "unit": "deg"},
+  "theta_D1": {"value": 92.8220, "error": null, "unit": "deg"},
+  "phi_D1": {"value": 0.0218, "error": null, "unit": "deg"},
+  "theta_D2": {"value": 88.4860, "error": null, "unit": "deg"},
+  "phi_D2": {"value": 89.9471, "error": null, "unit": "deg"}
+ },
+ "error_kind": "the 'Uncertainty' column of Table 1; the paper does not say what kind of interval it is or how it was obtained",
+ "fixed": {
+  "theta_D1": "not fitted: from the direction of strongest absorption (p. 9)",
+  "phi_D1": "not fitted: from the direction of strongest absorption (p. 9)",
+  "theta_D2": "not fitted: from the direction of strongest absorption (p. 9)",
+  "phi_D2": "not fitted: from the direction of strongest absorption (p. 9)"
+ },
+ "convention": "H = B.M.I + I.Q.I (Eq. 2, p. 3), spin I = 5/2. Q = R(alpha_Q, beta_Q, gamma_Q) diag(-E, E, D) R^T (Eqs. 4, 5, p. 7) and M = R(alpha_M, beta_M, gamma_M) diag(g1, g2, g3) R^T (Eq. 7, p. 7), with R(a, b, c) = [[cos a, -sin a, 0], [sin a, cos a, 0], [0, 0, 1]] . [[cos b, 0, sin b], [0, 1, 0], [-sin b, 0, cos b]] . [[cos c, -sin c, 0], [sin c, cos c, 0], [0, 0, 1]] (Eq. 6, p. 7). These are the tensors of one of the two subsites; the other is a pi rotation about the C2 axis (p. 7).",
+ "angles": "Euler angles (alpha, beta, gamma) of Eq. 6 (p. 7), in that order. C2, D1 and D2 are directions (theta, phi); the matrix of Eq. 9 (p. 7) makes theta the polar and phi the azimuthal angle, although the sentence above Eq. 8 says the opposite.",
+ "frame": "The laboratory frame of the XYZ field coils (p. 9, caption of Table 1); b is the C2 axis; the directions of C2, D1 and D2 in this frame are given by their theta and phi (Table 1, p. 9).",
+ "temperature_K": 3.5,
+ "source": {
+  "doi": "10.1016/j.jlumin.2018.05.041",
+  "arxiv": "1711.01814",
+  "table": "Table 1",
+  "page": 9,
+  "version": "arXiv v2 (28 Jan 2018); the DOI is from the arXiv listing, the journal version was not opened"
+ },
+ "status": "recomputed",
+ "check": "The zero-field splittings 75.03 and 101.65 MHz (Fig. 1) follow to 0.005 MHz, and the five splittings of Fig. 5 at 1.261 T to 0.005 MHz after the pi rotation about the C2 axis.",
+ "notes": [
+  "theta_C2 to phi_D2 are one set for both levels and appear in both records.",
+  "The field of Fig. 5 (1.261 T along [-0.5914, 0.5239, 0.6130] in the laboratory frame, p. 12) belongs to the other subsite: rotate M and Q by pi about the C2 axis first.",
+  "The same field is printed in [D1, D2, b] as [-0.5600, 0.5073, 0.6550], but the printed D1, D2 and C2 angles give [-0.6207, 0.5394, 0.5691]; the printed vector follows from the transposed matrix. Check the axes before using the tensors in the crystal frame.",
+  "Eq. 8 as printed, I + 2 J J^T, is not a rotation; a pi rotation is I + 2 J J.",
+  "Spectra do not fix the relative signs of g1, g2, g3 between the two levels (arXiv:1710.07591, Appendix B, not a statement of this paper). With both levels as printed, the zero-field overlaps differ by up to 15 percentage points from the measured relative strengths in Table II of arXiv:1710.07591.",
+  "The two levels refer to the same subsite (hole burning, p. 10-11).",
+  "The uncertainties leave out the calibration of the coils, expected to be below 5 % (p. 9).",
+  "The paper does not state the point group of the site.",
+  "Subsites: in the (D1, D2, b) that each paper prints, this set and that of arXiv:1710.07591 (the zambrini2017 record) are the two different subsites (or the papers choose opposite senses of D1 and D2): at 1 T a line differs between them by up to 41 MHz as printed, and by up to 4.6 MHz once D1 and D2 of one are both reversed (computed with crystal_axes())."
+ ],
+ "second_reader": true,
+ "recipe": {
+  "M": {"principal": ["g1", "g2", "g3"], "angles": ["alpha_M", "beta_M", "gamma_M"]},
+  "Q": {"principal": ["-E", "E", "D"], "angles": ["alpha_Q", "beta_Q", "gamma_Q"]},
+  "convention": "zyz",
+  "passive": false,
+  "axes": {
+   "C2": {"polar": ["theta_C2", "phi_C2"]},
+   "D1": {"polar": ["theta_D1", "phi_D1"]},
+   "D2": {"polar": ["theta_D2", "phi_D2"]}
+  },
+  "axis_warnings": {
+   "D1": "the paper's own field vector in [D1, D2, b] (p. 12) does not follow from the D1, D2 and C2 angles that it prints",
+   "D2": "the paper's own field vector in [D1, D2, b] (p. 12) does not follow from the D1, D2 and C2 angles that it prints"
+  }
+ }
+}

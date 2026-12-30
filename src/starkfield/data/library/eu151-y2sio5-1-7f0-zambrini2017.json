@@ -1,0 +1,65 @@
+{
+ "id": "eu151-y2sio5-1-7f0-zambrini2017",
+ "ion": "Eu3+",
+ "isotope": "151Eu",
+ "host": "Y2SiO5",
+ "site": "1",
+ "point_group": "C1",
+ "level": "7F0",
+ "kind": "spin_hamiltonian",
+ "values": {
+  "D": {"value": -12.3797, "error": null, "unit": "MHz"},
+  "E": {"value": -2.735, "error": null, "unit": "MHz"},
+  "alpha_Q": {"value": -29.9, "error": 0.3, "unit": "deg"},
+  "beta_Q": {"value": 53.4, "error": 2.5, "unit": "deg"},
+  "gamma_Q": {"value": 124.05, "error": 0.86, "unit": "deg"},
+  "g1": {"value": 4.30, "error": 0.12, "unit": "MHz/T"},
+  "g2": {"value": 5.559, "error": 0.055, "unit": "MHz/T"},
+  "g3": {"value": -10.891, "error": 0.059, "unit": "MHz/T"},
+  "alpha_M": {"value": 105.25, "error": 0.72, "unit": "deg"},
+  "beta_M": {"value": 163.74, "error": 0.61, "unit": "deg"},
+  "gamma_M": {"value": 124.56, "error": 0.65, "unit": "deg"},
+  "alpha_C2": {"value": -140, "error": 4, "unit": "deg"},
+  "beta_C2": {"value": 172, "error": 3, "unit": "deg"},
+  "gamma": {"value": -51, "error": null, "unit": "deg"}
+ },
+ "error_kind": "fit errors from the covariance matrices of the nonlinear fit; errors of the magnetic field (expected below 5 %) are not included (caption of Table I, p. 7)",
+ "fixed": {
+  "D": "taken from previous spectroscopy, the paper's ref. [31]: Longdell, Alexander, Sellars, Phys. Rev. B 74, 195101 (2006) (not opened)",
+  "E": "taken from previous spectroscopy, the paper's ref. [31]: Longdell, Alexander, Sellars, Phys. Rev. B 74, 195101 (2006) (not opened)",
+  "gamma": "measured separately from the polarisation-dependent absorption (caption of Table I)"
+ },
+ "convention": "H = I.Q.I + B.M.I + (B.Z.B) 1, the last term neglected (Eq. 2, p. 2), spin I = 5/2. Q = R(alpha_Q, beta_Q, gamma_Q) diag(-E, E, D) R^T and M = R(alpha_M, beta_M, gamma_M) diag(g1, g2, g3) R^T (Eqs. A1, A2, p. 11), with R(a, b, c) = Rz(c) Ry(b) Rz(a) (Eq. A2bis) and Rz(a) = [[cos a, sin a, 0], [-sin a, cos a, 0], [0, 0, 1]], Ry(b) = [[cos b, 0, -sin b], [0, 1, 0], [sin b, 0, cos b]] (Eqs. A3, A4, p. 11). Note the signs: these are not the usual active rotations. The other subsite is a pi rotation about C2: RC2 = R^T(alpha_C2, beta_C2, 0) Rz(pi) R(alpha_C2, beta_C2, 0) (Eqs. A5, A6, p. 11).",
+ "angles": "Euler angles (alpha, beta, gamma) in the order of R(a, b, c) = Rz(c) Ry(b) Rz(a) (Eq. A2bis, p. 11). alpha_C2 and beta_C2 are spherical coordinates of the C2 axis; gamma is the turn of D1, D2 in their plane.",
+ "frame": "The laboratory frame (X, Y, Z) of the field coils; D1, D2 and b are oriented closely to Y, X and Z (p. 5). The appendix (p. 11-12) also prints the tensors in the (D1, D2, b) basis.",
+ "temperature_K": 3,
+ "source": {
+  "doi": "10.1103/PhysRevB.97.094416",
+  "arxiv": "1710.07591",
+  "table": "Table I",
+  "page": 7,
+  "version": "arXiv v2 (16 Mar 2018); the DOI is from the arXiv listing, the journal version was not opened"
+ },
+ "status": "recomputed",
+ "check": "The zero-field splittings 34.54 and 46.18 MHz follow, the calculated strengths of Table II follow to 1 percentage point, and the printed (D1, D2, b) matrices follow to 0.02 MHz or MHz/T with alpha_C2 = -140.3, beta_C2 = 172.3.",
+ "notes": [
+  "The printed (D1, D2, b) matrices equal R M_lab R^T with R = R(alpha_C2, beta_C2, gamma). With the integer C2 angles as printed they differ by up to 0.09 MHz or MHz/T; alpha_C2 and beta_C2 within their rounding close the difference.",
+  "Spectra fix only the sizes of g1, g2, g3; each of the 8 sign choices goes with other Q angles (Appendix B, Table IV, p. 13). The printed one (solution 4) was chosen by the optical strengths of Table II.",
+  "Table III (p. 9) prints the larger zero-field splitting as 46.25 MHz; the printed D and E give 46.18 MHz.",
+  "The error of D1, D2 is at most a few degrees, mostly in the D1-D2 plane (p. 8).",
+  "p. 11 calls R(alpha_C2, beta_C2, gamma) the total rotation from the crystal (D1, D2, b) frame to the laboratory frame, which would give crystal-frame tensors R^T M_lab R; the printed matrices are R M_lab R^T, so that wording contradicts them.",
+  "Subsites: in the (D1, D2, b) that each paper prints, this set and that of arXiv:1711.01814 (the ma2017 record) are the two different subsites (or the papers choose opposite senses of D1 and D2): at 1 T a line differs between them by up to 28 MHz as printed, and by up to 4.4 MHz once D1 and D2 of one are both reversed (computed with crystal_axes())."
+ ],
+ "second_reader": true,
+ "recipe": {
+  "M": {"principal": ["g1", "g2", "g3"], "angles": ["alpha_M", "beta_M", "gamma_M"]},
+  "Q": {"principal": ["-E", "E", "D"], "angles": ["alpha_Q", "beta_Q", "gamma_Q"]},
+  "convention": "zyz",
+  "passive": true,
+  "axes": {
+   "C2": {"row": 2, "angles": ["alpha_C2", "beta_C2", "gamma"]},
+   "D1": {"row": 0, "angles": ["alpha_C2", "beta_C2", "gamma"]},
+   "D2": {"row": 1, "angles": ["alpha_C2", "beta_C2", "gamma"]}
+  }
+ }
+}

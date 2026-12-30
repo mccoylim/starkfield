@@ -1,0 +1,64 @@
+{
+ "title": "Extending phenomenological crystal-field methods to C1 point-group symmetry: Characterization of the optically-excited hyperfine structure of 167Er3+:Y2SiO5",
+ "ion": "Er3+",
+ "host": "Y2SiO5",
+ "site_symmetry": "C1",
+ "symmetry_used": "C1",
+ "citation": "S. P. Horvath, J. V. Rakonjac, Y.-H. Chen, J. J. Longdell, P. Goldner, J.-P. R. Wells and M. F. Reid, Phys. Rev. Lett. 123, 057401 (2019), read as arXiv:1809.01058v2 with its supplement; the journal version was not opened",
+ "doi": "10.1103/PhysRevLett.123.057401",
+ "table": "Supplemental Tables I (PDF p. 7), III (p. 10), IV and V (p. 11)",
+ "units": "cm^-1",
+ "levels": {
+  "4I15/2": [[0, null, null], [42, null, null], [86, null, null], [104, null, null], [172, null, null], [424, null, null], [481, null, null], [513, null, null]],
+  "4I13/2": [[6507, null, null], [6547, null, null], [6596, null, null], [6623, null, null], [6798, null, null], [6852, null, null], [6871, null, null]],
+  "4I11/2": [[10193, null, null], [10271, null, null], [10292, null, null], [10308, null, null], [10369, null, null], [10383, null, null]],
+  "4I9/2": [[12360, null, null], [12460, null, null], [12528, null, null], [12612, null, null], [12650, null, null]],
+  "4F9/2": [[15169, null, null], [15220, null, null], [15360, null, null], [15382, null, null], [15498, null, null]],
+  "4S3/2": [[18267, null, null], [18372, null, null]],
+  "2H11/2": [[19091, null, null], [19116, null, null], [null, null, null], [null, null, null], [null, null, null], [null, null, null]]
+ },
+ "uncertain": [424, 10271, 10292, 10308, 10383, 12460, 12528, 15360],
+ "parameters": {},
+ "free_ion": {},
+ "g_values": {
+  "components": "xx, yy, zz, xy, xz, yz with x = D1, y = D2, z = b",
+  "Z1": [2.90, 8.90, 5.12, -2.95, -3.56, 5.57],
+  "Y1": [1.95, 4.23, 7.89, -2.21, -3.58, 4.99]
+ },
+ "hyperfine": {
+  "isotope": "167Er",
+  "Z1_A_MHz": [274.29, 827.50, 706.15, -202.52, -350.82, 635.15],
+  "Z1_Q_MHz": [10.40, -5.95, -4.44, -9.12, -9.96, -14.32],
+  "lines_columns": "lower, upper (from 1 in each doublet), calculated, measured (MHz), field (T)",
+  "lines": {
+   "Z1": [[1, 3, 873.8, 880.0, 5e-4], [2, 4, 873.4, 880.4, 5e-4], [6, 8, 967.3, 953.5, 0], [7, 9, 774.6, 775.0, 0], [7, 10, 1169.6, 1169.0, 0], [8, 10, 834.1, 824.7, 0], [9, 11, 932.3, 931.5, 0]],
+   "Y1": [[7, 9, 1011.6, 1011.3, 0], [7, 10, 1098.3, 1097.7, 0], [8, 9, 666.8, 667.7, 0], [8, 10, 753.5, 753.4, 0], [9, 10, 86.7, 85.2, 0], [14, 16, 726.5, 726.9, 0]]
+  },
+  "Z1_zero_field_GHz": {
+   "crystal field": [0.0, 0.0, 0.8736, 0.8737, 1.6942, 1.7037, 2.3355, 2.6710, 3.1102, 3.5052, 4.0424, 4.0482, 4.7107, 4.7107, 5.3482, 5.3482],
+   "spin Hamiltonian": [0.0, 0.0, 0.8643, 0.8645, 1.6455, 1.6672, 2.1919, 2.7385, 3.0662, 3.5237, 4.0143, 4.0437, 4.7145, 4.7154, 5.4199, 5.4199]
+  }
+ },
+ "published_fit": {
+  "deviations": {"levels_cm-1": 13.8, "zero_field_MHz": 51.2, "lines_MHz": 5.3},
+  "levels": {
+   "4I15/2": [15, 47, 75, 130, 199, 388, 462, 508],
+   "4I13/2": [6522, 6560, 6583, 6640, 6777, 6833, 6867],
+   "4I11/2": [10206, 10236, 10267, 10339, 10381, 10398],
+   "4I9/2": [12348, 12463, 12532, 12600, 12666],
+   "4F9/2": [15190, 15228, 15342, 15384, 15492],
+   "4S3/2": [18264, 18377],
+   "2H11/2": [19082, 19116]
+  }
+ },
+ "transcribed_from": "paper",
+ "checked": "2026-12-28: page images; the deviations 51.2 and 5.3 MHz of the text follow from the columns",
+ "notes": [
+  "The crystal-field parameters are in the library record er-y2sio5-1-cf-horvath2018.",
+  "The measured levels are those of Doualan et al., as quoted; the uncertain ones carry a question mark.",
+  "The group at 15169 is labelled 4H9/2, a misprint for 4F9/2. 19091 stands under 4S3/2, which has two levels only; here it is under 2H11/2.",
+  "The hyperfine structure is calculated in a basis of 4I15/2 and 4I13/2 alone (supplement, PDF p. 8), the levels in all states.",
+  "g, A and Q of Z1 are quoted from Chen et al., g of Y1 from Sun et al. A is printed positive although the moment of 167Er is negative.",
+  "The fields of the lines are along D2 (supplement, PDF p. 9: sweeps along the D2 axis; two transitions with a steep gradient are taken at 0.5 mT only)."
+ ]
+}

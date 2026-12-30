@@ -478,7 +478,7 @@ def _predict(args) -> str:
         B=_values(args.B, "--B"), field=args.field, direction=args.direction, unit=args.unit,
         window=args.window, resolution=args.resolution, gamma=args.lorentz, Ei=args.Ei,
         Q=args.Q if args.Q is not None else 0.0, upper=args.upper, intensity=intensity or None,
-        pol=args.pol, frequency=args.frequency, plane=args.plane,
+        pol=args.pol, n=args.n, local=args.local, frequency=args.frequency, plane=args.plane,
         angles=_values(args.angles, "--angles"), b_max=args.b_max, errors=errors or None,
         level=args.level, draws=args.draws, seed=args.seed)
     written = [str(p) for p in found.to_csv(target, args.overwrite)] if target else []
@@ -702,6 +702,10 @@ def _parser() -> argparse.ArgumentParser:
     sub.add_argument("--intensity", action="append", metavar="NAME=VALUE",
                      help="intensity parameter A^lambda_tp (cm) of optical spectra")
     sub.add_argument("--pol", default="isotropic", help="isotropic, pi, sigma, alpha")
+    sub.add_argument("--n", type=_finite, default=1.0, help="refractive index of the host, of "
+                     "optical spectra (default 1); of a biaxial crystal that of --pol")
+    sub.add_argument("--local", default="virtual",
+                     help="local field of electric dipole lines: virtual (default), empty, none")
     sub.add_argument("--frequency", type=_finite, help="of epr, GHz")
     sub.add_argument("--plane", nargs=2, metavar=("FROM", "TO"),
                      help="epr: turn the field from one axis to another, e.g. z x")

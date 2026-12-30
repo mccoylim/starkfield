@@ -422,7 +422,8 @@ def test_close_level_is_refused_or_told(caplog):
 
 
 def test_field_that_brings_levels_close(caplog):
-    """Allowed without a field, told and then refused as the field grows; the tensors tell it too."""
+    """Allowed without a field, told and then refused as the field grows; the tensors tell it too,
+    also in turned axes."""
     scheme = scheme_of("Er3+")
     axis = np.array([0.6, 0.3, 0.74])
     near = spin_hamiltonian(scheme, 0, "167Er", gamma_inf=-60.0)
@@ -439,11 +440,12 @@ def test_field_that_brings_levels_close(caplog):
         with pytest.raises(ValueError, match="for second order .*add level"):
             hyperfine_levels(scheme, "167Er", 0, far * axis, gamma_inf=-60.0)
         caplog.clear()
-        system = near.system()
-        system.levels(fair * axis)
-        system.levels(fair * axis)
+        R = hf.rotation_matrix([1.0, 2.0, 0.5], 1.1)
+        system = near.rotated(R).system()
+        system.levels(fair * R @ axis)
+        system.levels(fair * R @ axis)
         assert len(caplog.records) == 1 and "can be wrong" in caplog.text
-        system.levels(far * axis)
+        system.levels(far * R @ axis)
         assert "second order does not hold there" in caplog.text
 
 

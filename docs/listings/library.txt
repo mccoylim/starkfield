@@ -1,0 +1,3 @@
+arXiv:1711.01814, doi:10.1016/j.jlumin.2018.05.041, Table 1, p. 9
+no first-order shift at 1.2618 T, 12.457 MHz
+Z1 to Z8 above Z1 (cm^-1): 0 48 82 121 189 425 483 518

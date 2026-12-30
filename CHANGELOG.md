@@ -1,5 +1,55 @@
 # Changelog
 
+## 1.4.0 - 2026-12-30
+
+### Added
+
+- Spin Hamiltonians from papers (`starkfield.hyperfine`): `principal` builds a tensor from principal values and Euler
+  angles, `SpinHamiltonian.from_tensors` takes published tensors, `rotated` and `image` give turned axes and the other
+  site of a pair, and `equivalents` lists the sign solutions that have the same levels at every field.
+- `branching`: relative strengths of the optical lines between the hyperfine levels of two singlets. It warns by how much
+  they can change when the signs of the tensors are not known; `match_branching` chooses the signs from a measured table
+  and says when the table does not decide.
+- `starkfield.library`: 35 published parameter sets (Eu, Pr, Er and Yb in Y2SiO5, Er and Yb in CaWO4, Nd and Yb in YVO4, Pr in
+  Y3Al5O12 and La2(WO4)3) with the numbers as printed, source, conventions, status and notes. `search` finds them and
+  `load` returns one. `Record.spin_hamiltonian`, `parameters`, `axis` and `crystal_axes` build the objects; a warning
+  names every choice that the paper does not make.
+- `HyperfineLines`: strengths, frequencies, branching, Lambda ratio and cyclicity of the optical lines between the
+  hyperfine levels of two crystal-field levels at any field, from a crystal field with intensity parameters or from two
+  spin Hamiltonians of a paper with their dipole matrices.
+- Hyperfine data in the joint fit (`starkfield.fit.hyperfine_sets`): `HyperfineTransitions` takes assigned frequencies at any
+  field, `SpinTensors` the tensors g, A, Q and M of a level, both beside levels, spectra and bulk data. <r^-3>, kappa, R_Q and
+  gamma_inf of an isotope can be fitted, with priors. Tensors are compared after the turn of the effective spin that fits
+  best; signs that no interval shows are left open unless you say that they are known, and only distinct printed numbers
+  count as data. A fit that stops where second order ends names the level that comes too close. Python only.
+- Example 15 and four library records: the hyperfine tensors of 167Er:Y2SiO5 in arXiv:2206.09080 and the g tensors of
+  arXiv:1809.01058 follow from their crystal fields in the papers' basis of two multiplets (`truncate=9000`), and not with
+  all states.
+- `clock_points`: the fields where spin transitions or optical hyperfine lines have no first-order Zeeman shift (ZEFOZ), for
+  all pairs of levels at once, with curvature, width under a given field noise (compared with exactly diagonalised fields),
+  drive strength and shifts with other perturbations. Rings, spheres and lines of points and degenerate levels at zero field
+  are treated (very small or very sharp rings can stay unmarked). The search runs as two independent halves and says when
+  they differ; it does not prove a list complete (for optical lines agreeing halves are no proof at all). Places where
+  rounding hides the slope are counted in a note. Points where other crystal-field levels come too close are marked or left
+  out. `spread` follows a point through tensors changed within their errors (samples of an optical line have to be between
+  the same crystal-field levels), which `draw_tensors` draws from a library record (one value where the site symmetry makes
+  two numbers equal; the axis C2 of the other subsite stays as printed), for the subsite and sign choice in use (`like`).
+  `Transition.width` gives the width at any field.
+- `HyperfineLines.at` warns, as `hyperfine_levels` does, where second order becomes uncertain in a field.
+- `epr.field_swept_spectrum(method="fields")` sums all pairs of levels at every swept field, with the line shape in
+  frequency (`width_GHz`). It is right at clock transitions, where the line method loses or overestimates intensity: flat lines, turning points that
+  miss the frequency by less than the width, and a slope that changes across the width. It diagonalises once per field and direction.
+  The default method and fits are unchanged.
+- `predict` takes the refractive index `n` and the local field `local` of absorption and emission spectra (also
+  `starkfield predict --n --local`), and its note names both.
+- `absorption_spectrum` and `emission_spectrum` refuse options such as `n` with a finished `LineList`, which ignored them.
+- `docs/tutorial_memory.md`: three worked pages from published parameters to a quantum memory (151Eu:Y2SiO5, Nd:YVO4,
+  167Er:CaWO4), with `examples/16` to `18`.
+- Hyperfine terms of rank 3 and 4 in the nuclear spin: `SpinHamiltonian.octupole` and `.hexadecapole`, with
+  `tetragonal_octupole` and `tetragonal_hexadecapole` for the coefficients of a paper, and three records for 167Er, 171Yb and
+  173Yb in CaWO4. `spin_hamiltonian` returns them from second order. For a Kramers doublet or a singlet the levels of its
+  `system()` now agree with second order at zero field; they change by up to 1.5 MHz for 167Er:CaWO4.
+
 ## 1.3.0 - 2026-12-30
 
 The first public version. The entries say what changed since 1.2.0, which like 1.0.0 and 1.1.0 was not published.

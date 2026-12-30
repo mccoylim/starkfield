@@ -1,0 +1,39 @@
+{
+ "id": "nd-yvo4-z1-afzelius2010",
+ "ion": "Nd3+",
+ "isotope": null,
+ "host": "YVO4",
+ "site": "Y",
+ "point_group": "D2d",
+ "level": "4I9/2 Z1",
+ "kind": "spin_hamiltonian",
+ "values": {
+  "g_perp": {"value": 2.361, "error": null, "unit": "1"},
+  "g_par": {"value": 0.915, "error": null, "unit": "1"}
+ },
+ "error_kind": null,
+ "fixed": {},
+ "convention": "H_Z = beta (B0 . g . S), S = 1/2 (Eq. 14, p. 3). g is axial for D2d: g_par for a field along c, g_perp for a field across it.",
+ "angles": null,
+ "frame": "Parallel and perpendicular to the crystal c axis (p. 3).",
+ "temperature_K": null,
+ "source": {
+  "doi": "10.1016/j.jlumin.2009.12.026",
+  "arxiv": "1002.2917",
+  "table": "no table: the text after Eq. 14",
+  "page": 3,
+  "version": "arXiv v1 (15 Feb 2010); the DOI is from the arXiv listing, the journal version was not opened"
+ },
+ "status": "recomputed",
+ "check": "With the Y1 values, the branching ratios R_par = 0.270 at 45 degrees and 0.278 at 51 degrees (p. 4) follow; this checks the transcription, not the measurement.",
+ "notes": [
+  "Second hand: this paper takes both values from its ref. [32], Mehta, Guillot-Noel, Gourier, Ichalalene, Castonguay, Jandl, J. Phys.: Condens. Matter 12, 7149 (2000), which was not opened.",
+  "The paper prints magnitudes and says that, to agree with its Eqs. 4 and 5, the g values must be negative.",
+  "The paper prints no uncertainties and no temperature for these values."
+ ],
+ "second_reader": true,
+ "recipe": {
+  "g": ["g_perp", "g_perp", "g_par"],
+  "warning": "g is built from the printed magnitudes; the paper says that its Eqs. 4 and 5 need the g values negative (no level depends on their common sign)"
+ }
+}

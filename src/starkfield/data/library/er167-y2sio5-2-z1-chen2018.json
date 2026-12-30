@@ -1,0 +1,63 @@
+{
+ "id": "er167-y2sio5-2-z1-chen2018",
+ "ion": "Er3+",
+ "isotope": "167Er",
+ "host": "Y2SiO5",
+ "site": "2",
+ "point_group": "C1",
+ "level": "4I15/2 Z1",
+ "kind": "spin_hamiltonian",
+ "values": {
+  "gx": {"value": 0.99, "error": 0.37, "unit": "1"},
+  "gy": {"value": 1.695, "error": 0.040, "unit": "1"},
+  "gz": {"value": 15.05, "error": 0.20, "unit": "1"},
+  "alpha_g": {"value": 261.97, "error": 0.22, "unit": "deg"},
+  "beta_g": {"value": 100.16, "error": 1.1, "unit": "deg"},
+  "gamma_g": {"value": 97.25, "error": 2.3, "unit": "deg"},
+  "Ax": {"value": 139, "error": 82, "unit": "MHz"},
+  "Ay": {"value": 13, "error": 98, "unit": "MHz"},
+  "Az": {"value": -1604, "error": 20, "unit": "MHz"},
+  "alpha_A": {"value": 262.2, "error": 0.98, "unit": "deg"},
+  "beta_A": {"value": 94.07, "error": 6.0, "unit": "deg"},
+  "gamma_A": {"value": 81.9, "error": 15.9, "unit": "deg"},
+  "Q_xx": {"value": -10.5, "error": null, "unit": "MHz"},
+  "Q_yy": {"value": -19.5, "error": null, "unit": "MHz"},
+  "Q_zz": {"value": 30.0, "error": null, "unit": "MHz"},
+  "Q_xy": {"value": -22.8, "error": null, "unit": "MHz"},
+  "Q_xz": {"value": -3.1, "error": null, "unit": "MHz"},
+  "Q_yz": {"value": -17.7, "error": null, "unit": "MHz"},
+  "g_n": {"value": -0.1618, "error": null, "unit": "1"}
+ },
+ "error_kind": "of g, A and their angles, from Table I: the paper took them from 37652 accepted samples of a simulated-annealing run over the posterior (p. 5), does not say what interval they are and says that the large ones may be underestimated; the components of Q (Eqs. 8, 9) are printed without errors",
+ "fixed": {"g_n": "not fitted: the value that the paper prints (p. 2)"},
+ "convention": "H = mu_e B.g.S + I.A.S + I.Q.I - mu_n g_n B.I (Eq. 1, p. 2), S = 1/2, I = 7/2, g_n = -0.1618; g, A and Q are taken symmetric. A tensor with principal values M_p is M = R^T M_p R with R = Rz(gamma) Rx(beta) Rz(alpha) (Eq. 2, p. 3). The printed matrices follow from this with the active matrices of starkfield.hyperfine.principal, 'zxz', angles in the order (alpha, beta, gamma).",
+ "angles": "Euler angles (alpha, beta, gamma), intrinsic z-x'-z'' from (D1, D2, b) to the principal axes (p. 3); for Q the record takes the printed matrix, since Table I gives Q_z only as -(Q_x + Q_y).",
+ "frame": "(D1, D2, b) (p. 5): x = D1, y = D2, z = b, with D1 and D2 the optical extinction axes (p. 2).",
+ "temperature_K": 4.3,
+ "source": {
+  "doi": "10.1103/PhysRevB.97.024419",
+  "arxiv": "1710.09014",
+  "table": "Table I (g, A) and Eqs. 8 and 9 on p. 5 (Q)",
+  "page": 6,
+  "version": "arXiv v2 (29 Jan 2018); the DOI is from the arXiv listing, the journal version was not opened"
+ },
+ "status": "transcribed",
+ "check": "g and A built from Table I follow the matrices of Eqs. 5 and 7 to 0.006 (g) and 1.3 MHz (A), and the printed Q follows from its Table I principal values and angles to 0.4 MHz. No measured frequency of site 2 is printed, so no spectrum was compared.",
+ "notes": [
+  "The other magnetic subsite is a turn by 180 degrees about b: record.spin_hamiltonian().image(record.axis('C2')).",
+  "Tensor sets that differ in the signs of principal values can give the same spectra (Sec. VI, p. 7): the printed signs are one choice.",
+  "A_x = 139 +- 82 and A_y = 13 +- 98 MHz: the small principal values of A are badly fixed, and Q_x = 6 +- 14 MHz.",
+  "A_z/g_z = -107 MHz, the sign that the negative nuclear moment of 167Er gives; the site 1 record prints A with the other overall sign (+104 MHz), so the order of the levels is inverted between the two records (computed)."
+ ],
+ "second_reader": true,
+ "recipe": {
+  "g": {"principal": ["gx", "gy", "gz"], "angles": ["alpha_g", "beta_g", "gamma_g"]},
+  "A": {"principal": ["Ax", "Ay", "Az"], "angles": ["alpha_A", "beta_A", "gamma_A"]},
+  "Q": ["Q_xx", "Q_yy", "Q_zz", "Q_xy", "Q_xz", "Q_yz"],
+  "g_n": "g_n",
+  "convention": "zxz",
+  "passive": false,
+  "axes": {"D1": {"vector": [1, 0, 0]}, "D2": {"vector": [0, 1, 0]}, "C2": {"vector": [0, 0, 1]}},
+  "warning": "g_n = -0.1618 is the value of the paper; two principal values of A are uncertain by 82 and 98 MHz, and no measured zero-field line of this site was compared"
+ }
+}
