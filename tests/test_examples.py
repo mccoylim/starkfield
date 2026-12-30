@@ -7,6 +7,7 @@ import contextlib
 import hashlib
 import io
 import json
+import logging
 import re
 import runpy
 from dataclasses import replace
@@ -31,6 +32,15 @@ def run(name, full=False):
     main = runpy.run_path(str(EXAMPLES / f"{name}.py"))["main"]
     with contextlib.redirect_stdout(io.StringIO()):
         return main(full=True) if full else main()
+
+
+@pytest.fixture(autouse=True)
+def the_log_stays_as_it_was():
+    """An example does not silence the warnings of what runs after it."""
+    yield
+    names = [n for n in logging.root.manager.loggerDict if n.startswith("starkfield")]
+    changed = [n for n in ("starkfield", *names) if logging.getLogger(n).level != logging.NOTSET]
+    assert not changed
 
 
 def close(value, printed, digits=2):

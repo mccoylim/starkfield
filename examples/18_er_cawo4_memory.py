@@ -21,6 +21,7 @@ The noise (7 uT, and 14 uT for host and erbium together) is from the two papers,
 import json
 import logging
 import sys
+from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
 
@@ -89,9 +90,21 @@ def along(model, pair, axis, b_max=3.0, starts=6):
                   key=lambda p: np.linalg.norm(p.B))
 
 
+@contextmanager
+def quiet():
+    """Without the notes of the records, which the page says itself; afterwards as before."""
+    log = logging.getLogger("starkfield")
+    level = log.level
+    log.setLevel(logging.ERROR)
+    try:
+        yield
+    finally:
+        log.setLevel(level)
+
+
+@quiet()
 def main(full=False):
     """full: diagonalise every crystal-field state where the default takes the ground multiplet."""
-    logging.getLogger("starkfield").setLevel(logging.ERROR)   # the records' notes, said on the page
     records = [library.load(f"er167-cawo4-z1-{name}") for name in ("marsh2026", "mair2026")]
     marsh, mair = records[0].spin_hamiltonian(g_n=G_N), records[1].spin_hamiltonian()
     ring = marsh.system()
