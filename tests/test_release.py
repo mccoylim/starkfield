@@ -88,7 +88,9 @@ def test_versions_agree():
     assert project_value("version") == version
     assert re.search(rf"^version: {re.escape(version)}$", citation, re.M)
     assert re.search(rf"^## {re.escape(version)}\b", changelog, re.M)
-    assert f"*starkfield* {version} (" in README                 # the citation asked for
+    # the DOI of all versions together: it leads to the newest one
+    doi = re.search(r"^doi: (10\.5281/zenodo\.\d+)$", citation, re.M).group(1)
+    assert f"*starkfield* {version} (2026), https://doi.org/{doi}" in " ".join(README.split())
 
 
 def test_citation_file():
@@ -97,7 +99,7 @@ def test_citation_file():
     data = yaml.safe_load((ROOT / "CITATION.cff").read_text(encoding="utf-8"))
     assert {"cff-version", "message", "title", "authors"} <= set(data)
     assert set(data) <= {"cff-version", "message", "title", "type", "authors", "version",
-                         "license", "repository-code", "abstract", "keywords"}
+                         "license", "doi", "repository-code", "abstract", "keywords"}
     assert data["cff-version"] == "1.2.0" and data["type"] in ("software", "dataset")
     # the citation names the licence of the program; the package adds those of the tables and fonts
     assert project_value("license").split(" AND ")[0] == data["license"]

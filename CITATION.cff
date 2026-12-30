@@ -8,6 +8,7 @@ authors:
   - family-names: Lim
     given-names: McCoy
 version: 1.4.0
+doi: 10.5281/zenodo.25807400
 license: GPL-3.0-only
 repository-code: "https://github.com/mccoylim/starkfield"
 abstract: >-
