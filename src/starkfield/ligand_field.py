@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 McCoy Lim
+# SPDX-License-Identifier: GPL-3.0-only
 """Crystal-field parameters from point charges and from Newman's superposition model.
 
 Energies are in cm^-1, lengths in angstrom. Parameters follow

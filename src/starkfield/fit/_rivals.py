@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 McCoy Lim
+# SPDX-License-Identifier: GPL-3.0-only
 """The search for other solutions of a data fit.
 
 Parameter sets that fit a powder spectrum equally well mostly have the same energy levels and differ

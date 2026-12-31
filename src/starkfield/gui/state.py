@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 McCoy Lim
+# SPDX-License-Identifier: GPL-3.0-only
 """The open project of the desktop program, without any drawing: no Qt here.
 
 The project is held as the JSON object of a problem file (:mod:`starkfield.io`), in cm^-1 and the
@@ -31,6 +33,7 @@ from pathlib import Path
 import numpy as np
 
 from .. import check, io, prepare
+from .._citation import MARK, MARKED
 from ..cif import CIFError, read_cif
 from .._steps import file_hash
 from ..field import convert, unit_factor
@@ -818,7 +821,8 @@ def script_text(project: str, options: Mapping) -> str:
     """A Python script that repeats the fit; ``project``: its path from the folder of the
     script."""
     arguments_ = ", ".join(f"{k}={v!r}" for k, v in options.items())
-    return ('"""Repeats the fit of the desktop program."""\n'
+    return (f"# {MARK}\n"
+            '"""Repeats the fit of the desktop program."""\n'
             "from pathlib import Path\n\n"
             "from starkfield.io import load_problem\n\n"
             'if __name__ == "__main__":\n'
@@ -1883,8 +1887,8 @@ class Session:
                         "and is not a file of this program.")
         elif self.prediction_settings == _NO_PREDICTION:
             return ""
-        io.write_text(json.dumps({"format": _SIDECAR, **self.prediction_settings}, indent=1),
-                      target, overwrite=True)
+        kept = {"format": _SIDECAR, **MARKED, **self.prediction_settings}
+        io.write_text(json.dumps(kept, indent=1), target, overwrite=True)
         return ""
 
     # ------------------------------------------------------------ explain

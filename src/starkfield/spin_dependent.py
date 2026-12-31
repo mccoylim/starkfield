@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 McCoy Lim
+# SPDX-License-Identifier: GPL-3.0-only
 """Spin-dependent ("relativistic") one-electron crystal-field operators.
 
 The ordinary crystal field acts on the orbital motion only. Relativistic corrections add terms

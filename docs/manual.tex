@@ -38,7 +38,7 @@
 
 \title{starkfield\\[0.3em]\large A manual with worked examples}
 \author{}
-\date{Version 1.4.0}
+\date{Version 1.5.0}
 
 \begin{document}
 \maketitle
@@ -128,8 +128,8 @@ Object or module & Purpose \\
 Parameters always travel as plain dictionaries such as \verb|{"B20": 300.0}|. Several dictionaries can be given together:
 \code{solve((free, field))}. A name that the program does not know, or that the symmetry forbids, raises an error. Nothing is ignored silently.
 
-Two tutorials complement this manual. \code{docs/tutorial\_levels.md} starts from a published field, and \code{docs/tutorial\_fit.md} from measured
-levels. \code{docs/tutorial\_memory.md} goes from published spin Hamiltonians to the transitions and fields of three quantum memories.
+Tutorials complement this manual. \code{docs/tutorial\_levels.md} starts from a published field, and \code{docs/tutorial\_fit.md} from measured
+levels. \code{docs/tutorial\_memory.md} goes from published spin Hamiltonians to the transitions and fields of three quantum memories, and \code{docs/tutorial\_surroundings.md} from a crystal structure to the limit that the host nuclei set to one of them.
 \code{docs/conventions.md} is a page to look things up.
 
 \section{The free ion}
@@ -746,6 +746,15 @@ With tensors from a paper the strengths depend on the signs of $g$ and on the ax
 
 \listing{hflines}
 
+\subsection{Hole burning and memory numbers}
+\label{sec:holes}
+
+\code{starkfield.holes} takes the lines between the hyperfine levels of two crystal-field levels, from \code{HyperfineLines} or as the energies and the table of relative strengths printed in a paper. The inhomogeneous line is taken as much broader than all splittings, so that at one burn frequency every line is met by its own class of ions. \code{hole\_positions} lists every hole and antihole of every class. These positions are exact for the levels given. \code{burn} solves the rate equations of every class for a sequence of burning steps, and \code{spectrum} gives the change of the absorption. A dose is the number of photons that an ion would absorb with all its lines lit, averaged over the lower states, so that it means the same at every field. The depths are only as good as the branching ratios, rates and widths. The model has no coherence, no spectral diffusion and no change of the light along the sample~\cite{nilsson2004}.
+
+\code{starkfield.memory} has the formulas for the optical depth, for the efficiency of an atomic frequency comb and its best finesse~\cite{afzelius2009}, for the Purcell factor and the shortened lifetime, and for the cooperativity. The efficiencies and the enhancements are upper limits. The forward echo of a comb is never above $4/e^2=54\,\%$.
+
+\listing{holes}
+
 \subsection{Clock points of spin and optical transitions}
 \label{sec:clock}
 
@@ -770,6 +779,45 @@ A point of an axially symmetric system lies on a ring, and one of an isotropic s
 The clock fields printed for $^{167}$Er:Y$_2$SiO$_5$ in arXiv:1201.4610 (Table~IV) do not hold for the real ion: they follow with one sign of the nuclear Zeeman term in the levels and the other in their slopes. With the physical sign, that of the library record \code{er167-y2sio5-2-z1-mcauslan2012}, the points of site 2 below 1\,T lie 0.3 to 61\,mT away.
 
 \listing{clock}
+
+\subsection{The nuclei around the ion}
+\label{sec:nuclei}
+
+The host nuclei split the lines of the ion and modulate its echoes. \code{host\_nuclei} lists every nucleus with spin within a radius of the ion in the crystal of a CIF file, with its natural abundance times the occupancy of the site. The axes of the crystal field in those of the crystal must be given, as a $3\times3$ matrix or as \code{"crystal"}: the two rarely agree, and nothing in a result shows that they were mixed up. Quadrupole tensors are given per site in the axes of the crystal and are turned to each neighbour with its symmetry operation. The coupling of one nucleus is that of point dipoles, $H=\mathbf I\cdot\mathsf A\cdot\mathbf S$ with $\mathsf A=(\mu_0/4\pi)\,\muB\muN g_{\mathrm n}(3\hat{\mathbf r}\hat{\mathbf r}^{\mathrm T}-1)\,\mathsf g/r^3$. Contact and transferred interactions of the nearest ligands, and the relaxation of the lattice around the ion, are not in it.
+
+\code{EchoModulation} gives the splitting of each nucleus in two states of the ion, the branching contrast, and the two- and three-pulse modulation. It takes the ion as a fixed dipole with the moment of the state (the frozen ion) and the nuclei as independent. It has no coupling between the nuclei, direct or through the ion, and therefore no decay and no $T_2$. The modulation is the amplitude of the echo; a photon echo detected as intensity shows its square. \code{frozen} says whether the states of the ion mix and whether the splittings hold. \code{second\_order} is the most by which the frozen ion gets a splitting of one nucleus wrong (an estimate for an ion with more than 32 states), and \code{two\_pulse} and \code{three\_pulse} warn when that error has turned a phase by more than 0.1 radian within the delays asked for. This is a phase and not the error of the echo. In the same order the nuclei also act on each other through the ion, about as strongly, which is in neither the echo nor \code{second\_order}: just below the warning, an exact calculation with six equal nuclei next to a Kramers doublet differed from the echo by 0.26. That is the largest of 775 random cases and not a bound. A state without a moment, such as the zero-field qubit states of $^{171}$Yb$^{3+}$, has no first-order field at all and draws a warning. \code{with\_nuclei} puts the ion and a few nuclei, with their coupling to each other, into one matrix and needs no such approximation. The nuclei of host ions with an open d or f shell sit in the field of their own electrons, which is not here, and a warning names them.
+
+The first example is the yttrium neighbour of Er$^{3+}$:Y$_2$SiO$_5$ at 3.72\,\AA, for which arXiv:1709.01959 calculates 260 and 231\,kHz and a contrast of 0.19. The lowest states give 219 and 190\,kHz at 40\,mT for that paper's other yttrium, at 5.46\,\AA, where it reports 49 and 33\,kHz from its echoes: these are not reproduced. Of the branching contrasts read from Fig.~4 of arXiv:2006.04602, those at 3.72\,\AA\ (50\,mT) and 4.95\,\AA\ (133\,mT) agree within 0.01; at 4.95\,\AA\ and 50\,mT the plot shows at least 0.254 and we get 0.224, a difference that is not explained. The second example lists the nuclei around a calcium site of CaWO$_4$.
+
+\listing{nuclei}
+
+\subsection{The decay that the host nuclei cause}
+\label{sec:coherence}
+
+The host nuclei also act on each other. When two of them flip, the field at the ion changes, and the echo decays. \code{nuclear\_echo} computes this two-pulse decay with the cluster-correlation expansion for a frozen ion: it propagates every single nucleus, every pair within \code{r\_pair} and, for \code{order=3}, every triple exactly in the two states of the ion, and multiplies what each adds. The full dipole coupling is kept, between the nuclei and to the ion, and so is the second order of the coupling to the ion: it moves each nucleus, and it couples two nuclei through the ion. The nuclei are at infinite temperature, and each position holds an isotope by its abundance, drawn anew in each of \code{occupations} baths. Times are the total free evolution $2\tau$.
+
+The result has the whole curve, the part of single nuclei alone (\code{modulation}: that of \code{EchoModulation} with the second order added) and the part of pairs and larger clusters alone (\code{envelope}). \code{t2()} fits $\exp[-(2\tau/T_2)^x]$ to the envelope. It is an \emph{upper limit} for the given nuclei, tensors and point-dipole couplings and for the mean over the baths; a single ion can last longer. Contact hyperfine interaction (the couplings are point dipoles), other dopants and their spins, instantaneous diffusion and spin-lattice relaxation are not in it. A nucleus with $I\geq1$ needs its quadrupole tensor: without it the nuclei of one kind flip too freely, and the result says \emph{estimate, not a limit}; where symmetry forbids a tensor, as on the cubic sites of MgO, give a zero tensor. No time is given for an envelope that does not fall through $1/e$, rises again within the fitted range, comes back above $1/e$ after it (a revival of a small bath: take a larger one) or is not a stretched exponential. A smaller later rise is told with the time, which then limits the first decay for this bath.
+
+A truncated expansion can fail. Where one nucleus modulates the echo to zero it divides by nearly zero, and in dense baths with modulation $|$\code{curve}$|$ can exceed 1 by many orders of magnitude, which no echo does. Both are warned, and nothing is clipped. \code{usable} is false from the first time with $|$\code{curve}$|>1$ on, and where the small divisors decide the envelope; \code{t2()} does not use these times. A time that is marked is wrong or uncertain, and one that is not marked is not proven right: for nine $^{19}$F close to an ion with $g=2$, order 2 was off by 0.4 to 0.7 without a mark. The clusters with a small divisor are counted (\code{flagged}), and the envelope without them is given (\code{envelope\_without}). The ion must be frozen for the nuclei that are drawn: clock points and states without a moment are refused, and so is a nucleus so close that it mixes the states of the ion. What the second order leaves out is \code{third\_order}; a warning comes where $2\pi\,$\code{third\_order}$\,t$ exceeds 0.02\,rad (below that, 450 random cases of an ion and two nuclei were off by less than 0.02). A warning also comes where a gap of the ion is within 20\,\% of the sum of the two largest nuclear splittings, since the ion can then flip together with two nuclei, which is not in the result.
+
+\listing{coherence}
+
+For Er$^{3+}$:CaWO$_4$ with the settings of arXiv:2106.14974 ($g=(8.38,8.38,1.247)$, \,$^{183}$W with abundance 0.145, field in the $ab$ plane $47^\circ$ from $a$, secular, which here is the limit of a high field) the time converges slowly:
+\begin{center}\small
+\begin{tabular}{@{}llrrrr@{}}
+\toprule
+changed & held & \multicolumn{4}{c}{value and $T_2$ (ms)}\\
+\midrule
+bath radius (\AA) & \code{r\_pair} 20\,\AA, 3 baths & 60: 32.9 & 80: 28.5 & 110: 27.7 & 130: 27.6\\
+\code{r\_pair} (\AA) & radius 110\,\AA, 3 baths & 10: 29.3 & 15: 28.0 & 20: 27.7 & 30: 27.5\\
+baths & radius 80\,\AA, \code{r\_pair} 20\,\AA & 1: 28.1 & 3: 28.5 & 12: 28.2 & \\
+order & radius 80\,\AA, \code{r\_pair} 12\,\AA, 1 bath & 2: 28.83 & 3: 28.86 & & \\
+\bottomrule
+\end{tabular}
+\end{center}
+The paper prints 27.2\,ms at $47^\circ$ and 24.7\,ms at $32^\circ$ for a radius of 110\,\AA; here 27.7 and 25.2\,ms come out with an \code{r\_pair} of 20\,\AA, within the scatter of single baths (0.6 to 0.7\,ms). At the 67\,mT of the experiment, with the full Hamiltonian, the envelope gives 27.6 and 25.0\,ms, while the curve is strongly modulated; the coupling through the ion (0.02\,Hz rms per pair against 1.1\,Hz direct) changes $T_2$ by less than 1\,\%.
+
+For $g=2$ at 5\,T the calculation agrees with the curves plotted by Kanai et al.\ (arXiv:2102.02986, Fig.~1b) if the field is along [111]: they cross $1/e$ at 0.85, 1.04 and 0.85\,ms for diamond, silicon and MgO, read from the figure, and here 0.81, 1.02 and 0.86\,ms come out. The paper does not state the direction of the field for that figure; [111] is taken because it fits. The labels printed in the figure (0.97, 1.24 and 0.90\,ms) are higher than its own curves, for a reason that is not known. PyCCE 1.1.1 gives the same curves as this module for the same baths (CaWO$_4$ and diamond) when the second order of the ion is left out.
 
 \section{Resonance fields and EPR spectra}
 \label{sec:epr}
@@ -902,6 +950,8 @@ Five things to look at before a fit:
 
 Before a fit, \code{starkfield fit} prints lines that begin with \code{check the input:} where data look wrong for the ion: more moment than it can carry, a $\chi T$ above that of the free ion, $\chi T$ or $1/\chi$ declared as $\chi$, a field or an energy beyond the usual instruments, a level below the ground level, a multiplet whose given levels average far from where the free ion has it, a signal cut off at the top, data given twice, columns of $M$ and $B$ that look exchanged, more moment than the Curie law allows in fields this small, a low-field slope far from the susceptibility of another set, a $\chi T$ of a powder between 150 and 350\,K that a crystal field of up to 1500\,\wn\ does not give the ion (the ions that would have it are named, after exchange where $\chi T$ still changes at the top), or an optical axis or line list that has no line to another multiplet in the unit declared and has one with the numbers read in another unit. These are questions, and right data are sometimes asked about too. Nothing is changed. From Python they are in \code{result.advice} and \code{check.advice}.
 
+It also asks about a measured $C/T$ that holds more entropy than $R\ln$ of the number of states of the ion (the lattice left in, or another unit) and about a heat capacity below zero by more than its errors; about EPR fields all below 10\,mT that would need a $g$ far above what the ion can have (tesla declared as mT or gauss) and fields, in a spectrum those of the signal, that would need $g$ below 0.05 (the reverse); about a first-derivative EPR spectrum whose running integral is negative (the phase of the detector, or a bent baseline), only where both ends of the sweep are flat, which finds about half of the reversed spectra on a straight baseline and few on a bent one; about a neutron peak more than $5k_\mathrm{B}T$ on the side of energy gain with nothing like it on the side of loss (the sign of the energy transfer); and about $\chi$, $\chi T$ and $1/\chi$ declared one for another, told by how a powder changes between 100 and 350\,K, which often cannot be told. A lattice left in is found mostly when the data reach 100\,K, not in data up to 50\,K. A factor of ten in the EPR field (mT declared as gauss, tesla as kOe) is not named, and a right line below 10\,mT from a splitting near $h\nu$ at zero field can be asked about.
+
 \code{-{}-explain} (\code{check.explain}) adds a search after a misfit. It puts one known mistake at a time right, such as a unit of the field, of $\chi$ or of the energy, exchanged columns of $M$ and $B$, a wrong amount (mass, molar mass, ions per formula unit), or, for susceptibility and magnetisation data, up to four other rare-earth ions with their crystal fields fitted freely, and fits again. Such an ion is named only if its field splits the ground multiplet by at most 1500\,\wn\ with no parameter at a bound; the sentence states the splitting. Columns that were not asked about before the fit are tried after the sizes. A size of more than 10 times that would take away only most of a misfit is not named unless a unit or an amount gives it. The misfit goes away with a change only if no set is missed then. Where the data do not decide, all are named.
 
 \listing{advice}
@@ -999,6 +1049,14 @@ The functions that write a file refuse an existing one unless \code{overwrite=Tr
 Write numbers in a problem file with a decimal point: \code{12,5} is refused, as are \code{true}, infinite numbers and a key given twice. A problem with a \code{field} can be solved but not fitted, since level fits are done at zero field; \code{starkfield.fit.infield} fits spectra in a field.
 \code{symbolic(i, j)} prints one matrix element as a formula. \code{io.read\_columns} and \code{io.read\_map} read measured spectra and maps from text files.
 
+\subsection{QuTiP and EasySpin}
+
+\code{export.to\_qutip(system)} returns $H_0$, the three $H_1$ and $H_2$ (or nothing) as \code{Qobj} in rad/s, for $B$ in tesla and times in seconds. The states are in the order of QuTiP ($m$ descending, the reverse of the matrices here). A state $\psi$ of this package is \code{psi[::-1]} there, a dipole matrix between two systems \code{D[::-1, ::-1]}. The result of a spin Hamiltonian has the factors $2$ and $2I+1$ (electron and nucleus), and only one of them for a singlet or without nuclear spin, so that QuTiP's operators fit: \code{tensor(jmat(0.5), qeye(2I+1))} and \code{tensor(qeye(2), jmat(I))} for a doublet with a nucleus, \code{jmat(I)} alone for a singlet, \code{jmat(0.5)} alone for $I=0$. A \code{SpinSystem} is one factor unless \code{dims} gives the sizes, electron first; in one from a crystal field the first factor is crystal-field states, and only the nuclear operators mean something. It needs QuTiP (\code{pip install qutip}); the package does no simulation of its own. \code{export.write\_easyspin} writes a spin Hamiltonian as a MATLAB script for EasySpin:
+
+\listing{export_programs}
+
+Terms that EasySpin has no place for (quadratic Zeeman, ranks 3 and 4 in $I$) are named in the file and in a warning, each with an upper limit on what it does to a level. These limits are relative to the spin Hamiltonian. For one from a crystal field the file also states its residual and the field up to which second order holds.
+
 \subsection{Plots}
 
 The functions of \code{starkfield.plot} draw into an axis that you can pass as \code{ax}, and return it. They do not save anything.
@@ -1014,6 +1072,26 @@ The functions of \code{starkfield.plot} draw into an axis that you can pass as \
 \code{plot\_matrix(hamiltonian, params)} & size of the matrix elements \\
 \bottomrule
 \end{tabular}
+
+\subsection{Citing and marks of origin}
+\label{sec:citing}
+
+Please cite starkfield in published work, and also the sources of the data and of the parameters that you use. \code{starkfield cite} prints the line and the BibTeX entry, and so does \code{starkfield.citation(bibtex=...)}.
+
+Files that the program writes say which version wrote them and how to cite it. This also tells you which version to install to repeat the work. The mark is extra text only: no result is altered, and it holds no date, user name, computer name or path. Nothing is sent anywhere, and nothing is printed on import.
+
+\begin{tabular}{@{}p{0.6\linewidth}p{0.34\linewidth}@{}}
+\toprule
+result files, matrices and the prediction conditions of the window; \code{-{}-json} of \code{levels}, \code{predict}, \code{spectrum}, \code{charges}, \code{convert} & the key \code{made\_with} \\
+problem template, EasySpin, CIF, XYZ and script files; \code{-{}-out} of \code{spectrum}, \code{charges}, \code{convert} & a comment \\
+folder of a prediction & the last line of \code{notes.txt} \\
+HTML report & its last section \\
+pictures of the window & SVG title and description, PNG text \code{Software} \\
+\bottomrule
+\end{tabular}
+
+\medskip
+No mark is in CSV files, which other programs would fail to read, or in project files and recipes, because earlier versions refuse a key that they do not know. Tables on the screen have none either, nor do the text files of \code{levels -{}-out} and \code{fit -{}-out}, the figures inside the report, or figures of \code{starkfield.plot} that you save with matplotlib.
 
 \section{Limits}
 \label{sec:limits}
@@ -1081,6 +1159,7 @@ quoted value. This is no claim that they were read. Remarks say where a value wa
 
 \bibitem{aasa1975} R. Aasa and T. V\"anng\aa rd, J. Magn. Reson. 19, 308 (1975).
 \bibitem{abragam1970} A. Abragam and B. Bleaney, \emph{Electron Paramagnetic Resonance of Transition Ions} (Clarendon Press, Oxford, 1970).
+\bibitem{afzelius2009} * M. Afzelius, C. Simon, H. de Riedmatten and N. Gisin, arXiv:0805.4164v4 (2009).
 \bibitem{afzelius2010} * M. Afzelius et al., J. Lumin. 130, 1566 (2010). Values from the preprint arXiv:1002.2917.
 \bibitem{auzel1983} F. Auzel and O. L. Malta, J. Physique 44, 201 (1983). \doi{10.1051/jphys:01983004402020100}
 \bibitem{brown2004} P. J. Brown, in \emph{International Tables for Crystallography}, Vol. C, Sec. 4.4.5 (2004). Not read. The coefficients come from the web tables of the Institut Laue-Langevin.
@@ -1116,6 +1195,7 @@ quoted value. This is no claim that they were read. Remarks say where a value wa
 \bibitem{matmon2016} * G. Matmon et al., Phys. Rev. B 94, 205132 (2016). \doi{10.1103/PhysRevB.94.205132}
 \bibitem{moull2024} * M. D. Moull et al., arXiv:2409.15622v2 (2024). \doi{10.48550/arXiv.2409.15622}. Preprint.
 \bibitem{newman1989} D. J. Newman and B. Ng, Rep. Prog. Phys. 52, 699 (1989). \doi{10.1088/0034-4885/52/6/002}
+\bibitem{nilsson2004} * M. Nilsson, L. Rippe, S. Kr\"oll, R. Klieber and D. Suter, arXiv:cond-mat/0408515.
 \bibitem{ofelt1962} G. S. Ofelt, J. Chem. Phys. 37, 511 (1962). \doi{10.1063/1.1701366}
 \bibitem{peck1972} E. R. Peck and K. Reeder, J. Opt. Soc. Am. 62, 958 (1972). \doi{10.1364/JOSA.62.000958}
 \bibitem{pinsky1998} M. Pinsky and D. Avnir, Inorg. Chem. 37, 5575 (1998). \doi{10.1021/ic9804925}

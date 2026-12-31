@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 McCoy Lim
+# SPDX-License-Identifier: GPL-3.0-only
 r"""What a measurement would show, before it is made: levels, g values, magnetisation,
 susceptibility, heat capacity, neutron and optical spectra, lines in a field and EPR fields, from a
 problem file or from a fit result.
@@ -47,6 +49,7 @@ from scipy.optimize import minimize_scalar
 from scipy.stats import norm
 
 from . import io as files
+from ._citation import MARK
 from .constants import GHZ, K_B, MU_B
 from .epr import rotation_pattern
 from .field import CrystalField, equivalent_solutions, rotate, unit_factor
@@ -158,7 +161,7 @@ class Prediction:
         ``FileExistsError`` unless ``overwrite``.
         """
         folder = Path(folder)
-        texts = {folder / "notes.txt": "\n".join(self._said()) + "\n"}
+        texts = {folder / "notes.txt": "\n".join([*self._said(), MARK]) + "\n"}
         for name, q in self.quantities.items():
             path = folder / (re.sub(r"[^A-Za-z0-9.+-]+", "_", name).strip("_") + ".csv")
             while path in texts:

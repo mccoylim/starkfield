@@ -1,0 +1,15 @@
+% EasySpin spin system written by starkfield: H = ham(Sys, B) is H/h in MHz, B in mT.
+% Made with starkfield 1.5.0 (M. Lim, https://doi.org/10.5281/zenodo.25807400). Please cite it in published work.
+% Axes: B, I and the first index of g and of gn are those of the tensors (crystal-field
+% axes); S is the effective spin, in its own axes. EasySpin writes S.A.I, so Sys.A is
+% the transpose of the A of starkfield (I.A.S). Needs EasySpin 6.0 or later.
+Sys = struct();
+Sys.S = 1/2;
+Sys.g = [6.072 -1.46 -0.271; -1.46 1.845 -0.415; -0.271 -0.415 0.523];
+Sys.Nucs = '171Yb';   % stands for the spin I = 0.5 only
+Sys.A = [4847 -1232 -244; -1232 1425 -203; -244 -203 618];
+Sys.Q = [0 0 0; 0 0 0; 0 0 0];
+gn = [0.987 0 0; 0 0.987 0; 0 0 0.987];   % nuclear g tensor, H = -mu_N B.gn.I
+[~, gn0] = nucdata('171Yb');
+Sys.sigma = gn / gn0;
+

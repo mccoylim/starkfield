@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 McCoy Lim
+# SPDX-License-Identifier: GPL-3.0-only
 """Problem files, result files and measured spectra.
 
 A problem (ion, site, parameters, observed levels) is one JSON object:
@@ -84,6 +86,7 @@ from pathlib import Path
 
 import numpy as np
 
+from ._citation import MARK, MARKED
 from .constants import FIELD_MOST
 from .export import replacing
 from .field import _convention, convert, unit_factor
@@ -836,7 +839,7 @@ B64   -512
 def template(form: str = "text") -> str:
     """An example problem to start from, as "text" or "json"."""
     if form == "text":
-        return _TEMPLATE
+        return f"# {MARK}\n{_TEMPLATE}"
     if form != "json":
         raise ValueError("form must be 'text' or 'json'")
     return json.dumps(parse_problem(_TEMPLATE).to_dict(), indent=2) + "\n"
@@ -871,8 +874,8 @@ def write_text(text: str, path: str | Path, overwrite: bool = False) -> None:
 def _result_text(content, **beside) -> str:
     """The text of a result file: ``content`` under "result", ``beside`` as further keys."""
     from . import __version__
-    record = {"format": RESULT, "version": VERSION, "starkfield": __version__, **_plain(beside),
-              "result": _plain(content)}
+    record = {"format": RESULT, "version": VERSION, "starkfield": __version__, **MARKED,
+              **_plain(beside), "result": _plain(content)}
     return json.dumps(record, indent=2, ensure_ascii=False) + "\n"
 
 

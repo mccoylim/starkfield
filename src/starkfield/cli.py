@@ -1,5 +1,7 @@
+# SPDX-FileCopyrightText: 2026 McCoy Lim
+# SPDX-License-Identifier: GPL-3.0-only
 """Command line: ``starkfield new|levels|predict|fit|report|data|recipe|formats|symmetry|convert|
-spectrum|charges|template|gui``.
+spectrum|charges|template|cite|gui``.
 
     starkfield template --out yb.txt            # an example problem file, to be edited
     starkfield new --cif yb2ti2o7.cif --site Yb1 -o yb.json
@@ -16,6 +18,7 @@ spectrum|charges|template|gui``.
     starkfield convert A20=50 A44=-900 --from ar
     starkfield spectrum yb.txt --range 0 60 --fwhm 1 --temperature 10 --Ei 80
     starkfield charges yb2ti2o7.cif --n 8
+    starkfield cite                             # how to cite the program
     starkfield gui project.json                 # the desktop program
 
 ``python -m starkfield`` does the same as ``starkfield``. Results go to the standard output, or to
@@ -42,6 +45,7 @@ import numpy as np
 
 from . import __version__
 from . import io as files
+from ._citation import MARK, MARKED, SOURCES, citation
 from .constants import FIELD_MOST, FIELD_USUAL
 
 __all__ = ["main"]
@@ -51,6 +55,11 @@ METHODS = ("multistart", "lm", "de", "basinhopping", "annealing", "stages")
 
 def _json(content) -> str:
     return json.dumps(files._plain(content), indent=2, ensure_ascii=False)
+
+
+def _mark_of_file(args) -> list[str]:
+    """The comment line of a text that goes into a file; nothing on the screen."""
+    return [f"# {MARK}"] if args.out else []
 
 
 # ---------------------------------------------------------------- commands: arguments -> text
@@ -88,7 +97,7 @@ def _levels(args) -> str:
     if args.json:
         rows = scheme._rows(options["unit"], options["zero"], args.components)
         names = ("level", "energy", "degeneracy", "irrep", "multiplet", "composition")
-        return _json({"ion": problem.ion, "group": problem.group, "field": scheme.B,
+        return _json({**MARKED, "ion": problem.ion, "group": problem.group, "field": scheme.B,
                       **options, "params": scheme.params, "params_unit": "cm^-1",
                       "levels": [dict(zip(names, row)) for row in rows]})
     if args.eigenvectors:
@@ -398,8 +407,8 @@ def _convert(args) -> str:
     out = {n: v * factor for n, v in convert(params, args.source, args.to, ion, rk=args.rk,
                                              level=args.level).items() if v}
     if args.json:
-        return _json({"convention": args.to, "unit": args.unit_to, "params": out})
-    return "\n".join([f"# convention {args.to}, unit {args.unit_to}"]
+        return _json({**MARKED, "convention": args.to, "unit": args.unit_to, "params": out})
+    return "\n".join([*_mark_of_file(args), f"# convention {args.to}, unit {args.unit_to}"]
                      + [f"{n:<6s} {v:.8g}" for n, v in out.items()])
 
 
@@ -432,9 +441,10 @@ def _spectrum(args) -> str:
                 else "photon rate (s^-1 cm)"]
         note = "magnetic-dipole transitions only, orientation average, refractive index 1"
     if args.json:
-        return _json({"kind": args.kind, "temperature": temperature, "note": note,
+        return _json({**MARKED, "kind": args.kind, "temperature": temperature, "note": note,
                       "x": x, "y": y, "x_label": head[0], "y_label": head[1]})
-    return "\n".join([f"# {problem.ion}, T = {temperature:g} K; {note}", f"# {head[0]}  {head[1]}"]
+    return "\n".join([*_mark_of_file(args), f"# {problem.ion}, T = {temperature:g} K; {note}",
+                      f"# {head[0]}  {head[1]}"]
                      + [f"{a:.6f} {b:.6e}" for a, b in zip(x, y)])
 
 
@@ -483,7 +493,7 @@ def _predict(args) -> str:
         level=args.level, draws=args.draws, seed=args.seed)
     written = [str(p) for p in found.to_csv(target, args.overwrite)] if target else []
     if args.json:
-        return _json(found.to_dict() | ({"files": written} if target else {}))
+        return _json(MARKED | found.to_dict() | ({"files": written} if target else {}))
     return "\n".join([found.summary(),
                       *(["", "written:", *(f"  {p}" for p in written)] if target else [])])
 
@@ -583,8 +593,9 @@ def _charges(args) -> str:
                            for label, q, d, v in zip(
                                env.labels, env.charges, env.distances, env.vectors)]}
     if args.json:
-        return _json(content)
-    lines = [f"# {env.ion} at {site}: site symmetry {content['site_symmetry']}, ligands "
+        return _json(MARKED | content)
+    lines = [*_mark_of_file(args),
+             f"# {env.ion} at {site}: site symmetry {content['site_symmetry']}, ligands "
              f"{content['ligand_symmetry']}",
              "# point-charge estimate, cm^-1, starkfield convention",
              "# reliable for signs and orders of magnitude only"]
@@ -597,6 +608,12 @@ def _charges(args) -> str:
 
 def _template(args) -> str:
     return files.template("json" if args.json else "text").rstrip("\n")
+
+
+def _cite(args) -> str:
+    if args.json:
+        return _json(MARKED | {"bibtex": citation(bibtex=True)})
+    return "\n\n".join([MARK, citation(bibtex=True), SOURCES])
 
 
 # ---------------------------------------------------------------- parser
@@ -820,6 +837,7 @@ def _parser() -> argparse.ArgumentParser:
     sub.add_argument("--bare", action="store_true", help="no shielding of <r^k>")
 
     command("template", _template, "Print an example problem file.")
+    command("cite", _cite, "How to cite the program in published work.")
 
     text = "Open the desktop program (needs pip install 'starkfield[gui]')."
     sub = commands.add_parser("gui", help=text, description=text)

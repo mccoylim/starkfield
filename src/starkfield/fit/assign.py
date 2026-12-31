@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 McCoy Lim
+# SPDX-License-Identifier: GPL-3.0-only
 r"""Optimal assignment of observed to calculated levels (manual, section "The best assignment").
 
 The cost is sum_j w_j (lambda_{s(j)} - c - a_j)^2 for observed levels a, calculated levels lambda, an

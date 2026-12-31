@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 McCoy Lim
+# SPDX-License-Identifier: GPL-3.0-only
 """How a project starts: from a crystal structure, a published parameter set or observed levels.
 
 Each function returns :class:`Prepared`: an :class:`~starkfield.io.Problem`, ready for
@@ -289,7 +291,7 @@ def from_cif(path: str | Path, site: str | None, ion: str | None, *,
     radius, atoms, left, following = _ligands(crystal, site, charges, rmax)
     env = crystal._environment_of(site, atoms, charges, ion)         # those atoms and no others
     site_group = crystal.site_symmetry(site)
-    operations = crystal.rotations(crystal._stabiliser(centre.frac))
+    operations = crystal.site_rotations(site)
     env = _site_axes(env, operations, site_group)
     group = _setting_of(site_group, operations, env.axes)
     kmax = _kmax(ion)

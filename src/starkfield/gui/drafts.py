@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 McCoy Lim
+# SPDX-License-Identifier: GPL-3.0-only
 """Text that was typed into a field and is not yet in the project.
 
 One rule for every field of the window: what is typed is kept here until it has been taken into the

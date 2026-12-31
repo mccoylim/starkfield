@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 McCoy Lim
+# SPDX-License-Identifier: GPL-3.0-only
 """Shared machinery of all fits: the problem interface, local refinement and global searches.
 
 Everything minimises chi2(x) = |r(x)|^2, where r = (calculated - observed)/sigma. A *match* says

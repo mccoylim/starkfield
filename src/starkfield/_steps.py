@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 McCoy Lim
+# SPDX-License-Identifier: GPL-3.0-only
 """Units of columns and the steps of a recipe (public through :mod:`starkfield.recipe`).
 
 A step is ``function(table, **options) -> table``. It changes a copy of the

@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 McCoy Lim
+# SPDX-License-Identifier: GPL-3.0-only
 """The look of the desktop program and of the HTML report: colours by role, type, spacing and sizes.
 
 All of them are here, and this module imports no Qt, so that the report can use it (:mod:`.style`

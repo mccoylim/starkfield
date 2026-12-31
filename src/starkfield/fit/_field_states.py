@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 McCoy Lim
+# SPDX-License-Identifier: GPL-3.0-only
 """States of an ion in a magnetic field, for :mod:`starkfield.fit.infield`.
 
 The Zeeman, exchange and diamagnetic terms act inside the multiplets of a transition, all other

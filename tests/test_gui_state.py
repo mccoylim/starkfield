@@ -13,9 +13,11 @@ from types import SimpleNamespace
 
 import numpy as np
 import pytest
+
 from gui_data import (MH_VALUES, TRUTH, ascending_file, full_start, levels, lines_file, multivu,
                       neutron, sweep_file)
 
+import starkfield
 from starkfield import check, io, report
 from starkfield.recipe import Recipe, library
 from starkfield.cli import main
@@ -1368,6 +1370,8 @@ def test_the_conditions_are_kept_beside_the_project(tmp_path):
     assert session.dirty
     session.save()
     assert not session.dirty and (tmp_path / "p.prediction.json").exists()
+    kept = json.loads((tmp_path / "p.prediction.json").read_text(encoding="utf-8"))
+    assert kept["made_with"] == starkfield.citation()
     other = Session()
     other.open(path)
     assert other.prediction_quantity == "chi" and not other.dirty

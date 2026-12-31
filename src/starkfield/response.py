@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 McCoy Lim
+# SPDX-License-Identifier: GPL-3.0-only
 """Response of the levels of an ion to strain (or stress) and to a static electric field.
 
 Both perturbations are time-even operators V on the states of the ion, linear in the strain e or

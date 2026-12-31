@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 McCoy Lim
+# SPDX-License-Identifier: GPL-3.0-only
 """Crystal-field and Zeeman Hamiltonians: symmetry blocks, levels and parameter derivatives.
 
     H = sum_p p O_p (free ion) + sum_kq B^k_q C^k_q + mu_B B.(k L + g_s S)        (cm^-1, B in T)

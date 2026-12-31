@@ -270,3 +270,23 @@ def test_neighbour_arguments():
     for bad in (dict(n=0), dict(n=-1), dict(rmax=0.0), dict(rmax=-2.0), dict(rmax=np.inf)):
         with pytest.raises(ValueError, match="n must be"):
             crystal.neighbours("Er1", **bad)
+
+
+def test_site_rotations_are_those_of_the_site_not_of_the_crystal(tmp_path):
+    """A C4v crystal with an ion on a mirror, y -> -y: g g^T may then differ along x and y, which
+    the rotations of the crystal (they take the position to others) do not allow."""
+    ops = ["x,y,z", "-x,-y,z", "-y,x,z", "y,-x,z", "x,-y,z", "-x,y,z", "-y,-x,z", "y,x,z"]
+    text = ("data_t\n" + "".join(f"_cell_length_{x} 10\n" for x in "abc")
+            + "".join(f"_cell_angle_{x} 90\n" for x in ("alpha", "beta", "gamma"))
+            + "loop_\n_symmetry_equiv_pos_as_xyz\n" + "".join(f"'{o}'\n" for o in ops)
+            + "loop_\n_atom_site_label\n_atom_site_type_symbol\n_atom_site_fract_x\n"
+            "_atom_site_fract_y\n_atom_site_fract_z\nY1 Y 0.1 0 0\nY2 Y 0.12 0.23 0.05\n")
+    crystal = read_cif(write(tmp_path, text))
+    identity, mirror = sorted(crystal.site_rotations("Y1"), key=lambda R: -np.trace(R))
+    np.testing.assert_allclose(identity, np.eye(3), atol=1e-12)
+    np.testing.assert_allclose(mirror, np.diag([1, -1, 1]), atol=1e-12)
+    G = np.diag([9.0, 25.0, 49.0])
+    assert all(np.allclose(R @ G @ R.T, G) for R in crystal.site_rotations("Y1"))
+    assert not all(np.allclose(R @ G @ R.T, G) for R in crystal.rotations())
+    only, = crystal.site_rotations("Y2")                        # C1: nothing to check with
+    np.testing.assert_allclose(only, np.eye(3), atol=1e-12)

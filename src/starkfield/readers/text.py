@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 McCoy Lim
+# SPDX-License-Identifier: GPL-3.0-only
 """Delimited text, spreadsheets, NumPy and HDF5 files.
 
 Formats: ``text`` (any delimited text), ``xlsx`` (needs openpyxl), ``npy``, ``npz`` and ``hdf5``

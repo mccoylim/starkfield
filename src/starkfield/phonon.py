@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 McCoy Lim
+# SPDX-License-Identifier: GPL-3.0-only
 """Crystal-field levels coupled to phonons.
 
     H = H_CF + sum_m E_m a_m^+ a_m + sum_m (a_m + a_m^+) V_m                          (cm^-1)

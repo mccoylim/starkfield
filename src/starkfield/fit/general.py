@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 McCoy Lim
+# SPDX-License-Identifier: GPL-3.0-only
 """Least-squares fit of any model: susceptibility, spectra, g values, point charges, joint data
 sets.
 

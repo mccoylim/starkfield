@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 McCoy Lim
+# SPDX-License-Identifier: GPL-3.0-only
 """Published parameter sets, each with its source and with what is known about it.
 
 One record is one file ``data/library/<id>.json``. The numbers in ``values`` are as printed: units,

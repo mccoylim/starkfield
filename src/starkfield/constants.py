@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 McCoy Lim
+# SPDX-License-Identifier: GPL-3.0-only
 """Physical constants in the units used by starkfield (cm^-1, tesla, kelvin).
 
 Values come from ``scipy.constants`` (CODATA); the electron g factor is fixed to the value in

@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 McCoy Lim
+# SPDX-License-Identifier: GPL-3.0-only
 r"""From a file on disk to a data set of a fit: recipes.
 
 A recipe says how to read a file, which column is what, which units the file does not state, the

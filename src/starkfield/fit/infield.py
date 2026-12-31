@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 McCoy Lim
+# SPDX-License-Identifier: GPL-3.0-only
 r"""Fits of optical intensity maps against magnetic field or field angle, jointly with levels.
 
 For every field B in the crystal frame the states of the two manifolds of a transition follow from

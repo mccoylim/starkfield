@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 McCoy Lim
+# SPDX-License-Identifier: GPL-3.0-only
 """Fit of free-ion and crystal-field parameters to observed levels, optionally with g values.
 
     chi2 = sum_j ((lambda_s(j)(x) - c - E_j) / sigma_j)^2 + sum ((g_calc - g_obs) / sigma_g)^2

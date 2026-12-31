@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 McCoy Lim
+# SPDX-License-Identifier: GPL-3.0-only
 """What looks wrong before a fit, and which known mistake would explain a misfit.
 
 :func:`advice` compares data with what the free ion allows and looks for the traces of damaged
@@ -27,7 +29,7 @@ from dataclasses import dataclass, field, replace
 import numpy as np
 from scipy.stats import mannwhitneyu
 
-from .constants import FIELD_USUAL, K_B, MEV, MU_B
+from .constants import FIELD_USUAL, GHZ, K_B, K_B_SI, MEV, MU_B, N_A
 from .field import unit_factor
 from .fit.datasets import (EPR_GHZ, DataSet, EPRSpectrum, GValues, HeatCapacity, Levels, Lines,
                            Magnetization, NeutronSpectrum, OpticalSpectrum, ResonanceFields,
@@ -91,6 +93,14 @@ _SCATTER = 0.05                 # a set with errors estimated anew: rms at most 
 _ABSURD, _KNOWN = 10.0, 0.1     # a size beyond this, or below its inverse, is named for most of a
 #                                 misfit only within this of a factor that a unit or amount gives
 _ANGSTROM_AS_CM = "the energies are wavelengths in angstrom, not cm^-1"
+_CELSIUS = "the temperatures are in degrees Celsius"
+#: a field is in a wrong unit where the g that it needs is this many times above the largest of a
+#: doublet (half-field transitions reach 2 times), or below _G_LEAST (13 T at X band). Above
+#: _ZERO_FIELD a small field can be right at any g, from a splitting of the crystal field near h nu
+_G_BEYOND, _G_LEAST = 10.0, 0.05
+_ZERO_FIELD = 0.01              # T
+_NEGATIVE = 0.1                 # J/(mol K): a subtraction leaves less than this below zero
+_NUCLEI = 8                     # states of the largest nuclear spin of a rare earth, I = 7/2
 
 
 # ------------------------------------------------------------------------------ the ion
@@ -404,14 +414,104 @@ def _quantity(s: Susceptibility, free: _Free) -> list[str]:
     return []
 
 
+def _declared(s: Susceptibility, free: _Free) -> list[str]:
+    """chi, chi T and 1/chi declared as one another. Read as the wrong one, the numbers give a chi T
+    that the free ion cannot have and that changes by about one power of T more or less."""
+    low = _CHIT_LOW.get(free.name)
+    if low is None or s.directions is not None or s.scale or s.chi0:
+        return []
+    hot = (s.T >= 100) & (s.T <= _CHIT_HIGH)
+    if hot.sum() < 5 or s.T[hot].max() < 1.5 * s.T[hot].min():
+        return []
+    T, numbers = s.T[hot], s.to_data(s.y)[hot]
+    if not np.all(numbers > 0):
+        return []
+    readings = {"chi": numbers * s.per * T, "chiT": numbers * s.per,      # chi T of each
+                "inverse": s.per * T / numbers}
+    middle, own = float(np.median(T)), _free_curie(free.name)
+    least = (1 - _CHIT_MARGIN) * float(np.interp(middle, _CHIT_T, low)) * own
+    most = (1 + _CHIT_MARGIN) * own
+
+    def fits(q):
+        return least <= np.median(readings[q]) <= most
+
+    slope = {q: abs(float(np.polyfit(np.log(T), np.log(v), 1)[0])) for q, v in readings.items()}
+    others = [q for q in readings if q != s.quantity and fits(q)
+              and slope[s.quantity] > slope[q] + 0.25]
+    if fits(s.quantity) or not others:
+        return []
+    other = min(others, key=slope.get)
+    words = {"chi": "chi", "chiT": "chi T", "inverse": "1/chi"}
+    return [f"above 100 K the numbers given as {words[s.quantity]} change with temperature as "
+            f"{words[other]} does: read as {words[other]}, they give a chi T of "
+            f"{float(np.median(readings[other])):.3g} emu K/mol at {middle:.3g} K, as a free "
+            f"{free.name} ion can have; as given it is "
+            f"{float(np.median(readings[s.quantity])):.3g}. Are these values {words[other]}, "
+            f"declared as {words[s.quantity]}?"]
+
+
 def _capacity(s: HeatCapacity) -> list[str]:
-    cold = s.T < 20
+    cold, out = s.T < 20, []
     if not s.scale and cold.any() and np.median(s.y[cold]) > 100:
-        return [f"the heat capacity is {np.median(s.y[cold]):.3g} J/(mol K) below 20 K, far above "
-                "what one ion and its lattice have there. Is it in mJ/(mol K), or per gram or "
-                "sample, does it hold the lattice of a host per mole of a dilute ion, or is this "
-                "the peak of an ordering transition?"]
-    return []
+        out.append(f"the heat capacity is {np.median(s.y[cold]):.3g} J/(mol K) below 20 K, far "
+                   "above what one ion and its lattice have there. Is it in mJ/(mol K), or per "
+                   "gram or sample, does it hold the lattice of a host per mole of a dilute ion, "
+                   "or is this the peak of an ordering transition?")
+    sigma = s.shape if s.known else s.noise() * s.factor
+    below = (s.y + 5 * sigma < 0) & (s.y < -_NEGATIVE)
+    if below.sum() >= 3:
+        out.append(f"the heat capacity is below zero by more than its errors at {below.sum()} "
+                   f"temperatures (down to {s.y.min():.3g} J/(mol K)), which no sample has. Was a "
+                   "lattice part, a holder or an addenda subtracted that is too large?")
+    return out
+
+
+def _states(hamiltonian, params, T: float) -> int:
+    """The states that can hold entropy at T: those of the ground multiplet (of the ground term for
+    a d shell), or, if the free ion has more multiplets within the reach of a crystal field and
+    k T, of all of those. 0 where that is not known (J = 0 without the free-ion parameters)."""
+    ion = hamiltonian.ion
+    level = ion.levels[0] if ion.basis == "multiplet" else ion.ground
+    L, S, J = float(level.L), float(level.S), float(level.J)
+    ground = round(2 * J + 1) if ion.l == 3 else round((2 * L + 1) * (2 * S + 1))
+    if _multiplets(hamiltonian, params) is None:
+        return ground if ground > 1 else 0
+    free = {n: v for n, v in params.items() if n in ion.configuration.scalar_names}
+    energies = hamiltonian.solve(free).energies
+    return max(ground, int(np.sum(energies - energies.min() <= K_B * T + _CF_SPAN)))
+
+
+def _entropy(s: HeatCapacity, hamiltonian, params) -> list[str]:
+    """More entropy under C/T than the ion has states: the lattice is left in, or a wrong amount.
+    Only what lies inside the measured temperatures counts, so it is a lower limit."""
+    if s.scale or s.lattice:                    # an unknown amount; the fit takes the lattice
+        return []
+    T, which = np.unique(s.T, return_inverse=True)
+    states = _states(hamiltonian, params, float(T[-1])) if len(T) >= 5 else 0
+    if not states:
+        return []
+    count = np.bincount(which)
+    C = np.bincount(which, s.y) / count
+    sigma = np.sqrt(np.bincount(which, (s.shape if s.known else 0 * s.shape) ** 2)) / count
+    a, b, step = C[:-1], C[1:], np.diff(np.log(T))
+    # the logarithmic mean is exact for a power of T and lies below the mean of both ends
+    curved = (a > 0) & (b > 0) & ~np.isclose(a, b)
+    mean = (a + b) / 2
+    mean[curved] = (b - a)[curved] / np.log(b[curved] / a[curved])
+    S = float(mean @ step)
+    weight = (np.r_[step, 0] + np.r_[0, step]) / 2
+    error = float(np.linalg.norm(weight * sigma))
+    R = N_A * K_B_SI
+    nuclei = _NUCLEI if T[0] < 1 else 1         # nuclear spins add their part below 1 K
+    most = R * np.log(states * nuclei)
+    if not S - 3 * error > _MARGIN * most:
+        return []
+    what = f"{states} states" + (f" and {nuclei} of a nuclear spin" if nuclei > 1 else "")
+    return [f"the entropy under C/T from {T[0]:.3g} to {T[-1]:.3g} K is {S:.3g} J/(mol K), but "
+            f"{what} of {hamiltonian.ion.name} can hold {most:.3g} at most. Is the heat capacity "
+            "of the lattice still in these data (subtract that of a non-magnetic relative, or "
+            "let the fit take T and T^3 terms), is it per formula unit with several magnetic "
+            "ions, or in another unit?"]
 
 
 def _g_most(ion, level) -> float:
@@ -471,6 +571,99 @@ def _instrument(s: DataSet) -> list[str]:
             out.append(f"the frequency is {s.frequency:.3g} GHz, below that of usual EPR. Is the "
                        "number in another unit than GHz?")
     return out
+
+
+def _field_unit(s: ResonanceFields | EPRSpectrum, ion) -> list[str]:
+    """A field column in a unit that cannot be: the g that the frequency and the fields would need
+    lies far outside what the states of the ion allow."""
+    fields = np.abs(s.y if isinstance(s, ResonanceFields) else s.axis)
+    largest, middle, most = float(fields.max()), float(np.median(fields)), _g_most(ion, 0)
+    if isinstance(s, EPRSpectrum):              # not the middle of the sweep: where the signal is
+        rest = np.abs(s.y - np.polyval(np.polyfit(s.axis, s.y, 1), s.axis))
+        middle = float(fields[rest >= rest.max() / 2].min())
+    if not (most and largest and EPR_GHZ[0] <= s.frequency <= EPR_GHZ[1]):
+        return []                                       # an odd frequency is asked about as such
+    g_tesla = GHZ * s.frequency / MU_B                  # g B of a resonance
+    if g_tesla / largest > _G_BEYOND * most and largest <= _ZERO_FIELD:
+        return [f"at {s.frequency:g} GHz these fields (up to {largest:.3g} T) need g of "
+                f"{g_tesla / largest:.3g} or more, but no doublet of {ion.name} has more than "
+                f"{most:.3g}. Are the numbers in tesla although mT or gauss was declared?"]
+    if largest <= FIELD_USUAL and middle and g_tesla / middle < _G_LEAST:
+        return [f"at {s.frequency:g} GHz these fields (around {middle:.3g} T) need g of only "
+                f"{g_tesla / middle:.2g}. Are the numbers in mT or gauss although tesla was "
+                "declared?"]
+    return []
+
+
+def _phase(s: EPRSpectrum) -> list[str]:
+    """A first derivative with the opposite sign: its running integral, the absorption, cannot be
+    negative. Asked only where both ends of the sweep are flat about one straight line, the
+    integral comes back to zero and the lowest point stands before the highest, so that a right line
+    cut by the end of the sweep or on a bent baseline is seldom taken for it."""
+    B, which = np.unique(s.axis, return_inverse=True)
+    if not s.derivative or len(B) < 30:
+        return []
+    y = np.bincount(which, s.y) / np.bincount(which)
+    edge = max(len(B) // 10, 5)
+    ends = np.r_[:edge, len(B) - edge:len(B)]
+    rest = y - np.polyval(np.polyfit(B[ends], y[ends], 1), B)
+    noise = float(np.median(s.shape)) if s.known else s.noise()
+    if np.sqrt(np.mean(rest[ends] ** 2)) > 2 * noise:
+        return []
+    step = np.diff(B)
+    area = np.r_[0, np.cumsum((rest[1:] + rest[:-1]) / 2 * step)]
+    error = noise * np.sqrt(step @ step + (B[-1] - B[0]) ** 2 / len(ends))
+    low, high = -float(area.min()), float(area.max())
+    if not (low > 10 * error and low > 5 * high and abs(area[-1]) < 0.2 * low
+            and np.argmin(rest) < np.argmax(rest)):     # a right line has its highest point first
+        return []
+    return ["the running integral of this first-derivative spectrum is negative "
+            f"({-low:.3g} signal x T at its lowest), which no absorption gives. Is the sign (the "
+            "phase of the detector) reversed, or is the baseline bent? The fit cannot turn a "
+            "reversed spectrum round: it scales it by a positive number."]
+
+
+def _energy_gain(s: NeutronSpectrum) -> list[str]:
+    """A peak where a sample at T can hardly give energy to the neutron (below -5 k T, where
+    detailed balance leaves less than 1 % of the peak on the other side), and nothing like it on the
+    side of energy loss: there anything outside the elastic line counts, also the flank of a line
+    that the elastic window cuts."""
+    kT = K_B * s.T / MEV
+    shift = s._fixed.get("shift", 0.0)
+    wide = s._cut[1] if s._cut else 3 * s._fixed.get("fwhm", 0.0)        # the elastic line
+    start = max(5 * kT, wide) + abs(shift)
+    elastic = s._cut[1] if s._cut else 2 * s._fixed.get("fwhm", 0.0)
+    if not elastic and s.elastic == "fit":                               # of unknown width
+        elastic = start
+    x, y = s.x - shift, s.y
+    noise = s.shape if s.known else np.full(len(y), s.noise())
+
+    def side(rows):
+        """The points of one side from the lowest energy up, smoothed over three."""
+        rows = np.flatnonzero(rows)
+        rows = rows[np.argsort(x[rows], kind="stable")]
+        if len(rows) < 5:
+            return rows, np.zeros(len(rows))
+        return rows, np.median(np.stack([y[rows], np.r_[y[rows][0], y[rows][:-1]],
+                                         np.r_[y[rows][1:], y[rows][-1]]]), axis=0)
+
+    def beyond(v):                          # the lowest value at or further out than each point
+        return np.minimum.accumulate(v[::-1])[::-1]
+
+    rows, v = side(x < -start)
+    if len(rows) < 5:
+        return []
+    height = v - np.maximum(np.minimum.accumulate(v), beyond(v))         # over the higher foot
+    gain, row = float(height.max()), int(rows[np.argmax(height)])
+    _, v = side(x > elastic)
+    loss = float(np.max(v - beyond(v), initial=0.0))
+    if not (gain > 8 * noise[row] and gain > 3 * loss):
+        return []
+    return [f"there is a peak at {s.x[row]:.3g} meV, more than 5 k T = {5 * kT:.3g} meV on the "
+            f"side of energy gain, where a sample at {s.T:g} K gives next to nothing, and no "
+            "peak like it on the other side. Is the sign of the energy transfer reversed "
+            "(positive is energy lost by the neutron), or is the sample warmer than "
+            f"{s.T:g} K?"]
 
 
 def _multiplets(hamiltonian, params) -> list[tuple[float, str]] | None:
@@ -828,7 +1021,9 @@ def _splitting(hamiltonian, params) -> list[str]:
 #: words of the questions that do not decide which set the trials of :func:`explain` take first
 _ADDED_QUESTIONS = ("columns of M and B exchanged", "can have in fields this small",
                     "A crystal field that splits", "at its lowest fields the moment",
-                    "the lines run from")
+                    "the lines run from", "above 100 K the numbers given as",
+                    "the entropy under C/T", "below zero by more than its errors",
+                    "need g of", "running integral", "side of energy gain")
 
 
 def advice(problem, data=None, params=None) -> list[str]:
@@ -860,7 +1055,8 @@ def advice(problem, data=None, params=None) -> list[str]:
             if isinstance(s, Magnetization):
                 said += _moment(s, free) + ([] if swapped else _small_field(s, free))
             elif isinstance(s, Susceptibility):
-                said += _curie(s, free) + _quantity(s, free) + _chi_t_ion(s, free)
+                said += _curie(s, free) + (_quantity(s, free) or _declared(s, free))
+                said += _chi_t_ion(s, free)
             elif isinstance(s, GValues):
                 said += _g(s, hamiltonian.ion)
             elif isinstance(s, Levels):
@@ -869,6 +1065,14 @@ def advice(problem, data=None, params=None) -> list[str]:
                 said += _window(s, hamiltonian, params)
             elif isinstance(s, Lines) and (text := _nm(s, hamiltonian, params, _NM_FLOOR)):
                 said.append(text)
+            elif isinstance(s, (ResonanceFields, EPRSpectrum)):
+                said += _field_unit(s, hamiltonian.ion)
+            elif isinstance(s, HeatCapacity):
+                said += _entropy(s, hamiltonian, params)
+        if isinstance(s, EPRSpectrum):
+            said += _phase(s)
+        elif isinstance(s, NeutronSpectrum):
+            said += _energy_gain(s)
         if isinstance(s, HeatCapacity):
             said += _capacity(s)
         out += [f"'{s.name}': {t}" for t in said]
@@ -1080,7 +1284,7 @@ def _units(s: DataSet) -> list:
         if s.T.max() < 100:
             # chi T was divided by the temperature given to get chi: by the one in kelvin instead
             ratio = s.T / (s.T + 273.15) if s.quantity == "chiT" else 1.0
-            out.append(("the temperatures are in degrees Celsius",
+            out.append((_CELSIUS,
                         lambda: _scaled(s, y=ratio, T=273.15, quantity=s.quantity)))
         return out
     if isinstance(s, ResonanceFields):
@@ -1550,7 +1754,8 @@ class _Search:
                         if not (c.unit and c.unit.startswith("the field is"))]
                 self.withheld = any(not c.most for c in chosen if c not in kept)
                 chosen = kept
-            out += _cause_texts(_undecided(chosen), self.data, tried < len(trials))
+            out += _cause_texts(_undecided(_shifted(chosen, self.data)), self.data,
+                                tried < len(trials))
 
     def time_up(self, seconds: float) -> list[str]:
         """What to say if the time limit ended the trials."""
@@ -1572,19 +1777,34 @@ class _Search:
         return out
 
 
+def _known(size: float, s: DataSet) -> bool:
+    """Is it a factor that a wrong unit or amount gives, for a set of this kind?"""
+    table = next((t for kind, t in _FACTORS.items() if isinstance(s, kind)), ())
+    return any(abs(abs(size) / factor - 1) <= _KNOWN for factor, _ in table)
+
+
+def _shifted(causes: list, data: list) -> list:
+    """Without the sizes that no unit or amount gives where temperatures in degrees Celsius, a
+    change without any free number, repair the same sets and fit at least as well."""
+    by_name = {s.name: s for s in data}
+    shifts = [c for c in causes if c.unit == _CELSIUS and not c.most]
+
+    def spare(c) -> bool:
+        return (c.unit is None and bool(c.sizes) and not c.ion
+                and not any(_known(v, by_name[n]) for n, v in c.sizes.items())
+                and any(set(c.sizes) <= set(t.names) and t.cost <= c.cost for t in shifts))
+
+    return [c for c in causes if not spare(c)]
+
+
 def _absurd(cause: _Cause, data: list) -> bool:
     """A size of more than _ABSURD times, or below its inverse, that takes away only most of a
     misfit and is none that a wrong unit or amount gives: no hint that anyone can use."""
     if not cause.most or cause.unit or cause.ion:
         return False
     by_name = {s.name: s for s in data}
-    for name, size in cause.sizes.items():
-        if 1 / _ABSURD <= abs(size) <= _ABSURD:
-            continue
-        table = next((t for kind, t in _FACTORS.items() if isinstance(by_name[name], kind)), ())
-        if not any(abs(abs(size) / factor - 1) <= _KNOWN for factor, _ in table):
-            return True
-    return False
+    return any(not (1 / _ABSURD <= abs(size) <= _ABSURD or _known(size, by_name[name]))
+               for name, size in cause.sizes.items())
 
 
 def _one_change(causes: list) -> list:
@@ -1834,6 +2054,8 @@ def explain(result, *, max_seconds: float = 120.0, n_starts: int = 4) -> list[st
     given ones belong to the other column): first of all where `advice` asked about the columns, and
     else after the sizes, in what time is left. A size of more than 10 times (or below a tenth) that
     would take away only most of a misfit, and is no factor of a unit or an amount, is not named.
+    Nor is such a size where temperatures in degrees Celsius repair the same sets and fit at least
+    as well: that change needs no free number.
     """
     from .fit._core import OutOfTime, time_limit
     from .fit.data import DataResult

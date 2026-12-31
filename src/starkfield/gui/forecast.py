@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 McCoy Lim
+# SPDX-License-Identifier: GPL-3.0-only
 """What the prediction page asks for, without any drawing: no Qt here.
 
 Which conditions each quantity of :func:`starkfield.predict.predict` takes, their start values,

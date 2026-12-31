@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 McCoy Lim
+# SPDX-License-Identifier: GPL-3.0-only
 """Small building blocks of the window: labelled controls that all have an accessible name, inline
 messages, tables, and work in a thread."""
 from __future__ import annotations

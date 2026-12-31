@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 McCoy Lim
+# SPDX-License-Identifier: GPL-3.0-only
 """A fit with its data as one HTML file, CSV tables and the script that repeats it.
 
     problem = load_problem("project.json")
@@ -31,6 +33,7 @@ from pathlib import Path
 import numpy as np
 import scipy
 
+from ._citation import MARK, SOURCES, citation
 from .export import replacing
 from .fit.result import _ZERO, chi2_text
 from .freeion import literature_set
@@ -623,7 +626,8 @@ def _versions() -> list[str]:
 def _script(options: Mapping) -> str:
     """The script that repeats the fit. Nothing from a data file is in it."""
     arguments = ", ".join(f"{k}={v!r}" for k, v in options.items())
-    return ('"""Repeats the fit of the report: python repeat.py\n\n'
+    return (f"# {MARK}\n"
+            '"""Repeats the fit of the report: python repeat.py\n\n'
             "It reads project.json beside it, which names the data files and writes the recipes "
             'out.\n"""\n'
             "from pathlib import Path\n\n"
@@ -664,11 +668,8 @@ def _page(result, problem, curves, levels, links, script: str, project: str | No
         body.append("<details><summary>project.json</summary><pre>" + _text(project)
                     + "</pre></details>")
     body.append("<h2>Versions and citation</h2>" + _list(_versions()))
-    from . import __version__
-    cite = (f"McCoy Lim, starkfield: crystal-field levels, spectra and fits for open-shell ions, "
-            f"version {__version__} (GPL-3.0-only). Cite the sources of the data and of the "
-            "parameter sets as well.")
-    body.append(f"<p>{_text(cite)}</p>")
+    body.append(f"<p>{_text(MARK)} {_text(SOURCES)}</p>"
+                f"<pre>{_text(citation(bibtex=True))}</pre>")
     if problem.citation:
         body.append(f"<p>Source stated in the project: {_text(problem.citation)}</p>")
     return ('<!DOCTYPE html>\n<html lang="en"><head><meta charset="utf-8">'

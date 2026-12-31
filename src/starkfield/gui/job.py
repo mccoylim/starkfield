@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 McCoy Lim
+# SPDX-License-Identifier: GPL-3.0-only
 """Long work in a process of its own, so that the window stays alive and the work can be stopped:
 a fit, a prediction, the search for the cause of a misfit.
 

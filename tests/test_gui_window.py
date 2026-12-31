@@ -13,6 +13,7 @@ from types import SimpleNamespace
 
 import pytest
 
+import starkfield
 from starkfield.gui import load_icu
 
 load_icu()
@@ -226,6 +227,14 @@ def saved(folder, name="project.json"):
 
 # ---------------------------------------------------------------- the whole way
 
+def assert_marked(svg, png):
+    """The mark is in the metadata of both pictures; nothing of it is drawn."""
+    mark, text = starkfield.citation(), svg.read_text(encoding="utf-8")
+    assert f"<title>starkfield {starkfield.__version__}</title>" in text and f"<desc>{mark}</desc>" in text
+    assert text.count("starkfield") == 1 + mark.count("starkfield")                    # title and desc only
+    assert QImage(str(png)).text("Software") == mark
+
+
 def test_open_import_edit_fit_export_undo(app, window, tmp_path):
     win = window
     win.new_project("neutron")
@@ -297,6 +306,8 @@ def test_open_import_edit_fit_export_undo(app, window, tmp_path):
     assert QSvgRenderer(str(tmp_path / "cut_plot.svg")).isValid()
     assert "<image" not in (tmp_path / "cut_plot.svg").read_text(encoding="utf-8")   # vectors
     assert (tmp_path / "cut_plot.png").read_bytes()[:4] == b"\x89PNG"
+    assert_marked(tmp_path / "cut_plot.svg", tmp_path / "cut_plot.png")
+    assert "starkfield" not in (tmp_path / "cut_plot.csv").read_text(encoding="utf-8")
 
     plot.select.setChecked(True)                               # keep a range of the plot
     plot.low.setText("30")
@@ -2537,6 +2548,8 @@ def test_a_prediction_from_the_start_parameters_and_its_files(app, window, tmp_p
     assert page.save.isEnabled() and "fit" in page.why_not.text() or not page.report.isChecked()
     assert win.export_prediction(tmp_path / "csv") and list((tmp_path / "csv").glob("*.csv"))
     assert win.save_picture(tmp_path / "p.svg") and (tmp_path / "p.svg").stat().st_size > 1000
+    assert win.save_picture(tmp_path / "p.png")
+    assert_marked(tmp_path / "p.svg", tmp_path / "p.png")
     type_into(app, field(win, "prediction T"), "2:100:4")          # the numbers are old now
     press(app, win, Qt.Key.Key_Return)
     assert page.old.isVisibleTo(page) and not page.save.isEnabled()

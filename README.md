@@ -6,7 +6,7 @@ measured data and reports their uncertainties and correlations. For level fits w
 parameters it can also bound chi-square from below, which shows whether a fit is the global minimum.
 
 **If you use starkfield in research, please cite it** in the paper, thesis, talk or data set: M. Lim,
-*starkfield* 1.4.0 (2026), https://doi.org/10.5281/zenodo.25807400 (BibTeX on GitHub).
+*starkfield* 1.5.0 (2026), https://doi.org/10.5281/zenodo.25807400 (BibTeX on GitHub).
 
 ## Install
 
@@ -87,22 +87,22 @@ There is also a command line: `starkfield template --out yb.txt`, then `starkfie
 | Data files, recipes, reports, the desktop program | `readers`, `recipe`, `report`, `gui` |
 | Start of a project; what a measurement would show | `prepare`, `predict` |
 | Optical lines (magnetic and electric dipole, Judd-Ofelt), neutron spectra | `optical`, `neutron` |
-| Strain, stress and electric fields | `response` |
+| Strain, stress and electric fields; coupling to phonons | `response`, `phonon` |
 | EPR: resonance fields, field-swept and powder spectra | `epr` |
 | Hyperfine levels, spin Hamiltonians (calculated or from a paper) | `hyperfine` |
 | Clock transitions (ZEFOZ), spin and optical, with width under field noise | `clock` |
 | Strengths, branching and cyclicity of the optical lines between hyperfine levels | `hyperfine_lines` |
+| Nuclei around the ion, echo modulation, the T2 limit they set; hole burning; memory and cavity formulas | `nuclei`, `coherence`, `holes`, `memory` |
 | Published parameter sets with source and status | `library` |
-| Structures: CIF files, ligands, point charges, superposition model | `cif`, `environment`, `ligand_field` |
-| Coupling to phonons, nuclear diffraction | `phonon`, `diffraction` |
-| Problem and project files, matrix export, command line, plots | `io`, `export`, `cli`, `plot` |
+| Structures: CIF files, ligands, point charges, superposition model, nuclear diffraction | `cif`, `environment`, `ligand_field`, `diffraction` |
+| Problem and project files, export of matrices and to QuTiP and EasySpin, command line, plots | `io`, `export`, `cli`, `plot` |
 
 ## Where to read on
 
 - [Manual](https://github.com/mccoylim/starkfield/blob/main/docs/manual.tex) (LaTeX source; its fonts are in TeX Live, collection fontsextra)
 - Tutorials: [levels](https://github.com/mccoylim/starkfield/blob/main/docs/tutorial_levels.md), [fits](https://github.com/mccoylim/starkfield/blob/main/docs/tutorial_fit.md),
   [predictions](https://github.com/mccoylim/starkfield/blob/main/docs/tutorial_predict.md),
-  [from a paper to a quantum memory](https://github.com/mccoylim/starkfield/blob/main/docs/tutorial_memory.md)
+  [from a paper to a quantum memory](https://github.com/mccoylim/starkfield/blob/main/docs/tutorial_memory.md), [from a crystal structure to a T2 limit](https://github.com/mccoylim/starkfield/blob/main/docs/tutorial_surroundings.md)
 - [Conventions](https://github.com/mccoylim/starkfield/blob/main/docs/conventions.md): units, operators, parameter names
 - [Published analyses repeated](https://github.com/mccoylim/starkfield/blob/main/docs/literature.md), with the scripts in `examples/`
 - [Comparison with PyCrystalField, qlanth and YouZhiSan](https://github.com/mccoylim/starkfield/blob/main/docs/parity.md), feature by feature

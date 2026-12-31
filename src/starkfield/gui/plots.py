@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 McCoy Lim
+# SPDX-License-Identifier: GPL-3.0-only
 """The plots: data against fit with residuals below, and the level diagram. pyqtgraph."""
 from __future__ import annotations
 
@@ -12,6 +14,8 @@ from PySide6.QtGui import QAction, QColor, QPainter
 from PySide6.QtSvg import QSvgGenerator
 from PySide6.QtWidgets import QFileDialog, QGraphicsItem, QMenu, QWidget
 
+from .. import __version__
+from .._citation import MARK
 from ..field import unit_factor
 from . import names, style, theme
 from . import widgets as w
@@ -392,10 +396,7 @@ class DataPlot(QWidget):
             if path.suffix.lower() == ".svg":
                 write_svg(self.canvas, path)
             else:
-                exporter = ImageExporter(self.canvas.scene())
-                exporter.parameters()["width"] = max(int(exporter.parameters()["width"]), theme.EXPORT_WIDTH)
-                if not exporter.export(str(path), toBytes=True).save(str(path)):
-                    raise ValueError(f"{path.name} could not be written")
+                write_png(self.canvas, path)
         finally:
             self.restyle(before)
 
@@ -405,6 +406,8 @@ def write_svg(canvas, path: Path) -> None:
     items = [i for i in canvas.scene().items() if hasattr(i, "setExportMode")]
     generator = QSvgGenerator()
     generator.setFileName(str(path))
+    generator.setTitle(f"starkfield {__version__}")
+    generator.setDescription(MARK)
     size = canvas.viewport().size()
     generator.setSize(QSize(size.width(), size.height()))
     generator.setViewBox(canvas.viewport().rect())
@@ -421,6 +424,16 @@ def write_svg(canvas, path: Path) -> None:
         for item in items:
             item.setExportMode(False)
         painter.end()
+
+
+def write_png(canvas, path: Path) -> None:
+    """The plot as drawn, at least theme.EXPORT_WIDTH wide; the mark is its text "Software"."""
+    exporter = ImageExporter(canvas.scene())
+    exporter.parameters()["width"] = max(int(exporter.parameters()["width"]), theme.EXPORT_WIDTH)
+    image = exporter.export(str(path), toBytes=True)
+    image.setText("Software", MARK)
+    if not image.save(str(path)):
+        raise ValueError(f"{path.name} could not be written")
 
 
 def write_csv(path: Path, series: dict, fit: dict | None) -> None:
@@ -567,11 +580,7 @@ class PredictionPlot(QWidget):
             if path.suffix.lower() == ".svg":
                 write_svg(self.canvas, path)
             else:
-                exporter = ImageExporter(self.canvas.scene())
-                exporter.parameters()["width"] = max(int(exporter.parameters()["width"]),
-                                                     theme.EXPORT_WIDTH)
-                if not exporter.export(str(path), toBytes=True).save(str(path)):
-                    raise ValueError(f"{path.name} could not be written")
+                write_png(self.canvas, path)
         finally:
             self.restyle(before)
 

@@ -2,6 +2,7 @@ name: ci
 
 on:
   push:
+    branches: ["**"]      # not tags: a release tag names a commit that has passed here already
   pull_request:
   workflow_dispatch:
   schedule:

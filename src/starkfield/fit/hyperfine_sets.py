@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 McCoy Lim
+# SPDX-License-Identifier: GPL-3.0-only
 r"""Nuclear data in the joint fit: hyperfine frequencies and spin-Hamiltonian tensors.
 
 Both kinds of this module follow from the effective Hamiltonian of a group of crystal-field levels
@@ -50,7 +52,8 @@ With ``signs_known=True`` the signs count, and a note says if another combinatio
 The last two rows are never tried: they are other sets of levels. Where A is not among the data,
 only it could show the sign of Q (and in a doublet that of g_n): each is then tried alone as well,
 and where one is taken reversed, a warning says so if the tensors as a whole, A included, cannot
-have the levels of the solution. Lines of a paper of the second row
+have the levels of the solution. So does a note where g is compared without A and det g of the data,
+with a sign in it, is opposite to that of the crystal field. Lines of a paper of the second row
 are numbered from the top, see :class:`HyperfineTransitions`.
 """
 from __future__ import annotations
@@ -444,6 +447,11 @@ class _Hyperfine(DataSet):
         return out
 
 
+def _magnitudes(t) -> bool:
+    """No principal value of a tensor (3, 3) is negative: as a paper that leaves out signs."""
+    return bool(np.linalg.eigvalsh((t + t.T) / 2).min() >= -1e-9 * np.abs(t).max())
+
+
 def opposite_signs(sets: list) -> list[str]:
     """Warnings where sets, as they were last evaluated, need the signs of A and Q (of Q alone for a
     set without A) reversed in one and not in another: sets of one isotope, and sets without A of
@@ -451,7 +459,7 @@ def opposite_signs(sets: list) -> list[str]:
     isotopes: dict = {}
     for s in sets:
         if isinstance(s, SpinTensors) and (costs := s.reversal()):
-            isotopes.setdefault(s.nucleus.name, []).append((s.name, "A" in s.parts, *costs))
+            isotopes.setdefault(s.nucleus.name, []).append((s.name, "A" in s.parts, *costs, s))
     elements: dict = {}
     for name, rows in isotopes.items():
         if alone := [row for row in rows if not row[1]]:
@@ -460,20 +468,24 @@ def opposite_signs(sets: list) -> list[str]:
     groups = list(isotopes.items()) + [("/".join(one), sum(one.values(), []))
                                        for one in elements.values() if len(one) > 1]
     for name, rows in groups:
-        costs = np.array([row[2:] for row in rows])
+        costs = np.array([row[2:4] for row in rows])
         apart = float(costs.sum(axis=0).min() - costs.min(axis=1).sum())
         if apart <= _APART or said & set(name.split("/")):      # one choice for all fits as well
             continue
         said.add(name)
         kept, turned = ([row[0] for row in rows if (row[3] < row[2]) == t] for t in (False, True))
         what, both = ("A and Q", "both") if any(row[1] for row in rows) else ("Q", "it")
+        unsigned = [row[4].paper["A"] for row in rows if row[3] < row[2]]
+        hint = (f" {', '.join(turned)}: no principal value of A is negative as given; a paper that "
+                "prints A without its sign would do this, and then nothing is wrong."
+                if all(a is not None and np.any(a) and _magnitudes(a) for a in unsigned) else "")
         out.append(
             f"{name}: {', '.join(kept)} fit with {what} as printed, {', '.join(turned)} with "
             f"{both} reversed. The nuclear moments fix these signs, so tensors of one paper need one "
             f"choice; with it chi2 is {apart:.3g} higher at these parameters. This is probably a "
             "wrong minimum: search from more starts, or give the tensors the signs of the nucleus "
             "and signs_known=True. If the sets come from papers with different conventions, nothing "
-            "is wrong.")
+            "is wrong." + hint)
     return out
 
 
@@ -728,12 +740,14 @@ def _turn(angles: np.ndarray) -> np.ndarray:
     return np.eye(3) + np.sinc(size / np.pi) * k + np.sinc(size / (2 * np.pi)) ** 2 / 2 * (k @ k)
 
 
-def _printed(t, error) -> np.ndarray:
+def _printed(t, error, shift: bool = False) -> np.ndarray:
     """Which number each element (3, 3) of a printed tensor is; -1 for a zero that its form sets.
 
     xy and yx of a symmetric tensor are one number, and so are xx and yy of an axial one, if their
     errors agree. The form sets the zeros between axes that nothing connects, as in diag(a, b, c),
-    and xx = yy = 0 of an Ising doublet. A zero of any other place was measured.
+    and xx = yy = 0 of an Ising doublet. A zero of any other place was measured. shift: a term
+    with the unit matrix only shifts the levels (Q), so no zero on the diagonal is one that the
+    form sets.
     """
     number = np.arange(9).reshape(3, 3)
     tiny = 1e-9 * np.abs(t).max()
@@ -747,7 +761,8 @@ def _printed(t, error) -> np.ndarray:
     alone = np.flatnonzero(joined.sum(axis=1) == 1)
     for i in alone:
         same = [j for j in alone if abs(t[i, i] - t[j, j]) <= tiny and error[i, i] == error[j, j]]
-        number[i, i] = number[same[0], same[0]] if abs(t[i, i]) > tiny else -1
+        kept = abs(t[i, i]) > tiny or shift
+        number[i, i] = number[same[0], same[0]] if kept else -1
     return number
 
 
@@ -768,6 +783,13 @@ def _handedness(x, y) -> int:
     """The sign of det x det y, 0 where one of them is (nearly) flat."""
     d = [np.linalg.det(t / np.abs(t).max()) if np.any(t) else 0.0 for t in (x, y)]
     return int(np.sign(d[0] * d[1])) if min(map(abs, d)) > 1e-3 else 0
+
+
+def _det_known(t, error) -> bool:
+    """Is the sign of det t (3, 3) beyond the errors of its elements: the smallest singular value
+    against three times its own error."""
+    u, s, vt = np.linalg.svd(t)
+    return bool(s[-1] > 3 * np.linalg.norm(np.outer(u[:, -1], vt[-1]) * error))
 
 
 def _axial_factors(q, number, error) -> np.ndarray:
@@ -810,8 +832,12 @@ class SpinTensors(_Hyperfine):
     gets sqrt(n) times its error at each. With errors 3 x 3, xx and yy of an axial Q get sqrt(2) in the
     same way, and all three diagonal numbers do where Q has no trace, since zz = -2 xx is then the same
     number: give zz twice the error of xx. Zeros that the form sets still have to agree, with the error
-    given for them, but count as no data. The turns take away what they can absorb of the errors of
-    these numbers: three for tensors with nine numbers, nothing for axial ones. Of a doublet the axes
+    given for them, but count as no data. Not so on the diagonal of Q: its trace only shifts the
+    levels, and diag(0, 0, q) holds one datum. Its two zeros count as measured, so q off by its
+    error costs less than 1; if q is the one number measured, give Q without trace,
+    diag(-q/3, -q/3, 2q/3), with the error of Q_zz twice that of Q_xx. The turns take away what
+    they can absorb of the errors of these numbers: three for tensors with nine numbers, nothing
+    for axial ones. Of a doublet the axes
     of I are taken to be those of the crystal: strictly only the nuclear Zeeman term shows them.
     "Q" needs a nucleus with gamma_inf: without the part of the lattice the calculated
     one means nothing. Two close singlets (Tb3+, Ho3+) are not supported: use
@@ -846,7 +872,7 @@ class SpinTensors(_Hyperfine):
             pick = tuple(_SIX) if part == "Q" else (slice(None),)
             y.append(data[part][pick].ravel())
             error = np.array(np.broadcast_to(sigma[part], (3, 3)), float)
-            number = _printed(data[part], error)
+            number = _printed(data[part], error, shift=part == "Q")
             if part != "Q":
                 error *= np.sqrt([[max(np.sum(number == n), 1) if n >= 0 else 1 for n in row]
                                   for row in number])
@@ -912,6 +938,7 @@ class SpinTensors(_Hyperfine):
             self.places[part], self.size = slice(self.size, self.size + n), self.size + n
         self.moment = data["M"]                                        # zero: not given
         self.paper = data                                              # all of it, also not compared
+        self._g_error = np.array(np.broadcast_to(sigma.get("g", 0.0), (3, 3)), float)
         #: signs that intervals between levels leave open: (what is reversed, sign of each row)
         self.signs_open, self.choices = not tensors.signs_known, []
         reversals = ("", "gM", "AQ", "gMAQ")
@@ -1071,6 +1098,15 @@ class SpinTensors(_Hyperfine):
                 note += " Intervals between levels do not show the sign of Q here"
                 note += (": it shows only beside A, which is not compared." if self.doublet else
                          ": H and -H have the same intervals.")
+        if (warning is None and "A" not in self.parts and "g" in self.parts and choice[:1] != "g"
+                and _handedness(self.paper["g"], tensors["g"]) < 0
+                and _det_known(self.paper["g"], self._g_error)
+                and not (self.signs_open and _magnitudes(self.paper["g"]))):
+            warning = (
+                " of the data is opposite to that of the crystal field (that of det g), and A is "
+                "not compared, so chi2 does not show it. At a field only the nuclear Zeeman term "
+                "shows this sign, and weakly; chi2 does if A is compared too and signs_known=True. "
+                "That is in order if the paper prints g without its sign.")
         self._say("signs", note)
         self._say("the sign of g", warning)
         self._say("the sign of g_n", of_g_n)

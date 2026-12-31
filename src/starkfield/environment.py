@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 McCoy Lim
+# SPDX-License-Identifier: GPL-3.0-only
 """Local environment of an ion: point-group detection, quantisation axes, continuous shape
 measure, export and plot. Lengths are in angstrom, charges in units of e.
 
@@ -18,6 +20,7 @@ import numpy as np
 from scipy.optimize import linear_sum_assignment, minimize
 from scipy.spatial.transform import Rotation
 
+from ._citation import MARK
 from .export import replacing
 from .radial import parse_ion
 
@@ -509,7 +512,8 @@ class Environment:
         An existing file raises ``FileExistsError`` unless ``overwrite``.
         """
         centre = self._centre()[0]
-        lines = [str(len(self.vectors) + 1), f"ion {self.ion or '?'} and ligands (angstrom, e)",
+        lines = [str(len(self.vectors) + 1),
+                 f"ion {self.ion or '?'} and ligands (angstrom, e). {MARK}",
                  f"{centre} 0.00000000 0.00000000 0.00000000"]
         lines += [f"{e} {v[0]:.8f} {v[1]:.8f} {v[2]:.8f} {q:g}"
                   for e, v, q in zip(self.elements, self.vectors, self.charges)]
@@ -527,7 +531,8 @@ class Environment:
         for e, q in zip(self.elements, self.charges):
             seen = sum(k[0] == e for k in kinds)
             kinds.setdefault((e, float(q)), e if not seen else f"{e}_{seen + 1}")
-        lines = ["data_environment", *[f"_cell_length_{x} {box:.6f}" for x in "abc"],
+        lines = [f"# {MARK}", "data_environment",
+                 *[f"_cell_length_{x} {box:.6f}" for x in "abc"],
                  *[f"_cell_angle_{x} 90" for x in ("alpha", "beta", "gamma")],
                  "loop_", "_space_group_symop_operation_xyz", "'x, y, z'",
                  "loop_", "_atom_type_symbol", "_atom_type_oxidation_number"]

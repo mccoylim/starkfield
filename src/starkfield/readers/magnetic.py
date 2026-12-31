@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 McCoy Lim
+# SPDX-FileCopyrightText: 2006-2024 Stefan Stoll and other contributors
+# SPDX-License-Identifier: GPL-3.0-only AND MIT
 """Magnetometers, calorimeters and EPR spectrometers.
 
 ``quantum-design``  .dat files of MultiVu: MPMS, MPMS3, PPMS VSM, ACMS and the heat-capacity option

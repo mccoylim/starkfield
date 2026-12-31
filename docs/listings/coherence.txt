@@ -1,0 +1,10 @@
+NuclearEcho: T2 upper limit 1.011 ms (host nuclei alone; exp(-(t/T2)^x), x = 2.32, t = 2 tau,
+    fitted to the envelope from 0 to 1.6 ms)
+  order 2, r_pair 11 angstrom; 1207 nuclei within 50.0 angstrom, 8 occupations; 2 tau up to 3 ms
+  largest change of the envelope: with 0.8 r_pair 0.0036, with 0.8 of the radius 0.005, standard
+    error over the occupations 0.055
+  frozen ion, 8 nuclei diagonalised with it: splittings still wrong by up to 0.00248 Hz (4.7e-05
+    rad by the longest time), ion flips 4e-11; through the ion (included) 0.123 Hz rms per pair
+    against 126 Hz direct; nuclei at infinite temperature, right far above 0.001 K
+  left out: contact hyperfine interaction (point dipoles only), other dopants, instantaneous
+    diffusion, spin-lattice relaxation

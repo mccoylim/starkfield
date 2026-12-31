@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 McCoy Lim
+# SPDX-License-Identifier: GPL-3.0-only
 """The desktop program: ``starkfield gui [project.json]``. Install it with
 ``pip install "starkfield[gui]"``.
 

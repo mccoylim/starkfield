@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 McCoy Lim
+# SPDX-License-Identifier: GPL-3.0-only
 """The 32 crystallographic point groups, computed from their generators.
 
 A group is closed from O(3) generator matrices; its double group is built from SU(2) x {det};

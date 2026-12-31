@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 McCoy Lim
+# SPDX-License-Identifier: GPL-3.0-only
 """Open-shell ions: basis states and operator matrices.
 
 An :class:`Ion` holds the states |alpha S L J M> of an l^n shell, or of one term or one multiplet of

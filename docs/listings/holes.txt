@@ -1,0 +1,10 @@
+holes at 7 offsets
+antiholes at 42 offsets
+Burnt(67 classes of ions, strength [upper, lower] = (3, 3); positions are exact for the levels given, depths only as good as the branching ratios, rates and widths)
+ions of the peak in 5/2, 3/2, 1/2: [0.48  0.065 0.455]
+peaks at 0, 4.6, 9.4 MHz: [0.249 0.172 0.032]
+d =  4, forward : best finesse  3.94, efficiency 0.25
+d =  4, backward: best finesse  3.67, efficiency 0.28
+d = 40, forward : best finesse 21.62, efficiency 0.53
+d = 40, backward: best finesse 10.29, efficiency 0.91
+cooperativity 321

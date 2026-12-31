@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 McCoy Lim
+# SPDX-License-Identifier: GPL-3.0-only
 """Angular-momentum coupling coefficients and rotation matrices.
 
 The 3j, 6j and 9j symbols are evaluated in exact rational arithmetic (Racah's formulas); only the

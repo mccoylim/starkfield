@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 McCoy Lim
+# SPDX-License-Identifier: GPL-3.0-only
 """The right side of the window: the settings of what is chosen on the left. It is built anew
 after every change."""
 from __future__ import annotations

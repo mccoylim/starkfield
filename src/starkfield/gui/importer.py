@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 McCoy Lim
+# SPDX-License-Identifier: GPL-3.0-only
 """The import dialog: several files at once; for each the detected format, a preview, and either a
 recipe of the library or the choice of kind, columns, units and conditions. What the program
 proposes is marked as a suggestion. No Qt is needed to build the recipe (:func:`build_recipe`)."""

@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 McCoy Lim
+# SPDX-License-Identifier: GPL-3.0-only
 r"""Linear sub-problems with a certificate (manual, section "Linear sub-problems").
 
 :func:`linear_fit`: weighted least squares, optionally with non-negative unknowns, with covariance.

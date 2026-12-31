@@ -335,6 +335,46 @@ fit, result. `gui/state.py` holds everything that is not drawing and imports no 
 saves a project file that `starkfield fit` repeats. Fits run in a process of their own and can be stopped. A result of changed input is
 marked out of date. Described in `docs/gui.md`.
 
+### The surroundings of the ion (version 1.5)
+
+Signs. The electron moment is -mu_B g.S and the moment of a nucleus +mu_N g_n I, as in H = mu_B B.g.S - mu_N g_n B.I. The dipole
+coupling of a host nucleus at r (from the ion) in H = I.A.S is therefore
+A = (mu_0/4 pi) mu_B mu_N g_n (3 r r^T/r^2 - 1).g / r^3, first index nucleus, last index effective spin, as in `SpinHamiltonian`.
+Units as elsewhere: GHz, tesla, angstrom. Tensors and positions of host nuclei are in the axes of the crystal field.
+
+`data/isotopes.json` : all natural isotopes with nuclear spin, hydrogen to uranium, besides those of the open-shell ions.
+
+`nuclei.py` : the nuclei around the ion. `host_nuclei(crystal, site, rmax, axes)` -> list of `HostNucleus` (isotope, position,
+abundance, label, optional quadrupole tensor); `axes` is always asked for, because the axes of a CIF file and of a crystal field differ
+without any sign of it in the result. `coupling(nucleus, g)` is the tensor A above.
+- Frozen ion: in a state with moment m = -dE/dB the nucleus sees H = -mu_N g_n (B + B_ion(m)).I + I.Q.I. Right where the levels of the
+  ion lie much further apart than the coupling; `EchoModulation` says so where they do not. `second_order` is the error of a splitting, from each nucleus diagonalised
+  with the ion; nuclei that act on each other through the ion are not in it.
+- `EchoModulation` : frequencies and modulation of the two- and three-pulse echo between two states of the ion, product over the
+  nuclei, each with its abundance.
+- `with_nuclei(spin_hamiltonian, nuclei)` -> `SpinSystem` of the ion and a few host nuclei, diagonalised together: exact for an ion
+  without a quadratic term. With one (second order), the part of one nucleus's own field that is odd in the two field components
+  is left out (size X B^2, doublets only), and the warnings of the ion judge by the span of all levels, which the nuclei widen.
+The lattice is that of the undoped crystal; how it relaxes around the ion is not known and is not guessed.
+
+`holes.py` : hole burning. Positions of holes and antiholes from two sets of levels; depths from branching, relaxation given by the user and
+rate equations. Positions are exact for the levels given. A dose is the number of photons per ion, averaged over the lower states,
+with all its lines lit: a trace, so it means the same at every field.
+
+`memory.py` : algebra only, each formula with its source and range: optical depth, efficiency of an atomic frequency comb, Purcell factor,
+cooperativity. Results are bounds for ideal conditions and say so.
+
+`export.py` : `to_qutip(system)` (optional qutip) and `write_easyspin(spin_hamiltonian, path)`, each checked by the other program.
+
+`coherence.py` : the limit that the host nuclei alone set to an echo. Cluster-correlation expansion for a frozen ion (two states with
+fixed moments, `nuclei.py`) with the second order of the coupling to it. Clusters of nuclei that are all within `r_pair` of each other are
+propagated exactly (two for results, three to check), average over random occupations of the lattice.
+Decided 2026-12-30 instead of an interface to PyCCE: its last version, 1.1.1 (January 2024), imports with neither scipy 1.15 nor
+numpy 2, which starkfield needs, and treats tensors of g wrongly. PyCCE in an environment of its own is one of the checks.
+Not here: clock transitions, where the ion is not frozen (refused with the reason), electron spins as a bath, pulses with errors,
+relaxation, contact hyperfine interaction. A result carries its convergence (order, radii, occupations) and marks the times at which the
+expansion fails. A coherence time is called an upper limit, or an estimate where a quadrupole tensor is missing.
+
 ## Optimality: what is claimed
 
 Only claims with a proof or a machine-checked certificate use the word "optimal".

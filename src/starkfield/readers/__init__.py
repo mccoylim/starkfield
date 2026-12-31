@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 McCoy Lim
+# SPDX-License-Identifier: GPL-3.0-only
 """Measured data from instrument files.
 
 ``read(path)`` recognises the format and returns a :class:`Table`: named columns, their units and

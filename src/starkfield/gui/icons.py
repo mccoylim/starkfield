@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 McCoy Lim
+# SPDX-License-Identifier: GPL-3.0-only
 """The icons of the desktop program: simple drawings on a 24 x 24 grid, made for this package, in
 the colour that is asked for."""
 from __future__ import annotations

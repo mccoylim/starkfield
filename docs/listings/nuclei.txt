@@ -1,0 +1,7 @@
+splittings 262 and 225 kHz, contrast 0.20
+two-pulse at 0, 1, 2, 3 us: [1.    0.908 0.606 0.885]
+the frozen ion gets a splitting wrong by up to 0.3 Hz
+24 nuclei within 4 angstrom:
+  12 x 17O, nearest at 2.378 angstrom, abundance 0.00038
+  4 x 43Ca, nearest at 3.867 angstrom, abundance 0.00135
+  8 x 183W, nearest at 3.707 angstrom, abundance 0.14310

@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 McCoy Lim
+# SPDX-License-Identifier: GPL-3.0-only
 """Clock points (ZEFOZ): fields where a transition has no first-order Zeeman shift.
 
 :func:`clock_points` searches all pairs of levels of a spin system, or all optical lines between the

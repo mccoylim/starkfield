@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 McCoy Lim
+# SPDX-License-Identifier: GPL-3.0-only
 """Limits and small helpers shared by the optical and neutron readers.
 
 The limits hold per file, not per block or entry, and are checked before the arrays are made. With

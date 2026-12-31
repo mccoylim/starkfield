@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 McCoy Lim
+# SPDX-License-Identifier: GPL-3.0-only
 r"""The Hamiltonian solved once at one set of parameters, for all data sets of :mod:`.data`.
 
 Zero field: energies and states of the whole basis. Their parameter derivatives are first-order

@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 McCoy Lim
+# SPDX-License-Identifier: GPL-3.0-only
 """Nuclear neutron diffraction from a crystal structure: structure factors and multiple scattering.
 
     F(G) = sum_j occ_j b_j exp(-G^2 U_j / 2) exp(-2 pi i (h x_j + k y_j + l z_j)),   G = kf - ki,

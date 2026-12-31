@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 McCoy Lim
+# SPDX-License-Identifier: GPL-3.0-only
 """Optical lines between the hyperfine levels of two crystal-field levels, at any field.
 
 The light couples to the electrons alone, D x 1 and mu x 1 (D and mu as in

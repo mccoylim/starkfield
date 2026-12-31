@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 McCoy Lim
+# SPDX-License-Identifier: GPL-3.0-only
 """Level schemes: energies, degeneracies, compositions, multiplets, g tensors and tables."""
 from __future__ import annotations
 

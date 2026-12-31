@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 McCoy Lim
+# SPDX-License-Identifier: GPL-3.0-only
 """Plots: levels, Zeeman and Breit-Rabi diagrams, fit residuals, correlations, matrices, spectra,
 maps.
 

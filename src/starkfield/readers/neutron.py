@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 McCoy Lim
+# SPDX-License-Identifier: GPL-3.0-only
 """Readers of neutron scattering files.
 
 Time-of-flight data: NXspe (``nxspe``), ISIS/Mantid ASCII SPE (``isis-spe``, with a ``.phx`` or

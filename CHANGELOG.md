@@ -1,5 +1,35 @@
 # Changelog
 
+## 1.5.0 - 2026-12-31
+
+### Added
+
+- `starkfield.nuclei`: the nuclei around the ion. `host_nuclei` lists them from a CIF file with abundance and occupancy,
+  `coupling` gives the dipole tensor, `EchoModulation` the splittings and the two- and three-pulse modulation of an echo
+  (frozen ion), and `with_nuclei` puts the ion and a few nuclei into one matrix. It warns where the frozen ion does not hold,
+  for delays that are too long for it, and for the nuclei of magnetic host ions.
+- `starkfield.coherence`: `nuclear_echo`, the two-pulse echo of a frozen ion with the nuclei of its host (cluster-correlation
+  expansion with the second order of the coupling to the ion). `t2()` gives an upper limit of T2 from these nuclei alone, an
+  estimate where quadrupole tensors are missing, or says why neither. Times at which the expansion fails are marked.
+- `starkfield.holes`: every hole and antihole of a burn frequency between two hyperfine manifolds, and the populations and the
+  spectrum after a sequence of burning steps (rate equations, inhomogeneous line much broader than the splittings).
+- `docs/tutorial_surroundings.md` and `examples/19_surroundings.py`: from the crystal structure of CaWO4 to the T2 limit that
+  183W sets to Er3+, and on to a hole pattern and a comb.
+- `starkfield.memory`: optical depth, efficiency and best finesse of an atomic frequency comb, Purcell factor and shortened
+  lifetime, cooperativity, each with its source and range.
+- `export.to_qutip` hands a spin system to QuTiP (`pip install "starkfield[qutip]"`), and `export.write_easyspin` writes a spin
+  Hamiltonian for EasySpin 6. The file names what EasySpin cannot hold, with limits for the error of the levels.
+- `cif.Crystal.site_rotations`: the Cartesian rotations of the site group of one atom.
+- The isotope table holds all natural isotopes with nuclear spin from hydrogen to uranium.
+- Files that the package writes name the version and how to cite it (`starkfield cite`, `starkfield.citation()`); no number
+  changes. CSV, project files and recipes are unchanged.
+- Checks of the input name more laboratory mistakes: a lattice left in or over-subtracted in a heat capacity, EPR fields
+  in a wrong unit, a reversed first derivative or energy transfer, and chi, chi T and 1/chi declared one for another.
+
+### Changed
+
+- Text written with `--out` by `spectrum`, `charges` and `convert` has one more comment line at the top.
+
 ## 1.4.0 - 2026-12-30
 
 ### Added

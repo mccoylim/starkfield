@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 McCoy Lim
+# SPDX-License-Identifier: GPL-3.0-only
 """Resonance fields, field-swept EPR spectra and rotation patterns of a spin system.
 
 For a field B n (B >= 0) the :class:`~starkfield.hyperfine.SpinSystem` is

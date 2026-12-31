@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 McCoy Lim
+# SPDX-License-Identifier: GPL-3.0-only
 """Uncertainties beyond the covariance matrix. Each function takes a ``FitResult`` of any fit.
 
 ``profile``: intervals without the linear approximation. ``bootstrap``: scatter of refits to

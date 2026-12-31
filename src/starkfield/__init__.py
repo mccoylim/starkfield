@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 McCoy Lim
+# SPDX-License-Identifier: GPL-3.0-only
 """starkfield: crystal-field levels, spectra and fits for open-shell ions.
 
 Submodules and the main classes are imported on first use, so ``import starkfield`` stays cheap.
@@ -6,10 +8,11 @@ from __future__ import annotations
 
 from importlib import import_module as _import_module
 
-__version__ = "1.4.0"
+__version__ = "1.5.0"
 
 # public name -> submodule that defines it
 _EXPORTS = {
+    "citation": "_citation",
     "Ion": "ion",
     "Shell": "shell",
     "free_ion": "freeion",

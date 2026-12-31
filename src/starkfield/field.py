@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 McCoy Lim
+# SPDX-License-Identifier: GPL-3.0-only
 """Crystal-field parameters: conventions, units, rotations, strength and standardisation.
 
 Parameters are ``dict[str, float]``, in cm^-1 unless a unit is given. The package convention is

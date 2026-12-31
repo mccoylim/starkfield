@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 McCoy Lim
+# SPDX-License-Identifier: GPL-3.0-only
 """The centre of the window: one page for each line of the list on the left.
 
 A page only shows the session and passes changes to it: ``window.change`` for a button or list,

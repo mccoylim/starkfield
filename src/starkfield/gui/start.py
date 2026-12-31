@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 McCoy Lim
+# SPDX-License-Identifier: GPL-3.0-only
 """The dialog that starts a project from a crystal structure, from published parameters or from
 observed levels. What is typed goes to :func:`state.start_project`; the sentences of what was
 assumed are shown before the project is made."""

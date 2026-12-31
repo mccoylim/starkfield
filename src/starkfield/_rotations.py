@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 McCoy Lim
+# SPDX-License-Identifier: GPL-3.0-only
 """Private rotation helpers for ``symmetry`` and ``field``: O(3), SU(2) and Wigner D.
 
 Matrices on a multiplet use the basis |J M> with M = -J..J ascending (Condon-Shortley).

@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 McCoy Lim
+# SPDX-License-Identifier: GPL-3.0-only
 """CIF reader and periodic structures: cell, symmetry operations, sites and neighbours.
 
 Lengths are in angstrom.
@@ -380,9 +382,15 @@ class Crystal:
         """Number of positions of a site in the unit cell."""
         return len(self.orbit(key))
 
+    def site_rotations(self, key: str | int) -> list[np.ndarray]:
+        """Cartesian matrices of the operations that leave the atom of a site, as listed in the
+        file, in place: the site group. A property of an ion there, such as g g^T or a quadrupole
+        tensor T, is unchanged by each: R T R^T = T."""
+        return self.rotations(self._stabiliser(self.site(key).frac))
+
     def site_symmetry(self, key: str | int) -> str:
         """Schoenflies name of the site group, from the space-group operations."""
-        return _classify(self.rotations(self._stabiliser(self.site(key).frac)))
+        return _classify(self.site_rotations(key))
 
     def neighbours(self, site: str | int, n: int | None = None, rmax: float | None = None,
                    elements: tuple[str, ...] | None = None,
@@ -420,12 +428,12 @@ class Crystal:
                              a.occupancy, a.disorder_group)
                    for i, j in hits for a in [atoms[i][0]]]
             out.sort(key=lambda a: (round(a.distance, 6), tuple(np.round(a.vector, 6))))
+            if rmax is not None:
+                return out
             positions_found = _by_position(out, self.tol)
-            if rmax is not None or len(positions_found) > n:
+            if len(positions_found) > n:
                 break
             radius *= 1.6
-        if n is None:
-            return out
         cut = positions_found[n][0].distance - positions_found[n - 1][0].distance
         if cut < 0.01:
             log.warning("n=%d cuts a shell of equidistant atoms at %.3f angstrom", n,

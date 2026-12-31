@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 McCoy Lim
+# SPDX-License-Identifier: GPL-3.0-only
 """Radial integrals <r^k>, Sternheimer shielding and transition-metal spin-orbit constants.
 
 The tables in ``data/radial/`` are ported from PyCrystalField (GPL-3.0); each file header names

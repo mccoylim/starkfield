@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 McCoy Lim
+# SPDX-License-Identifier: GPL-3.0-only
 r"""The result of a fit and its statistics (manual, section "How good the uncertainties can be").
 
 With J = dr/dx of the weighted residuals r = (calculated - observed)/sigma at the solution,

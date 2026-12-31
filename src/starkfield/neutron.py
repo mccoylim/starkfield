@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 McCoy Lim
+# SPDX-License-Identifier: GPL-3.0-only
 """Magnetic neutron scattering from the levels of one ion, dipole approximation.
 
 For unpolarised neutrons and an energy transfer E (meV) from incident energy Ei,

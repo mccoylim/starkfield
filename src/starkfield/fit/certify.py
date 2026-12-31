@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 McCoy Lim
+# SPDX-License-Identifier: GPL-3.0-only
 r"""Certified global minimum of a level fit, by branch and bound.
 
 This implements the section "A certificate for level fits" of the manual; "Step n" below refers to it.

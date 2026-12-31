@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 McCoy Lim
+# SPDX-License-Identifier: GPL-3.0-only
 """Zeeman levels, g tensors, magnetisation, susceptibility and thermal quantities of a level system.
 
 The magnetic moment of one ion is mu = -mu_B (k L + g_s S), k the orbital reduction factor, so

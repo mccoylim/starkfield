@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 McCoy Lim
+# SPDX-License-Identifier: GPL-3.0-only
 r"""What a measurement of each kind means for a Hamiltonian: the data sets of :class:`.data.DataFit`.
 
 Every data set says what was measured; its ``curve`` gives the calculated values as

@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 McCoy Lim
+# SPDX-License-Identifier: GPL-3.0-only
 """Electro-nuclear (hyperfine) levels, spin Hamiltonians and ZEFOZ points.
 
 Hamiltonian of one nucleus (spin I, moment mu in mu_N, quadrupole moment Q) in an open l^n shell:
@@ -83,17 +85,18 @@ _R_MINUS_3 = {"Ce3+": 3.64, "Pr3+": 4.24, "Nd3+": 4.83, "Pm3+": 5.42, "Sm3+": 6.
 
 @dataclass(frozen=True)
 class Isotope:
-    """Nuclear spin I, magnetic moment mu (mu_N), quadrupole moment Q (barn), natural abundance."""
+    """Nuclear spin I, magnetic moment mu (mu_N), quadrupole moment Q (barn; None: not known),
+    natural abundance."""
 
     name: str
     I: float
     mu: float
-    Q: float = 0.0
+    Q: float | None = 0.0
     abundance: float = 0.0
 
     def __post_init__(self):
         _check_spin(self.I)
-        if not (np.isfinite(self.mu) and np.isfinite(self.Q)):
+        if not (np.isfinite(self.mu) and (self.Q is None or np.isfinite(self.Q))):
             raise ValueError("mu and Q must be finite")
 
     @property
@@ -110,14 +113,23 @@ def _isotopes() -> dict[str, Isotope]:
 
 
 def isotope(name: str) -> Isotope:
-    """Nuclear data of an isotope; sources are listed in ``data/isotopes.json``.
+    """Nuclear data of an isotope, named by mass number and element; see ``data/isotopes.json``.
+
+    The table has the isotopes of the open-shell elements and, of the other elements, those with a
+    nuclear spin that occur in nature. ``Q`` is None where the sources give no value.
 
     >>> isotope("167Er").I, isotope("167Er").mu
     (3.5, -0.5623)
     """
-    if name not in _isotopes():
-        raise ValueError(f"unknown isotope {name!r}; available: {', '.join(_isotopes())}")
-    return _isotopes()[name]
+    table = _isotopes()
+    if name not in table:
+        element = "".join(c for c in str(name) if c.isalpha()).capitalize()
+        of_element = [n for n in table if n.lstrip("0123456789") == element]
+        raise ValueError(f"unknown isotope {name!r}; " + (
+            f"of {element} the table has {', '.join(of_element)}" if of_element else
+            "write the mass number and then the element, as in '89Y' (of the host elements only "
+            "isotopes with a nuclear spin that occur in nature are listed)"))
+    return table[name]
 
 
 def _check_spin(j) -> None:
@@ -282,6 +294,10 @@ def _couplings(scheme, nucleus: Isotope, r3=None, kappa=0.0, R_Q=0.0, gamma_inf=
              for n, a, i in zip(_n_operator(ion), "xyz", spin) if a_l]
     static = np.zeros_like(spin[0])
     if nucleus.I >= 1:
+        if nucleus.Q is None:
+            raise ValueError(f"the table has no quadrupole moment of {nucleus.name}; give one, as "
+                             f"Isotope({nucleus.name!r}, {nucleus.I:g}, {nucleus.mu:g}, Q) "
+                             "with Q in barn")
         tensor = _nuclear_tensor(spin)
         unit = nucleus.Q / (nucleus.I * (2 * nucleus.I - 1))
         shell = -_ELECTRIC * r3 * (1 - R_Q) * unit

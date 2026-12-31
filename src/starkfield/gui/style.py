@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 McCoy Lim
+# SPDX-License-Identifier: GPL-3.0-only
 """The look of :mod:`.theme` applied to the program: the font, the palette, the style sheet, and a
 few things that a style sheet cannot draw (arrows, check boxes, the focus ring of a filled
 button)."""

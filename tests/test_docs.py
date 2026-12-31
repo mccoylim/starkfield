@@ -26,7 +26,7 @@ ROOT = Path(__file__).parents[1]
 DOCS = ROOT / "docs"
 LISTINGS = {p.stem: p for p in sorted((DOCS / "listings").glob("*.*")) if p.suffix != ".txt"}
 PAGES = ["conventions", "tutorial_levels", "tutorial_fit", "tutorial_lab", "tutorial_predict",
-         "tutorial_memory"]
+         "tutorial_memory", "tutorial_surroundings"]
 SLOW = {"fit_nd", "fit_g", "fit_planted", "uncertainty", "tutorial_fit", "tutorial_predict",
         "positions", "eprfit", "predict", "advice", "limit"}
 BLOCK = re.compile(r"```python( long)?\n(.*?)```\n(?:\n```text\n(.*?)```\n)?", re.S)

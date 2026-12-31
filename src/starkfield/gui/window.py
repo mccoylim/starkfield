@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 McCoy Lim
+# SPDX-License-Identifier: GPL-3.0-only
 """The window of the desktop program: the project on the left in the order of the work, the page of
 the chosen line in the middle, its settings on the right."""
 from __future__ import annotations
@@ -20,6 +22,7 @@ from PySide6.QtWidgets import (QAbstractSpinBox, QApplication, QComboBox, QFileD
                                QTreeWidget, QTreeWidgetItem, QWidget)
 
 from .. import __version__, io, readers
+from .._citation import MARK
 from ..fit import datasets
 from . import icons, pages, state, style, theme
 from . import widgets as w
@@ -293,7 +296,7 @@ class MainWindow(QMainWindow):
         menu.addAction(a("Short guide", lambda: self._about("Short guide", _GUIDE), "F1"))
         menu.addAction(a("About", lambda: self._about(
             "About", f"starkfield {__version__}\nCrystal-field calculations and fits.\n"
-            "Free software under the GNU General Public License, version 3.")))
+            f"Free software under the GNU General Public License, version 3.\n{MARK}")))
 
         tools = self.tools = QToolBar("Main")
         tools.setObjectName("main")

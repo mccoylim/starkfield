@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 McCoy Lim
+# SPDX-License-Identifier: GPL-3.0-only
 """Readers of optical spectrometer files.
 
 JCAMP-DX (``jcamp``), Galactic/Thermo SPC (``spc``), Princeton Instruments SPE (``princeton-spe``),

@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 McCoy Lim
+# SPDX-License-Identifier: GPL-3.0-only
 """The words the window and the report show for names of the code. Only the display: what is stored
 in a
 project, typed in a file or given on a command line keeps the name of the code."""

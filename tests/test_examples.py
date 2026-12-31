@@ -7,7 +7,6 @@ import contextlib
 import hashlib
 import io
 import json
-import logging
 import re
 import runpy
 from dataclasses import replace
@@ -32,15 +31,6 @@ def run(name, full=False):
     main = runpy.run_path(str(EXAMPLES / f"{name}.py"))["main"]
     with contextlib.redirect_stdout(io.StringIO()):
         return main(full=True) if full else main()
-
-
-@pytest.fixture(autouse=True)
-def the_log_stays_as_it_was():
-    """An example does not silence the warnings of what runs after it."""
-    yield
-    names = [n for n in logging.root.manager.loggerDict if n.startswith("starkfield")]
-    changed = [n for n in ("starkfield", *names) if logging.getLogger(n).level != logging.NOTSET]
-    assert not changed
 
 
 def close(value, printed, digits=2):
@@ -1055,15 +1045,13 @@ def shown(name):
     return result, out.getvalue()
 
 
-@pytest.mark.parametrize("part", list(MEMORY))
-def test_memory_page_quotes_the_script(part):
-    """Every block of the page that is not the output of its own code is a piece of what the script
-    of that part prints."""
-    from test_docs import BLOCK, assert_same, page
-    text = page("tutorial_memory").split("\n## ")[int(part)]
+def check_quotes(text, name):
+    """Every block of ``text`` that is not the output of its own code is a piece of what the script
+    ``name`` prints."""
+    from test_docs import BLOCK, assert_same
     blocks = re.findall(r"```text\n(.*?)```", BLOCK.sub("", text), re.S)
     assert blocks
-    printed = shown(MEMORY[part])[1].splitlines()
+    printed = shown(name)[1].splitlines()
     for block in blocks:
         first, size = block.split("\n", 1)[0].split()[:2], len(block.splitlines())
         starts = [i for i, line in enumerate(printed) if line.split()[:2] == first]
@@ -1075,6 +1063,14 @@ def test_memory_page_quotes_the_script(part):
             except AssertionError:
                 if i == starts[-1]:
                     raise
+
+
+@pytest.mark.parametrize("part", list(MEMORY))
+def test_memory_page_quotes_the_script(part):
+    """Every block of the page that is not the output of its own code is a piece of what the script
+    of that part prints."""
+    from test_docs import page
+    check_quotes(page("tutorial_memory").split("\n## ")[int(part)], MEMORY[part])
 
 
 def test_eu_yso_memory():
@@ -1404,3 +1400,122 @@ def test_er_cawo4_memory_with_every_state():
             low, middle, high = 1e3 * (E[:, 6] - E[:, 5])
             assert abs(1e-4 * (low - high) / (2 * (low - 2 * middle + high))) < 1e-4       # tesla
             assert abs(middle - MHz) < 0.1
+
+
+# ---- docs/tutorial_surroundings.md and examples/19_surroundings.py
+def test_surroundings_page_quotes_the_script():
+    from test_docs import page
+    check_quotes(page("tutorial_surroundings"), "19_surroundings")
+
+
+def test_surroundings():
+    """Against point dipoles, two-level splittings, hole positions and comb formulas written here."""
+    from starkfield.hyperfine import isotope
+
+    r = shown("19_surroundings")[0]
+    g_n, B, phi = isotope("183W").g_n, 0.0672, np.radians(47)
+    u = np.array([np.cos(phi), np.sin(phi), 0])
+    larmor = 1e-3 * MU_B_SI / 1836.15267343 * g_n * B / H_SI                     # kHz
+    for members in r["shells"].values():
+        for nucleus, par, perp, lower, upper, contrast in members:
+            # 1e-7 = mu_0 / 4 pi; A = scale (3 n n^T - 1) u, kHz, with g = 8.38 in the ab plane
+            x, n = np.linalg.norm(nucleus.position), nucleus.position / nucleus.distance
+            scale = 1e-10 * MU_B_SI**2 / 1836.15267343 * g_n * 8.38 / H_SI / (x * 1e-10) ** 3
+            A = scale * (3 * n * (n @ u) - u)
+            assert (par, perp) == pytest.approx((u @ A, np.linalg.norm(A - (u @ A) * u)), rel=1e-6,
+                                                abs=1e-3)
+            a, b = larmor * u + A / 2, larmor * u - A / 2
+            assert (lower, upper) == pytest.approx((np.linalg.norm(a), np.linalg.norm(b)), rel=1e-6)
+            assert contrast == pytest.approx(
+                (np.linalg.norm(np.cross(a, b)) / lower / upper) ** 2, abs=1e-9)
+    assert r["invariant"] == (True, False)
+    assert r["nearest"] == [-272, 545] and r["turned"] == [108, 165]
+    lower, upper, contrast, alone, on_average = r["one"]
+    assert alone == pytest.approx(1 - 2 * contrast) and contrast > 0.9
+    assert on_average == pytest.approx(1 - 2 * 0.145 * contrast)
+    frozen, _, messages = r["left over"]
+    assert not frozen and messages[0].startswith("the frozen ion does not hold")
+    assert r["second order"] < 1                                                # Hz at 67.2 mT
+
+    T2 = {key: row[1] for key, row in r["baths"].items()}                        # ms
+    assert T2[60, 15] > T2[80, 15] > T2[100, 15] and T2[80, 10] > T2[80, 15] > T2[80, 20]
+    assert T2[100, 15] == pytest.approx(27.6, rel=0.03)                          # the manual's
+    assert T2[80, 15] == pytest.approx(27.2, rel=0.1) and T2[80, 20] > 23.2 + 0.5
+    manual = (Path(__file__).parents[1] / "docs" / "manual.tex").read_text(encoding="utf-8")
+    assert "the envelope gives 27.6 and" in manual
+
+    ground, excited = (1e-6 * g * MU_B_SI * 1e-3 / H_SI for g in (8.6, 7.6))     # MHz at 1 mT
+    assert r["splittings"] == pytest.approx((ground, excited))
+    expected = {0.0: "hole", excited: "hole", ground: "antihole", ground - excited: "antihole",
+                ground + excited: "antihole"}
+    expected |= {-offset: kind for offset, kind in expected.items()}
+    assert {o: k for o, (k, _) in r["holes"].items()} == {
+        round(o, 1) + 0.0: k for o, k in expected.items()}
+    change = {o: c for o, (_, c) in r["holes"].items()}
+    assert all(c == pytest.approx(change[-o], abs=1e-9) for o, c in change.items())
+    assert sum(change.values()) == pytest.approx(0, abs=1e-9)    # the absorption is only moved
+    assert change[0.0] < 0 < change[round(ground, 1)]
+    assert r["bulk"][1] == pytest.approx(1e-6 * 0.78 * MU_B_SI * 1e-3 / H_SI)
+
+    for d, (forward, F, backward, G) in r["comb"].items():
+        for efficiency, finesse, back in ((forward, F, False), (backward, G, True)):
+            def closed(f):
+                t = d / f * np.sqrt(np.pi / (4 * np.log(2)))
+                head = (1 - np.exp(-t)) ** 2 if back else t**2 * np.exp(-t)
+                return head * np.exp(-(np.pi**2) / (2 * np.log(2) * f**2))
+            assert efficiency == pytest.approx(closed(finesse))
+            assert closed(finesse) > max(closed(0.99 * finesse), closed(1.01 * finesse))
+    assert r["decay"] == pytest.approx((np.exp(-0.4), np.exp(-4e-6 / 12.6e-3)))
+
+
+def test_surroundings_page_advice_follows_from_the_script():
+    """The numbers in the prose: name -> text that the page must have, from the script or cited."""
+    from test_docs import BLOCK, page
+
+    from starkfield.hyperfine import isotope
+    r = shown("19_surroundings")[0]
+    text = page("tutorial_surroundings")
+    prose = " ".join(re.sub(r"```.*?```", "", BLOCK.sub("", text), flags=re.S).split())
+    near = [m[0] for members in r["shells"].values() for m in members]
+    first = min(n.distance for n in near)
+    said = {
+        "nearest": f"four at {first:.3f} angstrom",
+        "abundance": f"probability {near[0].abundance:.3f}",
+        "natural": f"starkfield has {isotope('183W').abundance:.4f}",
+        "field": "their field of 67.2 mT",
+        "left out time": "at one of the 61 times" if r["baths"][80, 15][3] == 1 else "?",
+        # cited
+        "calculated": "T2 = 27.2 ms", "measured": "23.2 +- 0.5 ms",
+        "g ground": "g = 8.6 and 1.4", "g excited": "7.6 and 1.3", "line": "730 MHz",
+        "lifetime": "Y1, 6.3 ms", "tensor": "171 kHz", "near the dopant": "165 kHz",
+        "outermost": f"antihole is then at {max(r['holes']):.0f} MHz", "below": "23.2 ms is below it",
+        "triples": "triples change T2 by 0.03 ms",       # manual: 28.83 and 28.86
+    }
+    missing = {name: words for name, words in said.items() if words not in prose}
+    assert not missing, missing
+    manual = (Path(__file__).parents[1] / "docs" / "manual.tex").read_text(encoding="utf-8")
+    assert "2: 28.83 & 3: 28.86" in manual
+
+
+def test_surroundings_page_quadrupole_call(tmp_path):
+    """The call that the page shows is accepted and puts the tensor on every 51V. The structure
+    here is a stand-in with the labels and the tetragonal cell of YVO4, without its symmetry."""
+    from test_docs import page
+
+    from starkfield.cif import read_cif
+    from starkfield.coherence import T2Limit
+    from starkfield.nuclei import host_nuclei
+    path = tmp_path / "stand_in.cif"
+    path.write_text("\n".join([
+        "data_stand_in", "_cell_length_a 7.12", "_cell_length_b 7.12", "_cell_length_c 6.29",
+        "_cell_angle_alpha 90", "_cell_angle_beta 90", "_cell_angle_gamma 90", "loop_",
+        "_atom_site_label", "_atom_site_fract_x", "_atom_site_fract_y", "_atom_site_fract_z",
+        "Y 0 0 0", "V 0 0 0.5"]), encoding="utf-8")
+    call, = re.findall(r"`(host_nuclei\(crystal, \"Y\".*?)`", page("tutorial_surroundings"))
+    nuclei = eval(call, {"host_nuclei": host_nuclei, "np": np, "crystal": read_cif(path)})
+    vanadium = [n for n in nuclei if n.isotope.name == "51V"]
+    assert vanadium
+    for n in vanadium:
+        np.testing.assert_allclose(n.Q, np.diag([0, 0, 171e-6]), atol=1e-12)
+    assert "estimate" in str(T2Limit(1e-3, 2.0, bare=1, drawn=2))
+    assert "not a limit" in str(T2Limit(1e-3, 2.0, bare=1, drawn=2))

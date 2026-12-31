@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 McCoy Lim
+# SPDX-License-Identifier: GPL-3.0-only
 """What a :class:`~starkfield.fit.data.DataResult` claims about its parameters, decided in one place.
 
 A result is in one of five states, tried in this order:

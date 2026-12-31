@@ -1156,3 +1156,71 @@ def test_a_paper_that_prints_A_positive_gets_no_warning_of_opposite_signs(ion, n
         problem = DataFit(h, sets, YB).problem
         r = problem.residual(np.array([YB[n] for n in problem.ham_names]))
         assert float(r @ r) < 1e-12 and opposite_signs(problem.data) == []
+
+
+# ------------------------------------------------------------------ 1.5: signs and counts said
+
+@pytest.mark.parametrize("level", range(4))
+def test_g_of_the_other_handedness_without_A_is_said(level):
+    """Without A no experiment's chi2 holds the sign of det g, but a note does."""
+    h = yb()
+    t = spin_hamiltonian(h.solve(YB), level, "171Yb", r3=9.0)
+
+    def said(g, known, parts={"g": 0.02}):
+        data = SpinTensors(replace(t, g=g, signs_known=known), nucleus("171Yb"), parts, level=level)
+        chi2(h, YB, data)
+        return any("opposite to that of the crystal field (that of det g)" in n for n in data.notes)
+
+    assert not said(t.g, True) and not said(t.g, False)
+    assert said(-t.g, True)
+    assert not said(-t.g, True, {"g": 0.02, "A": 5.0})          # there chi2 and its warning speak
+    # magnitudes, as EPR papers print them, unless their signs are declared to count
+    assert not said(np.abs(t.g), False)
+    assert said(np.abs(t.g), True) == (np.linalg.det(t.g) < 0)
+
+
+@pytest.mark.parametrize("Q, count", [((0, 0, 3), 1), ((0, -3, 3), 2), ((-1, -1, 2), 1),
+                                      ((1, 2, 3), 2)])
+@pytest.mark.parametrize("error", [0.02, np.diag([0.02, 0.02, 0.04]) + 0.02 * (1 - np.eye(3))])
+def test_a_zero_on_the_diagonal_of_Q_is_a_number(Q, count, error):
+    """Levels do not show the trace of Q: diag(0, 0, q) is the datum 2 q / 3 along z, not nothing."""
+    t = SpinHamiltonian.from_tensors(3.5, Q=1e-3 * np.diag(Q))
+    assert len(SpinTensors(t, nucleus("167Er"), {"Q": error}).first()) - 1 == count
+
+
+def test_a_reversed_set_with_A_printed_positive_is_named_as_such():
+    h, scheme = yb(), yb().solve(YB)
+    hinted = []
+    for name in ("171Yb", "173Yb"):                 # g_n of opposite sign; at level 2 A is definite
+        t = replace(spin_hamiltonian(scheme, 2, name, r3=9.0), signs_known=False)
+        sets = [SpinTensors(replace(t, A=sign * t.A), nucleus(name), {"g": 0.02, "A": 5.0}, level=2,
+                            name=label) for sign, label in ((1, "a"), (-1, "b"))]
+        problem = DataFit(h, sets, YB).problem
+        problem.residual(np.array([YB[n] for n in problem.ham_names]))
+        (said,) = opposite_signs(problem.data)
+        hinted.append("b: no principal value of A is negative as given" in said)
+        assert hinted[-1] == bool(np.linalg.eigvalsh(-t.A).min() >= 0)
+    assert sorted(hinted) == [False, True]
+
+
+def test_the_handedness_of_a_g_that_is_flat_within_its_errors_is_not_said():
+    """A principal value of g within its error of zero leaves the sign of det g to the noise."""
+    h = yb()
+    t = spin_hamiltonian(h.solve(YB), 0, "171Yb", r3=9.0)
+    assert np.linalg.det(t.g) < 0
+    flat = np.diag([0.05, -3.0, -3.0])                          # det > 0
+    for error, said in ((0.001, True), (0.1, False)):
+        data = SpinTensors(replace(t, g=flat), nucleus("171Yb"), {"g": error})
+        chi2(h, YB, data)
+        assert any("opposite to that of the crystal field (that of det g)" in n for n in data.notes) == said
+
+
+@pytest.mark.parametrize("pairs", [[(0, 1)], [(0, 2)], [(1, 2)], [(0, 1), (0, 2), (1, 2)]])
+def test_a_Q_printed_only_off_the_diagonal_holds_the_diagonal_too(pairs):
+    """Zeros on the diagonal of Q are two numbers that could have come out otherwise: with one
+    element off the diagonal Q holds three data, with all three of them five."""
+    Q = np.zeros((3, 3))
+    for i, j in pairs:
+        Q[i, j] = Q[j, i] = 1e-3 * (1 + i + j)
+    data = SpinTensors(SpinHamiltonian.from_tensors(3.5, Q=Q), nucleus("167Er"), {"Q": 0.02})
+    assert len(data.first()) - 1 == 2 + len(pairs)

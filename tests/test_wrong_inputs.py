@@ -641,7 +641,7 @@ def test_the_limits_of_a_cut_of_a_heat_capacity_and_of_g():
     silent(ds.NeutronSpectrum(E, y, 10.0, 0.1, resolution=2.0, Ei=4900.0))
     says(ds.NeutronSpectrum(E, y, 10.0, 0.1, resolution=2.0, Ei=5100.0), "ueV")
     t = np.linspace(2.0, 15.0, 9)
-    silent(ds.HeatCapacity(t, 90 + t, 1.0))
+    silent(ds.HeatCapacity(t, 90 + t, 1.0, lattice=True))   # more entropy than Yb3+ holds
     says(ds.HeatCapacity(t, 110 + t, 1.0), "J/(mol K) below 20 K", "host")
     nd = Hamiltonian(Ion("Nd3+"), PointGroup("D2d"))     # 4I9/2: g up to 6.5, 4I15/2: 18
     for g, level, fine in ((7.0, 0, True), (7.5, 0, False), (16.0, ("4I15/2", 0), True),
@@ -1001,7 +1001,8 @@ def test_each_limit_of_the_rules_from_both_sides():
     rng = np.random.default_rng(3)                  # exchanged columns need an evenly set one
     t = np.linspace(8.0, 300.0, 40) + rng.uniform(-3.0, 3.0, 40)
     silent(ds.Susceptibility(2.57 / t, t))
-    silent(ds.HeatCapacity(np.linspace(30.0, 80.0, 9), np.linspace(120.0, 180.0, 9), 1.0))
+    silent(ds.HeatCapacity(np.linspace(30.0, 80.0, 9), np.linspace(120.0, 180.0, 9), 1.0,
+                           lattice=True))       # as a lattice: more entropy than Yb3+ holds
     sm = Hamiltonian(Ion("Sm3+", "multiplet"), PointGroup("D2d"))
     top = check._Free(sm).curie
     t = np.linspace(100.0, 300.0, 30)               # Van Vleck room of a light ion
@@ -2057,3 +2058,222 @@ def test_temperatures_in_celsius_put_right_keep_the_numbers_given(quantity, with
 def test_chi_t_with_temperatures_in_celsius_is_named(with_sigma):
     _, out = causes([celsius_set("chiT", with_sigma)[0]])
     assert any(CELSIUS in t for t in out), out
+
+
+# ------------------------------------------------------------------ 1.5: further laboratory mistakes
+
+R = 8.314462618                                                    # J/(mol K)
+
+
+def schottky(t):
+    """Heat capacity of the eight states of the Yb3+ ground multiplet, J/(mol K)."""
+    e = YB.solve(P).energies[:8]
+    x = (e - e[0])[None, :] / (K_B * t[:, None])
+    w = np.exp(-x) / np.exp(-x).sum(axis=1, keepdims=True)
+    mean = (w * x).sum(axis=1, keepdims=True)
+    return R * (w * (x - mean) ** 2).sum(axis=1)
+
+
+def debye(t, theta, atoms):
+    u = np.linspace(1e-6, 1.0, 4001)
+    x = u[None, :] * theta / t[:, None]
+    f = x**4 * np.exp(-x) / np.expm1(-x) ** 2
+    return 9 * atoms * R * (t / theta) ** 3 * np.trapezoid(f, x, axis=1)
+
+
+def capacity(C, t, sigma=0.02, **kw):
+    return ds.HeatCapacity(t, C, sigma + 0.01 * np.abs(C), name="cp", **kw)
+
+
+def test_the_lattice_left_in_the_heat_capacity_is_named():
+    t = np.linspace(2.0, 150.0, 60)
+    magnetic, lattice = schottky(t), debye(t, 300.0, 6)
+    silent(capacity(magnetic, t))
+    says(capacity(magnetic + lattice, t), "entropy under C/T", "8 states", "lattice")
+    silent(capacity(magnetic + lattice, t, lattice=True))       # the fit takes the lattice
+    silent(capacity(magnetic + lattice, t, scale=True))          # an unknown amount
+    # two magnetic ions per formula unit, each with R ln 2 and no more than its states
+    says(capacity(4 * magnetic + lattice, t), "entropy under C/T")
+    # the whole entropy of the multiplet, R ln 8, and a nuclear spin below 1 K stay silent
+    cold = np.geomspace(0.05, 1000.0, 80)
+    silent(capacity(schottky(cold) + 1.4e-4 / cold**2, cold))
+    # J = 0 ground level: its excited multiplets hold the entropy, so Eu3+ is not asked about
+    eu = Hamiltonian(Ion("Eu3+"), PointGroup("D2d"))
+    t = np.linspace(5.0, 300.0, 40)
+    for params in (free_ion("Eu3+"), None):
+        assert not any("entropy" in s for s in
+                       advice(eu, capacity(1.5 * t / (t + 100), t), params))
+
+
+def test_a_heat_capacity_below_zero_is_named():
+    t = np.linspace(2.0, 100.0, 40)
+    says(capacity(schottky(t) - 0.2 * debye(t, 300.0, 6), t), "below zero", "too large")
+    noise = 0.02 * np.random.default_rng(4).normal(size=40)
+    silent(capacity(np.where(t < 10, noise, schottky(t)), t))
+    silent(capacity(np.where(t < 10, -0.05, schottky(t)), t, sigma=0.0))     # of no size
+
+
+def resonances(g, frequency=9.4):
+    return GHZ * frequency / MU_B / np.asarray(g)
+
+
+@pytest.mark.parametrize("factor", [1e-3, 1e-4])
+def test_epr_fields_in_tesla_declared_as_mT_or_gauss(factor):
+    g = YB.solve(P).g_tensor(0)
+    B = resonances([float(g.along(n)) for n in ([0, 0, 1], [1, 0, 0])])            # 0.44, 0.17 T
+    silent(ds.ResonanceFields(B, ["z", "x"], 9.4, 5.0, 0.001))
+    B = B * factor
+    says(ds.ResonanceFields(B, ["z", "x"], 9.4, 5.0, 1e-6), "need g of", "in tesla although")
+    x = np.linspace(0.5, 1.5, 101) * B[0]
+    y = np.gradient(np.exp(-((x - B[0]) / (0.05 * B[0])) ** 2))
+    says(ds.EPRSpectrum(x, y, 9.4, 5.0, direction="z"), "need g of", "in tesla although")
+
+
+def test_epr_fields_in_mT_or_gauss_declared_as_tesla():
+    """Small fields written in mT stay below 100 T and are caught by the g they need; larger
+    numbers are above any steady magnet, and above 1000 T the set is refused."""
+    B = resonances([8.0])                                                             # 84 mT
+    says(ds.ResonanceFields(1e3 * B, ["z"], 9.4, 5.0, 0.001), "need g of only", "in mT or gauss")
+    says(ds.ResonanceFields(1e3 * resonances([3.0]), ["z"], 9.4, 5.0, 0.001), "above 100 T")
+    refused(lambda: ds.ResonanceFields(1e4 * resonances([3.0]), ["z"], 9.4, 5.0, 0.001), "1000 T")
+
+
+def test_usual_epr_fields_are_not_asked_about():
+    """From g of 0.1 to the largest of the ion, from 0.3 to 263 GHz; the half-field line too."""
+    for frequency in (0.3, 9.4, 34.0, 263.0):
+        for g in ([0.1], [1.0], [8.0], [16.0], [3.4, 3.4, 0.9]):
+            if resonances(g, frequency).max() > 100:       # 188 T: rightly asked about as such
+                continue
+            silent(ds.ResonanceFields(resonances(g, frequency), ["z"] * len(g), frequency, 5.0,
+                                      1e-5))
+    ho = Hamiltonian(Ion("Ho3+", "multiplet"), PointGroup("D2d"))
+    silent(ds.ResonanceFields([0.02], ["z"], 9.4, 5.0, 0.001), ho)   # near a tunnel splitting
+
+
+def derivative_line(x, centre, width):
+    u = (x - centre) / width
+    return -u * np.exp(-u**2 / 2)
+
+
+def cw(y, x, sigma=0.01):
+    return ds.EPRSpectrum(x, y, 9.4, 5.0, sigma, direction="z", name="cw")
+
+
+def test_a_first_derivative_of_the_opposite_sign_is_named():
+    x = np.linspace(0.1, 0.6, 400)
+    noise = 0.01 * np.random.default_rng(5).normal(size=400)
+    line = derivative_line(x, 0.35, 0.01) + 0.6 * derivative_line(x, 0.22, 0.02)
+    for baseline in (0.0, 0.3, 0.3 + 0.8 * x):
+        silent(cw(line + baseline + noise, x))
+        says(cw(-line + baseline + noise, x), "running integral", "phase")
+    # cut by the end of the sweep, only one lobe, or a curved baseline: nothing is asked
+    for centre in (0.09, 0.105, 0.11, 0.59, 0.605):
+        silent(cw(derivative_line(x, centre, 0.01) + noise, x))
+    for bend in (3.0, -3.0):
+        silent(cw(derivative_line(x, 0.35, 0.02) + bend * (x - 0.35) ** 2 + noise, x))
+
+
+@pytest.mark.parametrize("Ei", [60.0, None])
+def test_the_sign_of_the_energy_transfer_is_asked_about(Ei):
+    E = np.linspace(-40.0, 55.0, 301)
+    y = Neutron(YB.solve(P)).spectrum(E, 5.0, 100.0, 2.0)
+    sigma = 0.01 * y[E > 5].max()
+    y = y + sigma * np.random.default_rng(3).normal(size=301)
+    silent(ds.NeutronSpectrum(E, y, 5.0, sigma, Ei=Ei, resolution=2.0))
+    says(ds.NeutronSpectrum(-E, y, 5.0, sigma, Ei=Ei, resolution=2.0), "energy gain", "reversed")
+    silent(ds.NeutronSpectrum(-E, y, 300.0, sigma, Ei=Ei, resolution=2.0))  # warm enough to give it
+
+
+def test_noise_and_the_elastic_line_are_no_energy_gain():
+    E = np.linspace(-20.0, 20.0, 201)
+    rng = np.random.default_rng(6)
+    for seed in range(20):
+        silent(ds.NeutronSpectrum(E, 1.0 + 0.1 * rng.normal(size=201), 2.0, 0.1, resolution=1.0))
+    elastic = 100 * np.exp(-4 * np.log(2) * ((E + 0.3) / 1.0) ** 2) + 0.1 * rng.normal(size=201)
+    silent(ds.NeutronSpectrum(E, elastic, 2.0, 0.1, resolution=1.0, elastic="fit"))
+
+
+@pytest.mark.parametrize(("declared", "actual"), [
+    ("chiT", "chi"), ("inverse", "chi"), ("inverse", "chiT"), ("chiT", "inverse"),
+    ("chi", "chiT"), ("chi", "inverse")])
+def test_chi_declared_as_another_quantity_is_asked_about(declared, actual):
+    t = np.linspace(2.0, 300.0, 40)
+    chi = np.trace(susceptibility(YB, P, t), axis1=1, axis2=2) / 3
+    numbers = {"chi": chi, "chiT": chi * t, "inverse": 1 / chi}
+    silent(ds.Susceptibility(t, numbers[actual], quantity=actual))
+    words = {"chi": "chi", "chiT": "chi T", "inverse": "1/chi"}
+    out = advice(YB, ds.Susceptibility(t, numbers[declared], quantity=declared), P)
+    assert not any("numbers given as" in s for s in out), out               # right data
+    out = advice(YB, ds.Susceptibility(t, numbers[actual], quantity=declared), P)
+    if declared == "chi":                                    # the question of 1.3 is enough
+        assert any("chi T or 1/chi, declared as chi?" in s for s in out), out
+    else:
+        assert any(f"numbers given as {words[declared]}" in s
+                   and f"read as {words[actual]}" in s for s in out), out
+
+
+def test_a_wrong_amount_or_a_host_left_in_is_no_other_quantity():
+    t = np.linspace(2.0, 300.0, 40)
+    chi = np.trace(susceptibility(YB, P, t), axis1=1, axis2=2) / 3
+    for data in (chi * 30, chi * 1000, chi / 30, chi - 1e-3, chi + 2e-3):
+        if np.all(data > 0):
+            for numbers, quantity in ((data, "chi"), (data * t, "chiT"), (1 / data, "inverse")):
+                out = advice(YB, ds.Susceptibility(t, numbers, quantity=quantity), P)
+                assert not any("numbers given as" in s for s in out), out
+
+
+@pytest.mark.parametrize("with_sigma", [False, True])
+def test_chi_t_in_celsius_is_named_alone(with_sigma):
+    _, out = causes([celsius_set("chiT", with_sigma)[0]])
+    assert any("goes away if the temperatures are in degrees Celsius" in s for s in out), out
+    assert not any("times what the model gives" in s for s in out), out
+
+
+def test_a_size_beside_celsius_stays_where_it_fits_better_or_is_a_known_factor():
+    s = ds.Susceptibility([10.0, 20.0], [1.0, 0.5], name="chi")
+    shift = cause(5.0, check._CELSIUS, names=("chi",))
+    for size, cost, kept in ((1.2, 6.0, False), (1.2, 4.0, True), (2.0, 6.0, True),
+                             (1000.0, 6.0, True)):
+        other = cause(cost, None, ("chi",), chi=size)
+        assert (other in check._shifted([shift, other], [s])) is kept, (size, cost)
+
+
+@pytest.mark.parametrize("bend", ["sine", "step"])
+def test_a_right_line_on_a_bent_baseline_is_not_called_reversed(bend):
+    x = np.linspace(0.1, 0.6, 500)
+    u = (x - 0.35) / 0.25
+    base = 0.05 * np.sin(np.pi * u) if bend == "sine" else 0.1 * (np.tanh(4 * u) - u)
+    line = np.exp(0.5) * derivative_line(x, 0.3, 0.002)                        # height 1
+    for sign in (1, -1):
+        for seed in range(5):
+            noise = 0.01 * np.random.default_rng(seed).normal(size=500)
+            silent(cw(line + sign * base + noise, x))
+
+
+@pytest.mark.parametrize("height", [0.08, 0.1, 0.3])
+def test_a_spurion_beside_a_stronger_line_within_5kT_is_not_a_reversed_sign(height):
+    """5 K: a line at 1.5 meV, within 5 k T = 2.15 meV and partly inside the elastic window, ten
+    times the height of a spurion at -12 meV."""
+    E = np.linspace(-20.0, 20.0, 201)
+    peak = lambda at: np.exp(-4 * np.log(2) * (E - at) ** 2)                   # FWHM 1 meV
+    y = height * peak(-12) + 10 * peak(0) + peak(1.5) + 0.02
+    for seed in range(20):
+        noise = 0.01 * np.random.default_rng(seed).normal(size=201)
+        silent(ds.NeutronSpectrum(E, y + noise, 5.0, 0.01, resolution=1.0))
+
+
+@pytest.mark.parametrize(("frequency", "top"), [(1.0, 3.0), (2.0, 6.0), (4.0, 14.0)])
+def test_a_wide_sweep_at_low_frequency_is_judged_by_its_line(frequency, top):
+    x = np.linspace(0.0, top, 1500)
+    line = derivative_line(x, resonances(3.0, frequency), 0.01)
+    silent(cw_at(line, x, frequency))
+
+
+def test_a_spectrum_in_mT_declared_as_tesla():
+    x = np.linspace(0.0, 90.0, 900)
+    says(cw_at(derivative_line(x, 84.0, 1.0), x, 9.4), "need g of only", "in mT or gauss")
+
+
+def cw_at(y, x, frequency):
+    y = y + 0.01 * np.random.default_rng(7).normal(size=len(x))
+    return ds.EPRSpectrum(x, y, frequency, 5.0, 0.01, direction="z", name="cw")

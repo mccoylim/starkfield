@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 McCoy Lim
+# SPDX-License-Identifier: GPL-3.0-only
 """Free-ion parameter sets from the literature, ratio rules and changes of parametrisation.
 
 Parameters are plain ``dict[str, float]`` in cm^-1 with the names of ``Ion.operator``. The sets live

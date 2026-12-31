@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 McCoy Lim
+# SPDX-License-Identifier: GPL-3.0-only
 """One-photon optical intensities of l^n - l^n transitions: magnetic and electric dipole.
 
 Line strengths are kept as S_md = |<f|k L + g_s S|i>|^2 (units mu_B^2; k: orbital reduction) and

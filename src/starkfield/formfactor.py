@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 McCoy Lim
+# SPDX-License-Identifier: GPL-3.0-only
 """Magnetic form factors <j_n(Q)> and the dipole approximation.
 
 Coefficients: P. J. Brown, International Tables for Crystallography Vol. C, section 4.4.5, as

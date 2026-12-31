@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 McCoy Lim
+# SPDX-License-Identifier: GPL-3.0-only
 r"""One fit of the Hamiltonian parameters to measured data of every kind.
 
     chi2 = sum over data sets and points ((calculated - observed)/sigma)^2 + priors

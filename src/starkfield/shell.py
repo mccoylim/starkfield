@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 McCoy Lim
+# SPDX-License-Identifier: GPL-3.0-only
 """Terms, levels and reduced matrix elements of any l^n shell with l = 1, 2, 3.
 
 The term-level tables in ``data/shell_<l><n>.npz`` are computed from Slater determinants by
