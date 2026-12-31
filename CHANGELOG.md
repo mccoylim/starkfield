@@ -1,5 +1,36 @@
 # Changelog
 
+## 1.6.0 - 2026-12-31
+
+### Added
+
+- `starkfield.grade`: a calculated number with its unit, the factor within which it is expected to hold and the input that sets this
+  factor. From a factor of 3 on only the range is printed.
+- `starkfield.relaxation`: spin-lattice relaxation of a crystal-field level scheme from one strain coupling and one phonon bath. `t1`
+  gives the time with the share of the direct, Orbach and Raman processes, `least` what the rotation of the surroundings alone
+  gives without any coupling parameter, and `fit_rates` fits measured rates with limits for the processes that the data do not show.
+  `SpinLattice.from_hyperfine` takes the nuclear spin of an isotope along, for the T1 between hyperfine states.
+- `starkfield.dopants`: what the other paramagnetic ions do, for anisotropic g tensors, any field direction and several groups of ions:
+  `instantaneous_diffusion` (exact for the static dipole coupling), `flip_flop_rate` (to a factor 30), and `spectral_diffusion`
+  (width to a factor 15) with the two- and three-pulse echo and the phase memory time that follow.
+- `coherence.nuclear_echo` takes `pulses=n`: n ideal pi pulses (CPMG) for a frozen ion.
+- `starkfield.clock_echo`: the echo of an ion that is not frozen, at a clock transition or in a zero-field singlet, with the levels of
+  the ion in every cluster of nuclei. Its time is always an estimate, and nothing is fitted after the first failure of the expansion.
+- Tutorial `docs/tutorial_rates.md` with `examples/20_rates.py`: relaxation and diffusion rates of Er3+:CaWO4, each with its grade.
+- `starkfield.holes`: an inhomogeneous line of finite width (`line=`), and burning through a crystal that absorbs the light (`depth=`):
+  populations along the crystal, optical depth before and after, transmitted light, and an estimate of the numerical error.
+- `starkfield.memory.comb` reads spacing, depth, background and finesse of a comb from an absorption spectrum, and the efficiency of
+  the first echo from the spectrum itself.
+- `memory.afc_efficiency(direction="cavity", R2=)`: a comb in a one-sided cavity whose input mirror is matched to the crystal.
+
+### Changed
+
+- `holes.burn` with `lifetime`: excited ions stay excited from one step to the next; 1.5.0 let all of them decay after every step.
+  Results differ where steps follow each other within a few lifetimes. A wait of 20 lifetimes (0 photons) between the steps gives
+  the old ones.
+- `coherence.nuclear_echo`: the second order of a frozen ion holds the term of its spin Hamiltonian that is quadratic in the field
+  (`H2`). 1.5.0 left it out, which was wrong for such ions beside near light nuclei; ions without this term are unchanged.
+
 ## 1.5.0 - 2026-12-31
 
 ### Added

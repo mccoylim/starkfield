@@ -375,6 +375,49 @@ Not here: clock transitions, where the ion is not frozen (refused with the reaso
 relaxation, contact hyperfine interaction. A result carries its convergence (order, radii, occupations) and marks the times at which the
 expansion fails. A coherence time is called an upper limit, or an estimate where a quadrupole tensor is missing.
 
+### Rates, with their grade (version 1.6)
+
+A rate is only as good as its weakest input, so it is returned as `grade.Graded`: value, unit, the factor within which it is expected
+to hold, and the input that sets this factor. From a factor of 3 on only the range is printed. A rate never rests on a value that the
+user did not give: no default sound velocity, density, concentration or strain coupling.
+
+`relaxation.py` : spin-lattice relaxation from one coupling and one phonon bath, so that no process can be left out unnoticed.
+- Bath: isotropic Debye crystal (density, v_l, v_t, Debye energy). The displacement gradient u_ab = d_b u_a at the ion couples as
+  sum_ab V_ab u_ab. In an isotropic crystal the spectral density of u is diagonal in the nine combinations of rank 0 (1), 1 (3, the
+  rotation) and 2 (5): V_m with J_m(w) = g_m w^3. Every rate below is a sum over m of these operators.
+- The strain parts of V are the derivatives of `response.strain_coupling` (or measured ones). The rotation part needs no parameter:
+  a phonon that turns the surroundings gives i[H_CF, J]; between two eigenstates it follows from their energies, J and the Zeeman term
+  (E. M. Chudnovsky, D. A. Garanin, R. Schilling, Phys. Rev. B 72, 094426 (2005)). It is the least that relaxation can be.
+- One phonon: rate matrix between ALL states given, with detailed balance. Its slowest modes hold the direct process and the Orbach
+  process together, also with several intermediate levels.
+- Two phonons (Raman): second order in V with the energies of the phonons in the denominators, integrated to the Debye energy. The
+  double pole at a real intermediate level is the Orbach process, already counted, and is removed. T^9, B^2 T^7 and T^5 are results, not input.
+- Levels closer than 100 of their widths keep their coherence (partial secular master equation, the coherences solved at rest): rate
+  equations alone are several times too fast for a Kramers doublet at low field. A level broader than 0.2 of its distance to the two
+  states widens the grade, one broader than the distance gives no number. A ground level of more than two states at zero field is refused.
+- Raman between a or b and every state, and between all pairs within 7 kT of the lower of a and b. With a nuclear spin the phonons act on
+  the electron only: strain on the hyperfine and quadrupole tensors is missing, and the docstring says that it often decides.
+- Grade: the factor given for the coupling squared, its square for the Raman part, and 2 for the isotropic Debye crystal (a judgement).
+- Not in it: terms quadratic in the strain, optical and dispersive phonons, phonon bottleneck, local modes, other spins.
+- `fit_rates` (in `rate_fit.py`, also reached through `relaxation`): a measured rate or width against temperature as a sum of named processes with amplitudes that are not negative. A process
+  that the data do not show gets an upper limit, and a prediction outside the measured range carries these limits in its band: a Raman process hidden
+  below 2 K can decide the lifetime at 4 K.
+
+`dopants.py` : point dipoles at random positions, for anisotropic g tensors, field directions and several subsites. Instantaneous diffusion
+is exact for the static coupling. The width of spectral diffusion holds to a factor 15 and the flip-flop rate (a tenth of the golden
+rule, no temperature) to a factor 30, both set from published Er:Y2SiO5 cases. The echo is that of a telegraph
+neighbour, exact for any rate and waiting time where both of its states are equally filled; flip-flop neighbours have Levy-distributed rates. Where the moments change within the
+fields of the neighbours `moments` warns, and a zero change of moment is refused.
+
+`coherence.py`, extended: `pulses=n` ideal pi pulses (CPMG; XY4 and XY8 are the same for a frozen ion only).
+`clock_echo.py` : the ion is not frozen, its levels are in every cluster and the other nuclei stay in sampled product states, for clock
+transitions and zero-field singlets. This expansion converges worse: in small baths of near nuclei order 3 can be off by 0.1 where
+order 2 differs from it by 0.01. So its time is never called a limit; `T2Limit.estimate` says what it rests on.
+
+`holes.py`, extended (solver in `_thick.py`): burning in a crystal that is optically thick, with an inhomogeneous line of finite width. The
+light is followed frequency piece by frequency piece; `Burnt.error` compares two cuttings that share no edge. `memory.comb` reads
+the depth, background, finesse and echo of a comb from the spectrum.
+
 ## Optimality: what is claimed
 
 Only claims with a proof or a machine-checked certificate use the word "optimal".

@@ -1,0 +1,5 @@
+16 MHz: optical depth 10.00 before, 0.00 in the middle after
+30 MHz: optical depth 10.00 before, 0.74 in the middle after
+60 photons, 87% of them got through: d = 4.00, background 0.00, finesse 3.13 (square), first echo 0.321
+ 6 photons, 10% of them got through: d = 2.70, background 1.30, finesse 3.13 (square), first echo 0.060
+the estimated error of a population: 3e-04

@@ -697,6 +697,32 @@ the paper's Hamiltonian, with g from arXiv:2106.14974 (Er) and arXiv:2504.01592 
   than the paper reads, both sizes are 3 to 4 times larger. The fitted values are therefore not shown
   to be those of nuclear moments, and second order from a known field is not yet a prediction of them.
 
+## Relaxation, diffusion and pulse sequences (repeated by tests)
+
+The tests named repeat these; not every one has a script. Rates depend on inputs that no paper fixes (the strain
+coupling, line widths, where the ions sit), so most rows agree to a factor at best; the grade printed with a rate says
+which. The page is `tutorial_rates.md`
+(`examples/20_rates.py`).
+
+| Case and paper | What is compared | Published | Ours | Test |
+|---|---|---|---|---|
+| Er3+:CaWO4, Le Dantec et al., arXiv:2106.14974 | T1, T to 0; 7.881 GHz and 47 deg are assumed (Fig. S10 states neither) | 4.8 s | 1.4 s, point charges, nothing fitted | `test_relaxation.py::test_er_cawo4_angle_and_absolute_time` |
+| same | T1 against frequency and temperature | omega^-5, tanh(h nu / 2 k T) | the same | `test_relaxation.py::test_er_cawo4_field_and_temperature_dependence` |
+| same | slowest relaxation in the ab plane, from a | 0 +- 2 deg | 7.5 deg off | `test_relaxation.py::test_er_cawo4_angle_and_absolute_time` |
+| V4+ in 4H-SiC, arXiv:2405.16303 | T1 at 1.9 K, 250 mT | 3.1 ms | 0.60 ms from hyperfine mixing, nothing fitted | `test_relaxation.py::test_v4_sic_hyperfine_mixing_alone_gives_a_t1_of_the_measured_size` |
+| Er3+:Y2SiO5, Dibos et al., supplement, eq. 1 | three amplitudes from data **made up** with their law | direct, T^9, Orbach | returned within 3 errors | `test_rate_fit.py::test_fit_returns_the_published_amplitudes` |
+| Er3+:CaWO4, Le Dantec et al. | instantaneous diffusion, their Eq. 11, three set-ups | T2 400, 190, 31 ms (33 +- 2 fitted at the last) | 394, 187, 30.6 ms | `test_dopants.py::test_le_dantec_2021` |
+| Er3+:Y2SiO5, Car et al., arXiv:1811.10285 | flip-flop time of their lattice formula, 133 and 27 deg | 165 ms, 32 us | 135 ms, 29 us; their measured rates inside our factor 30 | `test_dopants.py::test_car_2018` |
+| Er3+:Y2SiO5, Welinski et al., arXiv:1802.03354, and Boettger et al. | flip-flop rate | 2.1e4 1/s; below 1e3 1/s | 0.9e3 to 2.5e3; 2.8e4, inside a factor 30 | `test_dopants.py::test_welinski_and_boettger_flip_flops` |
+| Er3+:Y2SiO5, Boettger et al., PRB 73, 075101 (2006) | spectral diffusion width, 0.02, 0.005, 0.0015 % and 3 T | 4680, 820, 240, 174 kHz | 2900, 720, 220, 170 kHz | `test_dopants.py::test_published_widths` |
+| Er3+:Y2SiO5, Welinski et al. | the same, 50 ppm | 430 kHz | 4.9 MHz, 11 times, inside a factor 15 (site 1 only; `spectral_diffusion` says that with site 2 it is 24 times, outside) | `test_dopants.py::test_published_widths` |
+| NV centre in diamond, Zhao, Ho and Liu, PRB 85, 115303, Fig. 15(a) | time of 1/e after 1, 2, 4, 6, 8, 10 CPMG pulses (read from the figure) | 1.0, 1.5, 2.65, 3.7, 4.85, 5.95 ms | 1.10, 1.57, 2.64, 3.75, 4.34, 5.28 ms | `test_coherence.py::test_cpmg_of_an_nv_centre_against_zhao_ho_liu` |
+
+Where Boettger et al. say "below the kilohertz level" for flip-flops, our central value is 30 times that, with the lower
+end of the range just inside (and only for a spin line of about 10 MHz or wider). For the NV centre `t2()` states a
+time for 1 and 2 pulses only: from 4 pulses on a stretched exponential misses the curve, and the times above are read
+from the curve itself.
+
 ## What the papers say about their own fits
 
 | Paper | Objective and weights | Data counted | rms | Where |

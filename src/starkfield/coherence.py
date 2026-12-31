@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: 2026 McCoy Lim
 # SPDX-License-Identifier: GPL-3.0-only
-"""The limit that the nuclei of the host set to a two-pulse echo: a cluster-correlation expansion.
+"""The limit that the nuclei of the host set to an echo: a cluster-correlation expansion.
 
 The ion is frozen (:mod:`starkfield.nuclei`): in state a or b it is a fixed moment m_s, and the
 host nuclei evolve under H_a or H_b,
@@ -18,6 +18,11 @@ infinite temperature, is L(2 tau) = Tr[U_b^+ U_a^+ U_b U_a]/dim with U_s = exp(-
 cluster-correlation expansion (W. Yang and R.-B. Liu, Phys. Rev. B 78, 085315 (2008)) writes L as a
 product over clusters of nuclei, each propagated exactly: L = prod_C F_C,
 F_C = L_C / prod of F over the clusters inside C.
+
+With n ideal pi pulses at t (k - 1/2)/n (CPMG) the two branches alternate between U_a and U_b:
+with V = U_b(s) U_a(s), V' = U_a(s) U_b(s), s = t/(2n), the branch that starts in a is
+W_a = (V' V)^(n/2) for even n and V (V' V)^((n-1)/2) for odd n; W_b has V and V' exchanged, and
+L(t) = Tr[W_b^+ W_a]/dim. An ion that is not frozen is in :mod:`starkfield.clock_echo`.
 """
 from __future__ import annotations
 
@@ -68,31 +73,50 @@ class T2Limit:
     bare: int = 0                   # nuclei of a bath with I >= 1 and no quadrupole tensor
     drawn: int = 0                  # of this many
     revival: float = 0.0            # a rise of the envelope after that range, if above 0.1
+    pulses: int = 1                 # 1: Hahn echo; n: CPMG with n pi pulses
+    of: str = "envelope"            # what was fitted; "curve" for clock_echo, which gives no limit
+    estimate: str = ""              # why the time is not a limit or what it rests on
 
     def __str__(self) -> str:
+        sequence = "" if self.pulses == 1 else f"CPMG with {self.pulses} pi pulses"
         if self.seconds is None:
-            text = f"no T2 upper limit: {self.why}"
+            kind = "estimate" if self.of == "curve" else "upper limit"
+            text = f"no T2 {kind}{' for ' + sequence if sequence else ''}: {self.why}"
         else:
             text = f"T2 upper limit {1e3 * self.seconds:.4g} ms"
+            reasons = []
             if self.bare:
-                text = (f"T2 estimate {1e3 * self.seconds:.4g} ms, not a limit: no quadrupole tensor "
-                        f"for {self.bare} of {self.drawn} nuclei; where symmetry forbids one (the "
-                        "cubic sites of MgO) give a zero tensor, elsewhere the real echo can last longer")
-            text += (f" (host nuclei alone; exp(-(t/T2)^x), x = {self.x:.3g}, t = 2 tau, fitted to "
-                     f"the envelope from {1e3 * self.since:.3g} to {1e3 * self.until:.3g} ms)")
+                reasons.append(
+                    f"no quadrupole tensor for {self.bare} of {self.drawn} nuclei; where symmetry "
+                    "forbids one (the cubic sites of MgO) give a zero tensor, elsewhere the real echo "
+                    "can last longer")
+            if self.estimate:
+                reasons.append(self.estimate)
+            if self.of == "curve":
+                text = f"T2 estimate {1e3 * self.seconds:.4g} ms: " + "; ".join(reasons)
+            elif reasons:
+                text = (f"T2 estimate {1e3 * self.seconds:.4g} ms, not a limit: "
+                        + "; ".join(reasons))
+            time = "t = total free evolution" if sequence else "t = 2 tau"
+            text += (f" (host nuclei alone{'; ' + sequence if sequence else ''}; exp(-(t/T2)^x), "
+                     f"x = {self.x:.3g}, {time}, fitted to the {self.of} from "
+                     f"{1e3 * self.since:.3g} to {1e3 * self.until:.3g} ms)")
             if self.modulation > 0.01:
                 text += f"; echo modulation, not in T2, moves the curve by up to {self.modulation:.2f}"
             if self.left_out:
                 text += f"; {self.left_out} times left out that are not usable"
             if self.revival:
-                text += (f"; after that range the envelope rises again by {self.revival:.2f} "
-                         "(a revival of a small bath): the time limits the first decay for this bath")
+                text += (f"; after that range the {self.of} rises again by {self.revival:.2f} "
+                         "(a revival of a small bath): the time "
+                         + ("is that of" if self.of == "curve" else "limits")
+                         + " the first decay for this bath")
         return text
 
 
 @dataclass(frozen=True, eq=False, repr=False)
 class NuclearEcho:
-    """The two-pulse echo of :func:`nuclear_echo`. The arrays go with ``times`` (s, 2 tau).
+    """The echo of :func:`nuclear_echo`. The arrays go with ``times`` (s, total free evolution:
+    2 tau for the Hahn echo); ``pulses`` is the number of pi pulses.
 
     curve : mean over the occupations; spread : its standard deviation over them.
     envelope : the factors of pairs and larger clusters alone; modulation : those of single nuclei.
@@ -126,6 +150,7 @@ class NuclearEcho:
     direct: float
     mixing: float
     min_temperature: float
+    pulses: int = 1
 
     @property
     def usable(self) -> np.ndarray:
@@ -141,6 +166,7 @@ class NuclearEcho:
         occupations) until it falls below 0.05, reaches 1/e. It is an upper limit for the given
         nuclei, tensors and point-dipole couplings and for the mean over the baths: a single ion can
         last longer. With nuclei of I >= 1 and no quadrupole tensor it is an estimate, not a limit.
+        The error of the expansion itself is not in it: compare ``order`` 3 (:attr:`usable`).
         Times that are not :attr:`usable` are not used (``left_out`` counts them). No time, with
         the reason, where more than a quarter of the times are of that kind, or the envelope does
         not decay through 1/e, rises again within the fitted range, comes back above 1/e after it
@@ -154,7 +180,7 @@ class NuclearEcho:
         left_out = int(np.count_nonzero(~good[:end]))
         t, envelope, curve = t[good], envelope[good], curve[good]
         last = end - left_out
-        known = {"bare": self.bare[0], "drawn": self.bare[1]}
+        known = {"bare": self.bare[0], "drawn": self.bare[1], "pulses": self.pulses}
         broken = "" if not left_out else (
             f"the expansion fails at {left_out} of {end} times (from the first |L| above 1 on, or "
             "where clusters whose divisor nears zero decide)")
@@ -168,8 +194,16 @@ class NuclearEcho:
             return no("order 1 has no coupling between the nuclei: its envelope is 1, and what the "
                       "curve shows is echo modulation")
         if not (len(t) and envelope.min() < 1 / e):
-            return no(f"the envelope stays above 1/e (lowest {envelope.min(initial=1):.2f}): give "
-                      "longer times; if it levels off, that is the floor of a small bath")
+            other = f"order, r_pair or bath{', or fewer pulses' if self.pulses > 1 else ''}"
+            if self.impossible.any():       # nothing from the first such time on is ever used
+                then = (", and after an |L| above 1 no later time is used, so longer times cannot "
+                        f"help: try another {other}; none of these is sure to")
+            elif left_out:
+                then = (": longer times count only where the expansion holds, and it already fails "
+                        f"at some; try them, or another {other}")
+            else:
+                then = ": give longer times; if it levels off, that is the floor of a small bath"
+            return no(f"the envelope stays above 1/e (lowest {envelope.min(initial=1):.2f}){then}")
         risen = envelope - np.minimum.accumulate(envelope)
         rise = risen[:last].max(initial=0.0)                            # up to the end of the fit
         if rise > 0.1:                      # a decay does not come back: five times _DECIDE
@@ -187,8 +221,11 @@ class NuclearEcho:
         fit = least_squares(lambda p: np.exp(-(t_fit / (p[0] * start)) ** p[1]) - env_fit,
                             [1.0, 2.0], bounds=([0.1, 0.3], [10.0, 8.0]))
         if np.abs(fit.fun).max() > 0.05:    # a curve that far off is another curve
+            few = ""                        # many pulses bring out the rare strong occupations
+            if self.pulses > 1 and not getattr(self, "exhaustive", False):
+                few = f", or too few occupations ({self.occupations}): give more"
             return no(f"exp(-(t/T2)^x) misses the envelope by {np.abs(fit.fun).max():.2f}: a floor "
-                      "or a second time scale")
+                      f"or a second time scale{few}")
         seconds = float(fit.x[0] * start)
         later = float(risen[last:].max(initial=0.0))
         return T2Limit(seconds, float(fit.x[1]), float(t_fit[0]), float(t_fit[-1]),
@@ -210,7 +247,10 @@ class NuclearEcho:
             f"  order {self.order}"
             + (f", r_pair {self.r_pair:g} angstrom" if self.order > 1 else "")
             + f"; {self.count:.0f} nuclei within {self.radius:.1f} angstrom, {self.occupations} "
-            f"occupations; 2 tau up to {1e3 * longest:.3g} ms",
+            f"occupations; "
+            + ("2 tau" if self.pulses == 1
+               else f"CPMG with {self.pulses} pi pulses; total free evolution")
+            + f" up to {1e3 * longest:.3g} ms",
             f"  largest change of the envelope: {told}standard error over the occupations "
             + (f"{self.convergence['error'][good].max(initial=0.0):.2g}" if self.occupations > 1
                else "unknown (one occupation)"),
@@ -228,8 +268,9 @@ class NuclearEcho:
 # ---------------------------------------------------------------- the calculation
 
 def nuclear_echo(system, a: int, b: int, B, nuclei, times, order: int = 2,
-                 r_pair: float | None = None, occupations: int = 50, seed: int = 0) -> NuclearEcho:
-    """The two-pulse echo of two states of a frozen ion with the nuclei of its host, and from it
+                 r_pair: float | None = None, occupations: int = 50, seed: int = 0,
+                 pulses: int = 1) -> NuclearEcho:
+    """The echo of two states of a frozen ion with the nuclei of its host, and from it
     (:meth:`NuclearEcho.t2`) a time: an upper limit of how long a measured echo takes to decay, for
     the given nuclei, tensors and point-dipole couplings and for the mean over the baths.
 
@@ -239,11 +280,13 @@ def nuclear_echo(system, a: int, b: int, B, nuclei, times, order: int = 2,
         A nucleus with I >= 1 needs its quadrupole tensor Q: without it the nuclei of one kind
         flip freely and the time comes out too short (about half, for a dense bath of 51V). A
         zero tensor says that there is none.
-    times : total free evolution 2 tau in seconds (some papers plot against tau).
+    times : total free evolution in seconds, 2 tau for the Hahn echo (some papers plot against tau).
     order : largest number of nuclei in a cluster. 1 is the echo modulation alone, no decay; 2 adds
         pairs; 3 is for the check of convergence, and too slow for spin 7/2 (512 states a triple).
     r_pair : the nuclei of a cluster are all within this of each other (angstrom); from order 2.
     occupations, seed : number of random occupations and the seed of the generator.
+    pulses : 1 is the two-pulse (Hahn) echo; n ideal pi pulses at t (k - 1/2)/n otherwise (CPMG).
+        With ideal pulses and a frozen ion XY4 and XY8 give the same echo as CPMG.
 
     A frozen ion is a condition: ``ValueError`` where the second order is not ten times smaller
     than what the moments of a and b move a near nucleus by (clock points, zero-field singlets), and
@@ -270,8 +313,9 @@ def nuclear_echo(system, a: int, b: int, B, nuclei, times, order: int = 2,
     if times.ndim != 1 or not len(times) or not np.all(np.isfinite(times) & (times >= 0)):
         raise ValueError("times must be a list of total free evolution times 2 tau in s, none "
                          "negative")
-    if order != int(order) or order < 1 or occupations != int(occupations) or occupations < 1:
-        raise ValueError("order and occupations are whole numbers, at least 1")
+    if (order != int(order) or order < 1 or occupations != int(occupations) or occupations < 1
+            or pulses != int(pulses) or pulses < 1):
+        raise ValueError("order, occupations and pulses are whole numbers, at least 1")
     if order > 1 and not (r_pair is not None and r_pair > 0):
         raise ValueError("from order 2 the largest distance r_pair (angstrom) within a cluster is "
                          "needed; a few nearest-neighbour distances, then check the convergence")
@@ -287,7 +331,8 @@ def nuclear_echo(system, a: int, b: int, B, nuclei, times, order: int = 2,
     checked, third_order = _judge(echo, pair, bath, nuclei, drawn)
     radius = float(np.linalg.norm(bath.position, axis=1).max())
 
-    each = [_expand(bath, row[row >= 0], times / 2, order, r_pair, 0.8 * radius) for row in rows]
+    each = [_expand(bath, row[row >= 0], times / (2 * pulses), order, r_pair, 0.8 * radius,
+                    int(pulses)) for row in rows]
     values = {name: np.array([out[name] for out in each]) for name in each[0]}
     mean = {name: weight @ value for name, value in values.items()}
     spread = {name: np.sqrt(weight @ np.abs(values[name].real - mean[name].real) ** 2)
@@ -326,7 +371,8 @@ def nuclear_echo(system, a: int, b: int, B, nuclei, times, order: int = 2,
         count=float(mean["count"]), occupations=int(occupations),
         bare=(bare, max(bare, round(float(mean["count"])))),
         checked=checked, third_order=third_order, through_ion=through, direct=direct,
-        mixing=float(mean["mixing"]), min_temperature=float(H_SI * 1e9 * nu / K_B_SI))
+        mixing=float(mean["mixing"]), min_temperature=float(H_SI * 1e9 * nu / K_B_SI),
+        pulses=int(pulses))
     bad = ~out.usable
     if bad.any():
         why = []
@@ -336,8 +382,9 @@ def nuclear_echo(system, a: int, b: int, B, nuclei, times, order: int = 2,
                        "an occupation spoils the mean and is not left out)")
         if (np.abs(out.envelope - out.envelope_without) > _DECIDE).any():
             why.append("clusters whose divisor nears zero decide the envelope")
-        log.warning("the expansion fails at %d of %d times, first at 2 tau = %.3g us: %s; see "
-                    "NuclearEcho.usable", bad.sum(), len(times), 1e6 * times[bad].min(),
+        log.warning("the expansion fails at %d of %d times, first at %s = %.3g us: %s; see "
+                    "NuclearEcho.usable", bad.sum(), len(times),
+                    "2 tau" if pulses == 1 else "total free evolution", 1e6 * times[bad].min(),
                     ", and ".join(why))
     return out
 
@@ -391,7 +438,11 @@ def _bath(echo: EchoModulation, pair, nuclei) -> _Bath:
         elements = vectors[:, others].conj().T @ images.T                   # <k|dH/dB_a|s>
         gap = energies[state] - energies[others]
         gaps.extend(np.abs(gap))
-        M.append((elements.conj().T / gap) @ elements)
+        second = (elements.conj().T / gap) @ elements
+        if ion.H2 is not None:                      # the ion's own quadratic term, <s|H2_ab|s>
+            s = vectors[:, state]
+            second = second + np.einsum("i,abij,j->ab", s.conj(), ion.H2, s, optimize=True)
+        M.append(second)
         squared = ((elements.conj().T / gap**2) @ elements).real
         flip = np.maximum(flip, I * (I + 1) / 3 * np.einsum("iab,bd,iad->i", f, squared, f))
         ratio = np.linalg.norm(elements @ f, axis=2) / np.abs(gap)          # (nuclei, k)
@@ -422,8 +473,14 @@ def _judge(echo: EchoModulation, pair, bath: _Bath, nuclei, drawn) -> tuple[int,
         kept, energies = vectors[:, keep], energies[keep] - energies[state]
         images = _images(ion.H1, ion.H2, np.tile(echo.B, (len(keep), 1)), kept.T)
         P = np.array([kept.conj().T @ x for x in images])                   # <k|dH/dB_a|k'>
-        small = SpinSystem(np.diag(energies) - np.tensordot(echo.B, P, 1), list(P))
-        M = (P[:, 0, 1:] / -energies[1:]) @ P[:, 1:, 0].T
+        H2 = np.zeros((3, 3, len(keep), len(keep)))         # the quadratic term between the kept
+        if ion.H2 is not None:
+            H2 = np.einsum("ik,abij,jl->abkl", kept.conj(), ion.H2, kept, optimize=True)
+        H1 = P - 2 * np.einsum("b,abkl->akl", echo.B, H2)   # P = H1 + 2 B.H2
+        H0 = np.diag(energies) - np.tensordot(echo.B, H1, 1)
+        H0 = H0 - np.einsum("a,b,abkl->kl", echo.B, echo.B, H2)
+        small = SpinSystem(H0, list(H1), None if ion.H2 is None else H2)
+        M = (P[:, 0, 1:] / -energies[1:]) @ P[:, 1:, 0].T + H2[:, :, 0, 0]
         for k in near:
             levels, states = eigh(with_nuclei(small, [nuclei[k]]).hamiltonian(echo.B))
             m = bath.dim[k]
@@ -444,7 +501,8 @@ def _judge(echo: EchoModulation, pair, bath: _Bath, nuclei, drawn) -> tuple[int,
             f"{why} (for the {n.isotope.name} {n.label} at "
             f"{np.round(n.position, 3)} angstrom, abundance {n.abundance:.3g}). Where one position "
             "does this, leave it out of the list: ions with such a neighbour are a group of their "
-            "own. No echo decay is calculated.")
+            "own. starkfield.clock_echo.clock_echo keeps the levels of the ion in every cluster "
+            "and takes such cases. No echo decay is calculated here.")
 
     if not second[0] < 0.1 * moved:
         refuse(second[1], f"refused for states {echo.a} and {echo.b} at B = {echo.B} T: their "
@@ -488,14 +546,14 @@ def _draw(nuclei, occupations: int, seed: int) -> np.ndarray:
     return members[np.arange(len(key)), (u[:, :, None] >= below).sum(-1)]
 
 
-def _expand(bath: _Bath, ids, tau, order, r_pair, inner) -> dict:
+def _expand(bath: _Bath, ids, tau, order, r_pair, inner, pulses=1) -> dict:
     """The product over the clusters of one occupation, with the variants that test it."""
     n = len(ids)
     if n ** min(order, max(n, 1)) > 2**62:
         raise ValueError(f"order {order} with {n} nuclei is too much: lower the order")
     position = bath.position[ids]
     inside = np.linalg.norm(position, axis=1) <= inner
-    single = _cluster_echo(bath, ids[:, None], tau)
+    single = _cluster_echo(bath, ids[:, None], tau, pulses)
     tables = {1: (np.arange(n), single)}  # factors by size, to divide the larger clusters by
     out = {name: np.ones(len(tau), complex)
            for name in ("envelope", "envelope_without", "r_pair", "radius", "order")}
@@ -515,7 +573,7 @@ def _expand(bath: _Bath, ids, tau, order, r_pair, inner) -> dict:
                     divisor[found] *= factors[at[found]]
             small = np.abs(divisor) < _SMALL
             lost = np.abs(divisor) < _NEGLECT
-            factor = np.where(lost, 1, _cluster_echo(bath, ids[part], tau)
+            factor = np.where(lost, 1, _cluster_echo(bath, ids[part], tau, pulses)
                               / np.where(lost, 1, divisor))
             out["envelope"] *= factor.prod(0)
             out["envelope_without"] *= np.where(small, 1, factor).prod(0)
@@ -580,7 +638,7 @@ def _span(position: np.ndarray, members: np.ndarray) -> np.ndarray:
     return np.linalg.norm(at[:, :, None] - at[:, None], axis=-1).max((1, 2))
 
 
-def _cluster_echo(bath: _Bath, members: np.ndarray, tau: np.ndarray) -> np.ndarray:
+def _cluster_echo(bath: _Bath, members: np.ndarray, tau: np.ndarray, pulses: int = 1) -> np.ndarray:
     """L of each cluster (rows of nucleus indices) at each tau, (m, len(tau)); clusters with the
     same spins go through one call."""
     out = np.empty((len(members), len(tau)), complex)
@@ -609,17 +667,20 @@ def _cluster_echo(bath: _Bath, members: np.ndarray, tau: np.ndarray) -> np.ndarr
                     for side in (0, 1):
                         H[side] = H[side] + np.tensordot(direct + bath.through(j, i, side),
                                                          twice[l][k], 2)
-            out[part] = _echo(H[0], H[1], tau)
+            out[part] = _echo(H[0], H[1], tau, pulses)
     return out
 
 
-def _echo(Ha: np.ndarray, Hb: np.ndarray, tau: np.ndarray) -> np.ndarray:
+def _echo(Ha: np.ndarray, Hb: np.ndarray, tau: np.ndarray, pulses: int = 1) -> np.ndarray:
     """Tr[U_b^+ U_a^+ U_b U_a]/d for stacks of H (m, d, d) in GHz and delays in s: (m, len(tau)).
     In the eigenstates of H_a and H_b, with M their overlap and K = M exp(2 pi i E_b tau) M^+:
-    sum_ij |K_ij|^2 exp(2 pi i (E_a_j - E_a_i) tau) / d."""
+    sum_ij |K_ij|^2 exp(2 pi i (E_a_j - E_a_i) tau) / d. With more ``pulses``, ``tau`` is t/(2n)
+    and the result is that of :func:`_sequence`."""
     Ea, Va = np.linalg.eigh(Ha)
     Eb, Vb = np.linalg.eigh(Hb)
     M = Va.conj().swapaxes(1, 2) @ Vb
+    if pulses > 1:
+        return _sequence(M, Ea, Eb, tau, pulses)
     a = np.exp(2j * pi * 1e9 * Ea[:, :, None] * tau)
     b = np.exp(2j * pi * 1e9 * Eb[:, :, None] * tau)
     total = 0
@@ -627,3 +688,22 @@ def _echo(Ha: np.ndarray, Hb: np.ndarray, tau: np.ndarray) -> np.ndarray:
         K = (M[:, i, None, :] * M.conj()) @ b
         total = total + a[:, i].conj() * np.sum((K.real**2 + K.imag**2) * a, axis=1)
     return total / Ha.shape[1]
+
+
+def _sequence(M, Ea, Eb, tau, pulses: int) -> np.ndarray:
+    """Tr[W_b^+ W_a]/d of n > 1 pulses (module docstring), in the eigenstates of H_a: s = tau."""
+    d = Ea.shape[1]
+    out = np.empty((len(Ea), len(tau)), complex)
+    step = max(1, _CHUNK // (d * d * len(tau)))
+    for start in range(0, len(Ea), step):
+        part = slice(start, start + step)
+        a = np.exp(-2j * pi * 1e9 * Ea[part, None, :] * tau[:, None])          # (m, T, d)
+        b = np.exp(-2j * pi * 1e9 * Eb[part, None, :] * tau[:, None])
+        Ub = (M[part, None] * b[:, :, None, :]) @ M[part, None].conj().swapaxes(2, 3)
+        V, W = Ub * a[:, :, None, :], a[:, :, :, None] * Ub                     # U_b U_a, U_a U_b
+        Wa = np.linalg.matrix_power(W @ V, pulses // 2)
+        Wb = np.linalg.matrix_power(V @ W, pulses // 2)
+        if pulses % 2:
+            Wa, Wb = V @ Wa, W @ Wb
+        out[part] = np.einsum("mtij,mtij->mt", Wb.conj(), Wa) / d
+    return out

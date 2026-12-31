@@ -1,0 +1,5 @@
+spectral diffusion width: 4000 to 900000 Hz (order of magnitude: independent ions at random positions; a measured width is as far off as this)
+phase memory time: 9e-06 to 0.0001 s (order of magnitude: independent ions at random positions; a measured width is as far off as this), x = 1.55
+echo after tau = 5 us, waiting 100 us: 0.439
+excitation-induced diffusion: 1.157e+04 1/s (exact for the static first-order coupling of magnetic dipoles at random positions, for the densities and flipped fractions given)
+flip-flop rate: 0.1 to 100 1/s (order of magnitude: a tenth of the golden rule for a pair; measured rates scatter this much)

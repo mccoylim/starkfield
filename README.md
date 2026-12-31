@@ -6,7 +6,7 @@ measured data and reports their uncertainties and correlations. For level fits w
 parameters it can also bound chi-square from below, which shows whether a fit is the global minimum.
 
 **If you use starkfield in research, please cite it** in the paper, thesis, talk or data set: M. Lim,
-*starkfield* 1.5.0 (2026), https://doi.org/10.5281/zenodo.25807400 (BibTeX on GitHub).
+*starkfield* 1.6.0 (2026), https://doi.org/10.5281/zenodo.25807400 (BibTeX on GitHub).
 
 ## Install
 
@@ -51,9 +51,8 @@ B64   577.2 +/- 3.6
 ground g_par 1.22
 ```
 
-The fit is certified and still wrong about the g value: EPR gives g_par = 3.137 (Sattler and
-Nemarich 1971, quoted by Kulpa). See the limits below. Changing the sign of both B44 and B64 gives
-the same levels.
+The fit is certified and still wrong about the g value: EPR gives g_par = 3.137 (Sattler and Nemarich
+1971, quoted by Kulpa). See the limits below. Changing the sign of both B44 and B64 gives the same levels.
 
 There is also a command line: `starkfield template --out yb.txt`, then `starkfield levels yb.txt`;
 `starkfield --help` lists the other commands.
@@ -93,6 +92,8 @@ There is also a command line: `starkfield template --out yb.txt`, then `starkfie
 | Clock transitions (ZEFOZ), spin and optical, with width under field noise | `clock` |
 | Strengths, branching and cyclicity of the optical lines between hyperfine levels | `hyperfine_lines` |
 | Nuclei around the ion, echo modulation, the T2 limit they set; hole burning; memory and cavity formulas | `nuclei`, `coherence`, `holes`, `memory` |
+| Echo of an ion that is not frozen (clock transitions, zero-field singlets); echo and diffusion from other dopants | `clock_echo`, `dopants` |
+| Spin-lattice relaxation (T1), with or without nuclear spin; fits of measured rates; how far a rate can be trusted | `relaxation`, `rate_fit`, `grade` |
 | Published parameter sets with source and status | `library` |
 | Structures: CIF files, ligands, point charges, superposition model, nuclear diffraction | `cif`, `environment`, `ligand_field`, `diffraction` |
 | Problem and project files, export of matrices and to QuTiP and EasySpin, command line, plots | `io`, `export`, `cli`, `plot` |
@@ -101,7 +102,7 @@ There is also a command line: `starkfield template --out yb.txt`, then `starkfie
 
 - [Manual](https://github.com/mccoylim/starkfield/blob/main/docs/manual.tex) (LaTeX source; its fonts are in TeX Live, collection fontsextra)
 - Tutorials: [levels](https://github.com/mccoylim/starkfield/blob/main/docs/tutorial_levels.md), [fits](https://github.com/mccoylim/starkfield/blob/main/docs/tutorial_fit.md),
-  [predictions](https://github.com/mccoylim/starkfield/blob/main/docs/tutorial_predict.md),
+  [predictions](https://github.com/mccoylim/starkfield/blob/main/docs/tutorial_predict.md), [relaxation and diffusion rates](https://github.com/mccoylim/starkfield/blob/main/docs/tutorial_rates.md),
   [from a paper to a quantum memory](https://github.com/mccoylim/starkfield/blob/main/docs/tutorial_memory.md), [from a crystal structure to a T2 limit](https://github.com/mccoylim/starkfield/blob/main/docs/tutorial_surroundings.md)
 - [Conventions](https://github.com/mccoylim/starkfield/blob/main/docs/conventions.md): units, operators, parameter names
 - [Published analyses repeated](https://github.com/mccoylim/starkfield/blob/main/docs/literature.md), with the scripts in `examples/`
@@ -113,8 +114,7 @@ There is also a command line: `starkfield template --out yb.txt`, then `starkfie
 
 The tests compare with closed forms, sum rules, published numbers and independent routes. Tests
 marked `crosscheck` compare with dieke, PyCrystalField and the tables of qlanth, and need them
-installed. Run `pip install -e ".[test]"`, then `python -m pytest`; `-m slow` selects the long
-tests.
+installed. Run `pip install -e ".[test]"`, then `python -m pytest`; `-m slow` selects the long tests.
 
 ## Limits to know before trusting a fit
 
@@ -137,10 +137,10 @@ tests.
 - A result "failed" cannot tell a wrong ion or point group from an error of the model, and a wrong
   ion or group often passes without any misfit.
 - `basis="multiplet"` and `basis="term"` leave out mixing with other states.
-- Parameter names mean B^k_q of the operators C^k_q. Printed values in another convention must be
-  converted first (`starkfield.field.convert`). Free-ion sets fitted with older operator tables keep
-  their own names, such as `M0_cw`.
+- Parameter names mean B^k_q of the operators C^k_q. Printed values in another convention must be converted
+  first (`starkfield.field.convert`). Free-ion sets fitted with older operator tables keep their own names, such as `M0_cw`.
 - Point-charge estimates give signs and orders of magnitude, not parameters to quote.
+- A calculated rate comes with the factor within which it is expected to hold; errors of the level energies are not in it.
 
 ## Licence and citation
 

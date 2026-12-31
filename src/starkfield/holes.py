@@ -3,16 +3,20 @@
 """Spectral hole burning and optical pumping between the hyperfine levels of two crystal-field
 levels.
 
-The inhomogeneous line is taken as much broader than all splittings. Ions differ by their shift s:
-the line u <- l (upper level u, lower level l) of an ion lies at s + E_u - E_l. So at one burn
-frequency every pair (i, j) is resonant for one class of ions, and :func:`hole_positions` lists
-where their lines then show as holes and antiholes. :func:`burn` solves the rate equations of
-every class by matrix exponentials.
+Ions differ by their shift s: the line u <- l (upper level u, lower level l) of an ion lies at
+s + E_u - E_l. So at one burn frequency every pair (i, j) is resonant for one class of ions, and
+:func:`hole_positions` lists where their lines then show as holes and antiholes. :func:`burn`
+solves the rate equations of every class by matrix exponentials. The inhomogeneous line (the
+distribution of s) is taken as much broader than everything else, unless ``line`` is given.
 
-What :func:`burn` rests on: that broad line; no coherence (pulses long against T2, or incoherent
-light); no spectral diffusion; no change of the light along the sample; one rate for all ions of a
-class (one orientation, polarisation and intensity); every excited ion decays to the lower levels
-given, by their branching ratios.
+What :func:`burn` rests on: no coherence (pulses long against T2, or incoherent light); no
+spectral diffusion; one rate for all ions of a class at one depth (one orientation, polarisation
+and intensity); every excited ion decays to the lower levels given, by their branching ratios.
+
+Without ``depth`` the light is the same everywhere in the sample. With ``depth`` it is followed
+into the crystal, where it is absorbed by the ions that it pumps: a plane wave in one direction,
+uniform across the beam, without focusing; light that is emitted again is lost; pulse areas,
+dispersion and every other coherent effect on the burning light are left out.
 
 ``lines`` is a :class:`~starkfield.hyperfine_lines.LinesAtField`, or three arrays from a paper:
 (energies of the lower levels in GHz, of the upper levels, table [upper, lower]). The table holds
@@ -37,8 +41,9 @@ from dataclasses import dataclass
 from typing import NamedTuple
 
 import numpy as np
-from scipy.special import erf
+from scipy.special import erf, voigt_profile
 
+from ._thick import _difference, _distinct, _exp_rates, _pieces, _through
 from .hyperfine_lines import LinesAtField
 
 __all__ = ["Hole", "hole_positions", "burn", "Burnt"]
@@ -89,7 +94,9 @@ def hole_positions(lines, pol="isotropic", k=None, n: float = 1.0) -> list[Hole]
 
 
 def burn(lines, steps, *, width: float | None = None, lifetime: float | None = None,
-         relaxation=None, weights=None, pol="isotropic", k=None, n: float = 1.0) -> Burnt:
+         relaxation=None, weights=None, line=None, depth: float | None = None,
+         slices: int | None = None, resolution: float | None = None,
+         tolerance: float | None = None, pol="isotropic", k=None, n: float = 1.0) -> Burnt:
     """Populations of every class of ions after a sequence of burning steps.
 
     Parameters
@@ -110,22 +117,61 @@ def burn(lines, steps, *, width: float | None = None, lifetime: float | None = N
         much larger than that of one ion's line: photons = time x I / (h nu) x
         integrated_cross_section(f) x c / width, c in cm/s, f of the whole transition for the
         polarisation used, with the host factors in it. ``time``: seconds, needed with
-        ``lifetime`` or ``relaxation``. ``photons`` = 0 with a time is a wait.
+        ``lifetime`` or ``relaxation``. ``photons`` = 0 with a time is a wait. With ``depth``,
+        ``photons`` and I are those of the light that enters the crystal.
     width : GHz, the full width around a single frequency within which lines are pumped, all alike
         (laser, power broadening). Needed for single frequencies, not used for pairs.
     lifetime : of the upper levels in s. With it the excited state is in the equations, and with it
         stimulated emission and saturation. Without it an absorbed photon moves the ion at once,
-        right for photons/time much below 1/lifetime. Either way the excited ions have decayed
-        before the next step and before the spectrum is read.
+        right for photons/time much below 1/lifetime. Excited ions stay excited from one step to
+        the next and decay with this lifetime (a pause is a step with 0 photons); those left
+        after the last step have decayed, by the branching, before the spectrum is read.
     relaxation : rates in 1/s between the lower levels, [to, from], diagonal zero.
     weights : populations of the lower levels before burning (default equal), of every class.
+    line : the inhomogeneous line, (centre, full width at half maximum) in GHz, with "gaussian"
+        (default) or "lorentzian" as a third entry: the distribution of the shifts s. None: much
+        broader than everything else. It changes the spectrum, and with ``depth`` the light.
+    depth : optical depth (of the intensity, alpha L) that the unburnt crystal would have at the
+        centre of the line, for this light and these ``weights``, if all splittings were zero:
+        :func:`~starkfield.memory.optical_depth` of the whole transition. With splittings that
+        the line does not hide, the unburnt depth at x is depth x sum S w G(x - E_u + E_l) /
+        sum S w, G the line over its height at its centre, S ``Burnt.strength`` and w the
+        weights. So from a depth D measured at x: depth = D / burn(lines, [(x, 0)], width=1e-3,
+        line=line, depth=1).absorption(x)[0], with the same weights and light. With it the light
+        of each step is followed into the crystal, which it bleaches as it goes. None: a thin
+        sample, the light the same everywhere.
+
+    For a crystal with ``depth`` only:
+
+    slices : number of equal slices along the light (default 20). The error falls about as
+        1/slices^2; ``Burnt.error`` tells what halving them changes.
+    resolution : GHz, the largest width of a frequency piece that is attenuated as one. The burn
+        ranges are cut at all their ends, and where an end reappears on another line of an ion
+        (up to 10000 over lines x steps such places, at least 200), and every stretch into equal
+        pieces no wider than this. Default: half the smallest distance of two lines of an ion, at
+        least 1/50 of what is lit near the line, and at most 1/25 of the line (but not below 1/200
+        of what is lit). ``Burnt.note`` says when the pieces may be too wide: wider than 1/25 of
+        the line, or, with more places to cut at than that, than half the narrowest burn or gap
+        between burns.
+    tolerance : of one time step (default 1e-3), for populations and for the transmitted
+        fraction of the light. Smaller steps are taken where the light changes.
 
     Ions relax only during the steps.
+
+    Through a crystal the time grows as classes x slices x levels^3. On one core of a desktop
+    processor a comb of 20 teeth in 8 x 8 levels takes about 15 s, 40 s with ``lifetime``, and
+    6 teeth in 16 x 16 levels about 80 s; a few levels take well under a second.
 
     >>> table = [[0.7, 0.3], [0.3, 0.7]]
     >>> hole = burn(([0, 0.010], [0, 0.003], table), [(0.0, 100.0)], width=1e-4)
     >>> round(float(hole.spectrum(0.0)), 3)          # all of the absorption there is gone
     -1.0
+
+    The same light empties only part of a crystal of optical depth 30:
+
+    >>> thick = burn(([0, 0.010], [0, 0.003], table), [(0.0, 100.0)], width=1e-4, depth=30)
+    >>> [round(float(d), 1) for d in thick.absorption(0.0)]          # before, after
+    [30.0, 9.0]
     """
     lower, upper, strength, decay = _lines(lines, pol, k, n)
     n_l = len(lower)
@@ -134,37 +180,48 @@ def burn(lines, steps, *, width: float | None = None, lifetime: float | None = N
     steps = _steps(steps, width, timed=lifetime is not None or relaxation is not None)
     kinetic = _relaxation(relaxation, n_l)
     start = _weights(weights, n_l)
-
-    # between two neighbouring edges of s the same lines meet the same burns
+    line = _line(line)
     nu = upper[:, None] - lower[None, :]
-    ends = np.array([end for intervals, _, _ in steps for pair in intervals for end in pair])
-    edges = np.unique(ends[:, None] - nu[strength > 0][None, :])
-    edges = edges[np.r_[True, np.diff(edges) > 1e-12]]           # not the slivers of rounding
-    shifts = np.stack([edges[:-1], edges[1:]], axis=1)
-    at = shifts.mean(axis=1)[:, None, None] + nu                 # [class, upper, lower]
-    hits = np.stack([sum(((at >= low) & (at <= high)) & (strength > 0) for low, high in intervals)
-                     for intervals, _, _ in steps], axis=1)      # [class, step, upper, lower]
-    met = hits.any(axis=(1, 2, 3))
-    shifts, hits = shifts[met], hits[met]
 
-    done: dict = {}
+    background = start                             # of the ions that no burn meets
+    for _, _, time in steps:
+        if time is not None:
+            background = _exp_rates(kinetic * time) @ background
 
-    def step_matrix(index, hit):
-        key = (index, hit.tobytes())
-        if key not in done:
-            _, photons, time = steps[index]
-            done[key] = _transfer(strength * hit, decay, photons, time, lifetime, kinetic)
-        return done[key]
+    if depth is None:
+        if (slices, resolution, tolerance) != (None, None, None):
+            raise ValueError("slices, resolution and tolerance are for a crystal that absorbs the "
+                             "burning light: give its depth too")
+        ends = [end for intervals, _, _ in steps for pair in intervals for end in pair]
+        shifts, hits = _classes(nu, strength, steps, ends)
+        # the solver of a crystal at no depth: one slice, the light unweakened, one time step
+        (populations,), _ = _through(shifts, hits, np.array([[-np.inf, np.inf]]), nu, strength, decay,
+                                     0.0, np.zeros(len(shifts)), steps, start, lifetime, kinetic,
+                                     1, 1e-3)
+        return Burnt(shifts, populations, background, start, lower, upper, strength, line)
 
-    def after(pattern):
-        p = start
-        for index, hit in enumerate(pattern):
-            p = step_matrix(index, hit) @ p
-        return p
+    depth, slices, resolution, tolerance = _crystal(depth, slices, resolution, tolerance)
+    norm = strength.sum(axis=0) @ start
+    if not norm > 0:
+        raise ValueError("this crystal does not absorb before burning: the weights put every ion "
+                         "on lower levels that have no line for this light")
+    coarse, fine, note = _pieces(steps, resolution, nu[strength > 0], line, depth)
 
-    populations = np.array([after(pattern) for pattern in hits]).reshape(-1, n_l)
-    background = after(np.zeros((len(steps), *strength.shape), hits.dtype))
-    return Burnt(shifts, populations, background, start, lower, upper, strength)
+    def through(pieces, count, tolerance):
+        shifts, hits = _classes(nu, strength, steps, pieces.ravel())
+        by_slice, light = _through(shifts, hits, pieces, nu, strength, decay, depth / norm / count,
+                                   _area(shifts[:, 0], shifts[:, 1], line), steps, start,
+                                   lifetime, kinetic, count, tolerance)
+        return shifts, by_slice, light
+
+    shifts, by_slice, light = through(fine, slices, tolerance)
+    populations = by_slice.mean(axis=0)
+    error = None
+    if slices > 1:
+        half_shifts, half, _ = through(coarse, slices // 2, 4 * tolerance)
+        error = _difference(shifts, populations, half_shifts, half.mean(axis=0))
+    return Burnt(shifts, populations, background, start, lower, upper,
+                 strength, line, depth, by_slice, light, error, note)
 
 
 @dataclass(eq=False)
@@ -175,12 +232,26 @@ class Burnt:
 
     shifts : (classes, 2), GHz: class c is the ions with ``shifts[c, 0] < s < shifts[c, 1]``,
         whose line u <- l lies at s + E_u - E_l. Only classes that some burn meets are listed.
-    populations : (classes, lower levels), each row summing to 1.
+    populations : (classes, lower levels), each row summing to 1. Through a crystal: the mean
+        over its length, which is what the absorption of the whole depends on.
     background : populations of all other ions: ``weights`` unless ``relaxation`` moved them.
     weights : populations before burning.
     lower_energies, upper_energies : GHz. strength : [upper, lower] in the unit of ``photons``:
         summed over the upper states it is 1 on average over the lower. As a table again, that of
         a polarised LinesAtField decays by the polarised strengths, so it is not the same.
+    line, depth : as given to :func:`burn`.
+
+    Through a crystal (``depth`` given), else None:
+
+    by_slice : (slices, classes, lower levels), the first slice where the light enters.
+    transmission : for every step an array with the rows (low, high, fraction): of the photons of
+        this step between low and high (GHz) this fraction came out of the other face.
+    error : the largest difference between a number in ``populations`` and the same from half as
+        many slices, about half as many frequency pieces cut elsewhere, and time steps four times
+        as tolerant. An estimate of the error, not a bound: a feature much narrower than the
+        pieces, as the overlapping edges of several burns can leave, escapes it. None with one
+        slice.
+    note : words when the frequency pieces are too wide for ``error`` to be trusted, else None.
     """
 
     shifts: np.ndarray
@@ -190,28 +261,35 @@ class Burnt:
     lower_energies: np.ndarray
     upper_energies: np.ndarray
     strength: np.ndarray
+    line: tuple | None = None
+    depth: float | None = None
+    by_slice: np.ndarray | None = None
+    transmission: list | None = None
+    error: float | None = None
+    note: str | None = None
 
     def population(self, upper: int, lower: int, frequency: float) -> np.ndarray:
         """Populations of the lower levels in the ions whose line upper <- lower lies at
-        ``frequency`` (GHz)."""
+        ``frequency`` (GHz). Through a crystal: the mean over its length."""
         s = frequency - (self.upper_energies[upper] - self.lower_energies[lower])
         inside = np.flatnonzero((self.shifts[:, 0] <= s) & (s < self.shifts[:, 1]))
         return (self.populations[inside[0]] if len(inside) else self.background).copy()
 
     def spectrum(self, offsets, width: float = 0.0, shape: str = "gaussian") -> np.ndarray:
         """Change of the absorption at ``offsets`` (GHz, the frequency axis of the burns), in
-        units of the absorption of all lines before burning (the unit of ``strength`` drops out):
-        0 is unchanged, -1 transparent, positive an
-        antihole.
+        units of the absorption that all lines together would have at the centre of the line
+        before burning if their splittings were zero (the unit
+        of ``strength`` drops out): 0 is unchanged, -1 transparent if the line is broad, positive
+        an antihole.
 
         width : full width at half maximum in GHz of the line shape of one ion as the probe sees
             it, "gaussian" or "lorentzian"; 0 for none, which leaves the widths of the burns.
 
-        Area. Without relaxation the integral over all offsets is
-        sum_classes (width of the class in s) sum_l S_l (p_l - w_l) / sum_l S_l w_l, with S_l the
-        sum of the strengths of the lines from level l, p the populations and w the weights. Each
-        class keeps its ions, so it is zero if all lower levels absorb equally strongly in total:
-        burning then only moves absorption.
+        Area. The integral over all offsets is sum_l S_l (change of the number of ions in level
+        l) / sum_l S_l w_l, with S_l the sum of the strengths of the lines from level l, w the
+        weights, and the ions counted over all shifts s, burnt or not, each s as the line at s
+        over the line at its centre. Burning and relaxation only move ions between the levels,
+        so the area is zero if every level absorbs equally strongly in total.
         """
         if shape not in ("gaussian", "lorentzian"):
             raise ValueError(f"shape is 'gaussian' or 'lorentzian', not {shape!r}")
@@ -233,17 +311,113 @@ class Burnt:
         x = np.asarray(offsets, float)
         low, high = self.shifts[:, 0], self.shifts[:, 1]
         delta = self.populations - self.background
-        change = np.full(x.size, float(self.strength.sum(0) @ (self.background - self.weights)))
+        if self.line is not None and width > 0:
+            low, high, of = _by_the_line(low, high, self.line)
+            delta = delta[of] * (_area(low, high, self.line) / (high - low))[:, None]
+        change = np.zeros(x.size)
         for u, l_ in np.argwhere(self.strength > 0):
-            y = x.reshape(-1, 1) - (self.upper_energies[u] - self.lower_energies[l_])
-            change += self.strength[u, l_] * ((below(y - low) - below(y - high)) @ delta[:, l_])
+            at = x.reshape(-1) - (self.upper_energies[u] - self.lower_energies[l_])
+            seen = _seen(at, self.line, width, shape)
+            burnt = np.concatenate([(below(y - low) - below(y - high)) @ delta[:, l_] for y in
+                                    np.array_split(at[:, None], 1 + at.size * len(low) // 10**6)])
+            if self.line is not None and width == 0:    # the line at exactly this shift
+                burnt = burnt * seen
+            resting = (self.background[l_] - self.weights[l_]) * seen
+            change += self.strength[u, l_] * (burnt + resting)
         change /= before
         return change.reshape(x.shape)[()]
 
+    def absorption(self, offsets, width: float = 0.0, shape: str = "gaussian"):
+        """(before, after): the optical depth (alpha L) of the whole crystal at ``offsets``, for
+        light weak enough to change nothing. It is the integral of the absorption over the
+        length; the transmission is exp(-after). Needs ``burn(..., depth=)``; ``width`` and
+        ``shape`` as in :meth:`spectrum`.
+        """
+        if self.depth is None:
+            raise ValueError("optical depths need that of the unburnt crystal: give depth to burn")
+        change = self.spectrum(offsets, width, shape)
+        x = np.asarray(offsets, float)
+        before = sum(self.strength[u, l_] * self.weights[l_] * _seen(
+            x - (self.upper_energies[u] - self.lower_energies[l_]), self.line, width, shape)
+            for u, l_ in np.argwhere(self.strength > 0))
+        before = self.depth * before / (self.strength.sum(0) @ self.weights)
+        return before[()], (before + self.depth * change)[()]
+
     def __repr__(self) -> str:
+        crystal = ""
+        if self.depth is not None:
+            crystal = (f"; through a crystal of optical depth {self.depth:g} in "
+                       f"{len(self.by_slice)} slices")
+            if self.error is not None:
+                crystal += (f"; half as many slices and frequency pieces change a population by "
+                            f"up to {self.error:.1g}, {self.error * self.depth:.1g} in optical depth "
+                            "(features much narrower than the pieces can "
+                            "escape that)")
+            if self.note is not None:
+                crystal += "; " + self.note
         return (f"Burnt({len(self.shifts)} classes of ions, strength [upper, lower] = "
                 f"{self.strength.shape}; positions are exact for the levels "
-                "given, depths only as good as the branching ratios, rates and widths)")
+                f"given, depths only as good as the branching ratios, rates and widths{crystal})")
+
+
+def _classes(nu, strength, steps, ends):
+    """The classes of ions that some burn meets: (shifts [class, 2], how many burns of each step
+    meet each line [class, step, upper, lower]). ``ends``: every frequency at which a burn may
+    change. Between two neighbouring edges of s the same lines meet the same burns."""
+    edges = _distinct(np.asarray(ends)[:, None] - nu[strength > 0][None, :])
+    shifts = np.stack([edges[:-1], edges[1:]], axis=1)
+    at = shifts.mean(axis=1)[:, None, None] + nu                 # [class, upper, lower]
+    hits = np.stack([sum(((at >= low) & (at <= high)) & (strength > 0) for low, high in intervals)
+                     for intervals, _, _ in steps], axis=1)
+    met = hits.any(axis=(1, 2, 3))
+    return shifts[met], hits[met]
+
+
+def _area(low, high, line):
+    """The ions of the shifts from low to high: the integral of the line over its height at the
+    centre, in GHz."""
+    if line is None:
+        return high - low
+    centre, fwhm, shape = line
+    if shape == "gaussian":
+        scale = 2 * np.sqrt(np.log(2)) / fwhm
+        return np.sqrt(np.pi) / (2 * scale) * (erf(scale * (high - centre))
+                                              - erf(scale * (low - centre)))
+    return fwhm / 2 * (np.arctan(2 * (high - centre) / fwhm) - np.arctan(2 * (low - centre) / fwhm))
+
+
+def _by_the_line(low, high, line):
+    """The classes cut into parts that are narrow against the line where they are, so that its
+    ions lie evenly within each: (low, high, class of each part). The cuts are steps of 1/300 of
+    the width within 2 widths of the centre and grow by 1/600 of the distance beyond: up to 5
+    widths for a Gaussian, which has no ions further out, and as far as the classes reach for a
+    Lorentzian."""
+    centre, fwhm, shape = line
+    far = 5.0 if shape == "gaussian" else max(2.0, np.abs(np.r_[low, high] - centre).max() / fwhm)
+    tail = 2 * (1 + 1 / 600) ** np.arange(1, np.log(far / 2) * 600 + 1)
+    grid = centre + fwhm * np.r_[-tail[::-1], np.linspace(-2, 2, 1201), tail]
+    cuts = _distinct(np.r_[low, high, grid[(grid > low.min()) & (grid < high.max())]])
+    middle = (cuts[:-1] + cuts[1:]) / 2
+    of = np.clip(np.searchsorted(low, middle) - 1, 0, None)        # classes: sorted, apart
+    inside = (middle > low[of]) & (middle < high[of])
+    return cuts[:-1][inside], cuts[1:][inside], of[inside]
+
+
+def _seen(at, line, width, shape):
+    """The line of the crystal at the shifts ``at`` as a probe with the line ``width`` sees it,
+    in units of its height at the centre (a Voigt profile)."""
+    if line is None:
+        return np.ones_like(at)
+    centre, fwhm, own = line
+
+    def parts(fwhm, shape):                      # (Gaussian sigma, Lorentzian half width)
+        if shape == "gaussian":
+            return fwhm / np.sqrt(8 * np.log(2)), 0.0
+        return 0.0, fwhm / 2
+
+    (sigma, gamma), (probe_sigma, probe_gamma) = parts(fwhm, own), parts(width, shape)
+    return (voigt_profile(at - centre, np.hypot(sigma, probe_sigma), gamma + probe_gamma)
+            / voigt_profile(0.0, sigma, gamma))
 
 
 def _lines(lines, pol, k, n):
@@ -279,6 +453,35 @@ def _lines(lines, pol, k, n):
     strength[strength < 1e-12 * strength.max()] = 0.0            # rounding
     strength = strength / strength.sum(axis=0).mean()            # the unit of photons
     return np.asarray(lower, float), np.asarray(upper, float), strength, decay
+
+
+def _crystal(depth, slices, resolution, tolerance):
+    slices = 20 if slices is None else slices
+    tolerance = 1e-3 if tolerance is None else tolerance
+    if not _number(depth) >= 0:
+        raise ValueError(f"the depth is an optical depth, 0 or more, not {depth}")
+    if not (_number(slices) >= 1 and _number(slices) == int(_number(slices))):
+        raise ValueError(f"slices is a whole number, 1 or more, not {slices}")
+    if resolution is not None and not _number(resolution) > 0:
+        raise ValueError(f"the resolution is a positive number of GHz, not {resolution}")
+    if not 0 < _number(tolerance) <= 0.1:
+        raise ValueError(f"the tolerance of a time step lies above 0 and at most 0.1, "
+                         f"not {tolerance}")
+    return float(depth), int(slices), resolution, float(tolerance)
+
+
+def _line(line):
+    if line is None:
+        return None
+    wrong = ValueError("line is (centre, full width at half maximum) in GHz, and optionally "
+                       f"'gaussian' or 'lorentzian', not {line!r}")
+    if not isinstance(line, (tuple, list)) or len(line) not in (2, 3):
+        raise wrong
+    centre, fwhm, shape = (*line, "gaussian")[:3]
+    if not (np.isfinite(_number(centre)) and _number(fwhm) > 0
+            and shape in ("gaussian", "lorentzian")):
+        raise wrong
+    return float(centre), float(fwhm), shape
 
 
 def _steps(steps, width, timed):
@@ -350,44 +553,3 @@ def _weights(weights, n_l):
     if w.shape != (n_l,) or not (np.isfinite(w).all() and w.min() >= 0 and w.sum() > 0):
         raise ValueError(f"weights are the {n_l} populations of the lower levels, none negative")
     return w / w.sum()
-
-
-def _exp_rates(q):
-    """exp(q) of a rate matrix (nothing negative off the diagonal, columns summing to zero), for
-    rates of any size. :func:`scipy.linalg.expm` loses the slow rates beside fast ones (about
-    1e-16 times the largest rate), so: the series of a small step, with no term negative, then
-    squared up with the columns kept at sum 1."""
-    if not np.isfinite(q).all():
-        raise ValueError("the dose or the rates are too large for floating point numbers")
-    largest = max(-q.diagonal().min(), 1.0)
-    squarings = int(np.ceil(np.log2(largest)))
-    step = np.ldexp(q, -squarings)
-    fastest = -step.diagonal().min()
-    positive = step + fastest * np.eye(len(q))
-    term = total = np.eye(len(q))
-    for order in range(1, 22):                     # fastest <= 1: the next term is below 1e-19
-        term = term @ positive / order
-        total = total + term
-    total = total / total.sum(axis=0)
-    for _ in range(squarings):
-        total = total @ total
-        total = total / total.sum(axis=0)
-    return total
-
-
-def _transfer(pump, decay, photons, time, lifetime, kinetic):
-    """Matrix from the lower populations before a step to those after it. ``pump`` [upper, lower]
-    is the strength of each line times the number of burns on it."""
-    n_u, n_l = pump.shape
-    relax = 0.0 if time is None else kinetic * time
-    if lifetime is None:                       # an absorbed photon moves the ion at once
-        matrix = photons * (decay.T @ pump - np.diag(pump.sum(axis=0))) + relax
-        out = _exp_rates(matrix)
-    else:
-        gone = time / lifetime
-        matrix = np.block([
-            [relax - photons * np.diag(pump.sum(axis=0)), photons * pump.T + gone * decay.T],
-            [photons * pump, -np.diag(photons * pump.sum(axis=1) + gone)]])
-        full = _exp_rates(matrix)
-        out = full[:n_l, :n_l] + decay.T @ full[n_l:, :n_l]      # the excited ions decay
-    return out / out.sum(axis=0)                                 # ions are kept: rounding only

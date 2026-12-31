@@ -10,9 +10,10 @@ import pytest
 from scipy.constants import h as PLANCK
 from scipy.constants import mu_0, physical_constants
 
-from starkfield import coherence
+from starkfield import Hamiltonian, Ion, coherence, free_ion
 from starkfield.coherence import NuclearEcho, nuclear_echo
-from starkfield.hyperfine import Isotope, SpinHamiltonian, SpinSystem, isotope
+from starkfield.field import convert
+from starkfield.hyperfine import Isotope, SpinHamiltonian, SpinSystem, hyperfine_levels, isotope
 from starkfield.nuclei import EchoModulation, HostNucleus, with_nuclei
 
 MU_B_J = physical_constants["Bohr magneton"][0]
@@ -89,8 +90,9 @@ def state_and_tensor(ion: SpinSystem, state, B):
     return moment, M
 
 
-def whole_bath(ion, states, B, nuclei, times) -> np.ndarray:
-    """The two-pulse echo (times = 2 tau) of all the nuclei propagated together."""
+def whole_bath(ion, states, B, nuclei, times, pulses=1) -> np.ndarray:
+    """The echo of all the nuclei propagated together: two pulses (times = 2 tau) or, with
+    ``pulses`` = n, the pi pulses at t (k - 1/2)/n."""
     sizes = [round(2 * n.isotope.I) + 1 for n in nuclei]
     spins = []
     for k, n in enumerate(nuclei):
@@ -117,8 +119,16 @@ def whole_bath(ion, states, B, nuclei, times) -> np.ndarray:
         U.append(np.linalg.eigh(H))
     out = []
     for t in times:
-        a, b = ((v * np.exp(-2j * pi * 1e9 * w * t / 2)) @ v.conj().T for w, v in U)
-        out.append(np.vdot(a @ b, b @ a).real / len(a))
+        s = t / (2 * pulses)
+        segments = [s] + [2 * s] * (pulses - 1) + [s]
+        ends = []
+        for first in (0, 1):                        # the branch that starts in a, in b
+            end = np.eye(len(U[0][0]))
+            for k, dt in enumerate(segments):
+                w, v = U[(first + k) % 2]
+                end = (v * np.exp(-2j * pi * 1e9 * w * dt)) @ (v.conj().T @ end)
+            ends.append(end)
+        out.append(np.vdot(ends[1], ends[0]).real / len(ends[0]))
     return np.array(out)
 
 
@@ -163,6 +173,23 @@ def test_order_of_all_nuclei_is_exact_for_spin_seven_halves():
     assert out.curve == pytest.approx(exact, abs=1e-9)
 
 
+@pytest.mark.parametrize("pulses", [2, 3, 4])
+def test_cpmg_of_all_nuclei_is_exact_for_spin_half(pulses):
+    nuclei = scattered(["19F", "1H", "183W", "29Si", "19F", "1H"])
+    ion, B = doublet(G_ER), np.array([0.05, 0.02, 0.03])
+    times = np.linspace(0, 6e-4, 13)
+    run = dict(r_pair=100.0, occupations=1, pulses=pulses)
+    out = nuclear_echo(ion, 0, 1, B, nuclei, times, order=6, **run)
+    exact = whole_bath(ion, (0, 1), B, nuclei, times, pulses)
+    hahn = whole_bath(ion, (0, 1), B, nuclei, times)
+    assert np.abs(exact - hahn).max() > 0.05                # the pulses change the echo
+    assert out.curve == pytest.approx(exact, abs=1e-9)
+    two = nuclear_echo(ion, 0, 1, B, nuclei, times, order=2, **run)
+    assert np.abs(two.curve - exact).max() > 1e-9
+    # the ion free to flip instead of frozen: third order through the ion is what differs
+    assert np.abs(full_echo(ion, (0, 1), B, nuclei, times, pulses) - exact).max() < 1e-3
+
+
 @pytest.mark.parametrize("N, allowed", [(4, 1e-4), (6, 1e-3), (8, 1e-3), (10, 1e-3)])
 def test_order_two_against_the_whole_bath_of_a_real_crystal(N, allowed):
     """The N nearest 183W of CaWO4, all present, 67 mT: what order 2 misses of the exact echo of
@@ -199,7 +226,38 @@ def dressed_echo(ion, states, B, nuclei, times) -> np.ndarray:
     return np.array(out)
 
 
-def full_echo(ion, states, B, nuclei, times) -> np.ndarray:
+@pytest.mark.parametrize("quadratic", ["spin", "plain"])
+def test_the_second_order_holds_the_quadratic_term_of_the_ion(quadratic):
+    """g along the field only, so no nucleus mixes the two states by it: the whole second order is
+    the ion's own quadratic term (Y_xxz B_x B_x S_z, or B X B). One 2H (I = 1) and two near protons
+    against the exact echo of the ion and the nuclei together: without that term off by up to 0.29."""
+    Y = np.zeros((3, 3, 3))
+    Y[0, 0, 2] = 50.0
+    term = {"spin": dict(quadratic_spin=Y), "plain": dict(quadratic=np.diag([50.0, 20.0, 0.0]))}
+    ion = SpinSystem.from_tensors(g=np.diag([0.0, 0, 2]), **term[quadratic])
+    B, times = np.array([0.0, 0, 0.1]), np.linspace(0, 4e-3, 81)
+    for name, where in (("2H", [(2.5, 0, 1)]), ("1H", [(2.0, 0, 0), (0, 2.2, 1)])):
+        nuclei = [HostNucleus(isotope(name), np.array(r, float)) for r in where]
+        out = nuclear_echo(ion, 0, 1, B, nuclei, times, order=2, r_pair=100.0, occupations=1)
+        assert out.curve == pytest.approx(dressed_echo(ion, (0, 1), B, nuclei, times), abs=1e-7)
+
+
+def test_the_second_order_of_a_rare_earth_holds_the_levels_folded_into_it():
+    """Er3+ as hyperfine_levels gives it by second order keeps the other crystal-field levels in H2.
+    Two protons 4 angstrom away, against the exact echo of that same ion: off by 0.054 without H2 in
+    the second order of the coupling, by 0.0042 with it. The bound follows what was found: it guards
+    against change and does not show accuracy."""
+    field = convert({"A20": 231.0, "A40": -90.0, "A44": 852.0, "A60": -0.6, "A64": 396.0,
+                     "A6-4": 75.0}, "ar", "starkfield")               # Er3+:CaWO4, Bernal
+    scheme = Hamiltonian(Ion("Er3+")).solve({**free_ion("Er3+"), **field})
+    B, times = in_plane(0.067, 47), np.linspace(0, 4e-3, 81)
+    ion = hyperfine_levels(scheme, "166Er", levels=(0,), B=B, method="second-order").system
+    nuclei = [HostNucleus(isotope("1H"), np.array(r, float)) for r in ((4.0, 0, 0), (0, 4.2, 1))]
+    out = nuclear_echo(ion, 0, 1, B, nuclei, times, order=2, r_pair=100.0, occupations=1)
+    assert np.abs(out.curve - dressed_echo(ion, (0, 1), B, nuclei, times)).max() < 0.01
+
+
+def full_echo(ion, states, B, nuclei, times, pulses=1) -> np.ndarray:
     """The echo with the ion free to flip: ideal pulses on its states a and b, and exact evolution
     of ion and nuclei together."""
     system = with_nuclei(ion, nuclei)
@@ -210,8 +268,11 @@ def full_echo(ion, states, B, nuclei, times) -> np.ndarray:
     pulse = np.eye(system.dim) - a @ a.conj().T - b @ b.conj().T + a @ b.conj().T + b @ a.conj().T
     out = []
     for t in times:
-        U = (vectors * np.exp(-2j * pi * 1e9 * energies * t / 2)) @ vectors.conj().T
-        end = U @ pulse @ U @ (a + b)
+        U, U2 = ((vectors * np.exp(-2j * pi * 1e9 * energies * t / k)) @ vectors.conj().T
+                 for k in (2 * pulses, pulses))
+        end = U @ (a + b)
+        for k in range(pulses):
+            end = (U2 if k < pulses - 1 else U) @ (pulse @ end)
         out.append(np.vdot(b.conj().T @ end, a.conj().T @ end).real / m)
     return np.array(out)
 
@@ -571,6 +632,29 @@ def test_t2_is_not_given(shape, words):
     assert t2.seconds is None and words in str(t2) and "upper limit" in str(t2)
 
 
+def test_a_misfit_under_many_pulses_also_names_too_few_occupations():
+    times = np.linspace(0, 1.0, 101)
+    floor = 0.2 + 0.8 * np.exp(-(times / 0.2) ** 2)
+    assert "occupations" not in str(made(times, floor, occupations=8).t2())
+    t2 = made(times, floor, occupations=8, pulses=4).t2()
+    assert t2.seconds is None and "or too few occupations (8): give more" in str(t2)
+
+
+@pytest.mark.parametrize("pulses", [1, 2])
+def test_longer_times_are_not_advised_where_they_cannot_count(pulses):
+    times = np.linspace(0, 1.0, 101)
+    envelope = np.exp(-(times / 2.0) ** 2)                          # above 1/e throughout
+    words = str(made(times, envelope, pulses=pulses).t2())
+    assert "stays above 1/e (lowest 0.78): give longer times" in words      # nothing has failed
+    over = str(made(times, envelope, pulses=pulses, impossible=np.arange(101) == 90).t2())
+    assert "give longer times" not in over and "longer times cannot help" in over
+    assert ("fewer pulses" in over) == (pulses > 1) and "another order, r_pair or bath" in over
+    spiked = envelope.copy()
+    spiked[[12, 31]] += 0.6                             # two times that the small divisors decide
+    some = str(made(times, spiked, envelope_without=envelope, pulses=pulses).t2())
+    assert "cannot help" not in some and "longer times count only where the expansion holds" in some
+
+
 def test_t2_is_not_given_when_the_clusters_near_zero_decide():
     times = np.linspace(0, 1.0, 101)
     envelope = np.exp(-(times / 0.3) ** 2)
@@ -643,6 +727,11 @@ def test_a_curve_above_one_is_told_and_nothing_after_it_is_used(caplog):
     assert not out.usable[out.times >= out.times[out.impossible].min()].any()
     assert "|L| above 1" in caplog.text and "1 of 1 occupations" in caplog.text
     assert "spoils the mean" in caplog.text and "first at 2 tau" in caplog.text
+    caplog.clear()
+    with caplog.at_level(logging.WARNING, "starkfield"):
+        nuclear_echo(doublet(2 * np.eye(3)), 0, 1, (0, 0, 0.1), cubic("19F", 2.73, 8.0),
+                     np.linspace(0, 1e-4, 101), r_pair=6.0, occupations=1, pulses=2)
+    assert "first at total free evolution = " in caplog.text
     assert str(out.t2()).startswith("no T2 upper limit: the expansion fails")
 
 
@@ -802,3 +891,42 @@ def test_t2_of_a_small_bath_that_revives_is_refused():
     assert echo.envelope[early].min() < 0.05 and echo.envelope[~early].max() > 0.9
     t2 = echo.t2()
     assert t2.seconds is None and "above 1/e" in str(t2) and "use a larger one" in str(t2)
+
+
+def test_t2_of_cpmg_names_the_sequence_and_the_time():
+    t = np.linspace(0, 3, 31)
+    hahn, four = (made(t, np.exp(-t**2), pulses=n).t2() for n in (1, 4))
+    assert "t = 2 tau, fitted to the envelope" in str(hahn) and "CPMG" not in str(hahn)
+    assert "CPMG with 4 pi pulses" in str(four) and "t = total free evolution" in str(four)
+    assert four.seconds == hahn.seconds and four.pulses == 4
+    nothing = str(made(t, np.ones(31), pulses=4).t2())
+    assert nothing.startswith("no T2 upper limit for CPMG with 4 pi pulses: ")
+    assert "CPMG with 4 pi pulses" in repr(made(t, np.exp(-t**2), pulses=4))
+
+
+@pytest.mark.parametrize("pulses", [0, 1.5])
+def test_pulses_is_a_whole_number(pulses):
+    with pytest.raises(ValueError, match="pulses are whole numbers"):
+        nuclear_echo(doublet(G_ER), 0, 1, (0, 0, 0.1), scattered(["19F"]), [1e-5], order=1,
+                     pulses=pulses)
+
+
+@pytest.mark.slow
+def test_cpmg_of_an_nv_centre_against_zhao_ho_liu():
+    """N. Zhao, S.-W. Ho and R.-B. Liu, Phys. Rev. B 85, 115303 (2012), arXiv:1108.2343, inset of
+    Fig. 15(a), read from the figure (+- 0.1 ms): NV centre, natural 13C, 0.3 T along its axis, the
+    time of 1/e against the number N of pi pulses; one bath configuration there, 20 here. Obtained
+    1.10, 1.57, 2.64, 3.75, 4.34, 5.28 ms: within 12 %, and about N^0.68 (the paper: linear,
+    0.45 + 0.55 N ms)."""
+    every = diamond_like(3.56679, "13C", 40.0)
+    for pulses, paper in ((1, 1.0e-3), (2, 1.5e-3), (4, 2.65e-3), (6, 3.7e-3), (8, 4.85e-3),
+                          (10, 5.95e-3)):
+        times = np.linspace(0, 1.6 * paper, 41)
+        out = nuclear_echo(nv(), 1, 2, (0, 0, 0.3), every, times, r_pair=8.0, occupations=20,
+                           pulses=pulses)
+        t, y = out.times[out.usable], out.envelope[out.usable]
+        k = int(np.argmax(y < 1 / np.e))
+        seconds = float(np.interp(1 / np.e, [y[k], y[k - 1]], [t[k], t[k - 1]]))
+        print(f"N = {pulses}: 1/e at {1e3 * seconds:.3g} ms, paper {1e3 * paper:.3g}; {out.t2()}")
+        # this bound follows what was found: it guards against change, not accuracy
+        assert seconds == pytest.approx(paper, rel=0.12)

@@ -19,7 +19,7 @@ from scipy.linalg import eigh
 
 from starkfield import Hamiltonian, Ion, LevelFit, PointGroup
 from starkfield.angular import wigner3j
-from starkfield.constants import G_S, H_SI, K_B, MU_B, MU_B_SI
+from starkfield.constants import G_S, H_SI, K_B, K_B_SI, MU_0, MU_B, MU_B_SI
 from starkfield.fit import infield
 from starkfield.magnetism import zeeman_operators
 
@@ -1519,3 +1519,103 @@ def test_surroundings_page_quadrupole_call(tmp_path):
         np.testing.assert_allclose(n.Q, np.diag([0, 0, 171e-6]), atol=1e-12)
     assert "estimate" in str(T2Limit(1e-3, 2.0, bare=1, drawn=2))
     assert "not a limit" in str(T2Limit(1e-3, 2.0, bare=1, drawn=2))
+
+
+# ---- docs/tutorial_rates.md and examples/20_rates.py
+def test_rates_page_quotes_the_script():
+    from test_docs import page
+    check_quotes(page("tutorial_rates"), "20_rates")
+
+
+def test_rates():
+    """Against the tanh law of the direct process, the closed forms of an isotropic moment for both
+    kinds of diffusion, and the published numbers."""
+    r = shown("20_rates")[0]
+    x = H_SI * 7.881e9 / (2 * K_B_SI)                           # h nu / 2 k, K
+    cold = r["t1"][0.01]
+    for T, (time, low, high, share, most, law, factor) in r["t1"].items():
+        assert low < time < high and time < most                # rotation alone is a floor
+        g = np.exp(np.hypot(np.log(10), np.log(2)))             # coupling squared and sound
+        assert g * (1 - 1e-9) <= factor < 1.05 * g              # a little more with Raman
+        assert sum(share) == pytest.approx(100, abs=0.5)
+        if T <= 0.5:                                            # direct process: tanh
+            assert share[0] == pytest.approx(100, abs=0.01)
+            assert time == pytest.approx(cold[0] * np.tanh(x / T), rel=1e-3)
+            assert law == pytest.approx(4.8 * np.tanh(x / T))
+            assert low < law < high
+    assert 3 < r["faster"] < 4 and r["t1"][4.0][3][1] > 80
+    assert r["energy factor"] == pytest.approx(np.exp((r["levels"][0] - 20.3) / (0.69503 * 2)),
+                                               rel=1e-3)
+
+    value, error = r["direct"]
+    assert abs(value - 1 / 4.8) < 3 * error
+    assert set(r["limits"]) == {"T^9", "orbach 20.3 cm^-1"}
+    for _, low, high, calculated in list(r["band"].values())[1:]:
+        assert low < calculated < high and high > 1e9           # the data cannot tell
+
+    # g = 8.38 in the plane: 1/T2 = pi mu0 (g mu_B)^2 n p / (9 sqrt 3 hbar), width = that/pi at p = 1
+    per_ion = np.pi * MU_0 * (8.38 * MU_B_SI) ** 2 / (9 * np.sqrt(3) * H_SI / (2 * np.pi)) * 1e6
+    for (angle, ms, theirs, factor), p in zip(r["instantaneous"],
+                                              (0.25 / 10, 0.58 / 11, 0.58 / 1.8)):
+        assert 1e3 / ms == pytest.approx(per_ion * 0.7e13 * p, rel=1e-3) and factor == 1
+        assert ms == pytest.approx(theirs, rel=0.03)
+    for (density, T), width in r["width"].items():
+        assert width == pytest.approx(per_ion * density / np.pi / np.cosh(x / T) ** 2, rel=1e-3)
+    ppm = 1e-6 * 4 / (5.2429**2 * 11.3737 * 1e-24)
+    assert r["ppm instantaneous"] == pytest.approx(1e3 / (per_ion * ppm * 0.58 / 11), rel=1e-3)
+    # one slow rate R, no flip-flops: exp(-pi width tau S) = 1/e at 2 tau = T_M, with x = R tau and
+    # S = x - 2 x^2/3 + ... for a neighbour that flips up and down
+    for T in (0.1, 0.5):
+        rate = 1 / (4.8 * np.tanh(x / T))
+        first = tau = 1 / np.sqrt(np.pi * r["width"][0.7e13, T] * rate)
+        for _ in range(30):
+            tau = first / np.sqrt(1 - 2 * rate * tau / 3)
+        assert r["memory"][0.7e13, T, False][0] == pytest.approx(2 * tau, rel=1e-2)
+    assert r["memory"][0.7e13, 0.01, False][0] > 1e20       # polarised neighbours do nothing
+    assert r["memory"][ppm, 0.1, True][0] < r["memory"][ppm, 0.1, False][0] / 10
+
+    # 167Er: the electron flip follows nu^-5 from the even isotope; the nuclear pair is far slower
+    (nu, flip, *_, weight), (_, spin, *_, part) = r["nuclear"][15], r["nuclear"][1]
+    assert flip == pytest.approx(cold[0] * (7.881 / nu) ** 5, rel=0.15) and weight > 0.95
+    assert spin > 1e4 * flip and part < 0.5
+
+    hahn, two, four = (r["pulses"][n] for n in (1, 2, 4))
+    assert hahn.seconds == pytest.approx(27.2e-3, rel=0.1) and hahn.seconds > 23.2e-3
+    assert two.seconds is None and four.seconds is None and "the expansion fails" in two.why
+
+
+def test_rates_page_advice_follows_from_the_script():
+    """The numbers in the prose: name -> text that the page must have, from the script or cited."""
+    from test_docs import BLOCK, page
+    r = shown("20_rates")[0]
+    text = page("tutorial_rates")
+    prose = " ".join(re.sub(r"```.*?```", "", BLOCK.sub("", text), flags=re.S).split())
+    hahn = 1e3 * r["pulses"][1].seconds
+    ppm = 1e-6 * 4 / (5.2429**2 * 11.3737 * 1e-24)
+    said = {
+        "at 2 K": f"has {float(format(r['band'][2.0][3], '.2g')):.0f} 1/s",
+        "calculated T1": f"says {r['t1'][0.01][0]:.1f} s", "faster": f"{r['faster']:.1f} times",
+        "Z2": f"lies at {r['levels'][0]:.1f} cm^-1", "energy": f"factor {r['energy factor']:.1f}",
+        "nuclei": f"alone allow {hahn:.1f} ms",
+        # cited
+        "measured T1": "T1 = 4.8 s", "measured T2": "T2 = 23.2 ms", "law": "up to 0.52 K",
+        "angles": "from about 4 to 15 s", "erbium": "0.7e13 cm^-3", "fitted": "fits 33 ms",
+        "their formula": "formula says 31", "nuclei there": "calculates 27.2",
+        "at 47 deg": "T2 = {:.0f} and {:.0f} ms".format(*(x[1] for x in r["instantaneous"][:2])),
+        "at 32 deg": f"{r['instantaneous'][2][1]:.1f} comes out",
+        "erbium at 0.5 K": "gives {:.0f} ms to {:.1f} s at 0.5 K".format(
+            1e3 * r["memory"][0.7e13, 0.5, True][1], r["memory"][0.7e13, 0.5, True][2]),
+        "a quarter at most": "by a quarter at most" if (
+            1 / (1 + 0.0232 / r["memory"][0.7e13, 0.5, True][1]) > 0.74) else "?",
+        "1 ppm": "T_M is {:.0f} ms".format(1e3 * r["memory"][ppm, 0.1, False][0]),
+        "its range": "({:g} to {:g}) without flip-flops".format(
+            *(float(format(1e3 * v, ".2g")) for v in r["memory"][ppm, 0.1, False][1:])),
+        "with flips": "and {:.2g} ms ({:.2g} to {:.2g}) with them".format(
+            *(1e3 * v for v in r["memory"][ppm, 0.1, True])),
+        "10 mK": f"as {r['memory'][0.7e13, 0.01, False][0]:.0e} s",
+        "a quarter": "holds a quarter of the recovery",
+    }
+    missing = {name: words for name, words in said.items() if words not in prose}
+    assert not missing, missing
+    manual = (Path(__file__).parents[1] / "docs" / "manual.tex").read_text(encoding="utf-8")
+    assert "the envelope gives 27.6 and" in manual
