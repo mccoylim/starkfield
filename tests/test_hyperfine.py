@@ -880,7 +880,8 @@ def test_zefoz_partner():
 # ---------------------------------------------------------------- the missing lattice part
 
 def er_cawo4():
-    """Er3+:CaWO4 with the published crystal field of Gualtieri and de Lhery (examples/05)."""
+    """Set D of Gualtieri and de Lhery for Er3+:CaWO4 (examples/05), a numerical test case: its
+    level 0 is not the observed ground doublet, which is 11.5 cm^-1 higher."""
     path = Path(__file__).parents[1] / "examples" / "literature" / "er_cawo4_gualtieri1971.json"
     field = json.loads(path.read_text(encoding="utf-8"))["parameters"]["values"]
     return Hamiltonian(Ion("Er3+"), "S4").solve({**free_ion("Er3+"), **field})
@@ -888,7 +889,8 @@ def er_cawo4():
 
 def test_quadrupole_without_lattice_part_is_reported(caplog):
     """167Er3+ in CaWO4: Q_zz = -3.36 MHz measured (arXiv:2601.16362, p. 4). The default has the
-    wrong sign and is several times too large, so it must not pass without a word."""
+    wrong sign and is several times too large, so it must not pass without a word. Set D stands for
+    a calculated field here; the listing of the manual shows the same for the observed doublet."""
     scheme = er_cawo4()
     with caplog.at_level(logging.WARNING, "starkfield"):
         tensors = spin_hamiltonian(scheme, 0, "167Er")

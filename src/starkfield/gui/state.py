@@ -37,6 +37,7 @@ from .._citation import MARK, MARKED
 from ..cif import CIFError, read_cif
 from .._steps import file_hash
 from ..field import convert, unit_factor
+from .._curves import SEVERAL
 from ..fit.data import _WARNED
 from ..fit.result import _ZERO, chi2_text
 from ..fit.datasets import kinds
@@ -349,6 +350,8 @@ OPTION_HELP = {
     "geometry": ("Geometry of the spectrometer", "direct or indirect; empty: from the file"),
     "ki_over_kf": ("Intensities already times ki/kf", "yes or no; needed if the file does not "
                    "say"),
+    "curve": ("Curve of a series", "The value of the second axis to take; together: the rows "
+              "are repeats of one measurement"),
     "ignore": ("Leave out column", "A column of the file that the recipe does not use"),
     "zeros": ("Points 0 +- 0 are", "counted: measured, nothing counted; missing: not measured; "
               "detectors: whole detectors of zeros are missing, the rest counted"),
@@ -430,7 +433,7 @@ def asked_in(message: str) -> list[str]:
 
 def ignore_named(message: str) -> str:
     """The column that a refusal offers to leave out, or ""."""
-    found = re.search(r"\(ignore=(.+)\)\s*$", message)
+    found = re.search(r"\(ignore=((?:[^()]|\([^()]*\))+)\)", message)
     return found[1] if found else ""
 
 
@@ -1973,8 +1976,9 @@ class Session:
             out["result"] = ("todo", "no fit yet")
         elif self.stale:
             out["result"] = ("warn", "out of date: run again")
-        elif (kind := claim(self.result)[0]) in ("failed", "open", "several"):
-            out["result"] = ("warn", {"failed": no_fit(self.result), "open": "not all parameters "
+        elif (kind := claim(self.result)[0]) in ("failed", "unfinished", "open", "several"):
+            out["result"] = ("warn", {"failed": no_fit(self.result),
+                                     "unfinished": no_fit(self.result), "open": "not all parameters "
                              "are determined", "several": "several solutions fit the data"}[kind])
         elif self.result.misfit:
             out["result"] = ("warn", "the model misses data: errors enlarged")
@@ -2324,7 +2328,7 @@ def _is_report_folder(found: list[Path]) -> bool:
 #: state of a result: (word, name of its icon)
 STATES = {"failed": ("no acceptable fit", "error"), "open": ("not determined", "todo"),
           "several": ("several solutions", "fork"), "local": ("one start only", "point"),
-          "single": ("one solution", "ok")}
+          "single": ("one solution", "ok"), "unfinished": ("not finished", "warn")}
 
 
 #: solutions listed until the rest is asked for
@@ -2345,8 +2349,8 @@ _NOT_BEST = re.compile(r"This is not the best solution of the fit, whose chi2 is
 
 
 def claim(result) -> tuple[str, str]:
-    """(state, sentence) of a result: "failed", "open", "several", "local" or "single" (or one that
-    a later fit adds). The fit states both itself; for a solution that is not the one shown first,
+    """(state, sentence) of a result: "failed", "unfinished", "open", "several", "local" or
+    "single" (or one that a later fit adds). The fit states both itself; for a solution that is not the one shown first,
     "worse by nothing" is put in words and the next sentence gets its capital."""
     text = result.state_text or ""
     if found := _NOT_BEST.match(text):
@@ -2358,8 +2362,10 @@ def claim(result) -> tuple[str, str]:
 
 
 def no_fit(result) -> str:
-    """Why a "failed" result has no error bars: the clock alone can have stopped it, and then
-    nothing is known about the model."""
+    """Why a "failed" or "unfinished" result has no error bars: the clock alone can have
+    stopped it, and then nothing is known about the model."""
+    if getattr(result, "state", "") == "unfinished":
+        return "not finished: no time was left for the error bars"
     return ("not finished: stopped by the time limit" if getattr(result, "stopped", False)
             else STATES["failed"][0])
 
@@ -2385,16 +2391,19 @@ def messages(result) -> tuple[list[str], list[str]]:
 
 
 def set_messages(data) -> tuple[list[str], list[str]]:
-    """(warnings, notes) of a data set, sorted as a fit sorts them."""
+    """(warnings, notes) of a data set, sorted as a fit sorts them; "several curves?" names the
+    entry that answers it."""
     warnings, notes = [], []
     for text in data.notes:
-        (warnings if text.removeprefix(f"{data.name}: ").startswith(_WARNED) else notes).append(text)
+        about = text.removeprefix(f"{data.name}: ")
+        (warnings if about.startswith(_WARNED) else notes).append(
+            in_window(text) if about.startswith(SEVERAL) else text)
     return warnings, notes
 
 
 def misfit_note(result) -> str:
     """Which sets made the error bars larger, and by what; "" where none did."""
-    if not result.misfit or result.state == "failed":
+    if not result.misfit or result.state in ("failed", "unfinished"):
         return ""
     sets = []
     for name, factor in result.misfit.items():
@@ -2690,6 +2699,9 @@ def chi2_notes(result) -> list[str]:
     if getattr(result, "stopped", False):
         return ["The time limit ended the fit before a minimum was reached: \u03c7\u00b2 says "
                 "nothing about the model yet."]
+    if getattr(result, "state", "") == "unfinished":
+        return ["The time limit left no time to judge \u03c7\u00b2: nothing is said about the "
+                "model yet."]
     if result.dof <= 0:
         return ["The fit has as many parameters as data, or more: nothing tests it."]
     out = []
@@ -2750,7 +2762,7 @@ def parameter_results(result) -> list[dict]:
     alone where a misfit enlarged it, else None)} of the free parameters of a result."""
     errors = result.errors
     weak = set(result.weak or ())
-    failed = result.state == "failed"
+    failed = result.state in ("failed", "unfinished")
     unscaled = result.unscaled_errors if result.misfit else {}
     out = []
     for name, value in result.values.items():

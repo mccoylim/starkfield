@@ -348,7 +348,8 @@ def _data(args) -> str:
         return _json({"file": path.name, "format": tables[0].format, "recipes": marked,
                       "tables": [{"label": t.label, "rows": len(t), "units": t.units,
                                   "columns": list(t.columns), "text": list(t.text),
-                                  "meta": {k: str(v) for k, v in t.meta.items()},
+                                  "meta": {k: str(v) for k, v in t.meta.items()
+                                           if not k.startswith("_")},
                                   "notes": t.notes} for t in tables]})
     lines = [f"{path.name}: format {tables[0].format}, {len(tables)} table(s)"]
     shared = [n for n in tables[0].notes                  # said once, after the tables

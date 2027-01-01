@@ -2,12 +2,15 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """What a :class:`~starkfield.fit.data.DataResult` claims about its parameters, decided in one place.
 
-A result is in one of five states, tried in this order:
+A result is in one of six states, tried in this order (except "unfinished", which the fit sets
+where its clock left no time for the errors of a minimum):
 
 "failed"  no acceptable fit: the point is not a minimum of chi2, or the model does not describe a
           data set: the set misses its noise, and the crystal field removes less than ``REMOVED``
           of what a fit of the set without it leaves above the noise. No error bars. A fit that only
           the time limit stopped before a minimum says that and judges nothing about the model.
+"unfinished" a minimum was reached, but the time limit left no time to test it and to work out
+          the error bars: no error bars, and nothing said about the model.
 "open"    the data leave a parameter or a combination of parameters open.
 "several" another solution is close to the best: the errors hold only around the one shown.
 "local"   one solution, and nobody looked for others to the end: one start, a method that keeps one
@@ -60,6 +63,7 @@ import numpy as np
 
 from .result import _number, chi2_text
 
+NO_ERRORS = ("failed", "unfinished")        # states without an error bar anywhere
 WITHIN = 4.0                # chi2 above the best within which another solution counts
 REMOVED = 0.5               # a set that misses is not described if the crystal field removes less
 Z = 2.0                     # Vuong z of a solution below which it counts, if a set is missed

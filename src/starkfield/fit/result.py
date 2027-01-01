@@ -237,7 +237,9 @@ class FitResult:
         if self.refined > 1 and self.minima:
             text += (f", reached from {self.minima[0].found} of {self.refined} starts, "
                      f"{len(self.minima)} distinct minima")
-        if not self.optimality.is_minimum():
+        if math.isnan(self.optimality.gradient):
+            text += ". The test for a minimum was not made"
+        elif not self.optimality.is_minimum():
             text += (". The conditions for a minimum are not fulfilled (gradient "
                      f"{self.optimality.gradient:.2g}, curvature {self.optimality.curvature:.2g})")
         return text + "."
@@ -267,6 +269,8 @@ class FitResult:
                 "about others.")
 
     def _parameters(self) -> str:
+        if math.isnan(self.optimality.gradient):            # a time limit: nothing was looked at
+            return "not examined, no error bars."
         if self.dof >= 0 and not self.identifiability.undetermined:
             held = self.optimality.active
             text = f"{', '.join(held)}: at a bound, no error bar. " if held else ""
@@ -596,19 +600,25 @@ def optimality(problem: Problem, x: np.ndarray, match, r: np.ndarray, jacobian: 
                        float(np.linalg.eigvalsh(hessian)[0]), names, decrease), active)
 
 
-def analyse(problem: Problem, found: Search) -> FitResult:
-    """Statistics of the best solution of a search."""
+def analyse(problem: Problem, found: Search, quick: bool = False) -> FitResult:
+    """Statistics of the best solution of a search. quick: nothing that takes further evaluations
+    of the model, so no test for a minimum, no errors and nothing on what the data determine."""
     best: Local = found.best
     x, match = best.x, best.match
     r = problem.residual(x, match)
-    raw = problem.jacobian(x, match)
-    jacobian = first_order(problem, x, match, r, raw)
     chi2 = float(r @ r)
     dof = len(r) - len(x) - problem.n_offsets
-    local, active = optimality(problem, x, match, r, jacobian)
-    ident = identify(problem, x, match, jacobian, active)
-    ident.nonlinear = _nonlinear(problem, raw, jacobian)
-    covariance = covariance_matrix(jacobian, dof, active)
+    if quick:
+        local = Optimality(math.nan, math.nan, [])
+        ident = Identifiability(np.zeros(0), [])
+        covariance = np.full((len(x), len(x)), np.nan)
+    else:
+        raw = problem.jacobian(x, match)
+        jacobian = first_order(problem, x, match, r, raw)
+        local, active = optimality(problem, x, match, r, jacobian)
+        ident = identify(problem, x, match, jacobian, active)
+        ident.nonlinear = _nonlinear(problem, raw, jacobian)
+        covariance = covariance_matrix(jacobian, dof, active)
     rms, sigma = problem.spread(r, dof)
     minima = [Minimum(problem.all_params(s.x), s.chi2, n) for s, n in found.minima]
     warnings = _warnings(best, chi2, dof, local, ident, covariance, minima, problem)
@@ -618,7 +628,7 @@ def analyse(problem: Problem, found: Search) -> FitResult:
     return FitResult(problem, match, found.method, x, problem.all_params(x), covariance, chi2,
                      len(r) - problem.idle, problem.n_offsets - problem.idle, float(rms),
                      float(sigma), local, ident, minima, found.refined,
-                     problem.equivalents(x), problem.sets(r), warnings)
+                     [] if quick else problem.equivalents(x), problem.sets(r), warnings)
 
 
 def _nonlinear(problem: Problem, raw: np.ndarray, jacobian: np.ndarray) -> list[str]:

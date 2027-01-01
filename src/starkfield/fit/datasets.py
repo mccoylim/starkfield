@@ -30,6 +30,7 @@ entry point names a module that registers kinds when imported.
 from __future__ import annotations
 
 import copy
+import hashlib
 import logging
 import math
 import re
@@ -72,6 +73,7 @@ _MOLAR = N_A * MU_B_SI * MU_0 * 1e6 / (4 * np.pi)
 _EMU_PER_MOL = N_A * MU_B_SI * 1e3          # emu/mol of one mu_B per ion (1 A m^2 = 1000 emu)
 _CHI = {"emu/mol": 1.0, "cm^3/mol": 1.0, "m^3/mol": 1e6 / (4 * np.pi)}
 _HEAT = {"J/(mol K)": 1.0, "J/(K mol)": 1.0, "mJ/(mol K)": 1e-3, "mJ/(K mol)": 1e-3}
+_KEPT = 32                      # evaluations of an EPR spectrum whose lines are kept
 _AXES = {"x": (1.0, 0.0, 0.0), "y": (0.0, 1.0, 0.0), "z": (0.0, 0.0, 1.0)}
 _ELASTIC = 1e-4                             # meV: transfers below this are elastic
 _ONE_LINE = 1e-6                            # cm^-1: calculated lines closer than this are one
@@ -1908,6 +1910,8 @@ class EPRSpectrum(DataSet):
         self.b1, self.points, self._background = b1, int(points), background
         self.width_unit = width_unit
         self.width = None if width is None else float(width)
+        self._found: dict = {}                       # the lines of recent evaluations
+        self._sloped: tuple = (None, None, None)     # (lines, changes, slopes) of the last ones
         step, span = float(np.median(np.diff(np.unique(B)))), float(np.ptp(B))
         if width is None:
             # in mT, or in GHz with the slope of a free electron as the scale. In GHz the width
@@ -1964,9 +1968,47 @@ class EPRSpectrum(DataSet):
             system.symmetry = _symmetry(low)
         keywords = {"width_mT" if self.width_unit == "mT" else "width_GHz": width}
         direction = (0.0, 0.0, 1.0) if self.direction is None else self.direction
-        return _Sweep(system, self.frequency, self.axis, direction, T=self.T,
-                      shape=self.shape_name, eta=self.eta, derivative=self.derivative, b1=self.b1,
-                      powder=self.points if self.direction is None else None, **keywords)
+        keywords |= {"T": self.T, "shape": self.shape_name, "eta": self.eta,
+                     "derivative": self.derivative, "b1": self.b1,
+                     "powder": self.points if self.direction is None else None}
+        # the search for the lines of a powder takes seconds, and a fit and its errors come back
+        # to the same point again and again: the lines of exactly these matrices and arguments
+        given = [system.H0, *system.H1, system.H2, self.axis, direction,
+                 np.asarray(self.b1) if not isinstance(self.b1, str) else None]
+        digest = hashlib.sha256(repr((self.frequency, sorted(keywords.items(), key=str))).encode())
+        for array in given:
+            if array is not None:
+                array = array.toarray() if hasattr(array, "toarray") else np.asarray(array)
+                digest.update(repr(array.shape).encode() + array.tobytes())
+        key = digest.digest()
+        sweep = self._found.pop(key, None)
+        if sweep is None:
+            sweep = _Sweep(system, self.frequency, self.axis, direction, **keywords)
+        self._found[key] = sweep                                  # the newest last
+        while len(self._found) > _KEPT:
+            del self._found[next(iter(self._found))]
+        return sweep
+
+    def __getstate__(self):
+        # what is kept of recent evaluations is large and can be calculated again: it does not go
+        # with a copy, into a result that is saved or to another process
+        return dict(self.__dict__, _found={}, _sloped=(None, None, None))
+
+    def _spectrum(self, sweep: _Sweep, width: float) -> np.ndarray:
+        """``sweep.spectrum(width)``, kept with the lines: it takes seconds for many points."""
+        kept = sweep.__dict__.setdefault("kept", {})
+        if width not in kept:
+            kept[width] = sweep.spectrum(width)
+        return kept[width].copy()
+
+    def _slopes(self, sweep: _Sweep, changes: list, steps: list) -> np.ndarray:
+        """``sweep.slopes``, kept for the last lines: a fit asks again at the same point."""
+        digest = hashlib.sha256(repr(steps).encode())
+        for array in (a for change in changes for a in change if a is not None):
+            digest.update(repr(array.shape).encode() + array.tobytes())
+        if self._sloped[0] is not sweep or self._sloped[1] != digest.digest():
+            self._sloped = sweep, digest.digest(), sweep.slopes(changes, steps)
+        return self._sloped[2]
 
     def _calculated(self, model, values) -> tuple[_Sweep, np.ndarray]:
         """(the lines, the spectrum), with the notes about them."""
@@ -1974,7 +2016,7 @@ class EPRSpectrum(DataSet):
         if self.direction is None:
             self._check_powder(_spin_system(model.low(3000.0)), width)
         sweep = self._sweep(model, width)
-        value = sweep.spectrum()
+        value = self._spectrum(sweep, sweep.width)
         self._say("level: no resonance", None if np.any(value) else
                   " of these parameters lies within the fields of the spectrum.")
         return sweep, value
@@ -1994,12 +2036,12 @@ class EPRSpectrum(DataSet):
             out = np.zeros((len(y), len(model.names)))
             if len(model.names) and c[0]:
                 steps = [1e-5 * max(abs(model.params.get(p, 0.0)), 1.0) for p in model.names]
-                out = c[0] * sweep.slopes(_changes(model.low(3000.0)), steps)
+                out = c[0] * self._slopes(sweep, _changes(model.low(3000.0)), steps)
             own = {}
             if name in self.parameters:
                 h = 1e-5 * sweep.width
-                own[name] = c[0] * (sweep.spectrum(sweep.width + h)
-                                    - sweep.spectrum(sweep.width - h)) / (2 * h)
+                own[name] = c[0] * (self._spectrum(sweep, sweep.width + h)
+                                    - self._spectrum(sweep, sweep.width - h)) / (2 * h)
             return out, own
 
         return Curve(np.zeros(len(y)), columns, ["scale", *(t for t, _, _ in extra)],

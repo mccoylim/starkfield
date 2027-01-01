@@ -419,7 +419,8 @@ def _claim(result, scrub) -> str:
     """What the result claims, before everything else: the sentence with the icon of its state."""
     kind, said = state.claim(result)
     role, icon = state.tone(result)
-    word = state.no_fit(result) if kind == "failed" else state.STATES.get(kind, ("",))[0]
+    word = (state.no_fit(result) if kind in ("failed", "unfinished")
+            else state.STATES.get(kind, ("",))[0])
     mark = "" if not icon else (
         '<svg viewBox="0 0 24 24" role="img" '
         f'aria-label="{word}" fill="none" stroke="currentColor" '
@@ -431,7 +432,8 @@ def _claim(result, scrub) -> str:
 
 def _parameters(result) -> str:
     errors, rows = result.errors, []
-    failed = state.claim(result)[0] == "failed"
+    kind = state.claim(result)[0]
+    failed = kind in ("failed", "unfinished")
     for name, value in result.values.items():
         low, high = result.bounds[name]
         shown, error = _rounded(value, errors[name])
@@ -445,7 +447,8 @@ def _parameters(result) -> str:
            "looked at in; the column \"unit\" gives the unit of every row.</p>"
            + _rows(["parameter", "value", "error", "unit", "bounds"], rows))
     if failed:
-        why = ("the time limit ended the fit before a minimum was reached"
+        why = ("the time limit left no time to work them out" if kind == "unfinished" else
+               "the time limit ended the fit before a minimum was reached"
                if getattr(result, "stopped", False) else "no acceptable fit was found")
         return f"<p>No error bars: {why}.</p>" + out
     if not (note := state.misfit_note(result)):
@@ -495,7 +498,7 @@ def _solutions(result) -> str:
 
 def _information(result) -> str:
     information = result.information
-    if not information or state.claim(result)[0] == "failed":
+    if not information or state.claim(result)[0] in ("failed", "unfinished"):
         return ""
     cases = list(next(iter(information.values())))
     header = ["parameter", "unit", "all data", *(f"without {c}" for c in cases if c != "all")]

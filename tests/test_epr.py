@@ -1,6 +1,10 @@
 """Resonance fields and spectra against closed forms, dense field scans and sum rules."""
 import logging
 import math
+import pickle
+import re
+import time
+import tracemalloc
 
 import numpy as np
 import pytest
@@ -13,12 +17,15 @@ from starkfield.constants import GHZ, MU_B, MU_N
 from starkfield.epr import (_equivalent, _powder_grid, _Sweep, field_swept_spectrum,
                             resonance_fields, rotation_pattern)
 from starkfield.field import euler_matrix
+from starkfield.fit import data as fit_data
 from starkfield.fit import datasets as ds
 from starkfield.fit._model import Model
 from starkfield.fit.data import DataFit
 from starkfield.fit.datasets import _changes, _spin_system, _symmetry
+from starkfield.gui.names import plain
 from starkfield.hyperfine import SpinSystem, _spin, hyperfine_levels, spin_hamiltonian
 from starkfield.magnetism import _half_sphere
+from starkfield.predict import predict
 
 GAMMA, GAMMA_N = MU_B / GHZ, MU_N / GHZ                        # GHz/T
 Z = (0.0, 0.0, 1.0)
@@ -1401,3 +1408,231 @@ def test_second_order_is_judged_inside_the_sweep(monkeypatch):
     seen.clear()
     field_swept_spectrum(system, 9.5, np.linspace(0.01, 0.95 * line, 50), width_GHz=0.1)
     assert seen == [pytest.approx(0.95 * line)]
+
+
+def test_the_memory_of_a_spectrum_does_not_grow_with_fields_times_lines(monkeypatch):
+    spin = SpinSystem.from_tensors(g=np.diag([2.0, 2.5, 4.0]))
+    sweep = _Sweep(spin, NU, np.linspace(0.05, 0.5, 40000), width_mT=3.0, powder=20)
+    tracemalloc.start()
+    out = sweep.spectrum()
+    peak = tracemalloc.get_traced_memory()[1]
+    tracemalloc.stop()
+    assert peak < 200e6, f"{peak / 1e6:.0f} MB"
+    monkeypatch.setattr(epr, "_PROFILE", 2**30)                     # all lines at once
+    assert out == pytest.approx(sweep.spectrum(), rel=1e-12, abs=1e-12 * np.abs(out).max())
+
+
+@pytest.mark.parametrize("limit", [2.4, 0.5])
+def test_a_time_limit_holds_where_one_evaluation_takes_long(limit, monkeypatch, caplog):
+    """An evaluation of 1.5 s: the fit ends within one of them after its limit (with a limit
+    below one evaluation it takes two, the screen and the start), says that it gives no error
+    bars, and says before the search that one evaluation is longer than the limit."""
+    spectrum = _Sweep.spectrum
+
+    def slow(self, width=None):
+        time.sleep(1.5)
+        return spectrum(self, width)
+
+    monkeypatch.setattr(_Sweep, "spectrum", slow)
+    model = site_model("S4", names=["B20"])
+    fit = DataFit(model.hamiltonian, [powder_set(4)], model.params, free=["B20"])
+    begin = time.time()
+    result = fit.fit(max_seconds=limit)
+    assert time.time() - begin < max(limit, 1.5) + 2 * 1.5 + 2
+    assert result.stopped and np.isnan(result.covariance).all()
+    assert any("error bars were not worked out" in w for w in result.warnings)
+    said = [r.getMessage() for r in caplog.records if "one evaluation" in r.getMessage()]
+    assert len(said) == (limit < 1.5)
+
+
+def slow_sweeps(monkeypatch, seconds, which=lambda call: True):
+    """Make evaluations of an EPR curve take longer."""
+    spectrum, calls = _Sweep.spectrum, []
+
+    def slow(self, width=None):
+        calls.append(None)
+        if which(len(calls)):
+            time.sleep(seconds)
+        return spectrum(self, width)
+
+    monkeypatch.setattr(_Sweep, "spectrum", slow)
+
+
+def determined_fit():
+    """A fit of B20 to a powder curve of the model itself, with a little noise."""
+    model = site_model("S4", names=["B20"])
+    blank = powder_set(4)
+    curve = blank.physics(model, {})[0]
+    sigma = 0.02 * np.abs(curve).max()
+    y = curve + np.random.default_rng(1).normal(0.0, sigma, len(curve))
+    data = ds.EPRSpectrum(blank.axis, y, NU, 5.0, sigma, width=30.0, points=4)
+    return DataFit(model.hamiltonian, [data], model.params, free=["B20"])
+
+
+def test_the_limit_advised_for_the_error_bars_is_enough(monkeypatch):
+    """A minimum without the time for its errors is not called failed, and the limit that the
+    result names gives them."""
+    monkeypatch.setattr(fit_data._DataProblem, "_errors_take", lambda problem: 100.0)
+    fit = determined_fit()
+    result = fit.fit(max_seconds=60.0)
+    assert result.state == "unfinished" and not result.stopped
+    assert np.isnan(result.covariance).all() and "a minimum was reached" in result.state_text
+    advised = float(re.search(r"max_seconds=(\d+) or more", result.state_text)[1])
+    assert any(f"max_seconds={advised:g} or more" in w for w in result.warnings
+               if "error bars were not worked out" in w)
+    assert any("no time for the errors" in n for n in predict(result, ["levels"]).notes)
+    assert plain(result.state_text).endswith(f"Give a time limit of {advised:g} s or more.")
+    result = fit.fit(max_seconds=advised)
+    assert result.state != "unfinished" and np.isfinite(result.errors["B20"])
+
+
+def test_one_stalled_evaluation_does_not_spend_the_time_for_the_errors(monkeypatch):
+    fit = determined_fit()
+    slow_sweeps(monkeypatch, 1.5, which=lambda call: call == 3)
+    result = fit.fit(max_seconds=7.0)
+    assert result.state not in ("failed", "unfinished") and np.isfinite(result.errors["B20"])
+    assert not any("error bars were not worked out" in w for w in result.warnings)
+
+
+def test_the_sweeps_that_a_spectrum_keeps_are_not_pickled():
+    model = site_model("S4", names=["B20"])
+    data = powder_set(40)
+    empty = len(pickle.dumps(data))
+    data.physics(model, {})
+    assert data._found and len(pickle.dumps(data)) < empty + 1000
+
+
+def test_jacobians_that_were_looked_up_do_not_make_the_errors_look_cheap():
+    problem = fit_data._DataProblem.__new__(fit_data._DataProblem)
+    problem._start_clock()
+    problem.names = ["B20"]
+    problem.times["residual"] += [0.9] * 5
+    problem.times["jacobian"] += [1e-4] * 19 + [0.9]
+    assert problem._errors_take() == pytest.approx(5 * 1.8)
+
+
+def ticking(monkeypatch, one, slope):
+    """A clock of its own, so that nothing waits: a residual at new values takes ``one``
+    seconds, slopes there ``slope``, and what was calculated before takes nothing."""
+    now, seen, at = [1000.0], set(), [None]
+    monkeypatch.setattr(time, "time", lambda: now[0])
+    monkeypatch.setattr(time, "perf_counter", lambda: now[0])
+
+    def keyed(name):
+        method = getattr(fit_data._DataProblem, name)
+
+        def run(problem, x, match=None):
+            at[0] = name, np.asarray(x).tobytes()
+            return method(problem, x, match)
+        monkeypatch.setattr(fit_data._DataProblem, name, run)
+
+    keyed("residual")
+    keyed("jacobian")
+    took = fit_data._DataProblem._took
+
+    def timed(problem, kind, _):
+        seconds = {"residual": one, "jacobian": slope}[kind] * (1e-4 if at[0] in seen else 1.0)
+        seen.add(at[0])
+        now[0] += seconds
+        took(problem, kind, seconds)
+
+    monkeypatch.setattr(fit_data._DataProblem, "_took", timed)
+
+    def run(fit, **kwargs):
+        """(result, seconds) of one fit, as if nothing had been calculated before."""
+        seen.clear()
+        begin = now[0]
+        return fit.fit(**kwargs), now[0] - begin
+
+    return run
+
+
+FIELD = dict(zeta=2900.0, B20=200.0, B40=-500.0, B44=700.0, B60=-50.0, B64=300.0)
+
+
+def test_a_search_shortened_for_the_errors_says_so(monkeypatch):
+    run = ticking(monkeypatch, 1.0, 1.0)
+    result, _ = run(determined_fit(), max_seconds=80.0)
+    assert any("The search was shortened to keep" in w for w in [*result.notes, *result.warnings])
+    assert np.isfinite(result.errors["B20"])
+
+
+@pytest.mark.parametrize("free", [("B20", "B40"), ("B20", "B40", "B44", "B60", "B64")])
+@pytest.mark.parametrize("one", [0.5, 5.0, 50.0])
+def test_the_advised_limit_gives_the_errors_when_followed_once(free, one, monkeypatch):
+    """Evaluations over two decades, with the time limit around what the errors need."""
+    run = ticking(monkeypatch, one, one)
+    model = Hamiltonian(Ion("Yb3+"), "S4")
+    energies = model.energies(FIELD)
+    levels = ds.Levels(np.unique(np.round(energies - energies[0], 3))[:7], sigma=1.0)
+    fit = DataFit(model, [levels], {k: v for k, v in FIELD.items() if k not in free},
+                  free=list(free))
+    need = (2 * len(free) + 3) * 2 * one + 2 * one          # errors and the last step
+    cases = [(f, 1.02) for f in (0.7, 1.5, 2.2, 3.5, 7.0)]
+    cases.append((1.5, 1.0))        # from the exact values a minimum is there at once
+    minima_followed = 0
+    for factor, off in cases:
+        how = dict(start={n: off * FIELD[n] for n in free}, n_starts=2, n_screen=8)
+        limit = factor * need
+        result, seconds = run(fit, max_seconds=limit, **how)
+        said = [*result.notes, *result.warnings]
+        errors = np.isfinite(result.covariance).all()
+        # never both shortened and skipped
+        assert errors or not any("search was shortened" in n for n in said), limit
+        if limit >= 2.2 * need:
+            assert seconds <= 1.1 * limit
+        told = re.search(r"(?:Give max_seconds=|, at least )(\d+)", " ".join(said))
+        if not told:
+            continue
+        advised = float(told[1])
+        assert advised > limit
+        minimum = result.state == "unfinished"          # else "at least": nothing is promised
+        result, seconds = run(fit, max_seconds=advised, **how)
+        assert seconds <= 1.1 * advised
+        if minimum:
+            minima_followed += 1
+            assert result.state not in ("failed", "unfinished")
+            assert np.isfinite(result.covariance).all()
+    assert minima_followed
+
+
+def test_the_model_at_new_values_is_not_timed_as_part_of_its_slopes(monkeypatch):
+    """The errors take an evaluation and the slopes at every point: counted twice, the estimate
+    after the first jacobian was far from the one before it, and time kept for the errors was
+    then too little."""
+    fit = determined_fit()
+    problem = fit.problem._copy()
+    problem._start_clock()
+    slow_sweeps(monkeypatch, 0.5)
+    problem.jacobian(np.array([400.0]))
+    assert problem.times["jacobian"][-1] < 0.5
+
+
+@pytest.mark.slow
+def test_the_advised_limit_is_enough_for_a_powder_spectrum():
+    """The case in which 60 s advised 96 s, and 96 s advised 148 s."""
+    model = Hamiltonian(Ion("Yb3+"), "S4")
+    free = ["B20", "B40", "B44", "B60", "B64"]
+    axis = np.linspace(0.05, 1.5, 400)
+    blank = ds.EPRSpectrum(axis, np.ones(400), 9.6, 8.0, 1.0, width=20.0, points=40)
+    curve = blank.physics(Model(model, FIELD, ["B20"], 1.0), {})[0]
+    sigma = 0.02 * np.abs(curve).max()
+    y = curve + np.random.default_rng(0).normal(0.0, sigma, 400)
+    data = ds.EPRSpectrum(axis, y, 9.6, 8.0, sigma, width=20.0, points=40)
+    energies = model.energies(FIELD)
+    levels = ds.Levels(np.unique(np.round(energies - energies[0], 3))[:4], sigma=3.0)
+    fit = DataFit(model, [data, levels], {"zeta": FIELD["zeta"]}, free=free)
+    limit, advised = 60.0, False
+    for _ in range(5):
+        begin = time.time()
+        result = fit.fit(max_seconds=limit, start={n: 1.02 * FIELD[n] for n in free})
+        seconds = time.time() - begin
+        if result.state == "failed" and result.stopped and not advised:
+            limit *= 2              # a slow computer: no minimum yet, and no limit named for it
+        elif result.state == "unfinished" and not advised:
+            limit = float(re.search(r"max_seconds=(\d+) or more", result.state_text)[1])
+            advised = True
+        else:
+            break
+    assert result.state not in ("failed", "unfinished") and np.isfinite(result.covariance).all()
+    assert seconds <= 1.1 * limit

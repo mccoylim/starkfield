@@ -96,7 +96,8 @@ def _map(axis, unit, values, e, signal, error, ei=None, ef=None, meta=None, labe
     columns["I"], columns["dI"] = signal.ravel(), error.ravel()
     for name, column in (extra or {}).items():
         columns[name], units[name] = np.repeat(column[0], len(e)), column[1]
-    return Table(columns, units, meta=meta or {}, label=label)
+    meta = {**(meta or {}), "_second": [axis]}                            # see _curves
+    return Table(columns, units, meta=meta, label=label)
 
 
 # ----------------------------------------------------------------------------- ISIS SPE
@@ -504,6 +505,8 @@ def _workspace(path, entry, group, name) -> Table:
     single, rest = _others(entry, ("title", "workspace_name", *(f"workspace/{k}" for k in used)))
     meta.update(single)
     notes.append(rest)
+    if n > 1:
+        meta["_second"] = [yname]                                          # see _curves
     table = Table(columns, units, meta=meta, label=_text(path, entry, "workspace_name") or name,
                   text=text, notes=[s for s in notes if s])
     masks = "Mantid writes masked detectors and masked bins as 0 0. " + listed
@@ -603,8 +606,8 @@ def read_dave_grp(path) -> list[Table]:
         raise ValueError(f"{path.name}: both axes are {xname}")
     signal, error = data[:, :, 0].ravel(), data[:, :, 1].ravel()
     columns = {yname: np.repeat(y, nx), xname: np.tile(x, ny), "I": signal, "dI": error}
-    tables = [Table(columns, {yname: yunit, xname: xunit},
-                    meta={"comments": comments} if comments else {})]
+    tables = [Table(columns, {yname: yunit, xname: xunit},                 # "_second": _curves
+                    meta=({"comments": comments} if comments else {}) | {"_second": [yname]})]
     note_unended(text, tables)
     return tables
 

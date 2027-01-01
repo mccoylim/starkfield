@@ -31,6 +31,12 @@ A list of names that holds "" may be absent from the file. Under "units", "@arg"
 column taken for arg (with "ask?:NAME": given per file if the file states no unit). A chi made by
 the step susceptibility is turned into 1/chi by the option quantity = "inverse".
 
+A kind that takes one curve (a spectrum, M(H), a temperature scan) refuses a table that clearly holds
+several, and reads one that may hold several with a warning ("several curves?" in the notes of the
+data set). The option ``curve`` takes one by its value of the second axis (``curve=45``; two axes:
+``curve=2,1000``), and ``curve=together`` reads all rows without a word, for repeats of one
+measurement.
+
 ``columns`` takes ``sigma`` for a column of standard deviations; steps that change the data change
 it too. Its unit must be that of the data. A point with a sigma of 0 or less has no usable weight
 and is left out, with a note. Without ``sigma`` it is estimated from the residuals of the fit.
@@ -58,7 +64,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import _steps
+from . import _curves, _steps
 from ._steps import TESLA, canonical, copy_table, step, steps
 from .export import replacing
 from .field import unit_factor
@@ -244,6 +250,7 @@ _MEANING = {
     "direction": "direction of the field: x, y or z",
     "upper": "for emission, the emitting multiplet, e.g. 2F5/2",
     "Q": "|Q| of the measurement in 1/angstrom",
+    "curve": "of a file with several curves, the value of the second axis to take, or together",
     "x_min": "smallest x of the range to keep", "x_max": "largest x of the range to keep",
     "angle_min": "smallest angle to keep", "angle_max": "largest angle to keep",
     "chi0": "diamagnetic susceptibility to subtract, emu/mol of magnetic ion (negative; 0 for none)",
@@ -924,8 +931,23 @@ class Recipe:
                     raise ValueError(f"{key}={shared[key]} is given, but step {i} "
                                      f"({entry['step']}) of the recipe has {key}={own}: change it "
                                      "there")
+        given = recipe.options.get("curve", "")
+        given = given if isinstance(given, list | tuple) else str(given).split(",")
+        answers = [w for v in given if (w := str(v).strip())]
+
+        def one_curve(table):
+            return _curves.one_curve(table, self.kind, recipe._columns(table, False),
+                                     recipe.options, answers,
+                                     _ignored(recipe.options.get("ignore")))
+
+        # a mean or a fit over the rows of a map hides it, so it is looked for before the first
+        # step that does one, and at the end
+        averaged = next((i for i, s in enumerate(recipe.steps, 1)
+                         if s["step"] in ("rebin", "average_repeats", "baseline")), 0)
         for i, entry in enumerate(recipe.steps, 1):
             where = f"step {i} ({entry['step']})"
+            if i == averaged and (cut := one_curve(table)) is not table:
+                yield "curve", (table := cut)
             try:
                 options = _named({k: v for k, v in entry.items() if k != "step"}, first)
             except ValueError:
@@ -961,6 +983,11 @@ class Recipe:
                     raise
                 raise ValueError(f"{error}. {said}") from None
             yield f"step {i}: {entry['step']}", table
+        if (cut := one_curve(table)) is not table:
+            yield "curve", (table := cut)
+        if answers and answers != ["together"]:
+            raise ValueError(f"curve={','.join(answers)} picks one curve of a file that holds "
+                             "several, and no further second axis is found here: leave it out")
 
     def preview(self, path: str | Path, folder: str | Path | None = None
                 ) -> list[tuple[str, Table]]:
@@ -1156,6 +1183,7 @@ class Recipe:
             elif key != "name" and "ask?:" not in str(value):      # not given: not said
                 history.append(f"{key} = {value} (stated in the recipe)")
         options.pop("ignore", None)                          # see _unused
+        options.pop("curve", None)                           # see _run
         for key in _ZEROS_OPTIONS:                           # for the steps, see _run
             options.pop(key, None)
         ki_over_kf = options.pop("ki_over_kf", None) if self.kind == "neutron-spectrum" else None

@@ -13,7 +13,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from starkfield import Hamiltonian, Ion, free_ion
+from starkfield import Hamiltonian, Ion, LevelFit, free_ion
 from starkfield.field import convert, rotate
 from starkfield.hyperfine import (
     SpinHamiltonian,
@@ -224,6 +224,8 @@ def crystal_field(name, seed, **options):
 
 
 def er_cawo4():
+    """Set D of Gualtieri and de Lhery, a numerical test case here: its level 0 is not the observed
+    ground doublet of Er3+ in CaWO4."""
     path = ROOT / "examples" / "literature" / "er_cawo4_gualtieri1971.json"
     field = json.loads(path.read_text(encoding="utf-8"))["parameters"]["values"]
     return Hamiltonian(Ion("Er3+"), "S4").solve({**free_ion("Er3+"), **field})
@@ -289,7 +291,7 @@ def test_turned_tensors_are_those_of_the_turned_field(name, seed, nucleus, ion):
 
 
 def test_tensors_of_rank_1_and_2_are_unchanged():
-    """Er3+:CaWO4 before this part (a3ce1d2), same field, MHz. The projections are orthogonal."""
+    """Set D (er_cawo4) before this part (a3ce1d2), same field, MHz; projections orthogonal."""
     h = spin_hamiltonian(er_cawo4(), 0, "167Er")
     assert 1e3 * h.A == pytest.approx(np.diag([-833.84822307, -833.84822307, 96.43016602]),
                                       abs=1e-7)
@@ -499,15 +501,29 @@ def test_second_order_terms_agree_with_full_diagonalisation():
     assert pairs(none.system().levels()).max() < 1e-6
 
 
+def er_cawo4_levels():
+    """The S4 field fitted to the 15 levels of 4I15/2 and 4I13/2 of D. E. Wortman (examples/18), no
+    g value."""
+    path = ROOT / "examples" / "literature" / "er_cawo4_wortman1971.json"
+    irrep = {"G5,6": "1E1/2+2E1/2", "G7,8": "1E3/2+2E3/2"}
+    levels = {name: [{"energy": e, "irrep": irrep[label]} for e, _, label in rows]
+              for name, rows in json.loads(path.read_text(encoding="utf-8"))["levels"].items()}
+    names = ["B20", "B40", "B44", "B60", "B64", "B64i"]
+    result = LevelFit("Er3+", levels, "S4", free=names, fixed=free_ion("Er3+"),
+                      offset="multiplet").fit(n_starts=8, seed=0)
+    return Hamiltonian(Ion("Er3+"), "S4").solve({**free_ion("Er3+"), **result.values})
+
+
 def test_sizes_that_literature_md_states():
-    """|alpha_31 + i beta_31| and |d_4| of second order (MHz) from two published fields of Er:CaWO4.
-    Both are independent of the axes of S and of x and y. The fitted values: 0.030 and 4.6e-4."""
+    """|alpha_31 + i beta_31| and |d_4| of second order (MHz) from two fields of Er:CaWO4 with the
+    observed ground doublet. Both are independent of the axes of S and of x and y. The fitted
+    values: 0.030 and 4.6e-4."""
     def sizes(scheme):
         h = spin_hamiltonian(scheme, 0, "167Er")
         return (1e3 * np.linalg.norm(h.octupole[:2, 5:]), 1e3 * np.hypot(*h.hexadecapole[7:]), h.A)
 
     q3, d4, A = sizes(er_cawo4_bernal())
     assert q3 == pytest.approx(0.027, abs=5e-4) and d4 == pytest.approx(5.0e-4, abs=5e-6)
-    other3, other4, other_A = sizes(er_cawo4())
-    assert 3 < other3 / q3 < 4 and 3 < other4 / d4 < 4
-    assert np.linalg.det(A) < 0 < np.linalg.det(other_A)          # the sign of A_par
+    other3, other4, other_A = sizes(er_cawo4_levels())
+    assert other3 == pytest.approx(0.035, abs=5e-4) and other4 == pytest.approx(6.4e-4, abs=5e-6)
+    assert np.linalg.det(A) < 0 and np.linalg.det(other_A) < 0    # the sign of A_par

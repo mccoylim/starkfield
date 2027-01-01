@@ -26,7 +26,8 @@ can come closer under its own.
 
 **What the data determine.** A result is in one state (``result.state``; :mod:`._claims`):
 "failed", no acceptable fit (no converged minimum, or the model does not describe a set), with no
-error bar anywhere; "open", parameters that the data do not determine get no error bar and the
+error bar anywhere; "unfinished", a minimum that the time limit left untested, with none either;
+"open", parameters that the data do not determine get no error bar and the
 result names the combinations (so does a parameter whose linear error is larger than half of its
 allowed range); "several", another solution is close to the best, and the errors hold only around
 the one shown; "local", one solution, but nobody looked for others to the end ("lm", "de" and other
@@ -115,7 +116,10 @@ _TRIES = 16                     # points looked at for each; the best one is ref
 _BASES = 4                      # the best solutions that restarts start from
 _HITS = 5                        # runs that must end in a solution for it to be called the only one
 _SEARCH = 0.8                    # part of max_seconds for the search; the rest refines the best
+_RECENT = 20                     # evaluations whose times are kept
 _LAST = 1.0                      # seconds that this last refinement gets at least
+_OVER = 0.1                      # the errors are begun if they seem to end this far past the limit
+_ROOM = 1.25                     # margin of the limit advised for the errors
 _WIDER = (3, 8)                 # times n_starts, n_screen: the further screen for such lines
 
 
@@ -181,7 +185,12 @@ class _DataProblem(Problem):
         return ("The fit did not converge: the search stopped before the lowest chi2 near this "
                 "point was reached.")
 
+    #: max_seconds of the fit, and whether its search runs
+    limit: float | None = None
+    searching = False
+
     def __init__(self, hamiltonian, sets, names, constant, tied, k):
+        self._start_clock()
         self.hamiltonian, self.data, self.k = hamiltonian, sets, k
         self.ham_names = names
         self.own = list(dict.fromkeys(n for s in sets for n in s.parameters))    # some are shared
@@ -436,6 +445,7 @@ class _DataProblem(Problem):
         check_time()
         if time.monotonic() > self.stop_at:
             raise TimeoutError
+        begin = time.perf_counter()
         if self.level_problems and match is None:
             match = self.match(x)
         parts, level = [], 0
@@ -449,7 +459,68 @@ class _DataProblem(Problem):
         out = np.concatenate(parts)
         if not np.all(np.isfinite(out)):
             raise ValueError(f"the calculation is not finite at {self.all_params(x)}")
+        self._took("residual", time.perf_counter() - begin)
         return out
+
+    # ------------------------------------------------------------ the time limit
+    def _start_clock(self) -> None:
+        # shared with copies; "kept": what the errors took off the search, where that ended it;
+        # "first": set while the first refinement runs in this process
+        self.times = {"residual": [], "jacobian": [], "said": [], "kept": [], "first": []}
+
+    def _took(self, kind: str, seconds: float) -> None:
+        self.times[kind].append(seconds)
+        del self.times[kind][:-_RECENT]
+        if self.limit is not None and not self.times["said"] and self.typical() > self.limit:
+            self.times["said"].append(True)
+            log.warning("one evaluation of this fit takes %.0f s, longer than max_seconds=%g: the "
+                        "fit cannot keep that limit. Take fewer points of the data or a larger "
+                        "limit", seconds, self.limit)
+
+    def typical(self, kind: str = "residual") -> float:
+        """Seconds of an evaluation: the median of the recent ones that worked something out,
+        so that a single stall does not count; 0 if there is none. A jacobian worked something
+        out if it took a twentieth of a residual: most only look their slopes up."""
+        recent = sorted(self.times[kind])
+        if not recent:
+            return 0.0
+        floor = 0.05 * (recent[round(0.9 * (len(recent) - 1))] if kind == "residual"
+                        else self.typical())
+        work = [t for t in recent if t >= floor]
+        return float(np.median(work)) if work else 0.0
+
+    def _errors_take(self) -> float:
+        """Seconds that the errors take: the test for a minimum takes the jacobian twice for
+        every parameter, each time at new values, so with an evaluation of its own."""
+        one = self.typical()
+        return (2 * len(self.names) + 3) * (one + (self.typical("jacobian") or one))
+
+    def _needed(self) -> float:
+        """Seconds that the errors and the last step before them take; 0 where that is little."""
+        cost = self._errors_take()
+        return cost + 2 * self.typical() if cost > _LEAST_CHECK else 0.0
+
+    def _reserve(self) -> float:
+        """Seconds of the limit to keep for the errors: what they need, but nothing where that is
+        more than half of it, which would leave too little to reach a minimum. Once the search
+        has ended for them, the time stays kept."""
+        if self.limit is None:
+            return 0.0
+        if self.times["kept"]:
+            return self.times["kept"][0]
+        keep = self._needed()
+        return keep if keep <= 0.5 * self.limit else 0.0
+
+    def late(self) -> bool:
+        """While the search runs, it ends after its part of what the errors leave of the limit.
+        The first refinement is not ended for them: what follows would only begin it again."""
+        if self.deadline is None or not self.searching or self.times["first"]:
+            return super().late()
+        keep, now = self._reserve(), time.time()
+        late = now >= self.deadline - _SEARCH * keep
+        if late and now < self.deadline:
+            self.times["kept"][:] = [keep]
+        return late
 
     # ------------------------------------------------------------ derivatives
     def gradient(self, x, s: DataSet) -> np.ndarray:
@@ -514,6 +585,11 @@ class _DataProblem(Problem):
             s.held = held
 
     def jacobian(self, x, match=None):
+        # the model at x is not timed as part of the slopes: _errors_take counts the two apart
+        for s in self.data:
+            if s.name not in self.level_problems:
+                self.solved(x, s)
+        begin = time.perf_counter()
         if self.level_problems and match is None:
             match = self.match(x)
         parts, level = [], 0
@@ -530,7 +606,9 @@ class _DataProblem(Problem):
                 basis = self.solved(x, s).basis
                 block = gradient - basis @ (basis.T @ gradient)
             parts.append(block)
-        return np.vstack(parts)
+        out = np.vstack(parts)
+        self._took("jacobian", time.perf_counter() - begin)
+        return out
 
     # ------------------------------------------------------------ sigmas and counts
     def leverage(self, x, match) -> np.ndarray:
@@ -562,7 +640,13 @@ class _DataProblem(Problem):
     def _spare_rows(self, x, match):
         """(set, its residuals, spare points) of every set: points minus what the parameters have
         taken of it, without the rounding error of that sum: it is compared with whole numbers."""
-        r, h = self.residual(x, match), self.leverage(x, match)
+        r = self.residual(x, match)
+        # near the limit of a slow fit a jacobian would take seconds: the parameters are counted,
+        # which for many points is the same sum to a hundredth of the points
+        if self.late() and self.typical() > _LAST and len(r) > 100 * len(x):
+            h = np.full(len(r), len(x) / len(r))
+        else:
+            h = self.leverage(x, match)
         for (s, n, _), part in zip(self.rows_of(), self.slices().values()):
             yield s, r[part][:n], round(float(n - h[part][:n].sum()), 9)
 
@@ -962,9 +1046,10 @@ def _overlaps(s: DataSet, solved: _Solved) -> list[str]:
 class DataResult(FitResult):
     """A :class:`~starkfield.fit.result.FitResult` of a :class:`DataFit`, with more:
 
-    state : what the result claims, "failed", "open", "several", "local" or "single" (see
-    :mod:`._claims`): no acceptable fit, parameters left open, another solution fits as well,
-    others not looked for, one solution found. "failed" has no error bar anywhere. state_text :
+    state : what the result claims, "failed", "unfinished", "open", "several", "local" or "single"
+    (see :mod:`._claims`): no acceptable fit, a minimum that the time limit left untested,
+    parameters left open, another solution fits as well, others not looked for, one solution
+    found. "failed" and "unfinished" have no error bar anywhere. state_text :
     the same in words. misfit : {set:
     factor} of the sets that the model misses by more than their errors; then ``errors`` and
     ``covariance`` are scaled for that, and ``unscaled_errors`` are those of the sigmas alone.
@@ -1132,7 +1217,7 @@ class DataResult(FitResult):
 
     def summary(self) -> str:
         text = super().summary()
-        if self.state in ("failed", "several"):             # this comes first
+        if self.state in (*_claims.NO_ERRORS, "several"):   # this comes first
             head = f"Parameters: {self.state_text}"
             text = "\n".join([head, *_claims.solution_lines(self), "",
                               text.replace(head + "\n", "")])
@@ -1166,6 +1251,8 @@ class DataResult(FitResult):
         note = None
         if self.state == "failed":
             note = "No acceptable fit was found: no errors are given."
+        elif self.state == "unfinished":
+            note = "The time limit left no time for the errors: none are given."
         elif self.state == "local" and not self.misfit:
             note = "The errors hold around this solution; others were not looked for."
         elif self.misfit:
@@ -1597,7 +1684,7 @@ def _band_data(result: DataResult) -> dict:
         r = result.solution(i) if i else result
         covariance = np.array(r.covariance[:n, :n], float)
         held = [p for p in problem.ham_names if p in r.optimality.active]
-        if held and r.state not in ("open", "failed"):
+        if held and r.state not in ("open", *_claims.NO_ERRORS):
             # at a bound a result has errors for fixed values only; draws need all of them
             x, match = r.x, r.match
             jacobian = first_order(problem, x, match, problem.residual(x, match),
@@ -1747,11 +1834,16 @@ class DataFit:
         seed, callback, workers : as in ``LevelFit.fit``.
         max_seconds : for "multistart". The search, the start values included, stops after 80 %
             of it, wherever it then is (a refinement stops at its lowest point). The best point
-            found is then refined until max_seconds, and for at least 1 s. So the search stops
-            in time; then the errors are calculated, which is not cut short and takes a few
-            seconds for a whole basis (Er3+ in the whole basis with magnetisation data returned
-            2 to 5 s after limits of 1 to 20 s). The result says what the limit cut short; a
-            point that is no minimum gets no error bars. The check of the angle about z, which
+            found is then refined until max_seconds, and for at least 1 s. Then the errors are
+            calculated, which takes a few seconds for a whole basis (Er3+ in the whole basis with
+            magnetisation data returned 2 to 5 s after limits of 1 to 20 s). Where they take
+            more than 5 s but at most half of the limit, that time is kept free of the search;
+            where they would take more than 5 s and end more than a tenth of the limit past it,
+            they are left out, and the result names a limit that leaves room for them. One
+            evaluation of the model is never cut short: where
+            one takes more than a second nothing is begun after the limit, and where one alone is
+            longer than the limit a warning is logged after the first. The result says what the
+            limit cut short; a point that is no minimum gets no error bars. The check of the angle about z, which
             ``to_dict()`` and ``predict`` make where the site group leaves x open, gets what is
             then left of max_seconds, at least 5 s (without max_seconds 120 s); if that is not
             enough, the angle is treated as unknown and the result says that the check was not
@@ -1774,6 +1866,8 @@ class DataFit:
         if max_seconds is not None and method == "multistart":
             end = time.time() + max_seconds
             problem.deadline = end - (1 - _SEARCH) * max_seconds
+            problem.limit, problem.searching = max_seconds, True
+            problem._start_clock()
         given = self._start_values | dict(start or {})
         if unknown := set(given) - set(problem.names) - set(problem.all_params(
                 np.zeros(len(problem.names)))):
@@ -1801,7 +1895,17 @@ class DataFit:
             work = _reduced_problem(problem) if method == "multistart" else problem
             if method == "multistart":
                 points = self._starts(work, x0, seed, n_starts, n_screen)
-                found = _collect(work, points, method, callback, begin, max_seconds, int(workers))
+                ended = callback
+                if max_seconds is not None and min(int(workers), len(points)) == 1:
+                    problem.times["first"].append(True)
+
+                    def ended(*progress):
+                        problem.times["first"].clear()
+                        if callback is not None:
+                            callback(*progress)
+
+                found = _collect(work, points, method, ended, begin, max_seconds, int(workers))
+                problem.times["first"].clear()
             else:
                 found = search(work, method, x0, seed, n_starts, callback, **options)
             found = self._reweight(work, found)
@@ -1822,21 +1926,56 @@ class DataFit:
             if work is not problem:
                 found = self._reweight(problem, _on_all_points(problem, work, found))
         cut = problem.late()
+        # where one evaluation is long, nothing is begun after the limit; where the errors take
+        # long, their time is kept free of a refinement that has reached its minimum
+        slow = problem.deadline is not None and problem.typical() > _LAST
+        keep = problem._reserve() if problem.deadline is not None else 0.0
         if problem.deadline is not None:
-            problem.deadline = max(end, time.time() + _LAST)
-        found = _polish(problem, found)
+            problem.searching = False
+            problem.deadline = (end - keep if keep and found.best.stable else
+                                end if slow else max(end, time.time() + _LAST))
+        if not ((slow or keep) and problem.late()):
+            polished = _polish(problem, found)
+            # cut by the clock, a gain that says nothing does not undo a converged point
+            if not (problem.late() and found.best.stable and not polished.best.stable
+                    and found.best.chi2 - polished.best.chi2 <= 0.1):
+                found = polished
         if cut:
             found = self._reweight_best(problem, found)
         short = problem.late()
         if cut or short and not found.best.stable:
             searched = "time"
+        # errors that take seconds and would end far past the limit are not worked out; where
+        # time was kept for them, they are not taken to need more than that
+        cost = problem._errors_take()
+        if keep:
+            cost = min(cost, keep)
+        advised = None                  # the limit that leaves room for them
+        if (problem.deadline is not None and cost > _LEAST_CHECK
+                and time.time() + cost > end + _OVER * max_seconds):
+            searched = "time"
+            # at that limit they are kept free of the search (at most half of it is), and the
+            # time to the minimum, as measured here, ends before them
+            spent, need = time.time() - (end - max_seconds), problem._needed()
+            advised = math.ceil(_ROOM * max(2 * need, spent + need))
+            found.notes.append(
+                f"The error bars were not worked out: they take about {cost:.0f} s, more than was "
+                f"left of max_seconds={max_seconds:g}. Give "
+                + (f"max_seconds={advised} or more." if found.best.stable else
+                   f"a larger max_seconds, at least {advised}."))
+        if problem.times["kept"] and advised is None:   # else the refinement took that time
+            found.notes.append(f"The search was shortened to keep {problem.times['kept'][0]:.0f} s "
+                               f"of max_seconds={max_seconds:g} for the error bars.")
+        if problem.typical() > (max_seconds or math.inf):
+            found.notes.append(f"One evaluation of this fit takes {problem.typical():.0f} s, "
+                               f"longer than max_seconds={max_seconds:g}.")
         problem.deadline = None
         if short:
             found.notes.append(f"The time limit of {max_seconds:g} s ended the fit before the best "
                                "point was refined to the end: give a larger max_seconds.")
         elif cut and not any("time limit" in note for note in found.notes):
             found.notes.append(f"The time limit of {max_seconds:g} s ended the search early.")
-        out = _result(problem, found, searched, refits=not (cut or short))
+        out = _result(problem, found, searched, refits=not (cut or short), advised=advised)
         if max_seconds is not None:             # the check in to_dict() and predict gets the rest
             out.check_seconds = max(_LEAST_CHECK, max_seconds - (time.perf_counter() - begin))
         return out
@@ -2396,7 +2535,7 @@ def _settle(problem: _DataProblem, found: Search) -> Search:
 
 _WARNED = ("powder average not converged", "level", "parameters at an exact degeneracy",
            "no state in the window", "the sign of A", "close levels",
-           "the quadrupole coupling holds")   # notes of a set that need attention
+           "the quadrupole coupling holds", "several curves?")   # notes of a set that need attention
 
 
 def _said(problem: _DataProblem, x: np.ndarray) -> tuple[list[str], list[str]]:
@@ -2423,12 +2562,16 @@ def _said(problem: _DataProblem, x: np.ndarray) -> tuple[list[str], list[str]]:
 
 
 def _result(problem: _DataProblem, found: Search, searched: str,
-            rivals: list | None = None, best=None, refits: bool = True) -> DataResult:
+            rivals: list | None = None, best=None, refits: bool = True,
+            advised: int | None = None) -> DataResult:
     """The result at found.best. ``searched``: a key of ``_SEARCHED`` or ``_LOCAL`` in
     :mod:`._claims`. ``rivals``: the solutions
     to list, found.best first, and ``best`` the best one; None to choose them from the minima.
-    refits : False after a time limit: no refits to name a set that disagrees."""
-    if rivals is None:                  # else: another solution of a result, its grid settled
+    refits : False after a time limit: no refits to name a set that disagrees. advised : there
+    is no time for the errors, so nothing is done that takes further evaluations; the limit that
+    leaves room for them."""
+    quick = advised is not None
+    if rivals is None and not quick:    # else: another solution of a result, its grid settled
         found = _settle(problem, found)
     x, match = found.best.x, found.best.match
     notes, warnings = _said(problem, x)
@@ -2436,16 +2579,17 @@ def _result(problem: _DataProblem, found: Search, searched: str,
     crowded = [_crowded_text(s.name, c) for s in problem.data if isinstance(s, Lines)
                and (c := s.crowding(problem.sigma_of(s))) >= _DENSE]
     with problem.holding(x):
-        result = analyse(problem, found)
-    # a point that only the clock left short of a minimum: nothing is judged there
-    timed = _claims.stopped(result, found, searched)
+        result = analyse(problem, found, quick)
+    # a point that the clock left without errors: nothing is judged there
+    timed = quick or _claims.stopped(result, found, searched)
+    unfinished = quick and found.best.stable            # a minimum, but not tested
     values = {f.name: getattr(result, f.name) for f in fields(FitResult)}
     out = DataResult(
         **values, information={}, linear={}, weak=[], notes=notes,
         sigmas={s.name: (float(problem.scales[s.name]), not s.known) for s in problem.data},
         misfit={} if timed else problem.misfit(x, match),
         explained={} if timed else problem.explained(x, match),
-        unscaled_covariance=result.covariance, stopped=timed)
+        unscaled_covariance=result.covariance, stopped=timed and not unfinished)
     if timed:                           # those of analyse judge the point as if it were a solution
         out.warnings = list(found.notes)
     out.warnings += warnings
@@ -2473,8 +2617,11 @@ def _result(problem: _DataProblem, found: Search, searched: str,
         out.edge = _edge(problem, x, match)
     factors = problem.row_factors(out.misfit)
     r = problem.residual(x, match)
-    jacobian = first_order(problem, x, match, r, problem.jacobian(x, match))
-    out.covariance = _claims.sandwich(jacobian, out.covariance, factors)
+    if quick:                           # the errors are nan and nothing below needs a jacobian
+        jacobian = None
+    else:
+        jacobian = first_order(problem, x, match, r, problem.jacobian(x, match))
+        out.covariance = _claims.sandwich(jacobian, out.covariance, factors)
     if not timed:
         _weak(out)
     errors = np.sqrt(np.diag(out.covariance))
@@ -2492,7 +2639,7 @@ def _result(problem: _DataProblem, found: Search, searched: str,
         return _claims.describe(problem, s) | {
             "distance": _claims.distance(problem, s, best, compare),
             "z": _claims.vuong(problem, s, best, compare),
-            "misses": _claims.misses(problem, s, missed)}
+            "misses": [] if quick else _claims.misses(problem, s, missed)}
 
     out.solutions = [described(s) for s in rivals]
     out.next_solution = None if beyond is None else described(beyond)
@@ -2503,8 +2650,14 @@ def _result(problem: _DataProblem, found: Search, searched: str,
                 f"{s.name}: neighbouring residuals go together; the estimated sigma is "
                 f"{math.sqrt(tau):.2g} times their scatter to allow for that.")
     out.context = (found, searched, rivals, best)
-    out.state = _claims.state_of(out)
-    out.state_text = _claims.state_text(out, searched, out._open_text())
+    if unfinished:
+        out.state = "unfinished"
+        out.state_text = ("a minimum was reached, but the time limit left no time to test it and "
+                          "to work out the error bars, so none are given and the model is not "
+                          f"judged. Give max_seconds={advised} or more.")
+    else:
+        out.state = _claims.state_of(out)
+        out.state_text = _claims.state_text(out, searched, out._open_text())
     doubts = list(crowded)
     if _unassigned(problem.data) and found.minima[0][1] < _HITS:
         doubts.append(_rarely_text(found.minima[0][1]))
@@ -2528,11 +2681,11 @@ def _result(problem: _DataProblem, found: Search, searched: str,
                                "spectrum points up); multiply the signal by -1 if not.")
     if best is not found.best:
         out.state_text = f"{_claims.not_best_text(out, best.chi2)} {out.state_text}"
-    if out.state == "failed":
+    if out.state in _claims.NO_ERRORS:
         out.covariance = np.full_like(out.covariance, np.nan)
     if out.misfit or out.state == "failed":         # said by the state
         out.warnings = [w for w in out.warnings if not w.startswith("chi2/dof = ")]
-    if demoted or out.misfit or out.state in ("failed", "several"):
+    if demoted or out.misfit or out.state in (*_claims.NO_ERRORS, "several"):
         out.warnings.insert(0, out.state_text[0].upper() + out.state_text[1:])
     out.information = {} if timed else _information(problem, out, jacobian, factors)
     out.linear = _linear(problem, out)
@@ -2670,7 +2823,9 @@ def _linear(problem: _DataProblem, result: DataResult) -> dict:
         columns = np.flatnonzero(active & (np.linalg.norm(solved.design, axis=0) > 0))
         a = solved.design[:, columns]
         norm = np.linalg.norm(a, axis=0)
-        if len(columns) and _orthonormal(a / norm).shape[1] == len(columns):
+        # a result without errors needs no gradient, which for many points takes seconds
+        if (result.state not in _claims.NO_ERRORS and len(columns)
+                and _orthonormal(a / norm).shape[1] == len(columns)):
             inverse = np.linalg.pinv(a / norm) / norm[:, None]
             gradient = problem.gradient(x, s)
             k = inverse @ gradient
@@ -2681,8 +2836,6 @@ def _linear(problem: _DataProblem, result: DataResult) -> dict:
             variance = (result.misfit.get(s.name, 1.0) * np.sum(inverse**2, axis=1)
                         + np.einsum("ij,jk,ik->i", k, finite, k))
             errors[columns] = np.where(matters, np.nan, np.sqrt(variance))
-        if result.state == "failed":
-            errors[:] = np.nan
         out[s.name] = {t: (float(v), float(e)) for t, v, e in zip(terms, c, errors)}
     return out
 

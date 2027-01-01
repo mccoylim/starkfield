@@ -263,7 +263,8 @@ field maps are fits of `fit/infield.py`.
   broadened first and sharpened in steps; else from a screen of the bounds. Then `fit/_rivals.py` looks for other solutions with the
   levels of the best ones.
 - `result.state` (`fit/_claims.py`), tried in this order: "failed" (no converged minimum, or the model does not describe a set; no
-  error bar), "open" (parameters or combinations that the data leave open get no error bar), "several" (another solution is close; the
+  error bar), "unfinished" (a minimum was reached, the time limit left no time to test it or for the error bars; set by the fit, not
+  by `state_of`; no error bar, nothing judged), "open" (parameters or combinations that the data leave open get no error bar), "several" (another solution is close; the
   errors hold around the one shown), "local" (one solution, others not looked for to the end: `lm` and other methods, one start, a time
   limit, too few data), "single" (a multistart that ended in time found one). `result.determined`: "single" without a misfit.
 - Misfit: `result.misfit` = {set: factor} of the sets that the model misses by more than their errors; the errors are enlarged for it

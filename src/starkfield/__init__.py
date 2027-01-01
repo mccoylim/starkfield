@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from importlib import import_module as _import_module
 
-__version__ = "1.6.1"
+__version__ = "1.6.2"
 
 # public name -> submodule that defines it
 _EXPORTS = {

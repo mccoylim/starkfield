@@ -1,5 +1,35 @@
 # Changelog
 
+## 1.6.2 - 2027-01-01
+
+### Fixed
+
+- **A wrong result without a warning: a map was fitted as one curve.** An angle sweep in one Bruker file (a second axis with 37
+  values) went into the fit as one powder spectrum. The kinds that take one curve now refuse a table of which the reader knows the
+  second axis, or whose x column starts again while another column differs clearly (by more than 5 %; an angle, a wavelength or a
+  word: at all), with the axis, its number of values and range. `curve=VALUE` takes one of them, `curve=together` reads all rows,
+  `ignore=COLUMN` leaves the column out. Where it is not clear (loops one after the other, small differences, slow changes) the rows
+  are read as one curve with a warning, "several curves?", and so is a curve whose rows hold other values too.
+  `docs/tutorial_lab.md` lists what is not seen. Arrays given to a data set in Python are not checked.
+- **`max_seconds` (`--max-seconds`) is kept for a slow EPR powder.** Nothing is calculated again at a point already calculated, and
+  error bars that do not fit into the limit are left out, with the time they take. A warning says so if one evaluation alone is longer
+  than the limit. The memory of a powder spectrum no longer grows with fields times lines. A fit that reached a minimum without the
+  time for its error bars has the new state `unfinished` (not `failed`) and names a limit that gives them. The time for the error
+  bars is kept free of the search where they take at most half of the limit, and they are begun where they would end at most a tenth
+  of the limit past it. **A limit is now kept, so a fit that overran it in 1.6.1 (98 s at a limit of 45 s) can now end without error
+  bars, as `unfinished` or `failed`.**
+- An Excel workbook of the new format is read whatever its name, also as `.xls`. An old `.xls` is refused with what to do.
+- After a crop to a window where every point is 0 +- 0, errors named after their column (`dI` of `I`) are still seen, and the question
+  is asked. `Std. Dev.`, `Error bar` and `Standard deviation` are matched beside a column.
+- The question about points 0 +- 0 is broken into lines.
+- **Example 18 and part 3 of the memory tutorial used a crystal field with the wrong ground doublet for 167Er in CaWO4** (set D of
+  Gualtieri and de Lhery, fitted to 4F levels only). Every value labelled "Gualtieri" there was wrong, among them g_n = -21.6 across c.
+  Fits to Wortman's levels of 4I15/2 and 4I13/2 replace it. They do not fix g_n: -17 to -4.5 across c (95 % range). Azimuths of the
+  crystal-field rows count from the x axis of each field, not from a.
+- The same field had given two statements of the manual on 167Er in CaWO4: with an antishielding of -80 Q_zz becomes negative (it
+  said positive), and the field terms that the tensors miss are 0.1 to 0.5 MHz at 10 mT and 0.4 to 8 MHz at 0.1 T (it said 0.1 to 0.6
+  and 1 to 9 MHz).
+
 ## 1.6.1 - 2027-01-01
 
 ### Fixed

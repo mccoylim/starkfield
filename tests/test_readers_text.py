@@ -539,3 +539,29 @@ def test_the_window_writes_a_name_where_a_number_is_not_certain(tmp_path):
                        columns={"T": "T", "chi": "chi"}, units={"chi": "emu/mol"},
                        options={"field": "1"})
         assert build_recipe(fs)[0].part == part
+
+
+@pytest.mark.parametrize("name", ["new.xls", "new", "new.xlsx"])
+def test_a_workbook_is_known_by_its_content(tmp_path, name):
+    openpyxl = pytest.importorskip("openpyxl")
+    book = openpyxl.Workbook()
+    for row in [["x", "y"], [1, 2], [3, 4]]:
+        book.active.append(row)
+    book.save(tmp_path / name)
+    assert detect(tmp_path / name) == ["xlsx"]
+    for format in (None, "xlsx"):
+        assert values(read(tmp_path / name, format)) == {"x": [1.0, 3.0], "y": [2.0, 4.0]}
+
+
+@pytest.mark.parametrize("name", ["old.xls", "locked.xlsx"])
+def test_an_old_workbook_is_refused_with_what_to_do(tmp_path, name):
+    path = write(tmp_path, b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1" + bytes(600), name)
+    for format in (None, "xlsx"):
+        with pytest.raises(ValueError, match="old format .* save it as .xlsx"):
+            read(path, format)
+
+
+def test_a_zip_archive_of_numbers_is_no_workbook(tmp_path):
+    np.savez(tmp_path / "a.npz", x=np.arange(3.0))
+    np.savez(tmp_path / "b.xls.npz", x=np.arange(3.0))
+    assert detect(tmp_path / "a.npz") == ["npz"] == detect(tmp_path / "b.xls.npz")

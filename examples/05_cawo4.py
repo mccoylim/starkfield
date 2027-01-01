@@ -5,6 +5,9 @@ Tables I-IV: five B^k_q (B20, B40, B44, B60, B64) fitted to the splittings of a 
 each with its own centre, in intermediate coupling without J mixing (Nd set B, levels only; Er
 set D).
 
+Set D, as starkfield computes it, does not give the observed ground doublet of Er3+: the doublet
+with M = +-3/2 mod 4 lies 11.5 cm^-1 above its lowest one.
+
 We rebuild that model from starkfield's LaF3 free-ion states, block by block of S4, and certify the
 global minimum for the printed representations. Then we refit the same data with the same five
 parameters and J mixing, and leave each level out in turn. For Er the rebuilt model is not theirs:

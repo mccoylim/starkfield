@@ -417,6 +417,7 @@ def _spe_table(frame, width, height, axis, meta, notes, label) -> Table:
     if height > 1:                                  # an image, in long form
         columns = {"row": np.repeat(np.arange(height), width),
                    **{key: np.tile(column, height) for key, column in columns.items()}}
+        meta = {**meta, "_second": ["row"]}                                 # see _curves
     columns["intensity"] = frame
     return Table(columns, units, meta=meta, notes=notes, label=label)
 
@@ -835,7 +836,8 @@ def _andor(path: Path) -> list[Table]:
         columns = {name: x, "intensity": counts[:, 0]} if n == 1 else {
             "column": np.repeat(np.arange(n), size), name: np.tile(x, n),
             "intensity": counts.T.ravel()}
-        tables.append(Table(columns, {"intensity": unit}, meta=meta,
+        tables.append(Table(columns, {"intensity": unit},                   # "_second": _curves
+                            meta=meta if n == 1 else {**meta, "_second": ["column"]},
                             label=f"block {k}" if blocks > 1 else ""))
     note_unended(text, tables)
     return tables

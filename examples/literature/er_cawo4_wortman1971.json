@@ -1,0 +1,44 @@
+{
+ "title": "Er3+ in CaWO4: 4I15/2 and 4I13/2 levels",
+ "ion": "Er3+",
+ "table": "Table VI (p. 320)",
+ "levels": {
+  "4I15/2": [
+   [0, null, "G5,6"], [26, null, "G5,6"], [278, null, "G5,6"], [318, null, "G5,6"],
+   [20, null, "G7,8"], [53, null, "G7,8"], [233, null, "G7,8"], [269, null, "G7,8"]
+  ],
+  "4I13/2": [
+   [6535, null, "G5,6"], [6574, null, "G5,6"], [6684, null, "G5,6"], [6721, null, "G5,6"],
+   [6527, null, "G7,8"], [6656, null, "G7,8"], [6703, null, "G7,8"]
+  ]
+ },
+ "parameters": {
+  "convention": "Wortman, Eqs. (1) and (4): sum of B_lm^dagger C_lm plus powers of L.S",
+  "values": {"lambda1": -613, "lambda2": -19.3, "lambda3": -0.499, "B20": 404, "B40": -685, "B60": 12.4, "B44": 728, "ReB64": 452, "ImB64": 164},
+  "errors": null
+ },
+ "g_values": [
+  {"multiplet": "4I15/2", "level": 0, "g_par": 1.251, "g_perp": 8.401},
+  {"multiplet": "4I15/2", "level": 1, "g_par": 3.42, "g_perp": 6.98}
+ ],
+ "published_fit": {"rms": 18, "n_levels": 26, "n_parameters": 9},
+ "notes": [
+  "G5,6 holds M = +-3/2 mod 4 and G7,8 M = +-1/2 mod 4 (p. 316).",
+  "The labels are not from the polarisations alone: these were mixed, and Wortman chose the labels with his calculation and the measured g values in view (pp. 314, 315, 321). The label G5,6 of the ground doublet is also what Gualtieri and de Lhery (p. 1546 of their paper) find from polarised 4F spectra.",
+  "4I13/2 agrees with the line list of Table III (p. 318). 4I15/2 agrees with Table V (p. 320) but for one level, 233 cm^-1 in Table VI and 232 in Table V.",
+  "Table VI also lists 4I9/2 and 4I11/2, which are not copied here.",
+  "g_values: measured by others and quoted on p. 316, for the ground doublet and the one at 20 cm^-1. Wortman's own field (parameters) was fitted to levels and to the ground-doublet g values.",
+  "published_fit: rms from the abstract; n_levels counted from Table VI."
+ ],
+ "host": "CaWO4",
+ "site_symmetry": "S4",
+ "symmetry_used": "S4",
+ "citation": "D. E. Wortman, J. Chem. Phys. 54, 314-321 (1971)",
+ "doi": "10.1063/1.1674609",
+ "units": "cm^-1",
+ "temperature_K": "2, 20 and 85",
+ "free_ion": {},
+ "hyperfine": {},
+ "transcribed_from": "paper",
+ "checked": "2026-12-31: Tables III, V and VI read from page images"
+}

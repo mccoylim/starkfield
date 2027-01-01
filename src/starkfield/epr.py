@@ -65,6 +65,7 @@ _CHUNK = 4096                # intervals diagonalised in one call
 _MOST = 200_000              # most intervals alive at once
 _FLAT = 1e-3                 # GHz/T: a line flatter than this has no field-sweep intensity
 _ELEMENTS = 500_000          # method="fields": matrix elements of H diagonalised at once
+_PROFILE = 2 ** 22            # line shapes (fields x lines) held at once
 
 
 @dataclass(frozen=True)
@@ -829,10 +830,15 @@ class _Sweep:
         return (_shape(x + h, w, self.shape, self.eta)
                 - _shape(x - h, w, self.shape, self.eta)) / (2 * h)
 
+    def _blocks(self, n: int) -> list[slice]:
+        """The n lines in parts, so that the memory does not grow with fields times lines."""
+        size = max(1, min(_CHUNK, _PROFILE // len(self.fields)))
+        return [slice(start, start + size) for start in range(0, n, size)]
+
     def _sum(self, table: dict, width) -> np.ndarray:
         keep = np.flatnonzero(np.abs(table["slope"]) >= _FLAT)
         out = np.zeros(len(self.fields))
-        for part in _parts(len(keep)):
+        for part in self._blocks(len(keep)):
             rows = keep[part]
             slope = np.abs(table["slope"][rows])
             area = table["probability"][rows] * table["population"][rows] / slope
@@ -926,7 +932,7 @@ class _Sweep:
                         at, steep = B + sign * e * dB[:, k], s + sign * e * ds[:, k]
                         area = (P + sign * e * dP[:, k]) * (p + sign * e * dp[:, k]) / steep
                         weight = sign * abundance * table["weight"][rows] * area / (2 * e)
-                        for part in _parts(len(rows)):
+                        for part in self._blocks(len(rows)):
                             out[:, k] += self._profiles(at[part], steep[part], self.width) \
                                 @ weight[part]
             if again.any():

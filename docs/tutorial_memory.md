@@ -346,8 +346,8 @@ zero-field clock lines that a microwave drives: |S2| in MHz/mT^2, width in kHz
   mair2026   (0, 15)  3.4849    65.1         6.38        25.5        8.7
 
 splitting of the pairs of states behind the G lines, MHz: marsh2026 0.000 and 0.000, mair2026 0.858 and 0.550
-at zero field |S2| of K and G changes by at most 0.4 % with the g_n of a crystal field, and by at most
-1.5 % between the full second-order calculation of a crystal field and its own tensors
+at zero field |S2| of K and G changes by at most 0.3 % with the g_n of a crystal field, and by at most
+6.5 % between the full second-order calculation of a crystal field and its own tensors
 ```
 
 The line K at 3.484 GHz is in both sets. The lines G at 3.027 GHz need the two pairs of states to be split, which the
@@ -379,8 +379,8 @@ explains the data depends on the noise assumed. Compensate the field along c in 
 At a field, two things are missing from these tensors. First, both papers use the g_n of the bare nucleus, -0.1618 (Marsh
 et al. do not print the number; it is the one that gives their Table II). In the crystal the electrons of the ion add to the
 moment of the nucleus, differently along and across c, and the crystal field says by how much. Second, no g, A and Q has
-the terms that are linear in B and quadratic in I. The manual gives their size for 167Er in CaWO4, 0.1 to 0.6 MHz at 10 mT
-and 1 to 9 MHz at 0.1 T, and says to use `hyperfine_levels` there.
+the terms that are linear in B and quadratic in I. The manual gives their size for 167Er in CaWO4 with the four crystal
+fields used below, 0.1 to 0.5 MHz at 10 mT and 0.4 to 8 MHz at 0.1 T, and says to use `hyperfine_levels` there.
 
 Table II of Marsh et al. is a calculation with that bare g_n (p. 3 and p. 5); their spectra go to 200 mT. starkfield gives the
 same numbers from the same input:
@@ -396,64 +396,119 @@ Table II of Marsh et al. (calculated there) with g_n = -0.1618 (|S2| in 1e-3 GHz
   (12, 14)   4.207   4.208     77.38    77.40  1238.89  1240.00
 ```
 
-Now put in the g_n that two published crystal fields give: E. G. Bernal (J. Chem. Phys. 55, 2538, 1971, as quoted in
-arXiv:0911.4818, p. 1), and J. G. Gualtieri and G. P. de Lhery (J. Chem. Phys. 55, 1541, 1971). Everything else stays as
-measured by Marsh et al.
+Now put in the g_n of a crystal field. Two sources give one here:
+
+* E. G. Bernal (J. Chem. Phys. 55, 2538, 1971, as quoted in arXiv:0911.4818, p. 1) fitted a field to levels and to the
+  four measured g values of the two lowest doublets (along and across c: 1.247 and 8.38 for Z1, 3.42 and 6.98 for Z2).
+  That his field gives about those values is therefore no test of it.
+* The levels of 4I15/2 and 4I13/2 of D. E. Wortman (J. Chem. Phys. 54, 314, 1971, Table VI) are a measurement of their
+  own. The script fits a field to them without any g value. (Wortman chose the symmetry labels of the levels with the
+  measured g in view.) These 15 levels do not fix g_n, so the script takes the best fit and the two fields at the ends
+  of the 95 % range of g_n across c: those with the `largest` and the `smallest` g_n in size. The range is that of this
+  model (free-ion values of LaF3, no orbital reduction).
+
+The crystal field "Set D" of J. G. Gualtieri and G. P. de Lhery (`examples/05_cawo4.py`) is not used here: its lowest
+doublet is not the observed one. Everything else stays as measured by Marsh et al.
 
 ```text
-g_n across and along c: bare nucleus -0.1618 and -0.1618; Bernal -6.51 and -6.85; Gualtieri -21.56 and -3.24
+crystal field fitted to the 15 levels of Wortman: rms 3.35 cm^-1, 7 degrees of freedom. 95 % range of
+g_n across c: -17.2 to -4.5; along c: -15.1 to -3.8 (bare nucleus: -0.1618)
 
-clock points along a up to 3 T, mT (MHz): tensors of marsh2026 with three values of g_n
-  states    bare                                       Bernal                       Gualtieri
-  (4, 5)    8.5 (221.3)  113.2 (447.0)  979.8 (443.2)  8.4 (221.3)                  8.4 (221.2)
-  (5, 6)    49.7 (483.6)  1568.4 (449.5)               51.0 (485.9)  235.8 (469.8)  55.6 (491.9)  117.5 (488.2)
-  (13, 14)  1586.6 (441.8)                             255.3 (420.6)                141.6 (399.7)  2638.3 (10.0)  2662.9 (10.0)
-  (6, 7)    1996.1 (455.4)                             321.4 (482.0)                179.6 (508.4)
-  (14, 15)  1979.2 (445.6)                             304.5 (419.8)                163.0 (395.3)
+fields, their ground doublet Z1 and the g_n of the ion in them (Bernal's was fitted to the measured g)
+  field      Z1 holds M  g along c  g across  next holds M  at (GHz)  g_n across  g_n along
+  measured   +-3/2           1.247      8.38  +-1/2         about 600
+  Bernal     +-3/2           1.329      8.44  +-1/2               658       -6.51      -6.85
+  levels     +-3/2           1.165      8.42  +-1/2               633       -7.50      -6.45
+  largest    +-3/2           0.795      8.36  +-1/2               303      -17.17      -9.43
+  smallest   +-3/2           1.809      8.39  +-3/2               572       -4.52      -9.88
 ```
 
-The points near 1.6 and 2 T move to 0.1 to 0.3 T, by a factor of 6 to 13. The point of (4, 5) at 113 mT is gone. The point
-of (5, 6) near 50 mT stays and moves by 1 to 6 mT.
+```text
+clock points along a up to 3 T, mT (MHz): tensors of marsh2026 with five values of g_n
+  states    g_n across c     points
+  (4, 5)      -0.16 bare     8.5 (221.3)  113.2 (447.0)  979.8 (443.2)
+              -6.51 Bernal   8.4 (221.3)
+              -7.50 levels   8.4 (221.3)
+             -17.17 largest  8.4 (221.2)
+              -4.52 smallest 8.4 (221.3)
+  (5, 6)      -0.16 bare     49.7 (483.6)  1568.4 (449.5)
+              -6.51 Bernal   51.0 (485.9)  235.8 (469.8)
+              -7.50 levels   51.2 (486.3)  218.4 (471.5)
+             -17.17 largest  53.9 (490.1)  136.0 (484.0)
+              -4.52 smallest 50.6 (485.2)  286.5 (465.8)
+  (13, 14)    -0.16 bare     1586.6 (441.8)
+              -6.51 Bernal   255.3 (420.6)
+              -7.50 levels   238.1 (418.8)
+             -17.17 largest  158.5 (404.7)
+              -4.52 smallest 305.6 (424.8)
+  (6, 7)      -0.16 bare     1996.1 (455.4)
+              -6.51 Bernal   321.4 (482.0)
+              -7.50 levels   299.8 (484.3)
+             -17.17 largest  200.5 (502.0)
+              -4.52 smallest 384.3 (476.7)
+  (14, 15)    -0.16 bare     1979.2 (445.6)
+              -6.51 Bernal   304.5 (419.8)
+              -7.50 levels   283.0 (417.6)
+             -17.17 largest  183.8 (401.1)
+              -4.52 smallest 367.4 (424.9)
+```
+
+The points near 1.6 and 2 T move to 0.1 to 0.4 T, by a factor of 5 to 12. The point of (4, 5) at 113 mT is gone. The point
+of (5, 6) near 50 mT stays and moves by 1 to 4 mT. None of this depends on which of the four fields is taken. Where in 0.1
+to 0.4 T a point lies does: each of these lines differs by a factor of 1.9 to 2.1 between the fields.
 
 This changes one term only. The second-order system of each crystal field (`hyperfine_levels`) has the largest of the
-others too, but with the g and A of that crystal field instead of the measured ones (the A along c of Gualtieri even has
-the opposite sign):
+others too, but with the g and A of that crystal field instead of the measured ones:
 
 ```text
-the line (5, 6) in the full second-order system of each crystal field, fields in the ab plane
-up to 0.1 T; one point for each azimuth from a, modulo 90 deg; width at 7 uT
+the line (5, 6) of each crystal field in a field in the ab plane up to 0.1 T. The point (mT,
+azimuth, MHz) is from the states of the ground multiplet; the width at 7 uT and what turning does
+are from the full second-order system. Azimuths, one point for each modulo 90 deg, are from
+the x axis of each field (B44 real), which levels do not tie to a
   crystal field   mT     azimuth (deg)    MHz    width (Hz)   turned by 22.5 deg: width (Hz), shift (kHz)
-  Bernal         47.42       25         462.99       1.4                     146       203
-  Bernal         48.09       70         463.40       1.3                     149      -212
-  Gualtieri      42.65        0         483.14       3.1                     441       426
-  Gualtieri      43.85       45         484.05       2.5                     457      -491
+  Bernal         47.42       25         462.98       1.4                     146       203
+  Bernal         48.08       70         463.40       1.3                     149      -212
+  levels         46.76       28         463.22       1.5                     185       247
+  levels         47.58       73         463.73       1.4                     189      -263
+  largest        45.86       36         464.44       1.6                     501       629
+  largest        48.21       81         465.82       1.2                     536      -755
+  smallest       49.85        0         456.88       1.2                      57        89
+  smallest       50.09       45         457.06       1.2                      57       -90
   Bernal: (4, 5) up to 0.3 T only at [7.8, 7.9] mT; the lines near 1.6 and 2 T of Table II have their
     largest clock field at 0.56 T (searched to 3 T)
-  Gualtieri: (4, 5) up to 0.3 T only at [8.2, 8.3] mT; the lines near 1.6 and 2 T of Table II have their
-    largest clock field at 0.37 T (searched to 3 T)
-  second order is off by 28 MHz on (5, 6) at 1.57 T along a and by 207 MHz on (13, 14) at
-  2.65 T (Gualtieri)
+  levels: (4, 5) up to 0.3 T only at [7.9] mT; the lines near 1.6 and 2 T of Table II have their
+    largest clock field at 0.56 T (searched to 3 T)
+  largest: (4, 5) up to 0.3 T only at [8.0, 8.1] mT; the lines near 1.6 and 2 T of Table II have their
+    largest clock field at 0.45 T (searched to 3 T)
+  smallest: (4, 5) up to 0.3 T only at [7.6] mT; the lines near 1.6 and 2 T of Table II have their
+    largest clock field at 0.55 T (searched to 3 T)
+  second order is off by 19 MHz on (5, 6) at 1.57 T and by 84 MHz on (13, 14) at 2.65 T,
+  both along x of the field fitted to the levels
 ```
 
-The terms of the second kind break the ring of equal points around c. The good azimuth is not the same for the two crystal
-fields, and 22.5 degrees from it the line is 200 to 500 kHz away and about a hundred times wider or more. A calculation
-with all 2912 states puts these four points within 0.1 mT and 0.1 MHz. The searches use random starts and are not proven
-to find every point.
+The terms of the second kind break the ring of equal points around c. The good azimuth is not the same for the four fields,
+and levels do not say where a lies in the plane. 22.5 degrees from it the line is 100 to 800 kHz away and about 50 to 450
+times wider. The field and frequency of each point in the table are from the states of the ground multiplet, and a
+calculation with all 2912 states puts them within 0.1 mT and 0.1 MHz. Second order alone misses by up to 0.11 mT and
+55 kHz, most at the largest g_n. The searches use random starts and are not proven to find every point.
 
 Second order holds only while the Zeeman energy of the electron is small against the distance to the next doublet, Z2. Across
-c it is 180 to 310 GHz between 1.57 and 2.65 T. Z2 is at 660 GHz (Bernal) and 350 GHz (Gualtieri) in these models, and about
-600 GHz is quoted for the crystal (Mair et al., p. 3). The last two lines above show what that does, and `hyperfine_levels`
-warns of it. So no point above about 1 T can be trusted, in any column: not Table II itself, and not the two points of
-(13, 14) near 2.65 T.
+c it is 180 to 310 GHz between 1.57 and 2.65 T. Z2 is at 660 GHz (Bernal) and 630 GHz (the best fit to Wortman's levels) in
+these models, and about 600 GHz is quoted for the crystal (Mair et al., p. 3). The two ends differ from that. The end with
+the largest g_n puts it at 300 GHz, half its value; the fit allows it because its model misses the levels by 3.35 cm^-1 rms.
+At the other end the next doublet, at 570 GHz, is of the wrong symmetry (M = +-3/2 mod 4) and the observed one lies above it,
+at 700 GHz: that fit belongs to the 95 % range as defined here, since the labels of the levels are fitted and the order of the
+two kinds is not, and a range that asked for the observed order would stop short of it. The last two lines above show what
+second order does there, and `hyperfine_levels` warns of it. So no point above about 1 T can be trusted, in any column: not
+Table II itself.
 
 ### What to try
 
 * **Without a magnet:** G at 3.027 GHz (0.38 kHz wide at 7 uT, 1.5 kHz at 14 uT), if the preprint holds; else K at
   3.484 GHz (6.3 to 25 kHz).
-* **With a field:** (5, 6), with the field in the a-b plane near 50 to 55 mT, at about 484 to 492 MHz. Scan the size from
-  about 40 to 60 mT and the azimuth over 90 degrees; the two full crystal-field systems above put it lower, at 43 to 48 mT and
-  463 to 484 MHz. Its width is not promised: the models above give from 1 Hz to some
-  hundred Hz.
+* **With a field:** (5, 6), with the field in the a-b plane near 50 to 55 mT, at about 484 to 490 MHz. Scan the size from
+  about 40 to 60 mT and the azimuth over 90 degrees; the full crystal-field systems above put it lower, at 46 to 50 mT and
+  457 to 466 MHz. Its width is not promised: the models above give from 1 Hz to some hundred Hz.
 * We do not recommend (4, 5) at 113 mT, or any of the points near 1.6 and 2 T.
 
 How finely to scan, in the simplest model:
@@ -463,24 +518,25 @@ How finely to scan, in the simplest model:
   at the point           width at 7 uT    1.5 Hz
   |B| 0.1 mT too large   width at 7 uT     29 Hz
   tilted by 1 deg to c   width at 7 uT     44 Hz
-  1 deg off the azimuth of a point, in the two crystal fields: 8 to 22 Hz
-  5 deg off the azimuth of a point, in the two crystal fields: 41 to 110 Hz
+  1 deg off the azimuth of a point, in the crystal fields: 4 to 31 Hz
+  5 deg off the azimuth of a point, in the crystal fields: 17 to 152 Hz
   errors that Marsh et al. print, 100 draws: the field scatters by 0.6 mT (rms)
   with the signs of A and Q both reversed the point is at 43.7 mT
 ```
 
 Step the size by about 0.1 mT and keep the field within a fraction of a degree of the a-b plane. Step the azimuth by 1 degree
-or less: 1 degree off the best one already gives 8 to 22 Hz, 5 degrees 40 to 110 Hz. The printed errors matter less than
+or less: 1 degree off the best one already gives 4 to 31 Hz, 5 degrees 20 to 150 Hz. The printed errors matter less than
 g_n. The place also rests on the sign of A along c, which Mair et al. fix from line intensities (p. 7).
 
 ### The measurement that decides
 
 Measure the g_n tensor. Across c, it shows in how any nuclear line of the lower doublet moves with the size of the field.
 Take the line (3, 4) near 0.2 T, at two azimuths 45 degrees apart (with `--full` the script computes this table from all
-2912 states, in about 2 minutes):
+2912 states, in about 5 minutes):
 
 ```text
-slope of the nuclear line (3, 4) with the size of a field across c, MHz/T, at 0 and 45 deg from a, from
+slope of the nuclear line (3, 4) with the size of a field across c, MHz/T, at 0 and 45 deg from x (a for
+marsh2026, each crystal field's own x axis for the others), from
 the 128 states of the ground multiplet (16 electronic times 8 nuclear), which give what all 2912 states give.
 g_n read: the value with which the g, A and Q of that crystal field give the mean of the two slopes
   field  model                0 deg   45 deg    mean   g_n read  g_n true   second order at 0, 45
@@ -488,17 +544,21 @@ g_n read: the value with which the g, A and Q of that crystal field give the mea
   1.0 T  marsh2026, bare g_n     1.8     1.8     1.8
   0.2 T  Bernal                 70.7    71.9    71.3      -6.3      -6.5       73.2    73.3
   1.0 T  Bernal                 39.3    43.4    41.4      -5.4      -6.5       50.0    50.1
-  0.2 T  Gualtieri             174.9   153.7   164.3     -19.7     -21.6      180.0   178.9
-  1.0 T  Gualtieri             127.2    74.5   100.8     -13.2     -21.6      166.6   164.5
+  0.2 T  levels                 76.2    78.6    77.4      -7.2      -7.5       80.0    80.1
+  1.0 T  levels                 42.1    50.4    46.3      -6.0      -7.5       57.3    57.7
+  0.2 T  largest               128.7   149.2   138.9     -15.5     -17.2      151.9   153.0
+  1.0 T  largest                54.7   105.9    80.3     -10.5     -17.2      130.2   132.4
+  0.2 T  smallest               60.1    59.1    59.6      -4.4      -4.5       60.4    60.3
+  1.0 T  smallest               33.3    29.5    31.4      -4.0      -4.5       35.2    35.1
   the line in marsh2026 at 0.2 T: 432.4 MHz, drive 4.3 GHz/T, population difference 3.6 %
 ```
 
-At 0.2 T the slope is 28 MHz/T with the bare g_n and, as the mean of the two azimuths, 71 or 164 MHz/T with the two crystal
-fields. Read back with g, A, Q and a free g_n, the mean gives a g_n that is 4 % (Bernal) or 9 % (Gualtieri) too small in size,
-and one azimuth alone can be off by 15 %. That tells the bare value from an enhanced one and places the (5, 6) point; it is
-not a measurement of g_n to a percent. Use the ground multiplet or all states here, not second order, which is off by up to
-25 MHz/T. At 1 T the slope no longer gives g_n (-5.4 for -6.5, -13 for -22): the Zeeman energy of the electron, about
-116 GHz, is then no longer small against Z2.
+At 0.2 T the slope is 28 MHz/T with the bare g_n and, as the mean of the two azimuths, 60 to 139 MHz/T with the four crystal
+fields. Read back with g, A, Q and a free g_n, the mean gives a g_n that is 2 to 10 % too small in size, and one azimuth alone
+can be off by 18 %. That tells the bare value from an enhanced one and places the (5, 6) point; it is not a measurement of
+g_n to a percent. Use the ground multiplet or all states here, not second order, which is off by up to 23 MHz/T. At 1 T
+the slope reads g_n 10 to 39 % too small (-5.4 for -6.5, -10 for -17): the Zeeman energy of the electron, about 116 GHz, is then no longer
+small against Z2.
 
 The answer may already exist: Marsh et al. fitted spectra of several field directions up to 200 mT, of which the
 paper shows those along c between 2.6 and 3.8 GHz (Fig. 3, p. 4), and it does not say that g_n was varied. A new fit of the

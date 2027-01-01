@@ -219,6 +219,8 @@ def _long_table(axes: list, signals: list, meta: dict) -> Table:
     entries = [(n, u, g.ravel()) for (n, u, _), g in zip(axes, grids)] + signals
     names, units, values = zip(*entries)
     columns, units = unique_columns(names, values, units)
+    if len(axes) > 1:
+        meta = {**meta, "_second": list(columns)[:len(axes)]}        # the axes: see _curves
     return Table(columns, units, meta)
 
 

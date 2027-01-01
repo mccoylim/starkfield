@@ -1193,41 +1193,174 @@ def test_er_cawo4_memory():
     close(r["pairs"]["mair"], [0.86, 0.55])                      # measured, Mair et al.
     assert max(np.abs(r["pairs"]["marsh"])) < 1e-6
     moment, missing = r["zero change"]
-    assert moment < 0.005 and missing < 0.02       # the terms that the tensors lack, at zero field
+    assert moment < 0.005                          # another g_n, at zero field
+    close(100 * missing, 6.5, 1)                   # the terms that the tensors lack, at zero field
 
     ratio = {key: total[2] / total[3] for key, total in r["residual"].items()}   # (uT left, noise)
     assert ratio[0, 7] == pytest.approx(17, rel=0.05)            # p. 11
     assert ratio[17, 7] < r["measured ratio"] < ratio[10, 7] < 9 < ratio[10, 14]
 
-    # the crystal fields: g_n across c, as in test_rank34
-    close([r["g_n"]["Bernal"][0], r["g_n"]["Gualtieri"][0]], [-6.51, -21.56])
+    # the crystal fields: g_n across c of Bernal's as in test_rank34, and the range levels allow
+    names = ("Bernal", "levels", "largest", "smallest")
+    close([r["g_n"][name][0] for name in names], [-6.51, -7.50, -17.17, -4.52])
+    close([r["g_n"][name][1] for name in names], [-6.85, -6.45, -9.43, -9.88])
+    close(r["range"]["across"], [-17.17, -4.52])
+    close(r["range"]["along"], [-15.11, -3.80])
+    close(r["fit"][0], 3.35)
+    assert r["fit"][1] == 7
     moved = r["moved"]
     assert any(abs(B - 113.2) < 0.1 for B, _ in moved[4, 5]["bare"])
-    for name in ("Bernal", "Gualtieri"):
+    for name in names:
         assert max(B for B, _ in moved[4, 5][name]) < 10         # no point near 113 mT
-        for pair in ((5, 6), (13, 14), (6, 7), (14, 15)):        # none near 1.6 or 2 T
-            assert max(B for B, f in moved[pair][name] if f > 100) < 500
-        # two points of a line near 10 MHz at 2.65 T, where second order has failed
-        assert all(B > 2500 for B, f in moved[13, 14][name] if f < 100)
+        for pair in ((5, 6), (13, 14), (6, 7), (14, 15)):        # none near 1.6 or 2 T, none at MHz
+            assert max(B for B, _ in moved[pair][name]) < 500
+            assert min(f for _, f in moved[pair][name]) > 100
         assert 49 < min(B for B, _ in moved[5, 6][name]) < 56
         assert max(r["own (4, 5)"][name]) < 10 and r["own high"][name] < 0.6
-        for mT, _, _, width, turned, _ in r["own"][name]:
-            assert 40 < mT < 60 and width < 5 and turned > 90 * width
+        for mT, _, _, width, _, _ in r["own"][name]:
+            assert 40 < mT < 60 and width < 5
+    times = [row[4] / row[3] for name in names for row in r["own"][name]]     # 22.5 deg away
+    assert [min(times), max(times)] == pytest.approx([47.4, 459], rel=0.02)
     mT, MHz, drive, difference = r["chosen"]
     assert abs(mT - 49.7) < 0.1 and drive > 10 and difference > 0.01
     assert 0.3 < r["spread"] < 1 and 40 < r["reversed"] < 47   # mT
 
-    assert min(r["second order off"]) > 20                       # MHz, at 1.57 and 2.65 T
+    close(r["second order off"], [18.6, 83.7], 1)                # MHz, at 1.57 and 2.65 T
     slopes = r["slopes"]          # 0 deg, 45 deg, mean, g_n read, second order (2), read (2)
     assert slopes["bare", 0.2][2] < 30 and slopes["bare", 1.0][2] < 3
-    for name in ("Bernal", "Gualtieri"):
+    for name in names:
         true = r["g_n"][name][0]
         assert slopes[name, 0.2][2] > 2 * slopes["bare", 0.2][2]     # tells them apart
         assert slopes[name, 0.2][3] == pytest.approx(true, rel=0.1)  # reads g_n back
-        assert abs(slopes[name, 1.0][3] / true - 1) > 0.15           # which 1 T does not
+    # which 1 T does not: too small by these percentages
+    close([100 * (1 - slopes[name, 1.0][3] / r["g_n"][name][0]) for name in names],
+          [18, 20, 39, 10], 0)
     assert r["line"][1] > 0.5 and r["line"][2] > 0.02            # the line can be seen
-    for degrees, (low, high) in r["off azimuth"].items():
-        assert low > 3 * degrees and high < 30 * degrees         # Hz: a kink in azimuth
+    (low, high), (low5, high5) = r["off azimuth"][1], r["off azimuth"][5]        # Hz
+    close([low, high], [3.7, 30.7], 1)
+    close([low5, high5], [17, 152], 0)
+    assert 4 < low5 / low < 6 and 4 < high5 / high < 6           # a kink in azimuth
+
+
+def test_er_cawo4_memory_ground_doublets():
+    """Z1 of every crystal field of the example holds M = +-3/2 mod 4, as observed, and has g within
+    0.6 (along c) and 0.1 (across) of the measured 1.247 and 8.38. The lowest doublet of set D of
+    Gualtieri and de Lhery, which the example took before, passes these g limits: its irrep is what
+    catches it. Its doublet of the observed irrep, 11.54 cm^-1 higher, fails them.
+
+    The second doublet holds M = +-1/2, as observed, except at the smallest g_n, where the order of
+    the two kinds is not that of the levels."""
+    from starkfield import free_ion
+
+    def ground(field):
+        scheme = Hamiltonian(Ion("Er3+"), "S4").solve({**free_ion("Er3+"), **field})
+        return scheme, scheme.irreps[0], scheme.g_tensor(0)
+
+    def near(g):
+        return abs(g.along((0, 0, 1)) - 1.247) < 0.6 and abs(g.along((1, 0, 0)) - 8.38) < 0.1
+
+    observed, other = "1E1/2+2E1/2", "1E3/2+2E3/2"               # M = +-3/2 and +-1/2 mod 4
+    r = shown("18_er_cawo4_memory")[0]
+    assert set(r["fields"]) == {"Bernal", "levels", "largest", "smallest"}
+    for name, field in r["fields"].items():
+        scheme, irrep, g = ground(field)
+        assert irrep == observed and near(g), name
+        second = observed if name == "smallest" else other
+        assert scheme.irreps[1] == r["next"][name] == second, name
+    close([r["Z2"]["smallest"], r["Z2 +-1/2"]["smallest"]], [572, 700], 0)         # GHz
+    for name in ("Bernal", "levels", "largest"):
+        assert r["Z2 +-1/2"][name] == r["Z2"][name]
+    path = EXAMPLES / "literature" / "er_cawo4_gualtieri1971.json"
+    scheme, irrep, g = ground(json.loads(path.read_text(encoding="utf-8"))["parameters"]["values"])
+    assert irrep == other and near(g)
+    i = list(scheme.irreps).index(observed)                      # its doublet of the right kind
+    close((scheme.energies[i] - scheme.energies[0]), 11.54)
+    assert not near(scheme.g_tensor(i))
+
+
+def test_er_cawo4_memory_terms_that_the_tensors_miss():
+    """docs/manual.tex: rms over the 16 states of what the tensors of Z1 miss at a field, against
+    the states of the ground multiplet, over 203 directions of the field, and what ranks 3 and 4
+    bring at zero field."""
+    from starkfield import free_ion, library
+    from starkfield.hyperfine import hyperfine_levels, spin_hamiltonian
+
+    def rms(d):                                                  # MHz, about the mean of the states
+        return 1e3 * np.std(d, axis=-1)
+
+    z = (np.arange(200) + 0.5) / 200                             # Fibonacci points and x, y, z
+    a = np.pi * (3 - np.sqrt(5)) * np.arange(200)
+    s = np.sqrt(1 - z**2)
+    directions = np.vstack([np.eye(3), np.column_stack([s * np.cos(a), s * np.sin(a), z])])
+    fields = shown("18_er_cawo4_memory")[0]["fields"]
+    Q = library.load("er167-cawo4-z1-marsh2026").spin_hamiltonian(g_n=-0.1618).Q
+    missed, brought = {}, {}
+    for name, field in fields.items():
+        scheme = Hamiltonian(Ion("Er3+"), "S4").solve({**free_ion("Er3+"), **field})
+        lattice = Q - spin_hamiltonian(scheme, 0, "167Er", lattice=np.zeros((3, 3))).Q
+        h = spin_hamiltonian(scheme, 0, "167Er", lattice=lattice)
+        tensors, two = h.system(), replace(h, octupole=None, hexadecapole=None).system()
+        brought[name] = rms(tensors.levels((0, 0, 0)) - two.levels((0, 0, 0)))
+        for size in (0.01, 0.1):                                 # tesla
+            exact = hyperfine_levels(scheme, "167Er", 0, size * directions, method="truncated",
+                                     extra=7, lattice=lattice).energies
+            d = rms(exact - np.array([tensors.levels(B) for B in size * directions]))
+            missed[name, size] = d.min(), d.max()
+
+    def span(names, size):
+        return min(missed[n, size][0] for n in names), max(missed[n, size][1] for n in names)
+
+    every, first = tuple(fields), ("Bernal", "levels")
+    (a, b), (c, d) = span(every, 0.01), span(every, 0.1)
+    (e, f), (p, q) = span(first, 0.01), span(first, 0.1)
+    manual = (Path(__file__).parents[1] / "docs" / "manual.tex").read_text(encoding="utf-8")
+    assert (f"{a:.1f} to {b:.1f}\\,MHz (rms) at 10\\,mT and {c:.1f} to {d:.0f}\\,MHz at 0.1\\,T"
+            in manual)
+    assert f"{e:.2f} to {f:.2f} and {p:.1f} to {q:.1f}\\,MHz" in manual
+    assert (f"({min(brought.values()):.1f} to {max(brought.values()):.1f}\\,MHz at zero field)"
+            in manual)
+    assert all(missed[name, 0.1][0] > brought[name] for name in every)      # "at 0.1 T it is more"
+
+
+def test_er_cawo4_memory_second_order_sizes():
+    """The sizes of rank 3 and 4 that docs/literature.md states at the ends of the range of g_n."""
+    from starkfield import free_ion
+    from starkfield.hyperfine import spin_hamiltonian
+
+    fields = shown("18_er_cawo4_memory")[0]["fields"]
+    for name, q3, d4 in (("largest", 0.101, 1.8e-3), ("smallest", 0.007, 1.7e-4)):
+        scheme = Hamiltonian(Ion("Er3+"), "S4").solve({**free_ion("Er3+"), **fields[name]})
+        h = spin_hamiltonian(scheme, 0, "167Er")
+        close(1e3 * np.linalg.norm(h.octupole[:2, 5:]), q3, 3)
+        assert 1e3 * np.hypot(*h.hexadecapole[7:]) == pytest.approx(d4, rel=0.03)
+        assert np.linalg.det(h.A) < 0                            # A_par of the paper's sign
+
+
+def test_er_cawo4_memory_points_of_second_order_miss():
+    """Part 3: the table's points are from the states of the ground multiplet; second order alone
+    misses them by up to 0.11 mT and 55 kHz, most at the largest g_n."""
+    from starkfield import free_ion, library
+    from starkfield.hyperfine import hyperfine_levels, spin_hamiltonian
+
+    r = shown("18_er_cawo4_memory")[0]
+    Q = library.load("er167-cawo4-z1-marsh2026").spin_hamiltonian(g_n=-0.1618).Q
+    size, frequency = {}, {}
+    for name, field in r["fields"].items():
+        scheme = Hamiltonian(Ion("Er3+"), "S4").solve({**free_ion("Er3+"), **field})
+        lattice = Q - spin_hamiltonian(scheme, 0, "167Er", lattice=np.zeros((3, 3))).Q
+        second = hyperfine_levels(scheme, "167Er", 0, lattice=lattice).system
+        for mT, azimuth, MHz, *_ in r["own"][name]:
+            a = np.radians(azimuth)
+            B = 1e-3 * mT * np.array([np.cos(a), np.sin(a), 0])
+            for _ in range(3):                     # Newton to the stationary point of second order
+                t = second.transition(5, 6, B)
+                B[:2] -= np.linalg.solve(t.curvature[:2, :2], t.gradient[:2])
+            size[name, azimuth] = 1e3 * np.linalg.norm(B) - mT                               # mT
+            frequency[name, azimuth] = 1e6 * second.transition(5, 6, B).frequency - 1e3 * MHz  # kHz
+    for missed, most in ((size, 0.11), (frequency, 55)):
+        worst = max(missed, key=lambda key: abs(missed[key]))
+        assert worst[0] == "largest"
+        assert abs(missed[worst]) == pytest.approx(most, rel=0.05)
 
 
 def advice_eu(r):
@@ -1278,7 +1411,7 @@ def advice_er(r):
     K = r["zero"]["marsh2026", 0, 15]
     G2 = r["zero"]["mair2026", 3, 12]
     total = {key: row[2] / row[3] for key, row in r["residual"].items()}
-    names = ("Bernal", "Gualtieri")
+    names = ("Bernal", "levels", "largest", "smallest")
 
     def nuclear(pair, name):                         # the points near 400 to 500 MHz, mT
         return max(B for B, f in r["moved"][pair][name] if f > 100)
@@ -1286,7 +1419,6 @@ def advice_er(r):
     pairs = ((13, 14), (6, 7), (14, 15), (5, 6))
     new = [nuclear(pair, name) for pair in pairs for name in names]
     factors = [nuclear(pair, "bare") / nuclear(pair, name) for pair in pairs for name in names]
-    crossing = [B for B, f in r["moved"][13, 14]["Gualtieri"] if f < 100]
     low = [min(r["moved"][5, 6][name]) for name in ("bare", *names)]           # (mT, MHz)
     shifts = [abs(B - low[0][0]) for B, _ in low[1:]]
     own = [row for name in names for row in r["own"][name]]      # mT, az, MHz, w, turned, shift
@@ -1298,7 +1430,10 @@ def advice_er(r):
     short = {name: 100 * (1 - at_02[name][3] / true[name]) for name in names}
     alone = max(100 * abs(1 - g / true[name]) for name in names for g in at_02[name][6:])
     second = max(abs(at_02[name][4 + i] - at_02[name][i]) for name in names for i in (0, 1))
-    at_1 = [slopes[name, 1.0][3] for name in names]
+    at_1 = {name: slopes[name, 1.0][3] for name in names}
+    under = [100 * (1 - at_1[name] / true[name]) for name in names]
+    spread = [max(ms) / min(ms)
+              for ms in ([nuclear(pair, name) for name in names] for pair in pairs)]
     zeeman = 8.3 * MU_B_SI / H_SI / 1e9              # GHz/T across c, g of Marsh et al.
     manual = (Path(__file__).parents[1] / "docs" / "manual.tex").read_text(encoding="utf-8")
     a, b, c, d = re.search(r"(\S+) to (\S+)\\,MHz \(rms\) at 10\\,mT and (\S+) to (\S+)\\,MHz at "
@@ -1320,7 +1455,6 @@ def advice_er(r):
         "by a factor": f"a factor of {min(factors):.0f} to {max(factors):.0f}",
         "(4, 5)": f"(4, 5) at {sorted(B for B, _ in r['moved'][4, 5]['bare'])[1]:.0f} mT",
         "(5, 6) moves": f"by {min(shifts):.0f} to {max(shifts):.0f} mT",
-        "crossing": f"(13, 14) near {np.mean(crossing) / 1e3:.2f} T",
         "shift off azimuth": f"{round(min(moves), -2):.0f} to {round(max(moves), -2):.0f} kHz away",
         "field to try": f"near {5 * round(min(low)[0] / 5):.0f} to {5 * round(max(low)[0] / 5):.0f} "
                         "mT",
@@ -1336,14 +1470,21 @@ def advice_er(r):
                         f"to {round(five[1], -1):.0f} Hz",
         "Zeeman across c": f"{round(1.57 * zeeman, -1):.0f} to {round(2.65 * zeeman, -1):.0f} GHz",
         "Z2": f"Z2 is at {round(r['Z2']['Bernal'], -1):.0f} GHz (Bernal) and "
-              f"{round(r['Z2']['Gualtieri'], -1):.0f} GHz",
+              f"{round(r['Z2']['levels'], -1):.0f} GHz",
+        "Z2 at the largest": f"puts it at {round(r['Z2']['largest'], -1):.0f} GHz",
+        "wrong symmetry": f"the next doublet, at {round(r['Z2']['smallest'], -1):.0f} GHz, is "
+                          "of the wrong symmetry",
+        "observed kind": f"at {round(r['Z2 +-1/2']['smallest'], -1):.0f} GHz: that fit",
+        "spread": f"a factor of {min(spread):.1f} to {max(spread):.1f}",
         "slope, bare": f"{slopes['bare', 0.2][2]:.0f} MHz/T with the bare g_n",
-        "slopes": f"{at_02['Bernal'][2]:.0f} or {at_02['Gualtieri'][2]:.0f} MHz/T",
-        "read back": f"{short['Bernal']:.0f} % (Bernal) or {short['Gualtieri']:.0f} % (Gualtieri)",
+        "slopes": f"{min(a[2] for a in at_02.values()):.0f} to "
+                  f"{max(a[2] for a in at_02.values()):.0f} MHz/T",
+        "read back": f"{min(short.values()):.0f} to {max(short.values()):.0f} % too small",
         "one azimuth": f"off by {alone:.0f} %",
         "second order": f"off by up to {second:.0f} MHz/T",
-        "at 1 T": f"({at_1[0]:.1f} for {true['Bernal']:.1f}, {at_1[1]:.0f} for "
-                  f"{true['Gualtieri']:.0f})",
+        "at 1 T": f"g_n {min(under):.0f} to {max(under):.0f} % too small "
+                  f"({at_1['Bernal']:.1f} for {true['Bernal']:.1f}, {at_1['largest']:.0f} for "
+                  f"{true['largest']:.0f})",
         "Zeeman at 1 T": f"about {zeeman:.0f} GHz",
         # cited from the papers, not computed here
         "Mair's ratio": "approximately 17 times longer",     # p. 11
@@ -1376,11 +1517,10 @@ def test_memory_page_advice_follows_from_the_script(part):
 
 @pytest.mark.slow
 def test_er_cawo4_memory_with_every_state():
-    """Part 3 quotes slopes computed in the ground multiplet and (5, 6) points of second order:
-    all 2912 states of both crystal fields give the same."""
-    from test_rank34 import er_cawo4, er_cawo4_bernal
+    """Part 3 quotes slopes and (5, 6) points computed with the states of the ground multiplet:
+    all 2912 states of every crystal field give the same."""
 
-    from starkfield import library
+    from starkfield import free_ion, library
     from starkfield.hyperfine import hyperfine_levels, spin_hamiltonian
 
     r = shown("18_er_cawo4_memory")[0]
@@ -1390,7 +1530,8 @@ def test_er_cawo4_memory_with_every_state():
     assert every["second order off"] == pytest.approx(r["second order off"], abs=0.5)
 
     Q = library.load("er167-cawo4-z1-marsh2026").spin_hamiltonian(g_n=-0.1618).Q
-    for name, scheme in (("Bernal", er_cawo4_bernal()), ("Gualtieri", er_cawo4())):
+    for name, field in r["fields"].items():
+        scheme = Hamiltonian(Ion("Er3+"), "S4").solve({**free_ion("Er3+"), **field})
         lattice = Q - spin_hamiltonian(scheme, 0, "167Er", lattice=np.zeros((3, 3))).Q
         for mT, azimuth, MHz, *_ in r["own"][name]:
             a = np.radians(azimuth)

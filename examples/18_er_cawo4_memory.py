@@ -8,15 +8,20 @@ authors to their own spectra:
   terms of rank 3 and 4.
 
 Both use the nuclear g factor of the bare nucleus. The nucleus of an ion in a crystal has another
-one, which follows from the crystal field. Two published crystal fields give it here: E. G. Bernal,
-J. Chem. Phys. 55, 2538 (1971), in the values that arXiv:0911.4818 (p. 1) quotes, and J. G.
-Gualtieri and G. P. de Lhery, J. Chem. Phys. 55, 1541 (1971), the file in examples/literature.
+one, which follows from the crystal field. Two sources of a crystal field give it here:
+
+* E. G. Bernal, J. Chem. Phys. 55, 2538 (1971), in the values that arXiv:0911.4818 (p. 1) quotes.
+  Bernal fitted his field to levels and to the four measured g values of the two lowest doublets
+  (along and across c: 1.247 and 8.38 for Z1, 3.42 and 6.98 for Z2).
+* The levels of 4I15/2 and 4I13/2 of D. E. Wortman, J. Chem. Phys. 54, 314 (1971), Table VI (the
+  file in examples/literature), fitted here without any g value. They leave g_n open, so the
+  script also takes the two fields at the ends of the 95 % range of g_n across c.
 
 The noise (7 uT, and 14 uT for host and erbium together) is from the two papers, the temperature of
 50 mK from Marsh et al.
 
-    python examples/18_er_cawo4_memory.py          # about 15 s
-    python examples/18_er_cawo4_memory.py --full   # about 2 min: the slopes from all 2912 states
+    python examples/18_er_cawo4_memory.py          # about 1.5 min
+    python examples/18_er_cawo4_memory.py --full   # about 5 min: the slopes from all 2912 states
 """
 import json
 import logging
@@ -26,13 +31,20 @@ from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
+from scipy.optimize import least_squares
+from scipy.stats import f
 
-from starkfield import Hamiltonian, Ion, clock_points, draw_tensors, free_ion, library, spread
+from starkfield import (Hamiltonian, Ion, LevelFit, clock_points, draw_tensors, free_ion, library,
+                        spread)
 from starkfield.constants import GHZ, H_SI, K_B_SI
 from starkfield.field import convert
-from starkfield.hyperfine import hyperfine_levels, spin_hamiltonian
+from starkfield.hyperfine import Isotope, hyperfine_levels, isotope, spin_hamiltonian
 
-DATA = Path(__file__).parent / "literature" / "er_cawo4_gualtieri1971.json"
+LEVELS = Path(__file__).parent / "literature" / "er_cawo4_wortman1971.json"
+IRREP = {"G5,6": "1E1/2+2E1/2", "G7,8": "1E3/2+2E3/2"}     # Wortman's two in starkfield's names
+GROUND = IRREP["G5,6"]                          # Z1 holds M = +-3/2 mod 4
+MEASURED_G = (1.247, 8.38)                      # of Z1, along and across c (Bernal, Table IV)
+NAMES = ["B20", "B40", "B44", "B60", "B64", "B64i"]
 # Bernal: A_n^m <r^n> in cm^-1
 BERNAL = {"A20": 231.0, "A40": -90.0, "A44": 852.0, "A60": -0.6, "A64": 396.0, "A6-4": 75.0}
 NOISE = 7e-6                                    # standard deviation of each field component, T
@@ -90,6 +102,87 @@ def along(model, pair, axis, b_max=3.0, starts=6):
                   key=lambda p: np.linalg.norm(p.B))
 
 
+def at_the_states(scheme, lattice, B, step=1e-4):
+    """(B, MHz) where the line (5, 6) is stationary in the ab plane near B (T), with the states of
+    the ground multiplet: two Newton steps from a point of second order."""
+    def line(fields):
+        E = hyperfine_levels(scheme, "167Er", 0, np.array(fields), method="truncated",
+                             extra=EXTRA, lattice=lattice).energies
+        return 1e3 * (E[:, 6] - E[:, 5])
+
+    for _ in range(2):
+        u = B / np.linalg.norm(B)
+        v = np.cross(C_AXIS, u)
+        c, up, um, vp, vm, both = line([B + step * d for d in (0 * u, u, -u, v, -v, u + v)])
+        slope = np.array([up - um, vp - vm]) / (2 * step)
+        mixed = both - up - vp + c
+        bend = np.array([[up - 2 * c + um, mixed], [mixed, vp - 2 * c + vm]]) / step ** 2
+        B = B - np.linalg.solve(bend, slope) @ np.array([u, v])
+    return B, float(line([B])[0])
+
+
+def level_fields():
+    """The S4 field fitted to Wortman's 15 levels, and the fields at the ends of the 95 % range of
+    g_n: those with the largest and smallest g_n that still have chi2 <= chi2_min (1 + F/dof), F the
+    95 % point of F(1, dof). Each end is found by refitting the levels with g_n held, walking
+    outwards from the best fit; that nothing further out fits is not proven."""
+    data = json.loads(LEVELS.read_text(encoding="utf-8"))
+    observed = {name: [{"energy": energy, "irrep": IRREP[label]} for energy, _, label in rows]
+                for name, rows in data["levels"].items()}
+    result = LevelFit("Er3+", observed, "S4", free=NAMES, fixed=free_ion("Er3+"),
+                      offset="multiplet").fit(n_starts=40, seed=0)
+    problem, electrons = result.problem, Hamiltonian(Ion("Er3+"), "S4")
+    best = np.array([result.values[name] for name in NAMES])
+    nuclear = isotope("167Er").g_n
+    # g_n does not depend on the nuclear spin: a spin 1/2 with the same g factor gives it faster
+    half = Isotope("167Er as spin 1/2", 0.5, 0.5 * nuclear)
+
+    def chi2(x):
+        return float(np.sum(problem.residual(x) ** 2))
+
+    def inverse(x, axis):
+        """-1 / (g_n - bare), nearly linear in the gap to Z2 and so in the parameters."""
+        scheme = electrons.solve({**free_ion("Er3+"), **dict(zip(NAMES, x))})
+        ground = list(scheme.irreps).index(GROUND)
+        return -1 / (spin_hamiltonian(scheme, ground, half).g_n[axis, axis] - nuclear)
+
+    minimum, J = chi2(best), problem.jacobian(best)
+    rise = minimum * f.ppf(0.95, 1, result.dof) / result.dof
+    covariance = np.linalg.inv(J.T @ J) * minimum / result.dof
+
+    def end(axis, sign):
+        def value(x):
+            return inverse(x, axis)
+
+        def slopes(x):
+            return np.array([(value(x + d) - value(x)) / 0.1 for d in 0.1 * np.eye(len(x))])
+
+        start = slopes(best)
+        sd = np.sqrt(start @ covariance @ start)
+        weight = 30 * np.sqrt(minimum / result.dof) / sd
+        x, seen = best, [(value(best), -np.sqrt(rise))]
+        target = seen[0][0] + sign * sd * np.sqrt(rise * result.dof / minimum)
+        for _ in range(20):
+            x = least_squares(lambda y: np.r_[problem.residual(y), weight * (value(y) - target)], x,
+                              lambda y: np.vstack([problem.jacobian(y), weight * slopes(y)]),
+                              x_scale=100.0, xtol=1e-9, ftol=1e-12, max_nfev=100).x
+            if abs(chi2(x) - minimum - rise) < 1e-5 * (minimum + rise):
+                return x
+            seen.append((value(x), np.sqrt(max(chi2(x) - minimum, 0)) - np.sqrt(rise)))
+            (a, ha), (b, hb) = seen[-2:]                        # secant to where chi2 is the limit
+            # move the target, not set it: the penalty leaves the held value a little off it
+            target += np.clip(-hb * (b - a) / (hb - ha), -3 * sd, 3 * sd)
+        raise RuntimeError("the end of the range of g_n was not found")
+
+    ends = {(axis, sign): end(axis, sign) for axis in (0, 2) for sign in (-1, 1)}
+    ranges = {name: tuple(float(-1 / inverse(ends[axis, sign], axis) + nuclear)
+                          for sign in (-1, 1))
+              for name, axis in (("across", 0), ("along", 2))}
+    fields = {name: dict(zip(NAMES, map(float, x)))
+              for name, x in (("levels", best), ("largest", ends[0, -1]), ("smallest", ends[0, 1]))}
+    return result, fields, ranges
+
+
 @contextmanager
 def quiet():
     """Without the notes of the records, which the page says itself; afterwards as before."""
@@ -110,19 +203,45 @@ def main(full=False):
     ring = marsh.system()
 
     # ---- the crystal fields: tensors, and the full second-order system, of the ion in each
-    cf, Z2 = {}, {}
-    for name, field in (("Bernal", convert(BERNAL, "ar", "starkfield")),
-                        ("Gualtieri",
-                         json.loads(DATA.read_text(encoding="utf-8"))["parameters"]["values"])):
+    fit, found, ranges = level_fields()
+    fields = {"Bernal": convert(BERNAL, "ar", "starkfield"), **found}
+    cf, Z2, ground, next_kind, odd = {}, {}, {}, {}, {}
+    for name, field in fields.items():
         scheme = Hamiltonian(Ion("Er3+"), "S4").solve({**free_ion("Er3+"), **field})
         # the lattice tensor that turns the calculated quadrupole tensor into the measured one
         lattice = marsh.Q - spin_hamiltonian(scheme, 0, "167Er", lattice=np.zeros((3, 3))).Q
         Z2[name] = float(scheme.energies[1] - scheme.energies[0]) / GHZ    # GHz; one entry a doublet
+        next_kind[name] = scheme.irreps[1]
+        # the lowest doublet of the other symmetry, observed as Z2
+        i = next(i for i, irrep in enumerate(scheme.irreps) if irrep != GROUND)
+        odd[name] = float(scheme.energies[i] - scheme.energies[0]) / GHZ
+        g = scheme.g_tensor(0)
+        ground[name] = (scheme.irreps[0], float(g.along(C_AXIS)), float(g.along(A_AXIS)))
         cf[name] = (spin_hamiltonian(scheme, 0, "167Er", lattice=lattice),
                     hyperfine_levels(scheme, "167Er", 0, lattice=lattice).system,
                     scheme, lattice)
-    out = {}
+    out = {"fields": fields, "ground": ground, "range": ranges, "fit": (fit.rms, fit.dof)}
     out["Z2"], out["measured T2"] = Z2, MEASURED_T2
+    out["next"], out["Z2 +-1/2"] = next_kind, odd
+    out["g_n"] = {name: (float(h.g_n[0, 0]), float(h.g_n[2, 2])) for name, (h, *_) in cf.items()}
+    print(f"crystal field fitted to the 15 levels of Wortman: rms {fit.rms:.2f} cm^-1, {fit.dof} "
+          f"degrees of freedom. 95 % range of\ng_n across c: {ranges['across'][0]:.1f} to "
+          f"{ranges['across'][1]:.1f}; along c: {ranges['along'][0]:.1f} to "
+          f"{ranges['along'][1]:.1f} (bare nucleus: {G_N})")
+    print("\nfields, their ground doublet Z1 and the g_n of the ion in them (Bernal's was fitted "
+          "to the measured g)")
+    def holds(irrep):
+        return "+-3/2" if irrep == GROUND else "+-1/2"
+
+    print("  field      Z1 holds M  g along c  g across  next holds M  at (GHz)  g_n across  "
+          "g_n along")
+    print(f"  {'measured':9}  +-3/2       {MEASURED_G[0]:9.3f}  {MEASURED_G[1]:8.2f}  +-1/2"
+          f"         about 600")
+    for name, (irrep, par, perp) in ground.items():
+        print(f"  {name:9}  {holds(irrep)}       {par:9.3f}  {perp:8.2f}  "
+              f"{holds(next_kind[name])}         {Z2[name]:9.0f}  {out['g_n'][name][0]:10.2f}  "
+              f"{out['g_n'][name][1]:9.2f}")
+    print()
     method = "full" if full else "truncated"
     how = ("all 2912 states of each crystal field" if full else
            f"the {8 * (2 * EXTRA + 2)} states of the ground multiplet ({2 * EXTRA + 2} electronic "
@@ -195,29 +314,33 @@ def main(full=False):
               f"{S2:6.2f}")
 
     # ---- the same with the g_n of the ion in the crystal
-    out["g_n"] = {name: (float(h.g_n[0, 0]), float(h.g_n[2, 2])) for name, (h, *_) in cf.items()}
-    print(f"\ng_n across and along c: bare nucleus {G_N} and {G_N}; "
-          + "; ".join(f"{name} {perp:.2f} and {par:.2f}" for name, (perp, par) in out["g_n"].items()))
-    print("\nclock points along a up to 3 T, mT (MHz): tensors of marsh2026 with three values of g_n")
-    print(f"  {'states':9} {'bare':42} {'Bernal':28} Gualtieri")
+    print("\nclock points along a up to 3 T, mT (MHz): tensors of marsh2026 with five values "
+          "of g_n")
+    print("  states    g_n across c     points")
     out["moved"] = {}
     for pair in ((4, 5), (5, 6), (13, 14), (6, 7), (14, 15)):
         out["moved"][pair] = {name: [(1e3 * float(np.linalg.norm(p.B)), 1e3 * p.frequency)
                                      for p in points[pair, name]] for name in models}
-        cells = ["  ".join(f"{B:.1f} ({f:.1f})" for B, f in found) or "none"
-                 for found in out["moved"][pair].values()]
-        print(f"  {pair!s:9} {cells[0]:42} {cells[1]:28} {cells[2]}")
+        label = str(pair)
+        for name, there in out["moved"][pair].items():
+            g_n = G_N if name == "bare" else out["g_n"][name][0]
+            cells = "  ".join(f"{B:.1f} ({MHz:.1f})" for B, MHz in there) or "none"
+            print(f"  {label:9} {g_n:7.2f} {name:8} {cells}")
+            label = ""
 
     # ---- the crystal fields' own full systems: their own g and A, and every second-order term
-    print("\nthe line (5, 6) in the full second-order system of each crystal field, fields in the "
-          "ab plane\nup to 0.1 T; one point for each azimuth from a, modulo 90 deg; width at 7 uT")
+    print("\nthe line (5, 6) of each crystal field in a field in the ab plane up to 0.1 T. The "
+          "point (mT,\nazimuth, MHz) is from the states of the ground multiplet; the width at 7 uT "
+          "and what turning does\nare from the full second-order system. "
+          "Azimuths, one point for each modulo 90 deg, are from\nthe x axis "
+          "of each field (B44 real), which levels do not tie to a")
     print("  crystal field   mT     azimuth (deg)    MHz    width (Hz)   turned by 22.5 deg: "
           "width (Hz), shift (kHz)")
     turn = np.array([[np.cos(np.pi / 8), -np.sin(np.pi / 8), 0],
                      [np.sin(np.pi / 8), np.cos(np.pi / 8), 0], [0, 0, 1]])
     out["own"], out["own (4, 5)"], out["own high"] = {}, {}, {}
     near = {1: [], 5: []}                      # widths that many degrees off a point's azimuth
-    for name, (_, second, *_) in cf.items():
+    for name, (_, second, scheme, lattice) in cf.items():
         search = clock_points(second, 0.1, pairs=[(5, 6)], directions=[A_AXIS, B_AXIS], starts=20,
                               noise=NOISE)
         found = {}
@@ -229,7 +352,9 @@ def main(full=False):
         out["own"][name] = []
         for (azimuth, _), p in sorted(found.items()):
             off = second.transition(5, 6, turn @ p.B)
-            row = (1e3 * float(np.linalg.norm(p.B)), azimuth, 1e3 * p.frequency, 1e9 * p.width(),
+            B, MHz = at_the_states(scheme, lattice, p.B)
+            azimuth = round(float(np.degrees(np.arctan2(B[1], B[0])))) % 90
+            row = (1e3 * float(np.linalg.norm(B)), azimuth, MHz, 1e9 * p.width(),
                    1e9 * off.width(NOISE), 1e6 * (off.frequency - p.frequency))
             out["own"][name].append(row)
             for degrees, widths in near.items():
@@ -250,15 +375,16 @@ def main(full=False):
               f"(searched to 3 T)")
 
     # where second order stops: the same two levels of one crystal field, with more levels
-    _, second, scheme, lattice = cf["Gualtieri"]
+    _, second, scheme, lattice = cf["levels"]
     strong = np.array([[1.57, 0, 0], [2.65, 0, 0]])
     E = hyperfine_levels(scheme, "167Er", 0, strong, method=method, extra=EXTRA,
                          lattice=lattice).energies
     out["second order off"] = tuple(
         1e3 * abs(float(np.subtract(*second.levels(B)[[j, i]]) - (levels[j] - levels[i])))
         for B, levels, (i, j) in zip(strong, E, ((5, 6), (13, 14))))
-    print(f"  second order is off by {out['second order off'][0]:.0f} MHz on (5, 6) at 1.57 T along a "
-          f"and by {out['second order off'][1]:.0f} MHz on (13, 14) at\n  2.65 T (Gualtieri)")
+    print(f"  second order is off by {out['second order off'][0]:.0f} MHz on (5, 6) at 1.57 T and by "
+          f"{out['second order off'][1]:.0f} MHz on (13, 14) at 2.65 T,\n  both along x of the field "
+          f"fitted to the levels")
 
     # ---- the line to try: how finely to scan, and what else moves it
     chosen = points[(5, 6), "bare"][0]
@@ -280,7 +406,7 @@ def main(full=False):
     out["step"] = 1e3 * SCAN_STEP                                             # mT
     out["off azimuth"] = {degrees: (min(w), max(w)) for degrees, w in near.items()}
     for degrees, (low, high) in out["off azimuth"].items():
-        print(f"  {degrees} deg off the azimuth of a point, in the two crystal fields: {low:.0f} to "
+        print(f"  {degrees} deg off the azimuth of a point, in the crystal fields: {low:.0f} to "
               f"{high:.0f} Hz")
     scatter = spread(chosen, draw_tensors(records[0], 100, seed=1, g_n=G_N))
     out["spread"] = 1e3 * float(np.nanstd(np.linalg.norm(scatter.B, axis=1)))
@@ -294,8 +420,9 @@ def main(full=False):
     # ---- the measurement that decides g_n: one nuclear line in a field across c
     across = [np.array([np.cos(a), np.sin(a), 0]) for a in np.radians((0, 45))]
     print(f"\nslope of the nuclear line (3, 4) with the size of a field across c, MHz/T, at 0 and 45 "
-          f"deg from a, from\n{how}.\ng_n read: the value with which the g, A and Q of that crystal "
-          f"field give the mean of the two slopes")
+          f"deg from x (a for\nmarsh2026, each crystal field's own x axis for the others), from\n"
+          f"{how}.\ng_n read: the value with which the g, A and Q of that crystal field give the "
+          f"mean of the two slopes")
     print("  field  model                0 deg   45 deg    mean   g_n read  g_n true   "
           "second order at 0, 45")
     out["slopes"] = {}
@@ -304,8 +431,8 @@ def main(full=False):
         out["slopes"]["bare", B0] = (*s, float(np.mean(s)))
         print(f"  {B0:.1f} T  marsh2026, bare g_n  {s[0]:6.1f}  {s[1]:6.1f}  {np.mean(s):6.1f}")
     for name, (h, second, scheme, lattice) in cf.items():
-        fields = np.array([B0 * (1 + d) * u for B0 in SIZES for u in across for d in (-2e-3, 2e-3)])
-        E = hyperfine_levels(scheme, "167Er", 0, fields, method=method, extra=EXTRA,
+        sweep = np.array([B0 * (1 + d) * u for B0 in SIZES for u in across for d in (-2e-3, 2e-3)])
+        E = hyperfine_levels(scheme, "167Er", 0, sweep, method=method, extra=EXTRA,
                              lattice=lattice).energies
         f = 1e3 * (E[:, 4] - E[:, 3])
         slopes = (f[1::2] - f[::2]).reshape(2, 2) / (4e-3 * np.array(SIZES)[:, None])

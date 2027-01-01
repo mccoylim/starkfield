@@ -321,7 +321,7 @@ both they interfere, and only reversing `k` as well restores them.
 | `-B` | listed once, `mirrored=True`, where time reversal gives the point there |
 | `ring`, `shape` | a direction along which the frequency does not change, and whether the point is one of a `"ring"`, a `"sphere"` or a `"line"` of points; listed once |
 | `doubt` | (estimated error in GHz, sentence) where crystal-field levels left out of a second-order system come close, by the rule of `hyperfine_levels`; points with coupling/gap above 0.3 are not listed |
-| Bare `g_n` | tensors of a doublet from a paper mostly have the `g_n` of the nucleus alone. The other crystal-field levels change it (167Er3+: principal values of 0.7 to 8 in Y2SiO5 and up to 22 in CaWO4 from published fields, against 0.16), so points away from zero field move or vanish; `notes` says so |
+| Bare `g_n` | tensors of a doublet from a paper mostly have the `g_n` of the nucleus alone. The other crystal-field levels change it (167Er3+: principal values of 0.7 to 8 in Y2SiO5 from published fields and of 4 to 17 in CaWO4 from a published field and fits to measured levels, against 0.16), so points away from zero field move or vanish; `notes` says so |
 | Zero field | a line between states that split there is listed if it has no slope in any direction; `curvature` is NaN if it depends on the direction other than by one tensor |
 
 ## EPR field sweeps

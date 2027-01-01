@@ -322,8 +322,10 @@ class Inspector(QScrollArea):
             found = loaded.data.units
             units |= {k: found[k] for k in ("energy", "y") if found.get(k)}
         specs = state.option_specs(recipe["kind"], columns)
-        # and what is stated already, or asked by the refusal of this data set
-        others = [*options, *state.asked_in("" if loaded is None else loaded.error)]
+        # and what is stated already, or asked by the refusal or the warning of this data set
+        said = [] if loaded is None else [loaded.error, *getattr(loaded.data, "notes", [])]
+        others = [*options, *(key for text in said if text == loaded.error or state.SEVERAL in text
+                              for key in state.asked_in(text))]
         specs += [state.asked_option(key, kind=recipe["kind"]) for key in dict.fromkeys(others)
                   if key in state.OPTION_HELP and key not in {s.key for s in specs}]
         for spec in specs:
@@ -560,9 +562,10 @@ class Inspector(QScrollArea):
             ("limit",), "time limit of the fit", window.limit, window.set_limit,
             "For multiple starts only. The search, the start values included, stops after 80 % "
             "of the limit, wherever it then is. The best point found is then refined until the "
-            "limit, and for at least 1 s. So the search stops in time; then the errors are "
-            "calculated, which is not cut short and takes a few seconds for a whole basis. The "
-            "result says what the limit cut short; a point that is no minimum gets no error bars",
+            "limit, and for at least 1 s. Then the errors are calculated; where they would take "
+            "more than 5 s, their time is kept free; where they still do not fit, they are left "
+            "out. The result says "
+            "what the limit cut short; a point that is no minimum gets no error bars",
             "none")
         limit.setEnabled(window.method == "multistart")
         method.activated.connect(      # this side is not rebuilt when the method changes

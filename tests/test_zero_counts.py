@@ -256,8 +256,8 @@ def test_subtract_asks_for_missing_points_of_the_background(tmp_path, sigma, nam
         data = table(np.full(6, 110.0), np.full(6, 10.0))
         if errors is None:
             data.meta["_errors"] = {}
-        with pytest.raises(ValueError, match="background bg.csv.*background_zeros=counted "
-                                             ".measured, nothing counted; if wrong, the result "
+        with pytest.raises(ValueError, match="(?s)background bg.csv.*background_zeros=counted: "
+                                             "measured, nothing counted; if wrong, the result "
                                              "comes out too high"):
             steps()["subtract"](data, **options)
         out = steps()["subtract"](data, **options, background_zeros="missing")
@@ -270,7 +270,7 @@ def test_subtract_asks_for_both_at_once_and_takes_no_answer_over(tmp_path):
     options = background(tmp_path, [(x, 0, 0) if x == 2 else (x, 100, 10) for x in range(6)])
     y = np.array([110, 110, 0, 110, 0, 110.0])
     data = table(y, np.where(y, 10.0, 0))
-    with pytest.raises(ValueError, match="^subtract: 2 of 6 points.*subtract, background "
+    with pytest.raises(ValueError, match="(?s)^subtract: 2 of 6 points.*subtract, background "
                                          "bg.csv: 1 of 6 points.*background_zeros="):
         steps()["subtract"](data, **options)
     with pytest.raises(ValueError, match="^subtract, background bg.csv"):
@@ -360,7 +360,7 @@ def test_a_project_takes_the_answer(tmp_path):
         for q in (2, 3) for e in range(10, 60)))
     text = ("ion Yb3+\ngroup D2d\nunit meV\n[parameters]\nzeta 360\nB20 50 free\n[data]\n"
             "cut map.csv neutron_cut Q_min=1.5 Q_max=3.5 E_step=1 T=5 Ei=80")
-    with pytest.raises(ValueError, match="data line of a text project.*recipe inside"):
+    with pytest.raises(ValueError, match="(?s)data line of a text project.*recipe inside"):
         parse_problem(text, tmp_path).data_fit()
     parse_problem(text + " zeros=counted", tmp_path).data_fit()
     save_problem(parse_problem(text + " zeros=counted", tmp_path), tmp_path / "p.json")
@@ -597,3 +597,47 @@ def test_a_recipe_without_errors_asks_about_the_fitted_column_only(tmp_path):
                 recipe.apply(tmp_path / "a.csv")
         else:
             assert len(recipe.apply(tmp_path / "a.csv")) == 2
+
+
+@pytest.mark.parametrize("y, error", [("I", "dI"), ("I", "I_err"), ("Intensity", "dI"), ("Y", "E")])
+def test_a_window_of_nothing_but_zeros_is_asked_about(y, error):
+    """After a crop every point is 0 +- 0, so the errors are a column of zeros: their name says
+    that they are errors all the same. "Error" alone does not: a magnetometer writes 0 there."""
+    def window(name):
+        columns = {"X": np.arange(6.0), y: np.array([3.0, 4, 0, 0, 0, 0]),
+                   name: np.array([1.0, 1, 0, 0, 0, 0])}
+        return steps()["crop"](Table(columns, dict.fromkeys(columns, "")), column="X", low=2.0)
+
+    with pytest.raises(ValueError, match="4 of 4 points .* are 0 \\+- 0"):
+        steps()["rebin"](window(error), x="X", width=10.0)
+    assert steps()["rebin"](window("Error"), x="X", width=10.0)[y] == [0.0]
+
+
+def test_errors_of_zeros_in_the_whole_file_are_told_as_before(tmp_path):
+    """No window cut the rows: a dI of nothing but zeros holds no errors, and the file is not
+    asked what its zeros mean."""
+    (tmp_path / "o.csv").write_text("E (meV),I,dI\n1,0,0\n2,5,0\n3,6,0\n")
+    recipe = Recipe(kind="neutron-spectrum", columns={"energy": "E", "intensity": "I"},
+                    options={"T": 5}, steps=[{"step": "rebin", "x": "E", "width": 1.0}])
+    with pytest.raises(ValueError, match="looks like the errors"):
+        recipe.apply(tmp_path / "o.csv")
+
+
+@pytest.mark.parametrize("error", ["Std. Dev.", "Error bar", "Standard deviation"])
+def test_errors_by_their_full_names_are_seen_beside_the_values(error):
+    columns = {"X": np.arange(4.0), "I": np.array([0.0, 5, 6, 7]), error: np.array([0.0, 2, 2, 3])}
+    data = Table(dict(columns), dict.fromkeys(columns, ""))
+    with pytest.raises(ValueError, match="1 of 4 points of 'I' are 0 \\+- 0"):
+        steps()["rebin"](data, x="X", width=10.0)
+
+
+def test_the_question_about_zeros_stands_on_lines():
+    columns = {"X": np.arange(4.0), "I": np.array([0.0, 5, 6, 7]), "dI": np.array([0.0, 2, 2, 3])}
+    data = Table(dict(columns), dict.fromkeys(columns, ""))
+    with pytest.raises(ValueError) as refused:
+        steps()["rebin"](data, x="X", width=10.0)
+    lines = str(refused.value).split("\n")
+    assert lines[0].endswith("1 of 4 points of 'I' are 0 +- 0.") and max(map(len, lines)) < 200
+    assert [x.split(":")[0].strip() for x in lines[1:4]] == [
+        "Say what they are", "zeros=counted", "zeros=missing"]
+    assert "Where to give it:" in lines and any("--set zeros=" in x for x in lines)

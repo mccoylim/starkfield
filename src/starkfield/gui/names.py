@@ -150,6 +150,8 @@ _PLAIN = (("a larger max_seconds", "a longer time limit"), ("larger max_seconds"
 def plain(note: str) -> str:
     """A message of the package without its pointers to Python attributes ("see .minima")."""
     out = re.sub(r"[;,:] see (\.\w+|meta\[[^\]]*\])", "", note)
+    out = re.sub(r"max_seconds=(\d+(?:\.\d+)?)", r"a time limit of \1 s", out)
+    out = re.sub(r"(max_seconds, at least \d+)", r"\1 s", out)
     for code, words in _PLAIN:
         out = out.replace(code, words)
     return out

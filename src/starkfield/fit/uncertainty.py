@@ -84,7 +84,7 @@ def profile(fit: FitResult, name: str, level: float = 0.68) -> Profile:
         raise ValueError("level must be between 0 and 1")
     if name not in fit.free:
         raise ValueError(f"{name} is not a free parameter")
-    if getattr(fit, "state", "") == "failed":
+    if getattr(fit, "state", "") in ("failed", "unfinished"):
         raise ValueError(f"profile needs an acceptable fit: {fit.statements()['parameters']}")
     j = fit.free.index(name)
     delta = float(chi2_law.ppf(level, 1))
@@ -419,7 +419,8 @@ def mcmc(fit: FitResult, steps: int = 2000, walkers: int | None = None, burn: in
     if getattr(fit, "misfit", None):
         chain.warnings.append("The model misses its data: the samples are those of the plain chi2, "
                               "so their spread is not enlarged for that as the error bars are.")
-    if fit.state in ("open", "failed") if getattr(fit, "state", "") else not fit.determined:
+    if (fit.state in ("open", "failed", "unfinished") if getattr(fit, "state", "")
+            else not fit.determined):
         chain.warnings.append("The data do not determine all parameters: the spread along the open "
                               "combinations is set by the bounds, not by the data.")
     for text in chain.warnings:

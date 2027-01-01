@@ -1,5 +1,5 @@
 % EasySpin spin system written by starkfield: H = ham(Sys, B) is H/h in MHz, B in mT.
-% Made with starkfield 1.6.1 (M. Lim, https://doi.org/10.5281/zenodo.25807400). Please cite it in published work.
+% Made with starkfield 1.6.2 (M. Lim, https://doi.org/10.5281/zenodo.25807400). Please cite it in published work.
 % Axes: B, I and the first index of g and of gn are those of the tensors (crystal-field
 % axes); S is the effective spin, in its own axes. EasySpin writes S.A.I, so Sys.A is
 % the transpose of the A of starkfield (I.A.S). Needs EasySpin 6.0 or later.

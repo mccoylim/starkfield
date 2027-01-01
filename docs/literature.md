@@ -17,7 +17,7 @@ multiplet centre reproduces exactly; "dof" is informative levels minus centres a
 | 3 Er3+:LiYF4 | Kulpa 1975 data | rms of 15 informative levels; rms of 11 g_par | 2016 set: 5.38; 2.25 | S4 fit to these levels: 0.45; 0.62 | closer, and g predicted; the 2016 set was not fitted to these data |
 | 4 Er3+:YVO4 | Capobianco 1997 | rms, 58 levels | 7.05 (printed set, our code) | 6.88 best found | too close to prefer |
 | 5 Nd3+:CaWO4 | Gualtieri 1971 | rms, 24 levels | 9.51 (their set, our code; they print 9.4) | 9.44 certified in +-2500 cm^-1; 3.85 with J mixing | their set is nearly the best of their model; J mixing matters |
-| 5 Er3+:CaWO4 | Gualtieri 1971 | rms, 14 levels | 10.32 (rebuilt model; they print 7.19) | 4.64 rebuilt, certified in +-2500 cm^-1; 6.33 with J mixing | data do not fix the field |
+| 5 Er3+:CaWO4 | Gualtieri 1971 | rms, 14 levels | 10.32 (rebuilt model; they print 7.19) | 4.64 rebuilt, certified in +-2500 cm^-1; 6.33 with J mixing | data do not fix the field; set D does not give the observed ground doublet |
 | 6 Er3+:CaF2 | Moull 2024 (preprint) | the paper's own objective, 23 f values | printed A: 2.035 | 2.035 from the printed A; 2.021 best found | their fit comes out; other A fit about as well |
 | 7 Ho3+:LiYF4 | Matmon 2016 | rms of 13 hyperfine spacings, magnitudes | 0.063 | 0.064, hyperfine constant not used | equal |
 | 8 171Yb3+ | Kindem 2018, Tiranov 2018 | zero-field spacings, ODMR lines | printed | reproduced; two lines 3.4 MHz off | consistency check |
@@ -128,6 +128,10 @@ For Er the authors' wavefunctions are not printed, and with ours their set D giv
 and the certificate finds nothing lower outside it; 5 degrees of freedom) does not test their fit.
 With J mixing there are two minima within 1 % (B40 = 130 or -227 cm^-1) and the leave-one-out rms is
 20.7: these 14 levels do not determine the field.
+
+Set D does not give the observed ground doublet: its lowest doublet of 4I15/2 holds M = 1/2 mod 4 (g 0.987 along and
+8.430 across c), and the M = 3/2 doublet that the paper itself, Wortman and Bernal find lowest is 11.5 cm^-1 higher (3.226,
+5.873; measured 1.247, 8.38).
 
 ## 6. Er3+ in CaF2, transition intensities (`06_er_caf2_intensity.py`)
 
@@ -655,13 +659,24 @@ part 3.
 | splittings of the m_F = +-2 pairs, MHz | 0.86, 0.55 | 0.86, 0.55 |
 | curvature of K over G at zero field | about 17 | 17.3 (lines (0, 15) over (4, 11)) and 16.8 (over (3, 12)) |
 
-With the g_n that a crystal field gives in place of the bare one (Bernal: -6.5 across c; Gualtieri and de Lhery: -21.6), and
-everything else as Marsh et al. measured it, the four points of Table II near 1.6 and 2 T move to 0.12 to 0.32 T, the point
-of (4, 5) near 113 mT is gone, and that of (5, 6) moves from 49.7 to 51.0 and 55.6 mT. These are not measurements either;
-they show how much the field of a clock point rests on g_n. Above about 1 T second order itself fails (in the field of
-Gualtieri and de Lhery it is off by 28 MHz on (5, 6) at 1.57 T), so no spin Hamiltonian or second-order calculation places
-a clock point there. The slope of the nuclear line (3, 4) near 0.2 T across c reads g_n back to 4 % and 9 % for the two
-crystal fields (all 2912 states, the mean of two azimuths); at 1 T it no longer does.
+With the g_n that a crystal field gives in place of the bare one, and everything else as Marsh et al. measured it, the four
+points of Table II near 1.6 and 2 T move to 0.14 to 0.38 T, the point of (4, 5) near 113 mT is gone, and that of (5, 6)
+moves from 49.7 to between 50.6 and 53.9 mT. The fields:
+
+| crystal field | g_n across, along c | g of Z1 along, across c (measured 1.247, 8.38) |
+|---|---|---|
+| Bernal, J. Chem. Phys. 55, 2538 (1971), fitted by him to levels and to four measured g values | -6.5, -6.9 | 1.33, 8.44 |
+| fitted here to 15 levels of 4I15/2 and 4I13/2 of Wortman, J. Chem. Phys. 54, 314 (1971), Table VI, no g value | -7.5, -6.5 | 1.16, 8.42 |
+| the same levels, the two ends of the 95 % range of g_n across c | -17.2, -9.4 and -4.5, -9.9 | 0.80, 8.36 and 1.81, 8.39 |
+
+The levels do not fix g_n: over the fits that they allow it runs from -17.2 to -4.5 across c and from -15.1 to -3.8 along
+c. At the end with the smallest g_n the two doublets next above the ground one come in the wrong order (M = +-3/2 below
++-1/2): the labels of the levels are fitted, the order of the two kinds is not. These are not measurements of g_n either;
+they show how much the field of a clock point rests on it. Above about 1 T
+second order itself fails (in the best fit to Wortman's levels it is off by 19 MHz on (5, 6) at 1.57 T), so no spin
+Hamiltonian or second-order calculation places a clock point there. The slope of the nuclear line (3, 4) near 0.2 T across
+c reads g_n back 2 to 10 % too small for the four fields (all 2912 states, the mean of two azimuths); at 1 T it reads 10 to
+39 % too small.
 
 ## Hyperfine terms of rank 3 and 4 in CaWO4 (`tests/test_rank34.py`)
 
@@ -693,9 +708,11 @@ the paper's Hamiltonian, with g from arXiv:2106.14974 (Er) and arXiv:2504.01592 
   reconstruction). But the P of the ground doublet is what remains after the parts of the 4f electrons and of
   the lattice nearly cancel. The lattice part does not connect electronic levels, the 4f part does, with
   elements up to 28 MHz.
-- **The field matters.** With the field of Gualtieri and de Lhery, which gives A_par of the other sign
-  than the paper reads, both sizes are 3 to 4 times larger. The fitted values are therefore not shown
-  to be those of nuclear moments, and second order from a known field is not yet a prediction of them.
+- **The field matters.** A field fitted without g values to the levels of D. E. Wortman (example 18) gives
+  |alpha_31 + i beta_31| = 0.035 and |d_4| = 6.4e-4 MHz, near those of Bernal. At the two ends of the 95 % range of g_n
+  of such fits they are 0.101 and 1.8e-3, and 0.007 and 1.7e-4: factors of 14 and 11, although all these fields have the
+  observed ground doublet and give A_par the sign that the paper reads. The fitted values are therefore not shown to be
+  those of nuclear moments, and second order from a known field is not yet a prediction of them.
 
 ## Relaxation, diffusion and pulse sequences (repeated by tests)
 

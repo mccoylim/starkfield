@@ -95,6 +95,24 @@ knows them only by a name such as `err`, `error`, `sigma` or `dI`, and asks noth
 is called so. Call |Q| `Q` or name it as `_Q`: under another name the cells that no scattering
 reaches are not left out, and `zeros=counted` counts them.
 
+A spectrum, a curve M(H) and a scan over temperature are one curve each. A file that clearly holds several (an EPR
+sweep at each of 37 angles, spectra at five temperatures) is not read as one: starkfield names the column
+that tells the curves apart and its values. `curve=45` takes the curve at that value, in the same places as
+`zeros=` above, `curve=together` reads all rows, for repeats of one measurement, and `ignore=COLUMN` leaves out a
+column that says nothing about the sample (direction, range, status code). If it is not clear (loops one after
+the other, a temperature that differs by little or rises slowly), all rows are read as one curve and a note
+that begins with "several curves?" says which column differs: answer it with `curve=` too. Look at
+the plot of the data before a fit, since the column cannot always tell:
+
+- not seen: a map written with the angle running fastest (the field is the slow axis), curves whose ranges of x do not
+  overlap, and steps of a few last digits between loops;
+- a further sweep that begins above the end of the one before it, or up and down sweeps of different ranges, can be
+  taken together with its neighbour by `curve=45`. A warning then says which values the rows hold; if
+  the gap in x is as small as its steps there is none, so compare the number of rows in the history;
+- a missing value where one loop ends and the next begins gives `curve=45` one row too many;
+- a file name, a gain or a range code for each scan is asked about: answer `ignore=COLUMN`;
+- a temperature that settles or a pressure that drifts during good loops gives the warning: answer `curve=together`.
+
 ```python
 from starkfield.recipe import step
 

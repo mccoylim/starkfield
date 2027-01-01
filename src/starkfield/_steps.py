@@ -251,23 +251,27 @@ def _zeros(table: Table, pairs, x: str, answer: str | None, what: str, option: s
                      f"detectors, {len(np.unique(detector[zero & dead]))} of which are 0 +- 0 at "
                      "every energy")
         third = "" if dead is None else (
-            f", or {option}=detectors (detectors that are 0 +- 0 at every energy not measured, "
-            "the other zeros counted; if wrong, either)")
+            f"\n  {option}=detectors: detectors that are 0 +- 0 at every energy not measured, the "
+            "other zeros counted; if wrong, either")
         if any(k in table.meta for k in ("Ei", "Ef", "_Ei", "_Ef")) and _q_and_e(table, x)[0] is None:
             where += (". No column is known as |Q| (call it Q, or name it as _Q in the recipe), so "
                       "points that no scattering reaches are not left out by themselves")
         low, high = "weak regions come out too low", "too high"
         if option != "zeros":                        # what is subtracted acts the other way
             low, high = "the result comes out too high", "too low"
-        return (f"{what}: {count} of {len(table)} points of {names} are 0 +- 0{where}. "
-                f"{table.masks + ' ' if table.masks else ''}Say what they are: {option}=counted "
-                f"(measured, nothing counted; if wrong, {low}), "
-                f"{option}=missing (not measured; if wrong, {high}){third}. Give {option}= to "
-                f"the step in Python, --set {option}=... to 'starkfield data --recipe', "
-                f"{option}=... on the data line of a text project, or \"{option}\": \"...\" under "
-                "\"options\" of the recipe (in a .json project, of the recipe inside \"data\"). "
+        return (f"{what}: {count} of {len(table)} points of {names} are 0 +- 0{where}."
+                f"{' ' + table.masks if table.masks else ''}\n"
+                "Say what they are:\n"
+                f"  {option}=counted: measured, nothing counted; if wrong, {low}\n"
+                f"  {option}=missing: not measured; if wrong, {high}{third}\n"
                 "If both kinds are in the file, write nan for the points not measured and say "
-                f"{option}=counted")
+                f"{option}=counted.\n"
+                "Where to give it:\n"
+                f"  in Python: {option}= to the step\n"
+                f"  on the command line: --set {option}=... to 'starkfield data --recipe'\n"
+                f"  on the data line of a text project: {option}=...\n"
+                f"  in a recipe: \"{option}\": \"...\" under \"options\" (in a .json project, of the "
+                "recipe inside \"data\")")
     if answer == "counted":
         _tell(tell, f"{what}: {count} points of {names} that are 0 +- 0 count as measured "
                     "zeros, as stated")
@@ -295,14 +299,33 @@ def _errors_beside(table: Table, y: str) -> list[tuple[str, str]]:
     """[(y, errors)] for errors that nobody named: every column whose name says that it holds
     errors, if it is 0 at a point where ``y`` is 0. Several are taken together: which one belongs
     to ``y`` is not always told. Nothing for an axis (energy, field, temperature), and a column
-    of zeros alone holds no errors (the "Error" of a magnetometer is a code)."""
+    of zeros alone holds no errors (the "Error" of a magnetometer is a code). One whose name says
+    whose they are ("dI" of "I") and that held other numbers before rows were cut still does: a
+    window may hold nothing but points 0 +- 0."""
     from .recipe import _FIELD_NAMES
     if y not in table.columns or canonical(table.units[y]) in _AXIS_UNITS or "".join(
             re.findall("[a-z]+", y.lower())) in _AXIS_NAMES | _FIELD_NAMES or _holds_errors(table, y):
         return []
     zero = table.columns[y] == 0
     return [(y, n) for n in table.columns if _holds_errors(table, n)
-            and (table.columns[n][zero] == 0).any() and np.nan_to_num(table.columns[n]).any()]
+            and (table.columns[n][zero] == 0).any()
+            and (np.nan_to_num(table.columns[n]).any()
+                 or n in table.meta.get("_nonzero", ()) and _named_after(n, y))]
+
+
+def _words(name: str) -> set:
+    return set(re.findall("[a-z]+", name.lower()))
+
+
+def _rest(error: str) -> set:
+    """The words of a name of errors that do not say "errors"."""
+    return {w for w in _words(error) if not re.search(_ERRORS, w)} - {"dev", "bar", "standard"}
+
+
+def _named_after(error: str, y: str) -> bool:
+    """Whether the name of the errors is made from that of ``y``: "dI", "I_err", "E" beside Y."""
+    return (error in (f"d{y}", f"d{y[:1]}") or (error, y) == ("E", "Y")
+            or bool(_rest(error)) and _rest(error) <= _words(y))
 
 
 def _holds_errors(table: Table, name: str) -> bool:
@@ -314,10 +337,8 @@ def _holds_errors(table: Table, name: str) -> bool:
 
 def _belongs(error: str, y: str) -> bool:
     """Whether the name of the errors fits that of ``y``: "err", "err_a" to "I_a", "dI" to "I"."""
-    def words(name):
-        return set(re.findall("[a-z]+", name.lower()))
-    rest = {w for w in words(error) if not re.search(_ERRORS, w)}
-    return rest <= words(y) | {y[0].lower()} or error == f"d{y}" or error in (f"d{y[0]}", "E")
+    return (_rest(error) <= _words(y) | {y[0].lower()} or error == f"d{y}"
+            or error in (f"d{y[0]}", "E"))
 
 
 def _pairs(table: Table, x: str) -> list[tuple[str, str]]:
@@ -361,6 +382,8 @@ def _relabel(table: Table, name: str, unit: str, error: str | None = None) -> No
 def keep_rows(table: Table, keep: np.ndarray) -> None:
     """Keep the rows of a mask (or in the order of an index array)."""
     index = np.arange(len(table))[keep]
+    table.meta["_nonzero"] = set(table.meta.get("_nonzero", ())) | {      # before rows go
+        n for n, c in table.columns.items() if np.nan_to_num(c).any()}
     table.columns = {n: c[index] for n, c in table.columns.items()}
     table.text = {n: [c[i] for i in index] for n, c in table.text.items()}
     table.pixels = {n: c[index] for n, c in table.pixels.items()}
@@ -664,7 +687,7 @@ def subtract(table: Table, file: str, x: str, y: str, columns: Mapping[str, str]
                         else _errors_beside(other, columns["y"]), columns["x"], background_zeros,
                         f"subtract, background {path.name}", "background_zeros", tell=out)]
     if any(questions):
-        raise ValueError(" ".join(filter(None, questions)))
+        raise ValueError("\n".join(filter(None, questions)))
     bx, by = other.columns[columns["x"]], other.columns[columns["y"]]
     if theirs is not None:
         theirs = other.columns[columns["sigma"]]

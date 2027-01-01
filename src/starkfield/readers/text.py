@@ -750,20 +750,21 @@ def check_archive(path: Path, limit: int = LIMIT) -> None:
 def _cells(path: Path, formulas: bool) -> dict[str, dict[tuple[int, int], object]]:
     """sheet -> {(row, column): value} of the filled cells."""
     import openpyxl
-    book = openpyxl.load_workbook(path, read_only=True, data_only=not formulas)
-    try:
-        sheets, seen = {}, 0
-        for sheet in book.worksheets:
-            sheet.reset_dimensions()                 # the stated size of a sheet may be anything
-            cells = sheets[sheet.title] = {}
-            for i, row in enumerate(sheet.iter_rows(values_only=True), 1):
-                seen += 1 + len(row)
-                if seen > _VALUES // 20:
-                    raise ValueError(f"{path.name}: the sheets are too large")
-                cells.update({(i, j): v for j, v in enumerate(row, 1) if v not in (None, "")})
-        return sheets
-    finally:
-        book.close()
+    with path.open("rb") as file:           # openpyxl refuses a path by its ending
+        book = openpyxl.load_workbook(file, read_only=True, data_only=not formulas)
+        try:
+            sheets, seen = {}, 0
+            for sheet in book.worksheets:
+                sheet.reset_dimensions()             # the stated size of a sheet may be anything
+                cells = sheets[sheet.title] = {}
+                for i, row in enumerate(sheet.iter_rows(values_only=True), 1):
+                    seen += 1 + len(row)
+                    if seen > _VALUES // 20:
+                        raise ValueError(f"{path.name}: the sheets are too large")
+                    cells.update({(i, j): v for j, v in enumerate(row, 1) if v not in (None, "")})
+            return sheets
+        finally:
+            book.close()
 
 
 def _regions(cells: dict) -> list[list[tuple[int, int]]]:
@@ -785,13 +786,32 @@ def _cell_text(value) -> str:
     return value.strip() if isinstance(value, str) else repr(value)
 
 
-@reader("xlsx", title="Excel workbook", extensions=(".xlsx", ".xlsm"), needs="openpyxl")
+_ZIP, _OLE = b"PK\x03\x04", b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"
+
+
+def _is_workbook(path: Path) -> bool:
+    """A workbook whatever its name; else the old format or a password (an OLE file) under the
+    ending of a workbook, which :func:`read_xlsx` explains."""
+    with path.open("rb") as file:
+        if file.read(8) == _OLE:
+            return path.suffix.lower() in (".xls", ".xlsx", ".xlsm")
+    with zipfile.ZipFile(path) as archive:
+        return "xl/workbook.xml" in archive.namelist()
+
+
+@reader("xlsx", title="Excel workbook", extensions=(".xlsx", ".xlsm"), needs="openpyxl",
+        sniff=lambda head: head.startswith((_ZIP, _OLE)), probe=_is_workbook)
 def read_xlsx(path: str | Path, skip: int = 0) -> list[Table]:
     """Tables of all sheets of a workbook. Formulas give the value that the file holds for them;
     dates become the day numbers of Excel. skip : so many rows at the top of every sheet are header,
     whatever they hold (for column names that are numbers)."""
-    from openpyxl.utils import get_column_letter
     path = Path(path)
+    with path.open("rb") as file:
+        if file.read(8) == _OLE:
+            raise ValueError(f"{path.name}: an Excel workbook in the old format (97-2003), or one "
+                             "with a password, which is not read: open it in a spreadsheet and "
+                             "save it as .xlsx without a password")
+    from openpyxl.utils import get_column_letter
     check_archive(path)
     try:
         values, formulas = _cells(path, False), _cells(path, True)

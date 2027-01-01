@@ -54,6 +54,7 @@ from .constants import GHZ, K_B, MU_B
 from .epr import rotation_pattern
 from .field import CrystalField, equivalent_solutions, rotate, unit_factor
 from .fit import datasets as kinds
+from .fit._claims import NO_ERRORS
 from .fit._model import Model
 from .fit.data import DataResult, _flip, _open_turns
 from .hyperfine import SpinSystem
@@ -506,6 +507,8 @@ _WHY = {
                   "result, or give the errors of the parameters.",
     "not fixed by the data": "No band: the data do not fix all parameters. The curve is that of "
                              "the best point of the fit; other parameters fit as well.",
+    "no time was left for the errors": "No band: the time limit left no time for the errors of "
+                                       "the fit. The curve is that of the minimum it reached.",
     "fit stopped by its time limit": "No band: the time limit ended the fit before a minimum was "
                                      "reached. The curve is that of the lowest point so far and "
                                      "may be far off: finish the fit first (larger max_seconds).",
@@ -581,7 +584,7 @@ def _state_notes(state: str, count: int, misfit) -> list[str]:
         out.append(f"{count} solutions fit the data; each has its own curve and band. The data "
                    "do not say which is right: a prediction on which they differ is a "
                    "measurement that would tell.")
-    elif state in ("open", "failed") and count > 1:
+    elif state in ("open", *NO_ERRORS) and count > 1:
         out.append(f"The fit lists {count} solutions; only the best point is shown.")
     elif state == "local":
         out.append("The fit did not look for other solutions to the end; others may predict "
@@ -642,6 +645,7 @@ def _from_record(record: Mapping, problem) -> _Source:
         why = ("not fixed by the data" if state == "open"
                else "fit stopped by its time limit" if record.get("stopped")
                else "no acceptable fit" if state == "failed"
+               else "no time was left for the errors" if state == "unfinished"
                else "not kept in this file" if covariance is None
                else "" if np.isfinite(covariance).all()
                else "at a bound" if held else "no error from the fit")

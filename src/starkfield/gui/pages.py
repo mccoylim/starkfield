@@ -1179,7 +1179,7 @@ class ResultPage(Page):
         window.show_levels(self.diagram, current,
                            f"Calculated with the parameters of solution {self.viewed + 1}, "
                            f"{self.mark}." if self.viewed else "")
-        failed = state.claim(current)[0] == "failed"         # no error bars: nothing to tabulate
+        failed = state.claim(current)[0] in ("failed", "unfinished")  # no errors to tabulate
         self.tabs.setTabVisible(self.informations, not failed)
         self.tabs.setTabVisible(self.correlated, not failed)
         self._information(current, problem)
@@ -1250,7 +1250,7 @@ class ResultPage(Page):
         unit, old = w.symbols(window.unit), ", old" if self.session.stale else ""
         found = state.parameter_results(result)
         kind = state.claim(result)[0]
-        head = "Value" if kind == "failed" else "Value \u00b1 error"
+        head = "Value" if kind in ("failed", "unfinished") else "Value \u00b1 error"
         table.horizontalHeaderItem(1).setText(f"{head} ({unit}{old})")
         table.setRowCount(len(found))
         missing, noted = [], False
@@ -1279,11 +1279,11 @@ class ResultPage(Page):
                 table.setItem(i, j, w.cell(value, bold=j == 0, number=j == 3,
                                            tip=shown.why or (row["name"] if not j else value)))
         table.setColumnHidden(2, not noted)
-        table.setColumnHidden(3, not (result.misfit and kind != "failed"))
+        table.setColumnHidden(3, not (result.misfit and kind not in ("failed", "unfinished")))
         lines = [f"Crystal-field parameters in the {window.convention} convention."
                  + (" \"-\": no value in this convention (" + "; ".join(missing) + ")."
                     if missing else "")]
-        if kind == "failed":
+        if kind in ("failed", "unfinished"):
             lines.append(f"No error bars: {state.no_fit(self.of)}.")
         elif state.claim(self.of)[0] == "several":
             count = len(self.of.solutions)

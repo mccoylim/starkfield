@@ -45,6 +45,7 @@
  "published_fit": {"rms": 7.19, "n_levels": 14, "n_parameters": 5},
  "notes": [
   "levels: wavenumbers of Table I. Only the ground level of 4I15/2 is used there (G6).",
+  "Set D does not give the observed ground doublet: as computed by starkfield, with or without J mixing, its lowest doublet of 4I15/2 is G7 (g_par 0.987, g_perp 8.430), and the G6 doublet that the paper (p. 1546), Wortman and Bernal find lowest is 11.5 cm^-1 higher (3.226, 5.873; measured 1.247, 8.38). Do not use it for the ground level.",
   "4F5/2: Table IV (23.66, 0.67, -24.33) implies the top line at 22190, Table I prints 22186 cm^-1.",
   "Finding: with intermediate-coupling multiplets of the LaF3 free-ion set and no J mixing, Set D gives the printed 4F5/2 within 0.9, 4F3/2 within 2.5 and 4F7/2 within 4.1 cm^-1, but 4F9/2 only within 13.7 cm^-1; the authors' free-ion wavefunctions are not given."
  ],

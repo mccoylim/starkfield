@@ -1,2 +1,2 @@
-gamma_inf None: Q_zz = +23.1 MHz, open shell only: True
-gamma_inf -80.0: Q_zz = +3.6 MHz, open shell only: False
+gamma_inf None: Q_zz = +14.2 MHz, open shell only: True
+gamma_inf -80.0: Q_zz = -5.1 MHz, open shell only: False

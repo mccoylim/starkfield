@@ -31,6 +31,7 @@ from scipy.stats import mannwhitneyu
 
 from .constants import FIELD_USUAL, GHZ, K_B, K_B_SI, MEV, MU_B, N_A
 from .field import unit_factor
+from .fit._claims import NO_ERRORS
 from .fit.datasets import (EPR_GHZ, DataSet, EPRSpectrum, GValues, HeatCapacity, Levels, Lines,
                            Magnetization, NeutronSpectrum, OpticalSpectrum, ResonanceFields,
                            Susceptibility, _EMU_PER_MOL, _MOLAR, _Spectrum)
@@ -1141,7 +1142,7 @@ _CANNOT = ("These trials cannot recognise a small impurity, exchange between the
            "at most four and with susceptibility or magnetisation data; it and exchanged columns "
            "of M and B can be missed.")
 _NONE = "No single mistake that was tried explains the misfit."
-_UNFINISHED = ("The time limit ended the fit before a minimum was reached, so no cause was looked "
+_UNFINISHED = ("The time limit ended the fit before it was finished, so no cause was looked "
                "for. Finish the fit first (give a larger max_seconds).")
 
 #: {kind: (factor of the data, what gives it)}
@@ -2092,7 +2093,7 @@ def explain(result, *, max_seconds: float = 120.0, n_starts: int = 4) -> list[st
         return []
     if not max_seconds > 0:
         raise ValueError("max_seconds must be positive")
-    if result.stopped:
+    if result.stopped or result.state == "unfinished":
         return [_UNFINISHED]
     problem = result.problem
     out = _scatter_text(result)
@@ -2288,7 +2289,7 @@ def _unjudged(problem, result) -> list[str]:
 def claims(problem, result, jacobian: np.ndarray) -> tuple[list[str], list[str]]:
     """(warnings, notes) about what the numbers of a result can bear; used by the fit."""
     warnings, notes = _unjudged(problem, result), []
-    if result.state == "failed":
+    if result.state in NO_ERRORS:
         return warnings, notes
     if result.dof == 0 and result.chi2 <= _UNJUDGED:          # above: _unjudged says it
         warnings.append("There are as many unknowns as data: the fit reproduces them by "

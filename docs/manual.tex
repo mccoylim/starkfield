@@ -38,7 +38,7 @@
 
 \title{starkfield\\[0.3em]\large A manual with worked examples}
 \author{}
-\date{Version 1.6.1}
+\date{Version 1.6.2}
 
 \begin{document}
 \maketitle
@@ -694,7 +694,7 @@ In the example the methods agree to a few kHz. The tensors alone deviate by abou
 
 Three quantities are not calculated. The core polarisation \code{kappa}, the shielding \code{R\_Q} and the antishielding \code{gamma\_inf} are zero or absent by default. Without \code{gamma\_inf} there is no quadrupole term from the lattice.
 For rare earths that term usually has the opposite sign to the one of the open shell and is as large or larger. The default $Q$ of a nucleus with $I\ge1$ can therefore have the wrong sign: for $^{167}$Er in CaWO$_4$ the measured $Q_{zz}$ is $-3.36$\,MHz (arXiv:2601.16362), and the open shell and second-order terms alone give a positive value. A warning says so, unless $B^2_q$ vanishes, as in a cubic field, and the printed tensors mark $Q$ as \code{open shell only}.
-These quantities limit the accuracy of a calculated $A$ or $Q$. Compare with a measured value before you rely on one. The field-map fit warns in the same way when the lattice tensor \code{Pxx}, \code{Pyy}, \code{Pzz} is neither given nor free. The listing shows the default and, for comparison, an assumed antishielding factor of $-80$, which is not a measured value. With it $Q_{zz}$ is much smaller and still positive: an assumed factor does not repair the sign.
+These quantities limit the accuracy of a calculated $A$ or $Q$. Compare with a measured value before you rely on one. The field-map fit warns in the same way when the lattice tensor \code{Pxx}, \code{Pyy}, \code{Pzz} is neither given nor free. The listing shows the default and, for comparison, an assumed antishielding factor of $-80$, which is not a measured value. With it $Q_{zz}$ changes sign and is about $-5$\,MHz, against $-3.36$\,MHz measured. The factor is assumed, so this is no prediction.
 
 \listing{quadrupole}
 
@@ -729,7 +729,7 @@ At zero field, the hyperfine spectra of $^{167}$Er in CaWO$_4$ show two terms th
 \end{equation}
 $O_{kq}$ are the real Racah operators of the nuclear spin, in the order and with the phases of the crystal-field parameters, $q=0,1,1\mathrm i,\dots,k,k\mathrm i$ (conventions.md). \code{SpinHamiltonian} holds $c_{aq}$ as \code{octupole} ($3\times7$) and $h_q$ as \code{hexadecapole} (9 numbers), in GHz like $A$; papers print MHz or kHz. A term of rank $k$ needs $I\ge k/2$, and an electronic singlet has no $H_3$. For a fourfold axis, \code{tetragonal\_octupole} and \code{tetragonal\_hexadecapole} build the two arrays from $(\alpha_{00},\alpha_{11},\alpha_{31})$ and $(d_0,d_4)$ of that paper.
 
-\code{spin\_hamiltonian} fills both from the second-order hyperfine interaction through the other crystal-field levels. With them the tensors of a Kramers doublet or a singlet give the levels of second order at zero field exactly. For non-Kramers doublets and close pairs of singlets, terms such as $S_xI_aI_b$ are still missing. They can be large (28\,MHz for a pair of $^{165}$Ho levels, and more for a doublet), and \code{residual} gives their size. At a field, terms linear in $B$ and quadratic in $\mathbf I$ are missing for every ion: 0.1 to 0.6\,MHz (rms) at 10\,mT and 1 to 9\,MHz at 0.1\,T for $^{167}$Er in CaWO$_4$, more than the two terms bring. Use \code{hyperfine\_levels} there, and \code{method="truncated"} where it warns that second order is not enough. These are the second-order values only: a part of first order in the nuclear octupole and hexadecapole moments is not calculated. So compare them with measured values with care.
+\code{spin\_hamiltonian} fills both from the second-order hyperfine interaction through the other crystal-field levels. With them the tensors of a Kramers doublet or a singlet give the levels of second order at zero field exactly. For non-Kramers doublets and close pairs of singlets, terms such as $S_xI_aI_b$ are still missing. They can be large (28\,MHz for a pair of $^{165}$Ho levels, and more for a doublet), and \code{residual} gives their size. At a field, terms linear in $B$ and quadratic in $\mathbf I$ are missing for every ion. For $^{167}$Er in CaWO$_4$, with the four crystal fields of \code{examples/18\_er\_cawo4\_memory.py} (Bernal's, a fit to Wortman's levels and the two ends of the range of $g_n$ that the levels allow) and the states of the ground multiplet as reference, the tensors miss 0.1 to 0.5\,MHz (rms) at 10\,mT and 0.4 to 8\,MHz at 0.1\,T, depending on field and direction; with the first two fields alone, 0.14 to 0.25 and 0.4 to 3.2\,MHz. At 10\,mT that is of the size of what the two terms bring (0.2 to 0.6\,MHz at zero field), at 0.1\,T it is more. Use \code{hyperfine\_levels} there, and \code{method="truncated"} where it warns that second order is not enough. These are the second-order values only: a part of first order in the nuclear octupole and hexadecapole moments is not calculated. So compare them with measured values with care.
 
 \listing{higherrank}
 
@@ -918,11 +918,12 @@ This map was simulated, with noise. Four of the five fitted values lie within 1.
 
 \subsection{What a result claims}
 
-\code{result.state} is one of five words, tried in this order.
+\code{result.state} is one of six words, tried in this order.
 
 \begin{tabular}{@{}lp{11.5cm}@{}}
 \toprule
 \code{failed} & No acceptable fit: no converged minimum, or the model does not describe a data set. There are no error bars. \\
+\code{unfinished} & A minimum was reached, but \code{max\_seconds} left no time to test it or to calculate the error bars. There are none, and nothing is judged. \\
 \code{open} & The data leave a parameter or a combination of parameters open. These get no error bar. \\
 \code{several} & Another solution is close to the best. The errors hold only around the one shown. \\
 \code{local} & One solution, but others were not looked for to the end: one start, a method such as \code{"lm"}, a time limit, or too few data. \\
@@ -956,7 +957,7 @@ starkfield report project.txt      # fit, and write project_report/
 \end{lstlisting}
 The report is an HTML page with the parameters, the claim, figures of the data (with matplotlib) and what was assumed. Its folder holds copies of the data files and a script that repeats the fit. \code{docs/tutorial\_lab.md} shows how to add a reader, a step or a kind of data of your own.
 
-Version 1.3 ships eight more recipes: \code{emission}, \code{peak\_list}, \code{zeeman\_lines}, \code{epr\_spectrum}, \code{epr\_fields}, \code{triple\_axis}, \code{nxspe\_cut} and \code{qd\_inverse\_chi}. \code{starkfield recipe show NAME} prints what each assumes and asks. A recipe names the columns of a file that it does not use, and refuses an unused column of fields, or (except in Quantum Design files) of errors of the fitted quantity, unless \code{ignore} names it. The incident energy of a neutron recipe is in meV. \code{qd\_inverse\_chi} asks whether to fit $\chi$ or $1/\chi$. Take $\chi$: the noise of a magnetometer is mostly that of the moment, and the fit takes one estimated sigma for all points of the quantity you choose.
+Version 1.3 ships eight more recipes: \code{emission}, \code{peak\_list}, \code{zeeman\_lines}, \code{epr\_spectrum}, \code{epr\_fields}, \code{triple\_axis}, \code{nxspe\_cut} and \code{qd\_inverse\_chi}. \code{starkfield recipe show NAME} prints what each assumes and asks. A recipe names the columns of a file that it does not use, and refuses an unused column of fields, or (except in Quantum Design files) of errors of the fitted quantity, unless \code{ignore} names it. A kind that takes one curve refuses a file that clearly holds several, and reads one that may hold several with a warning (``several curves?''). \code{curve=45} takes the curve at that value of the second axis, \code{curve=together} all rows. The incident energy of a neutron recipe is in meV. \code{qd\_inverse\_chi} asks whether to fit $\chi$ or $1/\chi$. Take $\chi$: the noise of a magnetometer is mostly that of the moment, and the fit takes one estimated sigma for all points of the quantity you choose.
 
 \subsection{Line positions and EPR spectra}
 \label{sec:lines}
@@ -1007,7 +1008,7 @@ On 182 simulated cases with one mistake each, half of them powders, the change t
 \subsection{Time limits}
 \label{sec:time}
 
-\code{fit(max\_seconds=...)} (\code{-{}-max-seconds}) limits a multistart. The search stops after 80\,\% of the time and the best point is then refined until the limit, and for at least 1\,s. The errors are calculated after that and are not cut short, which takes a few seconds for a whole basis. If only the clock ended the fit before a minimum, \code{result.stopped} is true. Such a fit gives no error bars and says nothing about the model: run it again with a larger limit. No cause is looked for.
+\code{fit(max\_seconds=...)} (\code{-{}-max-seconds}) limits a multistart. The search stops after 80\,\% of the time and the best point is then refined until the limit, and for at least 1\,s. The errors are calculated after that, which takes a few seconds for a whole basis; where they would take more than 5\,s, their time is kept free of the search, as far as half the limit. They are begun if they end at most a tenth of the limit past it. Where they do not fit, they are left out, the result says which limit leaves room for them, and its state is \code{unfinished} if a minimum was reached. One evaluation of the model is never cut short. If only the clock ended the fit before a minimum, \code{result.stopped} is true. Such a fit gives no error bars and says nothing about the model: run it again with a larger limit. No cause is looked for.
 
 \listing{limit}
 
