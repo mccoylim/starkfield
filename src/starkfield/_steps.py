@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import re
 from collections.abc import Callable, Mapping
 from importlib import metadata
 from pathlib import Path
@@ -23,6 +24,7 @@ from .field import unit_factor
 from .io import background
 from .optical import to_wavenumber
 from .readers import Table, read
+from .readers.neutron import HBAR2_2M
 
 log = logging.getLogger(__name__)
 
@@ -95,7 +97,8 @@ def steps() -> Mapping[str, Callable]:
 def copy_table(table: Table) -> Table:
     return Table({n: c.copy() for n, c in table.columns.items()}, dict(table.units),
                  dict(table.meta), table.label, table.source, table.format,
-                 {n: list(c) for n, c in table.text.items()}, list(table.notes))
+                 {n: list(c) for n, c in table.text.items()}, list(table.notes),
+                 dict(table.unread), table.sure, table.masks, dict(table.pixels))
 
 
 def _values(table: Table, name: str) -> np.ndarray:
@@ -134,17 +137,209 @@ def _error_of(table: Table, name: str, given: str | None = None) -> str | None:
     return error
 
 
+def _tell(table: Table, text: str) -> None:
+    """A note that belongs in the summary of a fit too, not only in the history."""
+    table.notes.append(text)
+    table.meta["_tell"] = [*table.meta.get("_tell", []), text]
+
+
 def _usable(table: Table, errors, what: str) -> None:
-    """Leave out the points with an error of 0 or less: they have no usable weight."""
+    """Leave out the points with an error below 0, which marks a point as no measurement. An error
+    of exactly 0 does not: a detector pixel without counts is written as 0 +- 0, and a plain mean
+    needs no weight."""
     keep = np.ones(len(table), bool)
     for name in errors:
-        keep &= ~(table.columns[name] <= 0)
+        keep &= ~(table.columns[name] < 0)
     if not keep.all():
         if not keep.any():
-            raise ValueError(f"{what}: every point has an error of 0 or less, so none has a weight")
+            raise ValueError(f"{what}: every point has an error below 0")
         keep_rows(table, keep)
-        table.notes.append(f"{what}: {int((~keep).sum())} points with an error of 0 or less left "
-                           "out (no usable weight)")
+        _tell(table, f"{what}: {int((~keep).sum())} points with an error below 0 left out")
+
+
+def _average(table: Table, keys: list[np.ndarray], what: str) -> None:
+    """:func:`_combine`, telling what an error of 0 means for the result."""
+    pairs = [(v, e) for v, e in table.meta.get("_errors", {}).items()
+             if v in table.columns and e in table.columns]
+    for name, error in pairs:
+        if n := int(((table.columns[error] == 0) & (table.columns[name] != 0)).sum()):
+            _tell(table, f"{what}: {n} points have an error of 0 but a value of {name!r} other "
+                         "than 0; they count in the means, so the errors of those means may be "
+                         "too small")
+    _combine(table, keys)
+    for name, error in pairs:
+        if n := int(((table.columns[error] == 0) & (table.columns[name] == 0)).sum()):
+            _tell(table, f"{what}: {n} of {len(table)} means of {name!r} are 0 +- 0 (nothing was "
+                         "counted there). A weighted fit cannot use them, and leaving them out "
+                         "puts the data too high where counts are few: use wider bins (a wider "
+                         "range of Q for a cut)")
+
+
+# ---------------------------------------------------------------- what a point 0 +- 0 is
+
+_ENERGIES = ("meV", "cm^-1", "GHz", "THz")
+#: how a word ends that says errors
+_ERRORS = "(err|errs|error|errors|errorbars?|std|stderr|stdd?ev|deviation|esd|sigma|uncertainty)$"
+#: units and names of what is set, not measured with an error
+_AXIS_UNITS = {*_ENERGIES, "K", "1/angstrom", "T", "mT", "G", "Oe", "kOe", "deg", "nm", "s"}
+_AXIS_NAMES = {"e", "en", "energy", "deltae", "hw", "q", "x", "t", "temp", "temperature", "angle",
+               "theta", "twotheta", "wavelength", "wavenumber", "frequency", "time", "spectrum"}
+#: the answers of ``zeros``
+ZEROS = ("counted", "missing", "detectors")
+
+
+def _q_and_e(table: Table, x: str) -> tuple[str | None, str | None]:
+    """The columns of |Q| and of the energy: those that the recipe names so, else those that are
+    called so. A component as Qx is not taken: it can be smaller than |Q|."""
+    named = table.meta.get("_axes", {})
+
+    def axis(role, units, *names):
+        found = [n for n in table.columns if canonical(table.units[n]) in units]
+        if role in named:
+            return named[role] if named[role] in found else None
+        found = [n for n in found if n in names]
+        return found[0] if len(found) == 1 else None
+    return (axis("Q", ("1/angstrom",), "Q", "|Q|", "modQ"),
+            axis("E", _ENERGIES, "E", "Energy", "energy", "DeltaE", x))
+
+
+def _outside(table: Table, x: str) -> np.ndarray:
+    """The rows whose (|Q|, E) no scattering reaches, where Ei or Ef (meV) is known."""
+    q, e = _q_and_e(table, x)
+    for key, sign in (("Ei", -1), ("Ef", 1)):
+        fixed = table.meta.get(key, table.meta.get(f"_{key}"))
+        if q and e and isinstance(fixed, (int, float)) and fixed > 0:
+            energy = table.columns[e] * unit_factor(canonical(table.units[e]), "meV")
+            other = fixed + sign * energy
+            a, b = np.sqrt(fixed / HBAR2_2M), np.sqrt(np.clip(other, 0, None) / HBAR2_2M)
+            momentum = table.columns[q]
+            return (other <= 0) | (momentum < np.abs(a - b) - 1e-6) | (momentum > a + b + 1e-6)
+    return np.zeros(len(table), bool)
+
+
+def _zeros(table: Table, pairs, x: str, answer: str | None, what: str, option: str = "zeros",
+           tell: Table | None = None) -> str | None:
+    """Apply ``answer`` to the points 0 +- 0 in the columns ``pairs`` [(values, errors)], or
+    return the question where there are some and no answer: what the writer of a file meant by
+    them cannot be read from the numbers. The answer is kept for the columns it was about.
+    tell : the table that gets the note."""
+    tell = table if tell is None else tell
+    if answer is not None and answer not in ZEROS:
+        raise ValueError(f"{what}: {option} is one of {', '.join(ZEROS)}, not {answer!r}")
+    done = table.meta.get("_zeros", {})
+    pairs = [(v, e) for v, e in pairs if v not in done]
+
+    def empty(chosen=None):
+        out = np.zeros(len(table), bool)
+        for value, error in chosen or pairs:
+            out |= (table.columns[value] == 0) & (table.columns[error] == 0)
+        return out
+    if (outside := empty() & _outside(table, x)).any():
+        keep_rows(table, ~outside)
+        _tell(tell, f"{what}: {int(outside.sum())} points 0 +- 0 lie where no scattering with "
+                    "this incident (or final) energy reaches: not measured, left out")
+    zero = empty()
+    if not zero.any():
+        return None
+    named = list(dict.fromkeys(v for v, e in pairs if empty([(v, e)]).any()))
+    count, names = int(zero.sum()), " and ".join(map(repr, named))
+    detector, dead = table.pixels.get("detector"), table.pixels.get("dead")
+    if answer is None:
+        where = ""
+        if detector is not None:
+            where = (f", in {len(np.unique(detector[zero]))} of {len(np.unique(detector))} "
+                     f"detectors, {len(np.unique(detector[zero & dead]))} of which are 0 +- 0 at "
+                     "every energy")
+        third = "" if dead is None else (
+            f", or {option}=detectors (detectors that are 0 +- 0 at every energy not measured, "
+            "the other zeros counted; if wrong, either)")
+        if any(k in table.meta for k in ("Ei", "Ef", "_Ei", "_Ef")) and _q_and_e(table, x)[0] is None:
+            where += (". No column is known as |Q| (call it Q, or name it as _Q in the recipe), so "
+                      "points that no scattering reaches are not left out by themselves")
+        low, high = "weak regions come out too low", "too high"
+        if option != "zeros":                        # what is subtracted acts the other way
+            low, high = "the result comes out too high", "too low"
+        return (f"{what}: {count} of {len(table)} points of {names} are 0 +- 0{where}. "
+                f"{table.masks + ' ' if table.masks else ''}Say what they are: {option}=counted "
+                f"(measured, nothing counted; if wrong, {low}), "
+                f"{option}=missing (not measured; if wrong, {high}){third}. Give {option}= to "
+                f"the step in Python, --set {option}=... to 'starkfield data --recipe', "
+                f"{option}=... on the data line of a text project, or \"{option}\": \"...\" under "
+                "\"options\" of the recipe (in a .json project, of the recipe inside \"data\"). "
+                "If both kinds are in the file, write nan for the points not measured and say "
+                f"{option}=counted")
+    if answer == "counted":
+        _tell(tell, f"{what}: {count} points of {names} that are 0 +- 0 count as measured "
+                    "zeros, as stated")
+    elif answer == "missing":
+        keep_rows(table, ~zero)
+        _tell(tell, f"{what}: {count} points of {names} that are 0 +- 0 are left out as not "
+                    "measured, as stated")
+    else:
+        if dead is None:
+            raise ValueError(f"{what}: {option}=detectors, but the reader of this table does not "
+                             "say which rows belong to one detector: say "
+                             f"{option}=counted or {option}=missing")
+        gone = zero & dead
+        _tell(tell, f"{what}: {int(gone.sum())} points of {len(np.unique(detector[gone]))} "
+                    f"detectors that are 0 +- 0 at every energy are left out; "
+                    f"{count - int(gone.sum())} other points 0 +- 0 count as measured zeros")
+        keep_rows(table, ~gone)
+    if not len(table):
+        raise ValueError(f"{what}: no point is left after those that were not measured")
+    table.meta["_zeros"] = done | dict.fromkeys(named, answer)
+    return None
+
+
+def _errors_beside(table: Table, y: str) -> list[tuple[str, str]]:
+    """[(y, errors)] for errors that nobody named: every column whose name says that it holds
+    errors, if it is 0 at a point where ``y`` is 0. Several are taken together: which one belongs
+    to ``y`` is not always told. Nothing for an axis (energy, field, temperature), and a column
+    of zeros alone holds no errors (the "Error" of a magnetometer is a code)."""
+    from .recipe import _FIELD_NAMES
+    if y not in table.columns or canonical(table.units[y]) in _AXIS_UNITS or "".join(
+            re.findall("[a-z]+", y.lower())) in _AXIS_NAMES | _FIELD_NAMES or _holds_errors(table, y):
+        return []
+    zero = table.columns[y] == 0
+    return [(y, n) for n in table.columns if _holds_errors(table, n)
+            and (table.columns[n][zero] == 0).any() and np.nan_to_num(table.columns[n]).any()]
+
+
+def _holds_errors(table: Table, name: str) -> bool:
+    """Whether the name says errors; "X, Y, E" is the header of Mantid's text files."""
+    return (any(re.search(_ERRORS, w) for w in re.findall("[a-z]+", name.lower()))
+            or name[:1] == "d" and any(name[1:] in (n, n[0]) for n in table.columns if n)
+            or name == "E" and {"X", "Y"} <= set(table.columns))
+
+
+def _belongs(error: str, y: str) -> bool:
+    """Whether the name of the errors fits that of ``y``: "err", "err_a" to "I_a", "dI" to "I"."""
+    def words(name):
+        return set(re.findall("[a-z]+", name.lower()))
+    rest = {w for w in words(error) if not re.search(_ERRORS, w)}
+    return rest <= words(y) | {y[0].lower()} or error == f"d{y}" or error in (f"d{y[0]}", "E")
+
+
+def _pairs(table: Table, x: str) -> list[tuple[str, str]]:
+    """[(values, errors)]: the columns that a recipe names, else those that their names tell."""
+    named = [(v, e) for v, e in table.meta.get("_errors", {}).items()
+             if v in table.columns and e in table.columns]
+    if named:
+        return named
+    if fitted := table.meta.get("_fitted"):
+        return _errors_beside(table, fitted)
+    return [(v, e) for y in table.columns if y != x
+            for v, e in _errors_beside(table, y) if _belongs(e, v)]
+
+
+def _before_adding(table: Table, column: str, added, zeros: str | None, what: str) -> None:
+    """Ask about 0 +- 0 before numbers are added to the column: afterwards nobody can see them.
+    Where 0 is added (chi0 H at H = 0) nothing is hidden."""
+    pairs = [(v, e) for v, e in _pairs(table, "") if v == column]
+    hidden = (table.columns[column] == 0) & (np.asarray(added) != 0)
+    if any((hidden & (table.columns[e] == 0)).any() for _, e in pairs) and (
+            question := _zeros(table, pairs, "", zeros, what)):
+        raise ValueError(question)
 
 
 def _times(table: Table, name: str, factor, error: str | None = None) -> None:
@@ -168,6 +363,7 @@ def keep_rows(table: Table, keep: np.ndarray) -> None:
     index = np.arange(len(table))[keep]
     table.columns = {n: c[index] for n, c in table.columns.items()}
     table.text = {n: [c[i] for i in index] for n, c in table.text.items()}
+    table.pixels = {n: c[index] for n, c in table.pixels.items()}
 
 
 def _inside(values: np.ndarray, ranges) -> np.ndarray:
@@ -206,6 +402,7 @@ def _combine(table: Table, keys: list[np.ndarray]) -> None:
             table.columns[name] = np.sqrt(np.bincount(which, values**2)) / count
         else:
             table.columns[name] = np.bincount(which, values) / count
+    table.pixels = {}
     if table.text:
         table.notes.append(f"columns of words are dropped: {', '.join(table.text)}")
         table.text = {}
@@ -264,6 +461,29 @@ def mask(table: Table, column: str | None = None, ranges=(), rows=(),
     return out
 
 
+#: the columns of a moment of MultiVu without the AC option
+_DC_MOMENTS = ("Moment", "DC Moment Fixed Ctr", "DC Moment Free Ctr", "Long Moment")
+
+
+def _nothing_left(table: Table, names) -> str:
+    """Why no row has all the values: the columns that are empty throughout, if there are any."""
+    def filled(name):
+        return name in table.columns and np.isfinite(table.columns[name]).any()
+
+    empty = [n for n in names if n in table.columns and not filled(n)]
+    if not empty:
+        return f"every row misses a value of {', '.join(names)}"
+    said = (f"the column{'s' if empty[1:] else ''} {', '.join(map(repr, empty))} "
+            f"{'are' if empty[1:] else 'is'} empty in every row")
+    ac = any(filled(n) and (n.startswith("AC ") or n.lower() in ("m'", 'm"', "m''"))
+             for n in table.columns)
+    if (table.format == "quantum-design" and ac and set(empty) & set(_DC_MOMENTS)
+            and not any(map(filled, _DC_MOMENTS))):
+        said += ("; the file has a moment only in its AC columns: it holds AC susceptibility, "
+                 "which is not read")
+    return said
+
+
 @step("drop_missing")
 def drop_missing(table: Table, columns=None) -> Table:
     """Leave out the rows with a missing value in ``columns`` (default: those that the data set
@@ -277,7 +497,7 @@ def drop_missing(table: Table, columns=None) -> Table:
         elif name not in out.text:
             _values(out, name)
     if not keep.any():
-        raise ValueError(f"drop_missing: every row misses a value of {', '.join(names)}")
+        raise ValueError(f"drop_missing: {_nothing_left(out, names)}")
     keep_rows(out, keep)
     out.notes.append(f"drop_missing: {int((~keep).sum())} rows with missing values left out")
     return out
@@ -299,12 +519,16 @@ def scale(table: Table, column: str, factor: float, unit: str | None = None,
 
 
 @step("shift")
-def shift(table: Table, column: str, offset: float, unit: str | None = None) -> Table:
-    """Add ``offset`` to a column (in its unit), e.g. a calibration of the energy axis."""
+def shift(table: Table, column: str, offset: float, unit: str | None = None,
+          zeros: str | None = None) -> Table:
+    """Add ``offset`` to a column (in its unit), e.g. a calibration of the energy axis.
+    zeros : as for ``rebin``, if the column has errors."""
     out = copy_table(table)
     _same_unit(out, column, unit)
     if not np.isfinite(offset):
         raise ValueError("shift: offset must be finite")
+    _values(out, column)
+    _before_adding(out, column, offset, zeros, "shift")
     out.columns[column] = _values(out, column) + offset
     out.notes.append(f"shift: {offset:g} {out.units[column]} added to {column!r}; its "
                      "uncertainty is not propagated")
@@ -312,15 +536,22 @@ def shift(table: Table, column: str, offset: float, unit: str | None = None) -> 
 
 
 @step("rebin")
-def rebin(table: Table, x: str, width: float, start: float | None = None, by=None) -> Table:
+def rebin(table: Table, x: str, width: float, start: float | None = None, by=None,
+          zeros: str | None = None) -> Table:
     """Means over bins of ``width`` along ``x`` (first edge ``start``, default the smallest x).
 
+    zeros : what points 0 +- 0 are: "counted" (measured, nothing counted), "missing" (not
+    measured) or "detectors" (whole detectors missing, other zeros counted); None: refused with the
+    question if there are such points.
     by : {column: tolerance} of columns whose values must not be mixed, e.g. temperature. Errors
     are propagated as independent; the model is later evaluated at the mean x of a bin, so keep
     bins small against the widths of the features.
     """
     out = copy_table(table)
     _usable(out, out.meta.get("_errors", {}).values(), "rebin")
+    _values(out, x)
+    if question := _zeros(out, _pairs(out, x), x, zeros, "rebin"):
+        raise ValueError(question)
     values = _values(out, x)
     if not (np.isfinite(width) and width > 0):
         raise ValueError("rebin: width must be positive")
@@ -329,7 +560,7 @@ def rebin(table: Table, x: str, width: float, start: float | None = None, by=Non
     start = values.min() if start is None else start
     keys = _by(out, by)
     n = len(out)
-    _combine(out, [*keys, np.floor((values - start) / width + 1e-6)])
+    _average(out, [*keys, np.floor((values - start) / width + 1e-6)], "rebin")
     out.notes.append(f"rebin: {n} rows averaged into {len(out)} bins of {width:g} "
                      f"{out.units[x]} along {x!r}; the model is taken at the mean of each bin")
     if not out.meta.get("_errors"):
@@ -338,15 +569,21 @@ def rebin(table: Table, x: str, width: float, start: float | None = None, by=Non
 
 
 @step("average_repeats")
-def average_repeats(table: Table, x: str, tolerance: float, by=None) -> Table:
+def average_repeats(table: Table, x: str, tolerance: float, by=None,
+                    zeros: str | None = None) -> Table:
     """Average rows whose ``x`` agree within ``tolerance`` (and whose ``by`` columns
-    {name: tolerance} agree): repeated measurements. Errors are taken as independent."""
+    {name: tolerance} agree): repeated measurements. Errors are taken as independent.
+    zeros : as for ``rebin``."""
     out = copy_table(table)
     _usable(out, out.meta.get("_errors", {}).values(), "average_repeats")
+    _values(out, x)
+    if question := _zeros(out, _pairs(out, x), x, zeros, "average_repeats"):
+        raise ValueError(question)
     if not tolerance >= 0:
         raise ValueError("average_repeats: tolerance must not be negative")
     n = len(out)
-    _combine(out, [*_by(out, by), _clusters(_values(out, x), tolerance)])
+    _average(out, [*_by(out, by), _clusters(_values(out, x), tolerance)],
+             "average_repeats")
     out.notes.append(f"average_repeats: {n} rows averaged into {len(out)} (same {x!r} within "
                      f"{tolerance:g}); errors taken as independent, common errors of repeats are "
                      "not reduced by averaging")
@@ -370,13 +607,16 @@ def subtract(table: Table, file: str, x: str, y: str, columns: Mapping[str, str]
              reader: Mapping | None = None, part=None, factor: float | None = None,
              time: float | None = None, background_time: float | None = None,
              mass: float | None = None, background_mass: float | None = None,
-             error: str | None = None) -> Table:
+             error: str | None = None, zeros: str | None = None,
+             background_zeros: str | None = None) -> Table:
     """Subtract a measured background, interpolated linearly onto the x of the data.
 
     x, y : columns of the data. columns : {"x": ..., "y": ..., "sigma": optional} of the
     background file. The background is multiplied by ``factor``, or by time/background_time, or by
-    mass/background_mass (default 1). Points of either with an error of 0 or less are left out.
-    Errors add in quadrature; that the same background points
+    mass/background_mass (default 1). Points of either with an error below 0 are left out.
+    zeros, background_zeros : what points 0 +- 0 of the data and of the background are, as for
+    ``rebin``. A missing point of the data is left out, a missing point of
+    the background is not used. Errors add in quadrature; that the same background points
     enter neighbouring data points (correlated errors) is ignored.
     """
     out = copy_table(table)
@@ -400,8 +640,8 @@ def subtract(table: Table, file: str, x: str, y: str, columns: Mapping[str, str]
     if "sigma" in columns:
         theirs = _values(other, columns["sigma"])
         _error_of(other, columns["y"], columns["sigma"])     # in the unit of the background
-        if mine:
-            _usable(out, [mine], "subtract")
+    if mine:
+        _usable(out, [mine], "subtract")
     given = [factor is not None, time is not None or background_time is not None,
              mass is not None or background_mass is not None]
     if sum(given) > 1:
@@ -414,10 +654,20 @@ def subtract(table: Table, file: str, x: str, y: str, columns: Mapping[str, str]
                 raise ValueError("subtract: both values (of the data and of the background) are "
                                  "needed, and positive")
             f = ours / background_
-    if theirs is not None and (gone := theirs <= 0).any():
-        bx, by, theirs = bx[~gone], by[~gone], theirs[~gone]
-        out.notes.append(f"subtract: {int(gone.sum())} background points with an error of 0 or "
-                         "less left out (no usable weight)")
+    if theirs is not None:
+        if (gone := theirs < 0).any():
+            keep_rows(other, ~gone)
+            _tell(out, f"subtract: {int(gone.sum())} background points with an error below 0 "
+                       "left out")
+    questions = [_zeros(out, [(y, mine)] if mine else _errors_beside(out, y), x, zeros, "subtract"),
+                 _zeros(other, [(columns["y"], columns["sigma"])] if "sigma" in columns
+                        else _errors_beside(other, columns["y"]), columns["x"], background_zeros,
+                        f"subtract, background {path.name}", "background_zeros", tell=out)]
+    if any(questions):
+        raise ValueError(" ".join(filter(None, questions)))
+    bx, by = other.columns[columns["x"]], other.columns[columns["y"]]
+    if theirs is not None:
+        theirs = other.columns[columns["sigma"]]
     order = np.argsort(bx, kind="stable")
     bx, by = bx[order], by[order]
     if not (np.isfinite(bx).all() and np.isfinite(by).all() and len(bx) > 1
@@ -448,18 +698,22 @@ def subtract(table: Table, file: str, x: str, y: str, columns: Mapping[str, str]
 
 @step("baseline")
 def baseline(table: Table, x: str, y: str, degree: int | None = None, ranges=None, points=None,
-             kind: str = "linear") -> Table:
+             kind: str = "linear", zeros: str | None = None) -> Table:
     """Subtract a baseline: a polynomial of ``degree`` fitted to the ``ranges`` [[low, high], ...]
     of x that hold no signal, or a curve through hand-picked ``points`` [[x, y], ...] (``kind``
-    "linear" or "spline", :func:`starkfield.io.background`).
+    "linear" or "spline", :func:`starkfield.io.background`). zeros : as for ``rebin``; a point
+    that was not measured does not enter the polynomial and is left out.
 
     The uncertainty of the baseline is not propagated. For a constant or linear background of a
     spectrum, the option ``background`` of the data set is better: it is fitted with the model and
     enters the error bars.
     """
     out = copy_table(table)
-    if degree is not None and (weighted := _error_of(out, y)):
+    if weighted := _error_of(out, y):
         _usable(out, [weighted], "baseline")
+    if question := _zeros(out, [(y, weighted)] if weighted else _errors_beside(out, y), x, zeros,
+                          "baseline"):
+        raise ValueError(question)
     values, signal = _values(out, x), _values(out, y)
     if (points is None) == (degree is None):
         raise ValueError("baseline: give either degree and ranges, or points")
@@ -475,7 +729,13 @@ def baseline(table: Table, x: str, y: str, degree: int | None = None, ranges=Non
             raise ValueError(f"baseline: degree must be 0 to 6, with more points than that in the "
                              f"ranges ({int(used.sum())} there)")
         error = _error_of(out, y)
-        weight = 1 / out.columns[error][used] if error else None
+        weight = None
+        if error:
+            if n := int((out.columns[error][used] == 0).sum()):
+                _tell(out, f"baseline: {n} points in the ranges have an error of 0, which gives "
+                           "no weight: the polynomial is fitted to all points without weights")
+            else:
+                weight = 1 / out.columns[error][used]
         line = np.polynomial.Polynomial.fit(values[used], signal[used], degree, w=weight)(values)
         how = f"polynomial of degree {degree} fitted in {list(map(list, ranges))}"
     out.columns[y] = signal - line
@@ -604,10 +864,11 @@ _CHI = {"emu/mol": 1.0, "m^3/mol": 1e6 / (4 * np.pi)}           # to emu/mol
 
 @step("diamagnetic")
 def diamagnetic(table: Table, column: str, chi0: float, chi0_unit: str, field=None,
-                field_unit: str | None = None) -> Table:
+                field_unit: str | None = None, zeros: str | None = None) -> Table:
     """Subtract a constant susceptibility ``chi0`` per mole of ion (negative for diamagnetism), in
     "emu/mol" or "m^3/mol", from a susceptibility, or chi0 H from a moment (then give ``field``, a
-    column or a number with ``field_unit``). State the source of chi0 in the recipe."""
+    column or a number with ``field_unit``). State the source of chi0 in the recipe.
+    zeros : as for ``rebin``, if the column has errors."""
     out = copy_table(table)
     if canonical(chi0_unit) not in _CHI:
         raise ValueError("diamagnetic: chi0_unit must be 'emu/mol' or 'm^3/mol'")
@@ -616,10 +877,13 @@ def diamagnetic(table: Table, column: str, chi0: float, chi0_unit: str, field=No
     if field is None:
         if unit == "mu_B":
             raise ValueError("diamagnetic: a moment needs field=")
+        _before_adding(out, column, chi, zeros, "diamagnetic")
         out.columns[column] = out.columns[column] - chi / _CHI[unit]
     else:
         if unit == "m^3/mol":
             raise ValueError("diamagnetic: field= is for a moment, not a susceptibility")
+        _before_adding(out, column, chi * _field_gauss(out, field, field_unit), zeros,
+                       "diamagnetic")
         moment = chi * _field_gauss(out, field, field_unit)     # emu/mol
         out.columns[column] = out.columns[column] - moment / (EMU_PER_MU_B if unit == "mu_B"
                                                              else 1.0)

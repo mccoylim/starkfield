@@ -57,6 +57,13 @@ class Table:
     meta : header values (str, float, int or lists of them). label : which part of the file this is
         (sheet, scan, frame), "" if there is only one. source, format : file name without its
         folder, and the name of the reader; filled in by :func:`read_all`.
+    masks : what is known of how the file writes a pixel that was not measured, a sentence or "".
+        Part of the question about points 0 +- 0; nothing is decided from it.
+    pixels : of a map of detectors and energies, per row, "detector" (its number) and "dead" (the
+        detector is 0 +- 0 at every energy of the file).
+    unread : name of a part of the file that no table holds (a sheet of a workbook) -> why.
+    sure : None, or how many tables from the start and from the end have the numbers that they would
+        have if all of the file had been read.
     """
 
     columns: dict[str, np.ndarray]
@@ -67,6 +74,10 @@ class Table:
     format: str = ""
     text: dict[str, list[str]] = field(default_factory=dict)
     notes: list[str] = field(default_factory=list)
+    unread: dict[str, str] = field(default_factory=dict)
+    sure: tuple[int, int] | None = None
+    masks: str = ""
+    pixels: dict[str, np.ndarray] = field(default_factory=dict)
 
     def __post_init__(self):
         with np.errstate(invalid="ignore"):             # a signalling nan of a damaged file
@@ -209,6 +220,23 @@ def read_all(path: str | Path, format: str | None = None, **options) -> list[Tab
     return tables
 
 
+def _holds(tables: list[Table], number: int) -> bool:
+    """Whether ``number`` counts over no part of the file that could not be read."""
+    sure = tables[0].sure
+    return sure is None or 0 <= number < sure[0] or -sure[1] <= number < 0
+
+
+def _part_name(tables: list[Table], index: int) -> int | str:
+    """What to give as ``part`` for ``tables[index]``: its number, or its label where not certain."""
+    return index if _holds(tables, index) else tables[index].label
+
+
+def _uncertain(tables: list[Table], number) -> str:
+    names = ", ".join(repr(t.label) for t in tables[:20])
+    return (f"part {number} is not certain: it counts over a sheet that is not wholly read; give "
+            f"the name of the table, one of {names}")
+
+
 def read(path: str | Path, format: str | None = None, part: int | str | None = None,
          **options) -> Table:
     """One table of a file; ``part`` is its number (from 0) or label if the file holds several."""
@@ -221,9 +249,13 @@ def read(path: str | Path, format: str | None = None, part: int | str | None = N
         return tables[0]
     if isinstance(part, str):
         found = [t for t in tables if t.label == part]
+        if not found and part in tables[0].unread:
+            raise ValueError(f"{Path(path).name}: {tables[0].unread[part]}")
         if len(found) != 1:
             raise ValueError(f"{len(found)} tables are called {part!r}")
         return found[0]
+    if not _holds(tables, part):
+        raise ValueError(f"{Path(path).name}: {_uncertain(tables, part)}")
     if not -len(tables) <= part < len(tables):
         raise ValueError(f"{Path(path).name} holds {len(tables)} tables; there is no part {part}")
     return tables[part]

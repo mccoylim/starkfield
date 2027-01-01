@@ -90,7 +90,7 @@ def test_versions_agree():
     assert re.search(rf"^## {re.escape(version)}\b", changelog, re.M)
     # the DOI of all versions together: it leads to the newest one
     doi = re.search(r"^doi: (10\.5281/zenodo\.\d+)$", citation, re.M).group(1)
-    assert f"*starkfield* {version} (2026), https://doi.org/{doi}" in " ".join(README.split())
+    assert f"*starkfield* {version} (2027), https://doi.org/{doi}" in " ".join(README.split())
 
 
 def test_citation_file():

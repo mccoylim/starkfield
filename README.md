@@ -6,7 +6,7 @@ measured data and reports their uncertainties and correlations. For level fits w
 parameters it can also bound chi-square from below, which shows whether a fit is the global minimum.
 
 **If you use starkfield in research, please cite it** in the paper, thesis, talk or data set: M. Lim,
-*starkfield* 1.6.0 (2026), https://doi.org/10.5281/zenodo.25807400 (BibTeX on GitHub).
+*starkfield* 1.6.1 (2027), https://doi.org/10.5281/zenodo.25807400 (BibTeX on GitHub).
 
 ## Install
 

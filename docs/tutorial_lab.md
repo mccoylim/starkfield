@@ -80,6 +80,21 @@ not made for. The built-in ones (`starkfield.recipe.steps()`) crop, mask, rebin,
 background, convert units and so on. There is no smoothing: it correlates the errors of neighbouring
 points, and the error bars of a fit to smoothed data would be too small; use `rebin`.
 
+Neutron files write a pixel that counted nothing as 0 with error 0, and some write a pixel that was
+not measured in the same way. The numbers do not say which is which, so `rebin` and the other
+steps that average or subtract stop and ask when a file holds such points (cells that no scattering
+or no detector reaches are left out by themselves). Answer `zeros=counted`, `zeros=missing` or, for
+the detectors of NXspe, SPE and Mantid files, `zeros=detectors` (detectors that are zero at every
+energy are not measured, the other zeros were counted), and `background_zeros=` for a background
+file. Give it to the step, with `--set zeros=counted` to `starkfield data --recipe`, on the data
+line of a text project, or as `"zeros": "counted"` under `options` of the recipe (in a `.json`
+project, of the recipe inside `data`). A wrong answer makes weak regions too low or too high.
+
+Name the errors: give `sigma` in the columns of the recipe and of `subtract`. Without it starkfield
+knows them only by a name such as `err`, `error`, `sigma` or `dI`, and asks nothing where no column
+is called so. Call |Q| `Q` or name it as `_Q`: under another name the cells that no scattering
+reaches are not left out, and `zeros=counted` counts them.
+
 ```python
 from starkfield.recipe import step
 

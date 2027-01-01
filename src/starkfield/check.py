@@ -87,6 +87,10 @@ _CHIT_LOW = {"Ce3+": (0.344, 0.379, 0.450), "Pr3+": (0.238, 0.317, 0.469),
              "Yb3+": (0.254, 0.303, 0.390)}
 _CHIT_HIGH = 350.0               # no limit is used above this: excited multiplets add to chi T
 _WEISS = 0.02                    # chi T still this much changed at the top: exchange is asked first
+#: chi T of a powder that falls on warming by more than this part of its highest value above
+#: _FALL_FROM K. Random crystal fields (ground multiplet, splitting up to 2000 cm^-1) give a fall
+#: of 0.11 at most (Yb3+, others 0.07); a ferromagnetic Weiss temperature of 5 K gives 0.05
+_FALL, _FALL_FROM = 0.15, 80.0
 _CHIT_MARGIN = 0.10             # mass, exchange of a few kelvin, mixing of multiplets
 _IONS_ASKED = 4                 # ions that are tried as the right one
 _SCATTER = 0.05                 # a set with errors estimated anew: rms at most this of its largest
@@ -346,6 +350,30 @@ def _chi_t_ion(s: Susceptibility, free: _Free) -> list[str]:
                 "do the same."]
     return [f"{head}Is the ion {named} instead? A wrong amount or unit, an impurity, exchange or "
             "the diamagnetism of a host left in could do the same."]
+
+
+def _chi_t_falls(s: Susceptibility, free: _Free) -> list[str]:
+    """A question if chi T of a powder of a lanthanide falls on warming far more than a crystal
+    field allows, as a diamagnetic holder or host that is left in makes it."""
+    used = np.flatnonzero((s.T >= _FALL_FROM) & (s.T <= _CHIT_HIGH))
+    if free.name not in _CHIT_LOW or s.directions is not None or s.scale or s.chi0 or len(used) < 9:
+        return []
+    used = used[np.argsort(s.T[used])]
+    T, chiT = s.T[used], (s.y * s.T)[used]
+    # medians of five neighbours: a single bad point is neither the highest value nor the last
+    smooth = np.median(np.lib.stride_tricks.sliding_window_view(chiT, 5), axis=1)
+    at = int(np.argmax(smooth))
+    peak, last = float(smooth[at]), float(smooth[-1])
+    noise = float(np.median(np.abs(np.diff(chiT, 2)))) / 1.65       # the trend drops out
+    if s.known:
+        noise = max(noise, float(np.median(s.shape[used] * T)))
+    if not (peak > 0 and peak - last > _FALL * peak + 3 * noise):
+        return []
+    return [f"chi T falls on warming, from {peak:.3g} emu K/mol at {T[at + 2]:.3g} K to "
+            f"{last:.3g} at {T[-3]:.3g} K. A crystal field does not take it down that far above "
+            f"{_FALL_FROM:g} K. Is the diamagnetism of a holder, a host or the ligands still in "
+            "the data? It can be subtracted, or fitted as a constant. A wrong subtraction, an "
+            "impurity or ferromagnetic exchange could do the same."]
 
 
 def _free_curie(name: str) -> float:
@@ -1055,8 +1083,9 @@ def advice(problem, data=None, params=None) -> list[str]:
             if isinstance(s, Magnetization):
                 said += _moment(s, free) + ([] if swapped else _small_field(s, free))
             elif isinstance(s, Susceptibility):
-                said += _curie(s, free) + (_quantity(s, free) or _declared(s, free))
-                said += _chi_t_ion(s, free)
+                found = _curie(s, free) + (_quantity(s, free) or _declared(s, free))
+                found += _chi_t_ion(s, free)
+                said += found or _chi_t_falls(s, free)
             elif isinstance(s, GValues):
                 said += _g(s, hamiltonian.ion)
             elif isinstance(s, Levels):

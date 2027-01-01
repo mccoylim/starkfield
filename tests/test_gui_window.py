@@ -930,6 +930,22 @@ def test_the_import_dialog_keeps_the_fields_in_view(app, window, tmp_path):
     dialog.close()
 
 
+def test_the_import_dialog_shows_the_mass_in_the_header(app, window, tmp_path):
+    """It is named beside the fields that ask for it, and not filled in."""
+    win = window
+    win.new_project("magnetometry")
+    path = multivu(tmp_path / "mh.dat")
+    text = path.read_text(encoding="utf-8")
+    path.write_text(text.replace("[Data]", "INFO,30.2,SAMPLE_MASS\n[Data]"), encoding="utf-8")
+    dialog, fs = read_dialog(app, win, path)
+    dialog.show()
+    settle(app, win, dialog)
+    said = [label.text() for label in dialog.scroll.findChildren(QLabel) if "SAMPLE_MASS" in label.text()]
+    assert len(said) == 1 and "SAMPLE_MASS = 30.2 (no unit stated)" in said[0]
+    assert "30.2" not in fs.options.values()
+    dialog.reject()
+
+
 def test_every_control_has_a_name_and_takes_the_keyboard(app, window, tmp_path):
     win = window
     win.new_project("neutron")

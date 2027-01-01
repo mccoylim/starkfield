@@ -38,6 +38,9 @@ import math
 import os
 import re
 import sys
+import threading
+import time
+from contextlib import contextmanager
 from fractions import Fraction
 from pathlib import Path
 
@@ -51,6 +54,7 @@ from .constants import FIELD_MOST, FIELD_USUAL
 __all__ = ["main"]
 
 METHODS = ("multistart", "lm", "de", "basinhopping", "annealing", "stages")
+_QUIET, _AGAIN = 10.0, 60.0         # s: the first word of a fit that is still running, the next
 
 
 def _json(content) -> str:
@@ -128,6 +132,36 @@ def _fit_options(args, problem, data: bool) -> dict:
     return options
 
 
+@contextmanager
+def _still_fitting(options: dict):
+    """Yields the callback of a fit. As long as the block runs, stderr says now and then that it
+    does and how far it is: a powder fit can take many minutes and prints nothing before its end."""
+    begin, where = time.monotonic(), ["looking for start values"]
+    unlimited = "max_seconds" not in options and options["method"] in ("multistart", "stages")
+    hint = " --max-seconds S limits the search." if unlimited else ""
+    over = threading.Event()
+
+    def callback(method, done, total, chi2):
+        where[0] = (f"start {done} of {total} is done, lowest chi2 {chi2:.4g}" if done < total else
+                    "the starts are done; other solutions and the errors are being worked out")
+
+    def say():
+        wait = _QUIET
+        while not over.wait(wait):
+            sys.stderr.write(f"starkfield: still fitting after {time.monotonic() - begin:.0f} s: "
+                             f"{where[0]}.{hint}\n")
+            sys.stderr.flush()
+            wait = _AGAIN
+
+    thread = threading.Thread(target=say, daemon=True)
+    thread.start()
+    try:
+        yield callback
+    finally:
+        over.set()
+        thread.join()
+
+
 #: said with the result of the level fit, which makes a smaller claim than the data fit
 _LEVEL_ONLY = ("Fitted by the level fit (LevelFit), the only one with --certify and --method "
                "stages. Unlike 'starkfield fit' without them, the desktop window and the report, "
@@ -185,7 +219,8 @@ def _fit(args) -> str:
         raise ValueError(f"fits are not available in this installation ({error})") from None
     for text in getattr(getattr(fit, "problem", None), "checked", ()):    # before the fit runs
         sys.stderr.write(f"starkfield: check the input: {text}\n")
-    fit, result = files.run_fit(problem, options, fit=fit)
+    with _still_fitting(options) as callback:
+        fit, result = files.run_fit(problem, options, callback, fit=fit)
     limit = args.max_seconds or 120.0
     # said, not done: the search for causes can take as long again as the fit
     # a fit that only the clock stopped says nothing about the model
@@ -236,7 +271,8 @@ def _report(args) -> str:
     if not args.overwrite and (target if single else target / "report.html").exists():
         raise FileExistsError(17, "File exists", str(target))     # before the fit, not after
     options = _fit_options(args, problem, True)
-    result = problem.data_fit().fit(**options)
+    with _still_fitting(options) as callback:
+        result = problem.data_fit().fit(**options, callback=callback)
     written = write_report(result, problem, target, fit_options=options,
                            overwrite=args.overwrite, include_outside=args.include_outside)
     if args.json:
@@ -244,9 +280,10 @@ def _report(args) -> str:
     return "\n".join([result.summary(), "", "written:", *(f"  {p}" for p in written)])
 
 
-def _describe(table, index: int) -> list[str]:
+def _describe(table, index: int | None, shared: list) -> list[str]:
     """One table of a file in lines of text."""
-    name = f"part {index}" + (f" {table.label!r}" if table.label else "")
+    name = "part" + ("" if index is None else f" {index}")
+    name += f" {table.label!r}" if table.label else ""
     lines = [f"{name}: {len(table)} rows",
              f"  {'column':<28s} {'unit':<12s} {'smallest':>12s} {'largest':>12s} {'missing':>8s}"]
     for column, values in table.columns.items():
@@ -260,11 +297,11 @@ def _describe(table, index: int) -> list[str]:
     if header:
         lines.append("  header (\"meta:KEY\" in a recipe):")
         lines += [f"    {k} = {v[:100]}" for k, v in header[:60]]
-    return lines + [f"  note: {note}" for note in table.notes]
+    return lines + [f"  note: {note}" for note in table.notes if note not in shared]
 
 
 def _data(args) -> str:
-    from .readers import read_all
+    from .readers import _holds, _uncertain, read_all
     from .recipe import Recipe, find
     reader = _settings(args.option, "--option")
     path = Path(args.file)
@@ -293,11 +330,19 @@ def _data(args) -> str:
     if args.set:
         raise ValueError("--set goes with --recipe")
     tables = read_all(path, args.format, **reader)
+    numbers = [i if _holds(tables, i) else None for i in range(len(tables))]
     if args.part is not None:
         part = files.read_value(args.part)
-        tables = [t for i, t in enumerate(tables) if part in (i, t.label)]
+        unread = tables[0].unread
+        if isinstance(part, int) and 0 <= part and not _holds(tables, part):
+            raise ValueError(_uncertain(tables, part))
+        chosen = [i for i, t in enumerate(tables) if part in (i, t.label)]
+        # a file that is read in full counts what is listed from 0, as before
+        numbers = (list(range(len(chosen))) if tables[0].sure is None
+                   else [numbers[i] for i in chosen])
+        tables = [tables[i] for i in chosen]
         if not tables:
-            raise ValueError(f"there is no part {args.part}")
+            raise ValueError(unread.get(part, f"there is no part {args.part}"))
     marked = find(path, project=path.parent)
     if args.json:
         return _json({"file": path.name, "format": tables[0].format, "recipes": marked,
@@ -306,8 +351,11 @@ def _data(args) -> str:
                                   "meta": {k: str(v) for k, v in t.meta.items()},
                                   "notes": t.notes} for t in tables]})
     lines = [f"{path.name}: format {tables[0].format}, {len(tables)} table(s)"]
-    for i, table in enumerate(tables[:20]):
-        lines += _describe(table, i)
+    shared = [n for n in tables[0].notes                  # said once, after the tables
+              if len(tables) > 1 and all(n in t.notes for t in tables[1:])]
+    for number, table in zip(numbers[:20], tables):
+        lines += _describe(table, number, shared)
+    lines += [f"note: {note}" for note in shared]
     lines.append("recipes marked for such a file: " + (", ".join(marked) or
                  "none ('starkfield recipe new FILE --kind KIND' starts one)"))
     return "\n".join(lines)
@@ -358,6 +406,8 @@ def _recipe(args) -> str:
     if recipe.asks():
         sys.stderr.write("starkfield: give for each file: "
                          + " ".join(f"{n}=..." for n in recipe.asks()) + "\n")
+        if said := recipe.header_says(args.target):
+            sys.stderr.write(f"starkfield: {said}\n")
     if args.user:
         if args.out or not NAME.fullmatch(args.user):
             raise ValueError("--user takes a plain name, and goes without --out")

@@ -13,7 +13,7 @@ from . import __version__
 __all__ = ["citation"]
 
 _TITLE = "starkfield: crystal-field levels, spectra and fits for open-shell ions"
-_YEAR = 2026
+_YEAR = 2027
 _URL = "https://github.com/mccoylim/starkfield"
 _DOI = "10.5281/zenodo.25807400"     # of all versions together: it leads to the newest one
 

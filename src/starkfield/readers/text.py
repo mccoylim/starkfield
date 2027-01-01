@@ -27,7 +27,8 @@ Nothing is dropped. What cannot be read as a number is kept and named in ``Table
   refused: give ``delimiter=`` or ``decimal=``. Thousands separators are not read.
 
 Spreadsheet: cells that are separated by empty columns, or by empty rows with a new header or two
-empty rows, are separate tables. A sheet or part without numbers is named in the notes.
+empty rows, are separate tables. A sheet or part without numbers is named in the notes; so is a
+sheet or table that cannot be read, with the reason, and the others are returned.
 HDF5: one table per group and length of its one-dimensional datasets, units from the ``units`` or
 ``unit`` attribute. Links to other files and data stored in other files are not followed.
 
@@ -347,9 +348,20 @@ def _blocks(items, numbers: _Numbers, name: str) -> tuple[list[_Block], list[_He
     return blocks, pending
 
 
-def _join(blocks: list[_Block], delimiter: str | None, head, name: str) -> list[_Block]:
+def _heads(block: _Block) -> bool:
+    """Whether the line directly above the rows of a sheet names columns: a new table begins there,
+    whatever stands further up (a MultiVu file pasted into a sheet)."""
+    above = block.header[-1]
+    words = [w for w in above.fields if w]
+    return (above.index == block.index[0] - 1 and len(words) >= 2
+            and 2 * len(words) >= block.common_length() and not any(map(is_number, words)))
+
+
+def _join(blocks: list[_Block], delimiter: str | None, head, name: str,
+          failed: list[str] | None = None) -> list[_Block]:
     """Settle where tables begin and end: rows above the column names are header, rows below the
-    last one that fit no table are footer, and a line that is no row between rows is an error.
+    last one that fit no table are footer, and a line that is no row between rows is an error; with
+    ``failed`` (a sheet) it is added there instead, and the tables on both sides are not returned.
     ``head(number)`` gives a line again."""
     for i in range(len(blocks) - 1, 0, -1):                                   # above the names
         above, block = blocks[i - 1], blocks[i]
@@ -366,7 +378,7 @@ def _join(blocks: list[_Block], delimiter: str | None, head, name: str) -> list[
             block.above = [*above.above, *rows]
             block.direct = above.direct
             del blocks[i - 1]
-    kept = blocks[:1]
+    kept, broken = blocks[:1], []
     n = kept[0].common_length() if kept else 0                 # of the last table
     for i, block in enumerate(blocks[1:], 1):                                 # below the table
         alone = (i == len(blocks) - 1 and len(block.index) == 1
@@ -376,12 +388,17 @@ def _join(blocks: list[_Block], delimiter: str | None, head, name: str) -> list[
         if (block.direct and odd and not any(_names(block.header, delimiter, n, [])[0])
                 or alone and (block.length[0] < n or block.width[0] == 1 < n)):
             kept[-1].footer += [*block.header, *map(head, block.index), *block.footer]
-        elif block.direct:
-            raise ValueError(f"{name}, line {block.direct.index}: not a row of numbers: "
-                             f"{block.direct.raw!r}")
         else:
+            if block.direct and not (failed is not None and _heads(block)):
+                why = (f"{name}, line {block.direct.index}: not a row of numbers: "
+                       f"{block.direct.raw!r}")
+                if failed is None:
+                    raise ValueError(why)
+                failed.append(why)
+                broken += [kept[-1], block]
             kept.append(block)
             n = block.common_length()
+    kept = [block for block in kept if block not in broken]
     for block in kept:                                 # rows at the end that do not fit the others
         n = block.common_length()
         labels = sorted(r for r, w in block.words.get(0, {}).items() if w.lower() not in _MISSING)
@@ -556,13 +573,15 @@ def _set_aside(footer: list[_Head], place) -> list[str]:
 
 
 def _tables(items, numbers: _Numbers, delimiter: str | None, name: str, head,
-            meta: dict, place=lambda number: f"line {number}", label=lambda block, i, n: "") -> list:
+            meta: dict, place=lambda number: f"line {number}", label=lambda block, i, n: "",
+            failed: list[str] | None = None) -> list:
     """The tables of the lines that ``items`` yields. ``head(number)`` gives a line again,
-    ``place(number)`` says where it is."""
+    ``place(number)`` says where it is. With ``failed``, a table that cannot be read is named there
+    and the others are returned."""
     blocks, rest = _blocks(items, numbers, name)
     if blocks:
         blocks[-1].footer += rest
-    blocks = _join(blocks, delimiter, head, name)
+    blocks = _join(blocks, delimiter, head, name, failed)
     dot = comma = 0
     for block in blocks:
         for index, signs in zip(block.index, block.signs):
@@ -573,8 +592,14 @@ def _tables(items, numbers: _Numbers, delimiter: str | None, name: str, head,
                          f"(line {comma}); give decimal= and delimiter=")
     tables, notes = [], []
     for i, block in enumerate(blocks, 1):
-        table, lost = _table_of(block, delimiter, name, lambda number: head(number).fields, meta,
-                                label(block, i, len(blocks)))
+        try:
+            table, lost = _table_of(block, delimiter, name, lambda number: head(number).fields,
+                                    meta, label(block, i, len(blocks)))
+        except ValueError as error:
+            if failed is None:
+                raise
+            failed.append(str(error))
+            continue
         if block.above:
             lost.append(f"{place(block.above[0].index)} to {place(block.above[-1].index)} hold "
                         "numbers but stand above the column names: see meta['header']")
@@ -589,6 +614,8 @@ def _tables(items, numbers: _Numbers, delimiter: str | None, name: str, head,
             table.meta["decimal"] = ","
         tables.append(table)
     if not tables:
+        if failed:
+            raise ValueError(failed[0])
         raise _NoNumbers(f"{name}: no numbers found; " + "; ".join(notes)[:500])
     tables[0].notes += notes
     return tables
@@ -773,17 +800,22 @@ def read_xlsx(path: str | Path, skip: int = 0) -> list[Table]:
     except Exception as error:                  # openpyxl raises many kinds for a broken file
         raise ValueError(f"{path.name}: not a readable workbook: {error!r}") from None
     tables, notes = [], []
+    lost, unread, errors = [], {}, []       # what is not returned: notes, sheet -> why, errors
+    gaps = []                   # tables before and after each sheet that is not wholly read
     for sheet, cells in values.items():
+        found, failed, said = [], [], len(notes)
+        where = f"{path.name}, sheet {sheet}"
         for (i, j), formula in formulas[sheet].items():
             if isinstance(formula, str) and formula.startswith("=") and (i, j) not in cells:
-                raise ValueError(f"{path.name}, {sheet}!{get_column_letter(j)}{i}: the file holds "
-                                 "no value of this formula; open and save it in a spreadsheet")
-        found = []
-        for keys in _regions(cells):
+                failed.append(f"{path.name}, {sheet}!{get_column_letter(j)}{i}: the file holds no "
+                              "value of this formula; open and save it in a spreadsheet")
+                break
+        for keys in [] if failed else _regions(cells):
             left, right = min(j for _, j in keys), max(j for _, j in keys)
             rows = sorted({i for i, _ in keys})
             if len(rows) * (right - left + 1) > _VALUES // 20:
-                raise ValueError(f"{path.name}, sheet {sheet}: the table is too large")
+                failed.append(f"{where}: the table is too large")
+                continue
             grid = {i: [_cell_text(cells[i, j]) if (i, j) in cells else ""
                         for j in range(left, right + 1)] for i in rows}
 
@@ -796,7 +828,6 @@ def read_xlsx(path: str | Path, skip: int = 0) -> list[Table]:
                     previous = i
                     yield i, "skip" if i <= skip else "line", fields, "  ".join(filter(None, fields))
 
-            where = f"{path.name}, sheet {sheet}"
             span = f"{get_column_letter(left)}{{0}}:{get_column_letter(right)}{{0}}"
 
             def head(number):
@@ -814,11 +845,16 @@ def read_xlsx(path: str | Path, skip: int = 0) -> list[Table]:
                 notes.append(f"sheet {sheet!r}, column {get_column_letter(left)}: no numbers, not "
                              f"returned: {words[:200]!r}")
                 continue
+            before = len(failed)
             try:
                 part = _tables(items(), _Numbers(False), "cells", where, head, {"sheet": sheet},
-                               place, area)
+                               place, area, failed)
             except _NoNumbers as error:
                 notes.append(f"sheet {sheet!r}: {error}")
+                continue
+            except ValueError as error:
+                if len(failed) == before:
+                    failed.append(str(error))
                 continue
             notes += [f"sheet {sheet!r}: {note}" for table in part for note in table.notes]
             for table in part:
@@ -829,9 +865,28 @@ def read_xlsx(path: str | Path, skip: int = 0) -> list[Table]:
         for table in found:
             table.label = sheet if len(found) == 1 else f"{sheet}!{table.label}"
             tables.append(table)
+        if failed:
+            why = failed[0].removeprefix(where).removeprefix(f"{path.name}, ").lstrip(",: ")[:300]
+            if len(failed) > 1:
+                why += f" (and {len(failed) - 1} more such places)"
+            what = "a table is not returned" if found else "not read"
+            lost.append(f"sheet {sheet!r}: {what}: {why}")
+            errors.append(failed[0])
+            gaps.append((len(tables) - len(found), len(tables)))
+        if not found:
+            unread[sheet] = (lost[-1] if failed else
+                             "; ".join(notes[said:]) or f"sheet {sheet!r} holds no numbers")[:500]
     if not tables:
+        if errors:
+            more = f" (and {len(errors) - 1} more sheets cannot be read)" if errors[1:] else ""
+            raise ValueError(errors[0] + more)
         raise ValueError(f"{path.name}: no numbers found; " + "; ".join(notes)[:500])
     tables[0].notes += notes
+    for table in tables:                # whichever table is taken, it says what is missing
+        table.notes += lost
+        table.unread = unread
+        if gaps:
+            table.sure = (gaps[0][0], len(tables) - gaps[-1][1])
     return tables
 
 

@@ -8,7 +8,7 @@
   "steps": [
     {"step": "drop_missing"},
     {"step": "crop", "column": "@_Q", "low": "ask:Q_min", "high": "ask:Q_max"},
-    {"step": "rebin", "x": "@energy", "width": "ask:E_step"}
+    {"step": "rebin", "x": "@energy", "width": "ask:E_step", "zeros": "ask?:zeros"}
   ],
   "options": {"T": "ask:T", "Ei": "meta:Ei", "ki_over_kf": "from-file", "Q": ["ask:Q_min", "ask:Q_max"],
               "background": "constant"},

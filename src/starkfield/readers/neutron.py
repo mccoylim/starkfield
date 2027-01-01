@@ -71,6 +71,16 @@ def _centres(path, edges, n: int) -> np.ndarray:
     raise ValueError(f"{path.name}: {len(edges)} axis values for {n} points")
 
 
+def _pixels(table: Table, signal, error, masks: str) -> None:
+    """Say which rows of a long form belong to one detector, and what is known of how the format
+    writes masked pixels (both go into the question about points 0 +- 0)."""
+    zero = (signal == 0) & (error == 0)
+    dead = zero.any(1) & (zero | ~np.isfinite(signal)).all(1)
+    table.masks = masks
+    table.pixels = {"detector": np.repeat(np.arange(len(signal)), signal.shape[1]),
+                    "dead": np.repeat(dead, signal.shape[1])}
+
+
 def _map(axis, unit, values, e, signal, error, ei=None, ef=None, meta=None, label="",
          extra=None) -> Table:
     """Long form of an array (len(values), len(e)); |Q| is added to angles if Ei or Ef is known
@@ -176,6 +186,8 @@ def read_isis_spe(path, detectors=None, ei: float | None = None) -> list[Table]:
         meta["Ei"] = float(ei)
     table = _map(axis, unit, values, _centres(path, energies, ne), signal, error, ei, meta=meta)
     table.notes += notes
+    _pixels(table, signal, error, "An SPE file from Mantid holds masked detectors as "
+            "-1e30; pixels that counted nothing and bins masked with MaskBins are both 0 0.")
     note_unended(text, [table])
     return [table]
 
@@ -389,6 +401,9 @@ def read_nxspe(path, geometry: str | None = None) -> list[Table]:
             table = _map("angle", "deg", polar, e, signal, error, ei, ef, meta, name, extra)
             table.units["E"] = unit
             table.notes += [s for s in (note, rest) if s]
+            _pixels(table, signal, error, "An NXspe file from Mantid holds masked "
+                    "detectors as nan; pixels that counted nothing, spectra without a detector "
+                    "and bins masked with MaskBins are all 0 0.")
             tables.append(table)
     if not tables:
         raise ValueError(f"{path.name}: no NXspe entry")
@@ -404,12 +419,11 @@ _MANTID_AXES = {"DeltaE": ("E", "meV"), "DeltaE_inWavenumber": ("E", "cm^-1"),
 
 
 def _bin_masks(path, group, values, errors) -> str:
-    """Set the masked bins of a Mantid workspace to nan.
+    """What the file says of masked bins, for the question about points 0 +- 0.
 
     Mantid stores a masked bin as value 0 and error 0 and lists it in masked_spectra (rows of
     [spectrum, offset into masked_bins]). Its SaveNexusProcessed numbers the spectra there by their
-    order in the list, not by their index, so the listed spectrum is not used: nan are the points of
-    listed bins that are 0 +- 0.
+    order in the list, not by their index, so the file does not say which points are masked.
     """
     if _child(path, group, "masked_bins") is None:
         return ""
@@ -419,12 +433,10 @@ def _bin_masks(path, group, values, errors) -> str:
         raise ValueError(f"{path.name}: the list of masked bins does not fit the data")
     listed = np.zeros(m, bool)
     listed[bins] = True
-    masked = (values == 0) & (errors == 0) & listed
-    values[masked], errors[masked] = np.nan, np.nan
-    return (f"{np.count_nonzero(masked)} points that are 0 +- 0 in a bin the file lists as masked "
-            "are nan. The file does not reliably say in which spectrum the bin is masked (Mantid "
-            "writes the order of the masked spectra, not their index), so a true zero count in "
-            "such a bin cannot be told apart; a partially masked value is kept as stored")
+    zero = (values == 0) & (errors == 0) & listed
+    return (f"The file lists {listed.sum()} of {m} bins as masked in some spectrum, and "
+            f"{np.count_nonzero(zero)} points there are 0 +- 0; it does not reliably say in which "
+            "spectrum (Mantid writes the order of the masked spectra, not their index).")
 
 
 def _workspace(path, entry, group, name) -> Table:
@@ -460,12 +472,12 @@ def _workspace(path, entry, group, name) -> Table:
             "divided by the bin width (a distribution)" if distribution == "1" else
             "the content of each bin, not divided by its width" if distribution == "0" else
             "as stored (the file does not say if it is divided by the bin width)"))
-    dead = np.all((values == 0) & (errors == 0), axis=1) & (n > 1)
-    notes.append(_bin_masks(path, group, values, errors))
-    if dead.any():
-        values[dead], errors[dead] = np.nan, np.nan
-        notes.append(f"{dead.sum()} spectra are 0 +- 0 in every bin, as Mantid writes masked "
-                     "detectors; they are nan")
+    notes.append(listed := _bin_masks(path, group, values, errors))
+    if getattr(area, "shape", None) == values.shape:
+        uncovered = _dataset(path, group, "frac_area") == 0
+        if uncovered.any():
+            values[uncovered], errors[uncovered] = np.nan, np.nan
+            notes.append(f"{uncovered.sum()} bins that no detector covers (frac_area 0) are nan")
     columns, units = {}, {}
     if n > 1:
         yname, ylabel = _MANTID_AXES.get(yunit, ("y", yunit))
@@ -492,8 +504,13 @@ def _workspace(path, entry, group, name) -> Table:
     single, rest = _others(entry, ("title", "workspace_name", *(f"workspace/{k}" for k in used)))
     meta.update(single)
     notes.append(rest)
-    return Table(columns, units, meta=meta, label=_text(path, entry, "workspace_name") or name,
-                 text=text, notes=[s for s in notes if s])
+    table = Table(columns, units, meta=meta, label=_text(path, entry, "workspace_name") or name,
+                  text=text, notes=[s for s in notes if s])
+    masks = "Mantid writes masked detectors and masked bins as 0 0. " + listed
+    if n > 1 and yname in ("spectrum", "angle"):
+        _pixels(table, values, errors, masks.strip())
+    table.masks = masks.strip()
+    return table
 
 
 @reader("mantid-nxs", title="Mantid processed NeXus", extensions=(".nxs",), needs="h5py",
@@ -538,7 +555,8 @@ def read_mantid(path) -> list[Table]:
 def read_dave_grp(path) -> list[Table]:
     """DAVE ASCII group files (NIST): x values, y values and one block of "value error" lines per
     y value. The units are those of the comment lines (often ueV); a caption with "energy" gives
-    the column "E", one with "Q" the column "Q". Points "0 0" (no data) are nan.
+    the column "E", one with "Q" the column "Q". Points "0 0" are kept: the file does not tell no data from
+    nothing counted, so a recipe that averages them asks (``zeros``).
 
     Layout as written and read by Mantid's SaveDaveGrp and LoadDaveGrp
     (https://github.com/mantidproject/mantid). Tested on a file written here in that layout and,
@@ -584,12 +602,9 @@ def read_dave_grp(path) -> list[Table]:
     if xname == yname:
         raise ValueError(f"{path.name}: both axes are {xname}")
     signal, error = data[:, :, 0].ravel(), data[:, :, 1].ravel()
-    empty = (signal == 0) & (error == 0)
-    signal[empty], error[empty] = np.nan, np.nan
-    notes = [f"{empty.sum()} points written as 0 0 are nan"] if empty.any() else []
     columns = {yname: np.repeat(y, nx), xname: np.tile(x, ny), "I": signal, "dI": error}
     tables = [Table(columns, {yname: yunit, xname: xunit},
-                    meta={"comments": comments} if comments else {}, notes=notes)]
+                    meta={"comments": comments} if comments else {})]
     note_unended(text, tables)
     return tables
 

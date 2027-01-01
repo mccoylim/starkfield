@@ -2737,3 +2737,28 @@ def test_the_table_of_the_summary_shows_small_values():
     fit = DataFit(h, data, {"B20": 500.0, "B40": 200.0}, free=["B20", "B40"]).fit("lm")
     (row,) = [line for line in fit.summary().splitlines() if line.startswith("levels: 0.000321 ")]
     assert row.split()[2:4] == ["0.000321", "0.000321"]          # observed, calculated
+
+
+def test_derivatives_reuse_the_field_states_of_every_set(monkeypatch):
+    """Two sets in a field share one solution of the Hamiltonian: the derivatives after a residual
+    diagonalise nothing again, although the other set came in between."""
+    T = np.linspace(2.0, 300.0, 6)
+    fit = DataFit(Hamiltonian(Ion("Ce3+"), "D3h"),
+                  [ds.Susceptibility(T, 0.8 / T, sigma=0.01, field=0.1),
+                   ds.Magnetization(np.linspace(0.5, 5.0, 6), np.linspace(0.1, 0.8, 6), 2.0,
+                                    sigma=0.01)], free_ion("Ce3+", "LaF3"))
+    x = np.array([300.0, -700.0, 200.0, 150.0])
+    fit.problem.residual(x)
+    stacks, eigh = [], np.linalg.eigh
+
+    def counted(a, *args, **kwargs):
+        stacks.extend([np.shape(a)] * (np.ndim(a) == 4))        # (fields, directions, P, P)
+        return eigh(a, *args, **kwargs)
+
+    monkeypatch.setattr(np.linalg, "eigh", counted)
+    jacobian = fit.problem.jacobian(x)
+    assert not stacks
+    monkeypatch.setattr(_model, "_KEEP", 0)                 # the same numbers without the store
+    fit.problem._clear()
+    fit.problem.residual(x)
+    assert np.array_equal(fit.problem.jacobian(x), jacobian) and stacks

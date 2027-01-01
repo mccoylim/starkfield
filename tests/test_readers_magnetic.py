@@ -6,6 +6,7 @@ import numpy as np
 import pytest
 
 from starkfield.readers import detect, read, read_all
+from starkfield.recipe import Recipe
 
 DATA = Path(__file__).parent / "data" / "magnetic"
 
@@ -215,3 +216,63 @@ def test_comments_on_data_rows_and_extra_entries(tmp_path):
     path.write_text(DAT.replace(",3,0.4,0.01", ",3,0.4,0.01,7"))
     with pytest.raises(ValueError, match="5 entries for 4 columns"):
         read(path)
+
+
+_INFO = "INFO,30.2,SAMPLE_MASS\nINFO,672.031,SAMPLE_MOLECULAR_WEIGHT"
+
+
+def _multivu(path, moment="", ac="", info=_INFO):
+    """A small MPMS3 file of three points."""
+    rows = "".join(f",{t},1000,{moment},{ac}\n" for t in (2, 3, 4))
+    path.write_text(f"[Header]\nBYAPP,MPMS3,1.0\n{info}\n[Data]\nComment,Temperature (K),"
+                    f"Magnetic Field (Oe),Moment (emu),AC Moment (emu)\n{rows}")
+    return path
+
+
+def test_the_refusal_names_the_empty_column(tmp_path):
+    recipe = Recipe.load("qd_mt").filled(mass=1.0, molar_mass=600.0, ions=1)
+    with pytest.raises(ValueError, match="column 'Moment' is empty in every row; .*AC suscept"):
+        recipe.apply(_multivu(tmp_path / "ac.dat", ac="1e-5"))
+    with pytest.raises(ValueError, match="column 'Moment' is empty in every row$"):
+        recipe.apply(_multivu(tmp_path / "none.dat"))
+
+
+def test_a_recipe_names_what_the_header_states(tmp_path):
+    recipe = Recipe.load("qd_mt").filled(ions=1)
+    path = _multivu(tmp_path / "a.dat", moment="1e-4")
+    with pytest.raises(ValueError, match="SAMPLE_MASS = 30.2 .no unit stated. and "
+                                         "SAMPLE_MOLECULAR_WEIGHT = "
+                                         "672.031 .no unit stated.* mass in mg and molar_mass"):
+        recipe.apply(path)                              # named, never used by itself
+    # 0 or nothing in the header: nothing is said
+    with pytest.raises(ValueError) as error:
+        recipe.apply(_multivu(tmp_path / "b.dat", moment="1e-4",
+                              info="INFO,0,SAMPLE_MASS\nINFO,,SAMPLE_MOLECULAR_WEIGHT"))
+    assert "header" not in str(error.value)
+    # only what is still asked
+    said = recipe.filled(mass=30.0).header_says(path)
+    assert "SAMPLE_MOLECULAR_WEIGHT" in said and "SAMPLE_MASS" not in said
+
+
+def test_the_heat_capacity_recipe_names_what_the_header_states(tmp_path):
+    def ppms(mass, molar):
+        path = tmp_path / "hc.dat"
+        path.write_text(f"[Header]\nBYAPP,HeatCapacity,3.9\nINFO,{mass},MASS:Sample Mass (mg)\n"
+                        f"INFO,{molar},MOLWGHT:Formula Weight (g/mole)\n[Data]\n"
+                        "Sample Temp (Kelvin),Field (Oersted),Samp HC (µJ/K),Samp HC Err (µJ/K)\n"
+                        "2,0,1.5,0.01\n3,0,4,0.02\n", encoding="utf-8")
+        return path
+
+    def refused(recipe, mass=13.7, molar=747.344):
+        with pytest.raises(ValueError) as error:
+            recipe.apply(ppms(mass, molar))
+        return str(error.value)
+
+    recipe = Recipe.load("qd_hc")
+    named = "MASS = 13.7 (mg) and MOLWGHT = 747.344 (g/mole)"
+    assert named in refused(recipe)                              # with the question for the ions
+    said = refused(recipe.filled(ions=3))                        # the step that needs the mass
+    assert "mass" in said and named in said, said
+    said = refused(recipe.filled(ions=3, mass=13.7))
+    assert "MOLWGHT = 747.344" in said and "MASS = " not in said, said
+    assert "header" not in refused(recipe.filled(ions=3), mass=0, molar="")

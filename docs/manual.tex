@@ -38,7 +38,7 @@
 
 \title{starkfield\\[0.3em]\large A manual with worked examples}
 \author{}
-\date{Version 1.6.0}
+\date{Version 1.6.1}
 
 \begin{document}
 \maketitle
@@ -275,6 +275,8 @@ $A_n^{-m}\langle r^n\rangle=-(-1)^m\lambda_{nm}B'$, to be multiplied by $\theta_
 
 The first two forms are both called ``Wybourne'' in the literature. They differ in the sign of all real parts with odd $q$, as the last line of the output shows, and of all imaginary parts with even $q$. The program therefore refuses the name
 \code{"wybourne"} and asks you to choose.
+
+Two more things to check when printed levels do not come out. Stevens parameters that were fitted inside one $J$ give other levels in the full basis, which mixes the multiplets; to compare with the paper take \code{basis="multiplet"}. The sign of $B^6_6$ counts relative to $B^4_3$ and $B^6_3$: a turn by $30^\circ$ about $z$ reverses $B^6_6$ and exchanges the cosine and sine terms of $B^4_3$ and $B^6_3$.
 
 \subsection{The same levels from different parameters}
 \label{sec:axes}

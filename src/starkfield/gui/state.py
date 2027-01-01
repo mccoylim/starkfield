@@ -44,7 +44,7 @@ from ..freeion import free_ion
 from ..io import Problem, parse_problem, save_problem
 from ..ion import Ion
 from ..prepare import Prepared, candidate_sites
-from ..readers import read_all
+from ..readers import _part_name, read_all
 from ..recipe import Recipe, canonical, find, propose, steps, user_folder
 from ..symmetry import HERMANN_MAUGUIN, PointGroup, canonical_name
 from . import forecast
@@ -350,6 +350,10 @@ OPTION_HELP = {
     "ki_over_kf": ("Intensities already times ki/kf", "yes or no; needed if the file does not "
                    "say"),
     "ignore": ("Leave out column", "A column of the file that the recipe does not use"),
+    "zeros": ("Points 0 +- 0 are", "counted: measured, nothing counted; missing: not measured; "
+              "detectors: whole detectors of zeros are missing, the rest counted"),
+    "background_zeros": ("Points 0 +- 0 of the background are", "as for the data; empty: the "
+                         "same answer as for the data"),
 }
 OPTION_CHOICES = {"background": ("constant", "linear"), "kind": ("absorption", "emission"),
                   "quantity": ("chi", "chiT", "inverse"), "elastic": ("exclude", "fit"),
@@ -360,6 +364,8 @@ OPTION_CHOICES = {"background": ("constant", "linear"), "kind": ("absorption", "
                   "shape": ("gaussian", "lorentzian", "pseudo-voigt"),
                   "b1": ("perpendicular", "parallel"), "geometry": ("direct", "indirect"),
                   "ki_over_kf": ("yes", "no"),
+                  "zeros": ("counted", "missing", "detectors"),
+                  "background_zeros": ("counted", "missing", "detectors"),
                   "energy_unit": ("cm^-1", "meV", "K", "THz", "GHz", "nm", "nm_air")}
 #: what a recipe asks for in another sense than the option of a data set of the same name
 _ASKED_HELP = {"chi0": ("Diamagnetic term (emu/mol)",
@@ -611,7 +617,7 @@ def suggest_kind(table) -> tuple[str | None, str]:
 
 def suggest_columns(info: FileInfo, kind: str, part: int = 0) -> tuple[dict, list[str]]:
     """({argument: column or None}, sentences) for a kind, where the units leave one choice."""
-    index = part if len(info.tables) > 1 else None
+    index = _part_name(info.tables, part) if len(info.tables) > 1 else None
     recipe, notes = propose(info.path, kind, info.format, part=index)
     columns = {a: (None if c == "?" else c) for a, c in recipe.columns.items()}
     units = _units_of(info.tables[part])
@@ -629,7 +635,8 @@ def proposal_asks(info: FileInfo, kind: str, part: int = 0) -> tuple[str, ...]:
     """What :func:`~starkfield.recipe.propose` cannot take from this file and asks: the range of a
     map ("x_min", ...), absorption or emission ("kind"), and the conditions."""
     try:
-        recipe = propose(info.path, kind, info.format, part=part if len(info.tables) > 1 else None)[0]
+        index = _part_name(info.tables, part) if len(info.tables) > 1 else None
+        recipe = propose(info.path, kind, info.format, part=index)[0]
     except ValueError:
         return ()
     return tuple(recipe.asks())

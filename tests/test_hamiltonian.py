@@ -464,3 +464,18 @@ def test_k_and_vectors_are_given_by_name():
     for method in (h.matrix, h.energies, h.solve):
         with pytest.raises(TypeError, match="positional argument"):
             method({"B20": 100.0}, (0, 0, 1.0), 0.8)
+
+
+@pytest.mark.parametrize("ion, group, name, fine, wrong", [
+    ("Yb3+", "D3h", "B66", 1.5e3, 2.9e6),              # a misprinted power of ten
+    ("U3+", "D3h", "B66", 3e4, 6e4),
+    ("Cr3+", "Oh", "B40", 42000.0, 4.2e5),             # 10 Dq = 20000 cm^-1 is a usual d field
+])
+def test_a_parameter_too_large_to_be_one_is_said_once(ion, group, name, fine, wrong, caplog):
+    h = Hamiltonian(Ion(ion, "multiplet" if ion != "Cr3+" else "full"), group)
+    h.energies({name: fine})
+    assert not caplog.messages
+    for _ in range(3):
+        h.energies({name: wrong})                      # no error, one warning
+    (text,) = caplog.messages
+    assert name in text and "check the power of ten, the unit and the convention" in text

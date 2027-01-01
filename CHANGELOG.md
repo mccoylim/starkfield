@@ -1,5 +1,35 @@
 # Changelog
 
+## 1.6.1 - 2027-01-01
+
+### Fixed
+
+- **Wrong numbers without a warning, in all published versions (1.3.0 to 1.6.0): averages of data with points without counts.** The
+  steps `rebin`, `average_repeats` (so also the recipes `nxspe_cut` and `neutron_cut`), `subtract` and `baseline` left out every point
+  with an error of 0. A detector pixel that counted nothing is written as 0 +- 0, so the means of weak regions came out too high, up to
+  8.6 times in a published file; strong peaks were right. Apply the recipe to such files again and repeat the fits made from them.
+- **These steps now ask what the points 0 +- 0 are**, wherever the data they use are 0 with an error of 0 (the errors by the column that
+  the recipe names, else by any column whose name says so, as `err`, `sigma` or `dI`), since some files write what was not measured in the same way: `zeros=counted`, `zeros=missing` or, for the detectors of NXspe, SPE and Mantid files, `zeros=detectors` (detectors that are
+  0 +- 0 at every energy are missing, the other zeros were counted), and `background_zeros=` for a background file. `shift` and
+  `diamagnetic` ask too for a column with errors. Give the answer to the step, with `--set zeros=...` to `starkfield data --recipe`, on
+  the data line of a text project, or as `"zeros": "..."` under `options` of a recipe, also of the one inside a project saved by 1.6.0.
+- Points 0 +- 0 where no scattering reaches at the given Ei or Ef, and Mantid bins that no detector covers, are left out without the
+  question; the first if |Q| is the column `_Q` of the recipe or is called `Q`, else the question says that it is not known. Points 0 +- 0 of DAVE .grp files, and of Mantid files in empty spectra or in bins that the file lists as masked, are no
+  longer turned into missing values on reading.
+- The summary no longer says "no Ei" for intensities that the file has already multiplied by k_i/k_f.
+- Excel: a sheet that cannot be read no longer stops the whole workbook. It is named with the reason, and the other sheets are read. A
+  formula without a stored value now stops only its own sheet. A part given by a number that counts over such a sheet is refused; give the name of the
+  table.
+- The message for a file without usable rows names the empty columns, and says when a MultiVu file holds only AC susceptibility.
+- Where a recipe asks for the mass or molar mass, the message shows what the MultiVu header states. It is never used by itself.
+
+### Added
+
+- A question before a fit when chi T of a powder falls on warming further than a crystal field takes it, as with a sample holder left in.
+- A warning for a crystal-field parameter far larger than any published one, as from a misprinted power of ten.
+- `starkfield fit` and `starkfield report` say on stderr that a long fit is still running, how far it is and how to limit it. A joint
+  powder fit of magnetisation and susceptibility can take over half an hour, most of it in the search for other solutions.
+
 ## 1.6.0 - 2026-12-31
 
 ### Added

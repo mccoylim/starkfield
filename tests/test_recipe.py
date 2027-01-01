@@ -369,7 +369,10 @@ def test_a_proposed_recipe_works_on_a_real_file(file, kind, asks, tmp_path):
         proposed.apply(path)
     assert all(f"{name}=..." in str(refused.value) for name in asks)
     proposed.save(tmp_path / "r.json")
-    data = Recipe.load(tmp_path / "r.json").filled(**{n: ANSWERS[n] for n in asks}).apply(path)
+    answers = {n: ANSWERS[n] for n in asks}
+    if file.endswith("mslice.spe"):                      # it has pixels without counts
+        answers["zeros"] = "counted"
+    data = Recipe.load(tmp_path / "r.json").filled(**answers).apply(path)
     assert len(data) > 0 and any(n.startswith("proposed:") for n in notes)
     assert not any("among )" in n for n in notes)
 
@@ -486,26 +489,26 @@ def test_demagnetising_field_of_a_thin_plate(system, N):
     assert out["B"][0] == pytest.approx(1 - 4e-7 * np.pi * 1e5, rel=1e-8)
 
 
-def test_a_point_without_an_error_has_no_weight(tmp_path):
-    t = table({}, {"y": "s"}, x=[1.0, 1.0, 2.0, 2.0], y=[0.0, 4.0, 5.0, 7.0],
-              s=[0.0, 2.0, 1.0, 1.0])
+def test_a_negative_error_marks_a_point_that_is_no_measurement(tmp_path):
+    t = table({}, {"y": "s"}, x=[1.0, 1.0, 2.0, 2.0], y=[9.0, 4.0, 5.0, 7.0],
+              s=[-1.0, 2.0, 1.0, 1.0])
     for name, options in [("rebin", {"width": 1.0}), ("average_repeats", {"tolerance": 0.1})]:
         out = run(name, t, x="x", **options)
         assert out["y"] == pytest.approx([4.0, 6.0]) and out["s"] == pytest.approx(
             [2.0, np.sqrt(2) / 2])
-        assert any("1 points with an error of 0 or less left out" in n for n in out.notes)
+        assert any("1 points with an error below 0 left out" in n for n in out.notes)
     base = table({}, {"y": "s"}, x=[0.0, 1.0, 2.0, 3.0], y=[1.0, 1.0, 9.0, 1.0],
-                 s=[1.0, 1.0, 0.0, 1.0])
+                 s=[1.0, 1.0, -1.0, 1.0])
     out = run("baseline", base, x="x", y="y", degree=0, ranges=[[0, 3]])
     assert out["y"] == pytest.approx([0.0, 0.0, 0.0]) and list(out["x"]) == [0, 1, 3]
-    (tmp_path / "bg.csv").write_text("x (K),y (emu),dy (emu)\n0,1,0.3\n5,0,0\n10,3,0.3\n",
+    (tmp_path / "bg.csv").write_text("x (K),y (emu),dy (emu)\n0,1,0.3\n5,9,-1\n10,3,0.3\n",
                                      encoding="utf-8")
-    data = table({"x": "K", "y": "emu"}, {"y": "s"}, x=[5.0, 7.0], y=[10.0, 10.0], s=[0.0, 0.4])
+    data = table({"x": "K", "y": "emu"}, {"y": "s"}, x=[5.0, 7.0], y=[10.0, 10.0], s=[-1.0, 0.4])
     out = run("subtract", data, file=str(tmp_path / "bg.csv"), x="x", y="y",
               columns={"x": "x", "y": "y", "sigma": "dy"})
-    # the empty background point at 5 is not used: the background at 7 is 1 + 0.7 * 2
+    # the flagged background point at 5 is not used: the background at 7 is 1 + 0.7 * 2
     assert list(out["x"]) == [7.0] and out["y"] == pytest.approx([10 - 2.4])
-    assert sum("0 or less" in n for n in out.notes) == 2
+    assert sum("below 0" in n for n in out.notes) == 2
 
 
 def test_points_without_an_error_are_left_out_of_a_data_set(tmp_path):
@@ -589,9 +592,11 @@ def test_a_map_is_cut_and_not_pooled():
     assert any("not pooled" in n for n in notes) and any("Q=0 only if" in n for n in notes)
     with pytest.raises(ValueError, match="x_min=.*x_max="):
         recipe.filled(T=5.0, Q=1.5, E_step=0.05).apply(path)
-    data = recipe.filled(T=5.0, Q=1.5, E_step=0.05, x_min=-0.5, x_max=-0.2).apply(path)
+    data = recipe.filled(T=5.0, Q=1.5, E_step=0.05, x_min=-0.5, x_max=-0.2,
+                         zeros="counted").apply(path)
     assert 0 < len(data) <= 40                        # one point per 0.05 meV up to 1.94 meV
-    assert recipe.filled(T=5.0, Q=0.0, E_step=0.05, x_min=-0.5, x_max=-0.2).apply(path)
+    assert recipe.filled(T=5.0, Q=0.0, E_step=0.05, x_min=-0.5, x_max=-0.2,
+                         zeros="counted").apply(path)
 
 
 @pytest.mark.parametrize("momenta, asks, column", [

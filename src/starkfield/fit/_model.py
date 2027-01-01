@@ -152,7 +152,7 @@ class Low:
 
     def __init__(self, model: Model, index: np.ndarray):
         self.model, self.index = model, index
-        self._solved: tuple = None, []          # the last grid and its field states, see moment
+        self._solved: dict = {}             # (fields, directions) -> (size, field states), see moment
         ion = model.ion
         self.E = model.energies[index] - model.energies.min()
         self._moment = _moments(ion, model.k)
@@ -234,7 +234,7 @@ class Low:
         calculate, the others are 0.
 
         Every field is diagonalised once for all temperatures, and once for the value and the
-        derivative of the same grid."""
+        derivative of the same grid, also with other data sets (their own fields) in between."""
         P, p = len(self.E), len(self.model.names)
         value = np.zeros((len(T), len(strength)))
         slope = np.zeros((*value.shape, p)) if derivative else None
@@ -246,8 +246,8 @@ class Low:
         pairs = (directions[:, :, None] * directions[:, None, :]).reshape(-1, 9)
         second = None if self.complete else (pairs @ self.T.reshape(9, P * P)).reshape(-1, P, P)
         key = strength.tobytes(), directions.tobytes()
-        solved = self._solved[1] if self._solved[0] == key else []
-        keep = len(strength) * len(directions) * P * P <= _KEEP
+        solved = self._solved[key][1] if key in self._solved else []
+        size = len(strength) * len(directions) * P * P
         for number, (some, part) in enumerate(blocks):
             B = MU_B * strength[some, None, None, None]                         # cm^-1
             z, w = along[part], weights[part]
@@ -258,7 +258,7 @@ class Low:
                 if second is not None:
                     h = h - B**2 * second[part]
                 energies, c = np.linalg.eigh(h)
-                if keep:
+                if size <= _KEEP:
                     solved.append((energies, c))
             image = (-z if second is None else 2 * B * second[part] - z) @ c
             if derivative:
@@ -298,8 +298,10 @@ class Low:
                     nn = pairs[part].T
                     change = change + _trace(2 * x * (nn @ rho) - x**2 * (nn @ k), self.dT)
                 slope[t, rows] += change.real
-        if keep:
-            self._solved = key, solved
+        if size <= _KEEP and key not in self._solved:          # the oldest go first
+            while self._solved and size + sum(n for n, _ in self._solved.values()) > _KEEP:
+                del self._solved[next(iter(self._solved))]
+            self._solved[key] = size, solved
         return value, slope
 
     def chi(self, n: np.ndarray, T: np.ndarray, derivative: bool = False):

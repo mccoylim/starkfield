@@ -2277,3 +2277,44 @@ def test_a_spectrum_in_mT_declared_as_tesla():
 def cw_at(y, x, frequency):
     y = y + 0.01 * np.random.default_rng(7).normal(size=len(x))
     return ds.EPRSpectrum(x, y, frequency, 5.0, 0.01, direction="z", name="cw")
+
+
+def _ce_powder(t, holder: float):
+    """chi of a Ce3+ powder in a trigonal field, plus ``holder`` emu/mol (negative: diamagnetic)."""
+    h = Hamiltonian(Ion("Ce3+", "multiplet"), PointGroup("D3h"))
+    chi = susceptibility(h, {"B20": 300.0, "B40": -200.0}, t)
+    return h, np.trace(chi, axis1=1, axis2=2) / 3 + holder
+
+
+def test_chi_t_that_falls_on_warming_asks_about_a_diamagnetic_part():
+    t = np.linspace(4.0, 300.0, 40)
+    noise = 1 + 0.01 * np.random.default_rng(1).normal(size=40)
+    h, clean = _ce_powder(t, 0.0)
+    for chi in (clean, clean * noise):
+        assert not advice(h, ds.Susceptibility(t, chi, 0.01 * clean), {})
+    h, held = _ce_powder(t, -2e-3)
+    for chi, sigma in ((held, 0.005 * clean), (held * noise, None)):
+        (text,) = advice(h, ds.Susceptibility(t, chi, sigma, name="chi"), {})
+        assert "chi T falls on warming" in text and "diamagnetism" in text, text
+    # a fitted constant takes it: no question
+    assert not advice(h, ds.Susceptibility(t, held, 0.005 * clean, chi0=True), {})
+
+
+@pytest.mark.parametrize("name", ["Ce3+", "Pr3+", "Nd3+", "Tb3+", "Dy3+", "Ho3+", "Er3+", "Tm3+",
+                                  "Yb3+"])
+def test_no_crystal_field_makes_chi_t_fall_that_far(name):
+    ion = Ion(name, "multiplet")
+    rng = np.random.default_rng(2718)
+    t = np.linspace(check._FALL_FROM, 350.0, 28)
+    for i in range(120):
+        group = PointGroup(["C1", "C2v", "D3d", "D4h", "D3h", "Oh"][i % 6])
+        h = Hamiltonian(ion, group)
+        names = group.free_parameters(min(6, int(2 * float(ion.levels[0].J))))
+        p = dict(zip(names, rng.normal(size=len(names)) * 100, strict=True))
+        span = np.ptp(h.solve(p).energies)
+        if span < 1e-6:
+            continue
+        p = {k: v * rng.uniform(100.0, 2000.0) / span for k, v in p.items()}
+        chi_t = np.trace(susceptibility(h, p, t), axis1=1, axis2=2) * t
+        fall = 1 - chi_t / np.maximum.accumulate(chi_t)
+        assert fall.max() < check._FALL - 0.03, (name, group.name, fall.max())

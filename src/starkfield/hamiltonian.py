@@ -11,6 +11,7 @@ the connected components of its non-zero pattern.
 """
 from __future__ import annotations
 
+import logging
 import re
 from collections.abc import Mapping
 from copy import copy
@@ -26,6 +27,14 @@ from .field import CrystalField
 from .ion import _frozen
 from .levels import (LevelScheme, equal_groups, finite_vector, free_ion_multiplets, rounding)
 from .symmetry import PointGroup, param_name, parse_param
+
+log = logging.getLogger(__name__)
+
+#: kind of shell -> (a crystal-field parameter above this, in cm^-1, is warned about; the largest
+#: published one in the tests, the library and the literature data of this package: Er3+ in CaF2,
+#: U3+ in LaCl3, Cr3+ in Al2O3). Nothing published for 4d and 5d: they share the limit of 3d
+_FIELD_SIZE = {"4f": (2e4, 1760.0), "5f": (5e4, 1340.0), "d": (2e5, 32000.0)}
+_ACTINIDES = ("Th", "Pa", "U", "Np", "Pu", "Am", "Cm", "Bk", "Cf")
 
 __all__ = ["Hamiltonian", "BlockMatrices"]
 
@@ -124,6 +133,7 @@ class Hamiltonian:
         self._operators: dict[str, sparse.csr_matrix] = {}
         self._block_operators: dict[tuple, sparse.csr_matrix] = {}
         self._designs: dict[tuple, sparse.csc_matrix] = {}
+        self._size_said = False                    # a fit would repeat the warning at every step
         self._projections: dict[tuple, list] = {}
 
     def __repr__(self) -> str:
@@ -189,7 +199,26 @@ class Hamiltonian:
                 slack = 5e-3 * max(abs(values[name]), abs(expected)) + 1e-9 * size
                 if abs(values[name] - expected) > slack:
                     raise ValueError(f"{self.group.name} requires {name} = {expected:.6g}")
+        self._check_size(values)
         return {n: float(v) for n, v in values.items() if v and n not in self._ties}
+
+    def _check_size(self, values: dict) -> None:
+        """Warn, once, of a crystal-field parameter that cannot be one (every level, matrix and fit
+        passes here)."""
+        l = self.ion.l
+        field = [n for n in values if n not in self._free_ion and n not in self._extra]
+        if self._size_said or l not in (2, 3) or not field:
+            return
+        kind = "d" if l == 2 else "5f" if self.ion.name.startswith(_ACTINIDES) else "4f"
+        limit, known = _FIELD_SIZE[kind]
+        name = max(field, key=lambda n: abs(values[n]))
+        if abs(values[name]) <= limit:
+            return
+        self._size_said = True
+        log.warning("%s = %.3g cm^-1 (starkfield's convention) is %.2g times the largest published "
+                    "crystal-field parameter of a %s ion that this package knows (%.5g cm^-1): "
+                    "check the power of ten, the unit and the convention", name, values[name],
+                    abs(values[name]) / known, "d" if kind == "d" else kind, known)
 
     def _as_dict(self, params) -> dict:
         if isinstance(params, str):

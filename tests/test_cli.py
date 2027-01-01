@@ -1,14 +1,17 @@
 """Command line: output, files, exit codes and error messages."""
 import json
+import re
 import subprocess
 import sys
+import time
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
 
 import numpy as np
 import pytest
 
-from starkfield import PointGroup
+from starkfield import PointGroup, cli
+from starkfield import io as files
 from starkfield.cli import main
 from starkfield.io import load_problem, load_result, template
 
@@ -280,3 +283,26 @@ def test_as_a_program(module):
                           capture_output=True, text=True)
     assert done.returncode == 1 and done.stderr.startswith("starkfield: error:")
     assert "Traceback" not in done.stderr
+
+
+def test_a_long_fit_says_that_it_runs(capsys, problem, monkeypatch):
+    """Nothing is printed before the result of a fit; one that takes long says so, on stderr."""
+    run_fit = files.run_fit
+
+    def slow(data, options, callback, fit=None):
+        done = run_fit(data, options, fit=fit)
+        callback("multistart", 3, 20, 12.5)
+        time.sleep(0.5)
+        return done
+
+    argv = ["fit", problem, "--method", "lm"]
+    quick = run(capsys, *argv)[1]                           # no word from a quick fit
+    monkeypatch.setattr(files, "run_fit", slow)
+    monkeypatch.setattr(cli, "_QUIET", 0.2)
+    assert main(argv) == 0
+    out, err = capsys.readouterr()
+    assert out == quick
+    assert re.search(r"starkfield: still fitting after \d+ s: .*\.\n", err)
+    assert "--max-seconds" not in err                       # "lm" takes no limit
+    assert main(["fit", problem, "--starts", "2"]) == 0
+    assert "--max-seconds S limits the search" in capsys.readouterr().err

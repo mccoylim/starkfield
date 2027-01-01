@@ -71,6 +71,8 @@ __all__ = ["Recipe", "step", "steps", "canonical", "library", "library_folders",
            "find", "propose", "arguments"]
 
 VERSION = 1
+#: options of a recipe that go to its steps
+_ZEROS_OPTIONS = ("zeros", "background_zeros")
 _SHIPPED = Path(__file__).parent / "data" / "recipes"
 _REFERENCE = ("meta:", "ask:", "ask?:", "column:", "range:", "file:")
 #: a name under which a recipe can be kept: no folder separators
@@ -246,9 +248,18 @@ _MEANING = {
     "angle_min": "smallest angle to keep", "angle_max": "largest angle to keep",
     "chi0": "diamagnetic susceptibility to subtract, emu/mol of magnetic ion (negative; 0 for none)",
     "quantity": "chi, or inverse for 1/chi",
+    "zeros": "what points 0 +- 0 are: counted, missing or detectors",
+    "background_zeros": "what points 0 +- 0 of the background are: counted, missing or detectors",
     "at_0": "direction of the field at angle 0: x, y or z",
     "at_90": "direction of the field at 90 degrees: x, y or z",
 }
+
+
+#: header of a MultiVu file -> the value that a recipe asks for, and the unit it is asked in (the
+#: magnetometers write the first two keys, the PPMS heat capacity option the last two)
+_IN_HEADER = (("SAMPLE_MASS", "mass", "mg"), ("MASS", "mass", "mg"),
+              ("SAMPLE_MOLECULAR_WEIGHT", "molar_mass", "g/mol"),
+              ("MOLWGHT", "molar_mass", "g/mol"))
 
 
 def _meaning(name: str) -> str:
@@ -689,9 +700,40 @@ class Recipe:
         def one(text):
             head, colon, name = text.partition(":")
             return values[name] if colon and head in ("ask", "ask?") and name in values else text
-        options = _walk(self.options, one) | {k: v for k, v in values.items() if k not in asked}
+        options = _walk(self.options, one) | {                  # zeros: for every step, see _run
+            k: v for k, v in values.items() if k not in asked or k in _ZEROS_OPTIONS}
         return replace(self, steps=_walk(self.steps, one), reader=_walk(self.reader, one),
                        units=_walk(self.units, one), options=options)
+
+    def header_says(self, path: str | Path, meta: Mapping | None = None) -> str:
+        """What the header of a MultiVu file states for values that are asked and not given, as a
+        sentence with the units of the header, or "". It is never used by itself."""
+        asked = {*self.asks(), *self.optional()}
+        wanted = [(key, name, unit) for key, name, unit in _IN_HEADER if name in asked]
+        if not wanted:
+            return ""
+        if meta is None:
+            try:
+                meta = read_all(path, self.format, **self.reader)[0].meta
+            except (OSError, ValueError, TypeError, ImportError):
+                return ""                   # the refusal that asks says enough
+        found = [(key, meta[key], name, unit) for key, name, unit in wanted
+                 if isinstance(meta.get(key), float) and 0 < meta[key] < math.inf]
+        if not found:
+            return ""
+        lines = meta.get("INFO", [])
+
+        def stated(key):             # "13.7,MASS:Sample Mass (mg)"; the magnetometers state none
+            units = (re.search(rf",{key}:.*\(([^()]*)\)$", line) for line in lines)
+            return next((m[1] for m in units if m), "no unit stated")
+        molar = [s for s in self.steps if s["step"] == "molar"]
+        mass_unit = molar[0].get("mass_unit", "mg") if molar else "mg"
+        said = " and ".join(f"{key} = {value:.10g} ({stated(key)})" for key, value, _, _ in found)
+        return ("The header of the file has "
+                + said
+                + ". Nothing is used unless you give it; this recipe takes "
+                + " and ".join(f"{name} in {mass_unit if name == 'mass' else unit}"
+                               for _, _, name, unit in found) + ".")
 
     def _complete(self) -> Recipe:
         """Without the optional values that were not given; refused if a needed one is missing."""
@@ -826,7 +868,11 @@ class Recipe:
 
     def _run(self, path: Path, folder: Path):
         """(label, table) after reading and after each step."""
-        recipe = self._complete()
+        try:
+            recipe = self._complete()
+        except ValueError as error:
+            said = self.header_says(path)
+            raise ValueError(f"{error}. {said}" if said else str(error)) from None
         table = recipe.read(path, folder)
         first = recipe._columns(table, False)
         if table.format == "ill-tas" and "EN" in table.units:            # "UN=THZ", "UN=MEV"
@@ -851,6 +897,7 @@ class Recipe:
         sigma, y = first.get("sigma"), first.get(_KINDS[self.kind].y if self.kind in _KINDS
                                                   else getattr(_class(self.kind), "recipe_y", ""))
         table.meta["_errors"] = {y: sigma} if sigma and y else {}
+        table.meta["_fitted"] = y
         table.meta["_used"] = [n for a, n in first.items()
                                if not (self.kind == "lines" and a in _MAY_BE_EMPTY)]
         if sigma and y and y in table.columns:
@@ -858,6 +905,25 @@ class Recipe:
         yield "read", table
         ions = None
         known = steps()
+        for key in ("Ei", "Ef"):                      # the kinematic range of a Q, E map
+            try:
+                table.meta[f"_{key}"] = float(recipe.options[key])
+            except (KeyError, TypeError, ValueError):
+                pass
+        table.meta["_axes"] = {r: first[a] for r, a in (("Q", "_Q"), ("E", "energy")) if a in first}
+        shared = {k: recipe.options[k] for k in _ZEROS_OPTIONS if k in recipe.options}
+        takes = [inspect.signature(known[s["step"]]).parameters for s in recipe.steps]
+        if unused := [k for k in shared if not any(k in t for t in takes)]:
+            raise ValueError(f"{unused[0]} is for the steps that average, add or subtract (rebin, "
+                             "average_repeats, subtract, baseline, shift, diamagnetic), and this "
+                             "recipe has none that takes it: leave it out")
+        for i, entry in enumerate(recipe.steps, 1):
+            for key in shared.keys() & entry.keys():
+                own = str(entry[key])
+                if own != str(shared[key]) and not own.startswith(("ask:", "ask?:")):
+                    raise ValueError(f"{key}={shared[key]} is given, but step {i} "
+                                     f"({entry['step']}) of the recipe has {key}={own}: change it "
+                                     "there")
         for i, entry in enumerate(recipe.steps, 1):
             where = f"step {i} ({entry['step']})"
             try:
@@ -868,6 +934,8 @@ class Recipe:
             if entry["step"] == "subtract" and not str(options.get("file", "")).startswith("file:"):
                 options["file"] = f"file:{options.get('file', '')}"
             options = _resolve(options, table, folder)
+            takes = inspect.signature(known[entry["step"]]).parameters
+            options |= {k: v for k, v in shared.items() if k in takes and k not in options}
             _check_numbers(known[entry["step"]], options, where)
             if entry["step"] == "molar":
                 ions = options.get("ions")
@@ -887,6 +955,11 @@ class Recipe:
             except TypeError as error:
                 raise ValueError(f"{where}: a value is missing or of the wrong type ({error})"
                                  ) from None
+            except ValueError as error:              # "give mass": name what the header has
+                said = self.header_says(path) if entry["step"] == "molar" else ""
+                if not said:
+                    raise
+                raise ValueError(f"{error}. {said}") from None
             yield f"step {i}: {entry['step']}", table
 
     def preview(self, path: str | Path, folder: str | Path | None = None
@@ -947,10 +1020,14 @@ class Recipe:
         data.assumed = _assumed(self.kind, arguments_, {e["step"] for e in self.steps})
         if any("already multiplied by ki/kf" in line for line in history):
             data.assumed = [a for a in data.assumed if "no Ei given" not in a]
+            data.notes = [n.replace("no Ei, so no factor k_f/k_i.", "the intensities are already "
+                                    "multiplied by k_i/k_f, so the model has no factor k_f/k_i.")
+                          for n in data.notes]
         if "sigma" in units and not units["sigma"] and units.get("y"):
             data.assumed.append("the column of errors states no unit: taken in that of the data")
         data.assumed += read_so
-        data.notes += [f"{data.name}: {note}" for note in [*read_so, *left_out]]
+        data.notes += [f"{data.name}: {note}"
+                       for note in [*table.meta.get("_tell", []), *read_so, *left_out]]
         data.notes += [f"{data.name}: {path.name}: {note}" for note in said]
         return data
 
@@ -1045,10 +1122,14 @@ class Recipe:
         if gone.all():
             raise ValueError("every point has a sigma of 0 or less, so none has a weight; leave "
                              "sigma out of the columns and it is estimated from the residuals")
+        said = f"{int(gone.sum())} points with a sigma of 0 or less left out (no usable weight)"
+        counts = first.get("intensity")
+        if counts in table.columns and (empty := int((gone & (table.columns[counts] == 0)).sum())):
+            said += (f"; the intensity of {empty} of them is 0: if these are counts, leaving them "
+                     "out puts the data too high where counts are few")
         table = copy_table(table)
         _steps.keep_rows(table, ~gone)
-        return table, [f"{int(gone.sum())} points with a sigma of 0 or less left out (no usable "
-                       "weight)"]
+        return table, [said]
 
     def _arguments(self, table: Table, folder: Path, history: list) -> tuple[dict, dict]:
         """(constructor arguments, {argument: unit of its column})."""
@@ -1075,6 +1156,8 @@ class Recipe:
             elif key != "name" and "ask?:" not in str(value):      # not given: not said
                 history.append(f"{key} = {value} (stated in the recipe)")
         options.pop("ignore", None)                          # see _unused
+        for key in _ZEROS_OPTIONS:                           # for the steps, see _run
+            options.pop(key, None)
         ki_over_kf = options.pop("ki_over_kf", None) if self.kind == "neutron-spectrum" else None
         if plane := options.get("plane"):
             absent = sum(str(p).startswith("ask?:") for p in plane)

@@ -158,8 +158,10 @@ def test_xlsx(tmp_path):
     assert np.isnan(changed["I"][1]) and "row 4" in changed.notes[0]
     sheet["B4"] = "=A4*2"                                 # no program has computed it
     book.save(tmp_path / "c.xlsx")
+    (kept,) = read_all(tmp_path / "c.xlsx")               # the other sheet is read
+    assert kept.label == "more" and "sheet 'run': not read: run!B4" in "\n".join(kept.notes)
     with pytest.raises(ValueError, match="run!B4"):
-        read_all(tmp_path / "c.xlsx")
+        read(tmp_path / "c.xlsx", part="run")
     with pytest.raises(ValueError, match="not a readable"):
         read_all(write(tmp_path, "no zip", "d.xlsx"))
 
@@ -401,3 +403,139 @@ def test_hdf5_damaged_global_heap_does_not_hang(tmp_path):
     (tmp_path / "bad.h5").write_bytes(bytes(content))
     with pytest.raises(ValueError, match="global heap"):
         read(tmp_path / "bad.h5")
+
+
+def test_a_sheet_that_cannot_be_read_does_not_take_the_others(tmp_path):
+    openpyxl = pytest.importorskip("openpyxl")
+    book = openpyxl.Workbook()
+    good = book.active
+    good.title = "results"
+    for row in [["T (K)", "chi"], [2, 0.5], [3, 0.4]]:
+        good.append(row)
+    raw = book.create_sheet("raw")                        # a line of words between numbers
+    for row in [[1, 2], ["Release 1.1.16"], [3, 4]]:
+        raw.append(row)
+    stale = book.create_sheet("stale")                    # a formula that no program computed
+    stale.append([1, "=A1*2"])
+    book.save(tmp_path / "a.xlsx")
+
+    (table,) = read_all(tmp_path / "a.xlsx")
+    assert table.label == "results" and values(table) == {"T": [2, 3], "chi": [0.5, 0.4]}
+    notes = "\n".join(table.notes)
+    assert "sheet 'raw': not read: line 2: not a row of numbers" in notes, notes
+    assert "sheet 'stale': not read" in notes and "no value of this formula" in notes
+    assert read(tmp_path / "a.xlsx", part="results").label == "results"
+    for part, why in (("raw", "line 2: not a row of numbers"), ("stale", "formula")):
+        with pytest.raises(ValueError, match=f"sheet '{part}': not read: .*{why}"):
+            read(tmp_path / "a.xlsx", part=part)
+
+    del book["results"], book["stale"]                    # nothing left: an error, as before
+    book.save(tmp_path / "b.xlsx")
+    with pytest.raises(ValueError, match="sheet raw, line 2: not a row of numbers"):
+        read_all(tmp_path / "b.xlsx")
+
+
+def test_a_table_that_cannot_be_read_does_not_take_the_others_of_its_sheet(tmp_path):
+    openpyxl = pytest.importorskip("openpyxl")
+    book = openpyxl.Workbook()
+    sheet = book.active
+    sheet.title = "run"
+    for row in [["a", "b"], [1, 2], ["stray"], [3, 4], [], [], ["x", "y"], [5, 6], [7, 8]]:
+        sheet.append(row)
+    book.save(tmp_path / "a.xlsx")
+    (table,) = read_all(tmp_path / "a.xlsx")     # neither half of the broken table is returned
+    assert values(table) == {"x": [5, 7], "y": [6, 8]}
+    assert "sheet 'run': a table is not returned: line 3" in "\n".join(table.notes), table.notes
+
+
+def test_the_command_line_names_the_sheets_that_it_cannot_read(tmp_path, capsys):
+    openpyxl = pytest.importorskip("openpyxl")
+    from starkfield.cli import main
+    book = openpyxl.Workbook()
+    for row in [["T (K)", "chi"], [2, 0.5]]:
+        book.active.append(row)
+    book.create_sheet("two").append([1, 2])
+    bad = book.create_sheet("bad")
+    for row in [[1, 2], ["text"], [3, 4]]:
+        bad.append(row)
+    book.save(tmp_path / "a.xlsx")
+    assert not main(["data", str(tmp_path / "a.xlsx")])
+    assert capsys.readouterr().out.count("sheet 'bad': not read") == 1
+    assert main(["data", str(tmp_path / "a.xlsx"), "--part", "bad"])
+    assert "not a row of numbers" in capsys.readouterr().err
+
+
+def test_a_headed_table_below_lines_that_cannot_be_read(tmp_path):
+    openpyxl = pytest.importorskip("openpyxl")           # a MultiVu file pasted into a sheet
+    book = openpyxl.Workbook()
+    for row in [["[Header]"], ["TIME", 1, 2], ["INFO"], ["OPEN", 3, 4],
+                ["[Data]"], ["Comment", "Temperature (K)", "Moment (emu)"], [None, 2, 0.5],
+                [None, 3, 0.4]]:
+        book.active.append(row)
+    book.save(tmp_path / "a.xlsx")
+    table = read_all(tmp_path / "a.xlsx")[-1]
+    assert table["Temperature"].tolist() == [2, 3] and table["Moment"].tolist() == [0.5, 0.4]
+    assert "a table is not returned: line 3" in "\n".join(table.notes), table.notes
+
+
+def _three_fields(path, bad: int):
+    """A workbook of three sheets of which the one at ``bad`` cannot be read."""
+    openpyxl = pytest.importorskip("openpyxl")
+    book = openpyxl.Workbook()
+    book.remove(book.active)
+    for i, name in enumerate(["5 T", "1 T", "0.1 T"]):
+        sheet = book.create_sheet(name)
+        rows = [["T (K)", "chi"], [2, i], [3, i]]
+        for row in rows[:2] + [["sample moved"]] + rows[2:] if i == bad else rows:
+            sheet.append(row)
+    book.save(path)
+    return path
+
+
+def test_a_number_never_means_another_sheet(tmp_path, capsys):
+    from starkfield.cli import main
+    from starkfield.gui import state
+    from starkfield.recipe import propose
+
+    first = _three_fields(tmp_path / "first.xlsx", bad=0)
+    for number in (0, 1, -3):                   # counted over a sheet of unknown length
+        with pytest.raises(ValueError, match="'1 T', '0.1 T'"):
+            read(first, part=number)
+    assert read(first, part=-1).label == read(first, part="0.1 T").label == "0.1 T"
+    assert read(first, part=-2).label == "1 T"  # nothing is missing between these and the end
+    assert not main(["data", str(first)])
+    out = capsys.readouterr().out
+    assert "part '1 T'" in out and "part 0" not in out and "part 1" not in out
+    assert main(["data", str(first), "--part", "0"])
+    assert "'1 T', '0.1 T'" in capsys.readouterr().err
+    info = state.inspect_file(first)            # the window has a list and counts in it
+    columns, _ = state.suggest_columns(info, "susceptibility", 1)
+    assert columns["T"] == "T"
+    assert propose(first, "susceptibility", part="1 T")[0].part == "1 T"
+
+    middle = _three_fields(tmp_path / "middle.xlsx", bad=1)
+    assert read(middle, part=0).label == "5 T" and read(middle, part=-1).label == "0.1 T"
+    for number in (1, -2):
+        with pytest.raises(ValueError, match="'5 T', '0.1 T'"):
+            read(middle, part=number)
+    assert not main(["data", str(middle), "--part", "0.1 T"])
+    assert "part '0.1 T'" in capsys.readouterr().out
+
+    good = _three_fields(tmp_path / "good.xlsx", bad=-1)
+    assert [read(good, part=n).label for n in (0, 1, 2, -3)] == ["5 T", "1 T", "0.1 T", "5 T"]
+    assert not main(["data", str(good), "--part", "2"])
+    assert "'0.1 T'" in capsys.readouterr().out
+
+
+def test_the_window_writes_a_name_where_a_number_is_not_certain(tmp_path):
+    pytest.importorskip("PySide6")
+    from starkfield.gui import state
+    from starkfield.gui.importer import FileState, build_recipe
+
+    for bad, part in [(0, "1 T"), (-1, 0)]:
+        path = _three_fields(tmp_path / f"{bad}.xlsx", bad=bad)
+        info = state.inspect_file(path)
+        fs = FileState(path, "chi", info=info, kind="susceptibility",
+                       columns={"T": "T", "chi": "chi"}, units={"chi": "emu/mol"},
+                       options={"field": "1"})
+        assert build_recipe(fs)[0].part == part

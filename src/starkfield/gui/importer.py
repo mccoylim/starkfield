@@ -17,6 +17,7 @@ from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (QDialog, QFileDialog, QLineEdit, QListWidget, QListWidgetItem,
                                QPushButton, QScrollArea, QSplitter, QTabWidget, QWidget)
 
+from ..readers import _part_name
 from ..recipe import NAME, Recipe, arguments, canonical, library, user_folder
 from . import plots, state, theme
 from . import widgets as w
@@ -199,7 +200,7 @@ def build_recipe(fs: FileState) -> tuple[Recipe, dict]:
         raise ValueError(f"fill in: {', '.join(missing)}")
     wanted = {o.key for o in needed(fs)}
     typed = {k: value_of(v) for k, v in fs.options.items() if v.strip() and k in wanted}
-    part = fs.part if len(fs.info.tables) > 1 else None
+    part = _part_name(fs.info.tables, fs.part) if len(fs.info.tables) > 1 else None
     if fs.recipe:
         recipe = Recipe.load(fs.recipe, project=fs.path.parent)
         return (recipe if part is None else replace(recipe, part=part)), typed
@@ -653,6 +654,9 @@ class ImportDialog(QDialog):
                     lambda text, k=spec.key: self._typed(fs, "options", text, k))
                 form.addRow(label, edit)
         box.addLayout(form)
+        if fs.recipe and (said := Recipe.load(fs.recipe, project=fs.path.parent).header_says(
+                fs.path, fs.table.meta)):
+            box.addWidget(w.muted(said))
         if hidden:
             box.addWidget(w.button(f"Show {hidden} more options", lambda: self._set(
                 "everything", True), "Options that are seldom needed", name="show all options"))

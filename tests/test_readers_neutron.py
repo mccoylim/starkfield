@@ -193,7 +193,7 @@ def test_dave(tmp_path):
     assert table["Q"].tolist() == [0.5] * 3 + [0.7] * 3
     assert table["I"][:5].tolist() == [1, 2, 3, 4, 5] and np.isnan(table["I"][5])
     zero = read(save(tmp_path, "z.grp", DAVE.replace("5 0.5", "0 0")))
-    assert np.isnan(zero["dI"][4]) and any("0 0" in note for note in zero.notes)
+    assert zero["I"][4] == zero["dI"][4] == 0             # kept: a recipe that averages asks
     for bad, message in ((DAVE.replace("\n2\n", "\n3\n", 1), "declared"),
                          (DAVE.replace("5 0.5\n", ""), "truncated"),
                          (DAVE.replace("\n3\n", "\n300000000\n", 1), "points declared")):
@@ -290,8 +290,8 @@ def test_mantid_masked_bins_and_spectra(tmp_path):
                         masked_spectra=np.array([[0, 0]], "i4"),
                         masked_bins=np.array([1], "u8"), mask_weights=[1.0])
     table = read(path)
-    assert np.flatnonzero(np.isnan(table["I"])).tolist() == [4, 6, 7, 8]
-    assert np.array_equal(np.isnan(table["I"]), np.isnan(table["dI"]))
+    assert np.isfinite(table["I"]).all() and np.isfinite(table["dI"]).all()     # asked, not decided
+    assert "lists 1 of 3 bins as masked in some spectrum, and 2 points there" in table.masks
     assert table.units["I"] == "Counts" and table.meta["distribution"] == "0"
     assert table["E"][:3].tolist() == [0.5, 1.5, 2.5]
     assert any("not divided by its width" in note for note in table.notes)
@@ -378,15 +378,15 @@ def test_damaged_global_heap_does_not_hang(tmp_path):
 
 def test_mantid_mask_keeps_real_counts(tmp_path):
     """Bin 1 is masked in the third spectrum only, listed as spectrum 0: the 9 +- 3 counts of the
-    first stay. The 0 +- 0 of the second cannot be told from a masked bin, and the note says so."""
+    first stay. The 0 +- 0 of the second cannot be told from a masked bin: a step that averages asks."""
     path = write_mantid(tmp_path / "m.nxs", [[5, 9, 7], [4, 0, 3], [6, 0, 2]],
                         [[1, 3, 1], [1, 0, 1], [1, 0, 1]],
                         masked_spectra=np.array([[0, 0]], "i4"),
                         masked_bins=np.array([1], "u8"), mask_weights=[1.0])
     table = read(path)
     assert table["I"][1::3].tolist()[0] == 9 and table["dI"][1] == 3
-    assert np.flatnonzero(np.isnan(table["I"])).tolist() == [4, 7]
-    assert any("true zero count" in note for note in table.notes)
+    assert np.isfinite(table["I"]).all()
+    assert any("does not reliably say in which spectrum" in note for note in table.notes)
 
 
 @pytest.mark.parametrize("entries", [1, 3, 6, 25])
