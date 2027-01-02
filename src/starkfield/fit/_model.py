@@ -27,6 +27,7 @@ states.
 """
 from __future__ import annotations
 
+from copy import copy
 from functools import cached_property, lru_cache
 
 import numpy as np
@@ -57,6 +58,7 @@ class Model:
             step = max(_NUDGE, 1e3 * rounding(self.energies))
             self._solve(dict(params) | {n: params.get(n, 0.0) + step for n in names})
         self._low: dict = {}
+        self._dE: list = []                 # dE once it is asked for, shared with the copy of low
 
     def _solve(self, params) -> None:
         self.params = dict(params)
@@ -91,14 +93,17 @@ class Model:
         """<m|op|n> for all states m and the states n of ``columns``."""
         return self.vectors.conj().T @ (op @ self.vectors[:, columns])
 
-    @cached_property
+    @property
     def dE(self) -> np.ndarray:
         """dE/dp of every state, shape (p, n)."""
-        v = self.vectors
-        count = np.bincount(self.group)
-        rows = [np.bincount(self.group, np.einsum("ij,ij->j", v.conj(), self.apply(p, v)).real)
-                / count for p in self.names]
-        return np.array(rows).reshape(len(self.names), len(count))[:, self.group]
+        if not self._dE:
+            v = self.vectors
+            count = np.bincount(self.group)
+            rows = [np.bincount(self.group,
+                                np.einsum("ij,ij->j", v.conj(), self.apply(p, v)).real) / count
+                    for p in self.names]
+            self._dE.append(np.array(rows).reshape(len(self.names), len(count))[:, self.group])
+        return self._dE[0]
 
     def mix(self, columns: np.ndarray) -> np.ndarray:
         """X_mn = d<m|n>/dp for the states n of ``columns``, shape (p, all states, columns)."""
@@ -133,7 +138,11 @@ class Model:
         count = first + int(wide[0] if len(wide) else gaps.argmax())
         index = np.flatnonzero(self.energies - self.energies.min() <= above[count - 1])
         if len(index) not in self._low:
-            self._low[len(index)] = Low(self, index)
+            # Low gets a copy without this cache: a way back to ``self`` would be a cycle, which
+            # holds the eigenvectors (64 MB for 2000 states) until the garbage collector runs
+            model = copy(self)
+            model._low = {}
+            self._low[len(index)] = Low(model, index)
         return self._low[len(index)]
 
 

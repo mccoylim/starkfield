@@ -50,6 +50,7 @@ from scipy.stats import norm
 
 from . import io as files
 from ._citation import MARK
+from ._question import Question, offer
 from .constants import GHZ, K_B, MU_B
 from .epr import rotation_pattern
 from .field import CrystalField, equivalent_solutions, rotate, unit_factor
@@ -453,7 +454,11 @@ def _check(quantities: list[str], c: _Conditions) -> None:
     for quantity in quantities:
         missing = [words[n] for n in need.get(quantity, ()) if getattr(c, n) is None]
         if missing:
-            raise ValueError(f"{quantity} needs {' and '.join(missing)}")
+            flags = {"directions": "--direction"}
+            raise Question(f"{quantity} needs {' and '.join(missing)}", [
+                o for n in need[quantity] if getattr(c, n) is None
+                for o in offer(n, {None: words[n]}, flags.get(n, '--' + n)
+                               + (" VALUE VALUE" if n == "window" else " VALUE"))])
     if "epr" in asked and (c.plane is None) == (c.directions is None):
         raise ValueError("epr needs either a plane of rotation (two axes) or directions of B")
     widths = c.resolution is not None and asked & set(_OPTICAL)
@@ -606,6 +611,11 @@ def _from_record(record: Mapping, problem) -> _Source:
     h = problem.hamiltonian
     band, state, misfit = record.get("band"), record["state"], record.get("misfit")
     warnings = list(record.get("warnings") or [])
+    if held := record.get("estimates"):                  # the claim of the fit goes with it
+        from .fit._claims import estimates_text
+        said = estimates_text(held)
+        if not any(said in w for w in warnings):         # a state_text among them may say it
+            warnings.insert(0, said)
     count = len(record["solutions"]) if state == "several" else 1
     notes = _state_notes(state, len(record["solutions"]), misfit)
     solutions = []
@@ -689,30 +699,42 @@ def _from_file(path: str | Path) -> _Source | None:
     text = Path(path).read_text(encoding="utf-8-sig", errors="replace")
     if not re.search(r'"format"\s*:\s*"starkfield-result"', text):
         return None
-    result = files.load_result(path)
-    record = json.loads(text)
+    return _from_document(files._result_record(path), path, Path(path).parent)
+
+
+def _from_document(record: Mapping, path, folder: Path | None) -> _Source:
+    """The parsed document of ``starkfield fit --json``; path: what an error calls it."""
+    result, kept = record["result"], record.get("problem", {})
+    if not (isinstance(result, Mapping) and isinstance(kept, Mapping)):
+        raise TypeError("result and problem are objects")
     if "fitted_by" in record or "state" not in result:
         raise ValueError(f"{path} holds a level fit (--certify or --method stages), which does "
                          "not say what its errors are worth: fit again without those options")
     if "problem" not in record:
         raise ValueError(f"{path} has no problem in it: write the result with 'starkfield fit "
                          "--json', or predict from the result in Python")
-    problem = files.parse_problem(json.dumps(record["problem"]), Path(path).parent)
-    return _from_record(result, problem)
+    problem = files.parse_problem(json.dumps(kept), folder)
+    # what was said at the top of the file too, as "levels" and "convert" keep it
+    said = [*(record.get("warnings") or ()), *(result.get("warnings") or ())]
+    return _from_record({**result, "warnings": list(dict.fromkeys(said))}, problem)
 
 
 def _source(source, errors) -> _Source:
     own = "a fit result has its own errors; errors go with a problem file"
+    try:
+        if isinstance(source, Mapping):             # a result that has been read already
+            found = _from_document(source, "the result", None)
+        else:
+            found = _from_file(source) if isinstance(source, (str, Path)) else None
+    except (KeyError, IndexError, TypeError, AttributeError) as error:
+        name = "the result" if isinstance(source, Mapping) else source
+        raise ValueError(f"{name} is not a complete result file (at {error}): write it again "
+                         "with 'starkfield fit --json'") from None
+    if found:
+        if errors:
+            raise ValueError(own)
+        return found
     if isinstance(source, (str, Path)):
-        try:
-            found = _from_file(source)
-        except (KeyError, IndexError, TypeError, AttributeError) as error:
-            raise ValueError(f"{source} is not a complete result file (at {error}): write it "
-                             "again with 'starkfield fit --json'") from None
-        if found:
-            if errors:
-                raise ValueError(own)
-            return found
         source = files.load_problem(source)
     if isinstance(source, DataResult):
         if errors:
@@ -1735,7 +1757,8 @@ def predict(source, quantities=("levels",), *, T=None, B=None, field: float = 0.
     Parameters
     ----------
     source : a :class:`~starkfield.io.Problem`, the :class:`~starkfield.fit.data.DataResult` of a
-        fit of data, or the path of a problem file or of a result of ``starkfield fit --json``.
+        fit of data, the path of a problem file or of a result of ``starkfield fit --json``, or
+        that result as a dict (the whole document).
     quantities : names of :data:`QUANTITIES`.
     T : temperatures (K): the curves of magnetization, neutron, absorption and emission, the
         abscissa of chi, chiT, inverse_chi and heat_capacity; one value for epr.

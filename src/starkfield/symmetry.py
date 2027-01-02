@@ -348,6 +348,27 @@ class PointGroup:
         setting = f", setting={self.setting!r}" if self.setting else ""
         return f"PointGroup({self.name!r}{setting})"
 
+    def _axes(self) -> str:
+        """Where x, y and z lie in this setting, in words (the table of the module docstring)."""
+        if self.setting == "111":
+            return "z along [111], x along [1 1 -2]"
+        if self.name in _CUBIC:
+            return "x, y and z along the cubic axes [100], [010] and [001]"
+        if self.name in ("C1", "Ci"):
+            return "the group fixes no axis"
+        if self.name in ("C2", "Cs", "C2h"):
+            unique = "mirror normal" if self.name == "Cs" else "two-fold axis"
+            return f"{unique} along {self.setting or 'z'}; the group does not fix x"
+        x, y = np.eye(3)[:2]
+        for operation, said in (
+                (rotation_matrix(x, np.pi), "x on a two-fold axis"),
+                (-rotation_matrix(y, np.pi), "x in a mirror plane"),
+                (rotation_matrix(y, np.pi), "y on a two-fold axis"),
+                (-rotation_matrix(x, np.pi), "y in a mirror plane")):
+            if np.abs(self.operations - operation).max(axis=(1, 2)).min() < 1e-8:
+                return f"z the main axis, {said}"
+        return "z the main axis; the group does not fix x"
+
     # ------------------------------------------------------------ group structure
 
     @staticmethod

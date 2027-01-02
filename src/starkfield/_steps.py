@@ -19,6 +19,7 @@ from pathlib import Path
 
 import numpy as np
 
+from ._question import Question, offer
 from .constants import MU_0, MU_B_SI, N_A
 from .field import unit_factor
 from .io import background
@@ -113,8 +114,13 @@ def unit_of(table: Table, name: str, *allowed: str) -> str:
     unit = canonical(table.units[name])
     if allowed and unit not in allowed:
         said = f"is in {unit!r}" if unit else "has no unit"
-        raise ValueError(f"column {name!r} {said}; this step needs {' or '.join(allowed)}. State "
-                         "the unit of the column under 'units' in the recipe if the file does not")
+        text = (f"column {name!r} {said}; this step needs {' or '.join(allowed)}. State "
+                "the unit of the column under 'units' in the recipe if the file does not "
+                f"(units.{name}=UNIT with --set or in a [data] line)")
+        if unit:
+            raise ValueError(text)
+        raise Question(text, offer(f"units.{name}",
+                                   {u: f"column {name!r} is in {u}" for u in allowed}))
     return unit
 
 
@@ -203,6 +209,17 @@ def _q_and_e(table: Table, x: str) -> tuple[str | None, str | None]:
             axis("E", _ENERGIES, "E", "Energy", "energy", "DeltaE", x))
 
 
+def _no_q(table: Table) -> str:
+    """Why :func:`_q_and_e` finds no column of |Q|."""
+    named = table.meta.get("_axes", {}).get("Q")
+    for name in [named] if named else ["Q", "|Q|", "modQ"]:
+        if name in table.columns and (unit := canonical(table.units[name])) != "1/angstrom":
+            said = f"is in {unit!r}, not 1/angstrom" if unit else "states no unit"
+            return (f"The column {name!r} of |Q| {said} (1/angstrom is needed: write it in the "
+                    f'header of the file, or "units": {{"{name}": "1/angstrom"}} in the recipe)')
+    return "No column is known as |Q| (call it Q, or name it as _Q in the recipe)"
+
+
 def _outside(table: Table, x: str) -> np.ndarray:
     """The rows whose (|Q|, E) no scattering reaches, where Ei or Ef (meV) is known."""
     q, e = _q_and_e(table, x)
@@ -218,7 +235,7 @@ def _outside(table: Table, x: str) -> np.ndarray:
 
 
 def _zeros(table: Table, pairs, x: str, answer: str | None, what: str, option: str = "zeros",
-           tell: Table | None = None) -> str | None:
+           tell: Table | None = None) -> Question | None:
     """Apply ``answer`` to the points 0 +- 0 in the columns ``pairs`` [(values, errors)], or
     return the question where there are some and no answer: what the writer of a file meant by
     them cannot be read from the numbers. The answer is kept for the columns it was about.
@@ -254,24 +271,32 @@ def _zeros(table: Table, pairs, x: str, answer: str | None, what: str, option: s
             f"\n  {option}=detectors: detectors that are 0 +- 0 at every energy not measured, the "
             "other zeros counted; if wrong, either")
         if any(k in table.meta for k in ("Ei", "Ef", "_Ei", "_Ef")) and _q_and_e(table, x)[0] is None:
-            where += (". No column is known as |Q| (call it Q, or name it as _Q in the recipe), so "
-                      "points that no scattering reaches are not left out by themselves")
+            where += f". {_no_q(table)}, so points that no scattering reaches are not left out "\
+                     "by themselves"
         low, high = "weak regions come out too low", "too high"
         if option != "zeros":                        # what is subtracted acts the other way
             low, high = "the result comes out too high", "too low"
-        return (f"{what}: {count} of {len(table)} points of {names} are 0 +- 0{where}."
-                f"{' ' + table.masks if table.masks else ''}\n"
-                "Say what they are:\n"
-                f"  {option}=counted: measured, nothing counted; if wrong, {low}\n"
-                f"  {option}=missing: not measured; if wrong, {high}{third}\n"
-                "If both kinds are in the file, write nan for the points not measured and say "
-                f"{option}=counted.\n"
-                "Where to give it:\n"
-                f"  in Python: {option}= to the step\n"
-                f"  on the command line: --set {option}=... to 'starkfield data --recipe'\n"
-                f"  on the data line of a text project: {option}=...\n"
-                f"  in a recipe: \"{option}\": \"...\" under \"options\" (in a .json project, of the "
-                "recipe inside \"data\")")
+        answers = {"counted": f"measured, nothing counted; if wrong, {low}",
+                   "missing": f"not measured; if wrong, {high}"}
+        if dead is not None:
+            answers["detectors"] = ("detectors that are 0 +- 0 at every energy not measured, the "
+                                    "other zeros counted")
+        return Question(f"{what}: {count} of {len(table)} points of {names} are 0 +- 0{where}."
+                        f"{' ' + table.masks if table.masks else ''}\n"
+                        "Say what they are:\n"
+                        f"  {option}=counted: measured, nothing counted; if wrong, {low}\n"
+                        f"  {option}=missing: not measured; if wrong, {high}{third}\n"
+                        "If both kinds are in the file, write nan for the points not measured and "
+                        "say "
+                        f"{option}=counted.\n"
+                        "Where to give it:\n"
+                        f"  in Python: {option}= to the step\n"
+                        f"  on the command line: --set {option}=... to 'starkfield data --recipe'\n"
+                        f"    (--set SET.{option}=... to 'starkfield fit', SET the data set)\n"
+                        f"  on the data line of a text project: {option}=...\n"
+                        f"  in a recipe: \"{option}\": \"...\" under \"options\" (in a .json "
+                        "project, of the "
+                        "recipe inside \"data\")", offer(option, answers))
     if answer == "counted":
         _tell(tell, f"{what}: {count} points of {names} that are 0 +- 0 count as measured "
                     "zeros, as stated")
@@ -360,7 +385,7 @@ def _before_adding(table: Table, column: str, added, zeros: str | None, what: st
     hidden = (table.columns[column] == 0) & (np.asarray(added) != 0)
     if any((hidden & (table.columns[e] == 0)).any() for _, e in pairs) and (
             question := _zeros(table, pairs, "", zeros, what)):
-        raise ValueError(question)
+        raise question
 
 
 def _times(table: Table, name: str, factor, error: str | None = None) -> None:
@@ -574,7 +599,7 @@ def rebin(table: Table, x: str, width: float, start: float | None = None, by=Non
     _usable(out, out.meta.get("_errors", {}).values(), "rebin")
     _values(out, x)
     if question := _zeros(out, _pairs(out, x), x, zeros, "rebin"):
-        raise ValueError(question)
+        raise question
     values = _values(out, x)
     if not (np.isfinite(width) and width > 0):
         raise ValueError("rebin: width must be positive")
@@ -601,7 +626,7 @@ def average_repeats(table: Table, x: str, tolerance: float, by=None,
     _usable(out, out.meta.get("_errors", {}).values(), "average_repeats")
     _values(out, x)
     if question := _zeros(out, _pairs(out, x), x, zeros, "average_repeats"):
-        raise ValueError(question)
+        raise question
     if not tolerance >= 0:
         raise ValueError("average_repeats: tolerance must not be negative")
     n = len(out)
@@ -687,7 +712,8 @@ def subtract(table: Table, file: str, x: str, y: str, columns: Mapping[str, str]
                         else _errors_beside(other, columns["y"]), columns["x"], background_zeros,
                         f"subtract, background {path.name}", "background_zeros", tell=out)]
     if any(questions):
-        raise ValueError("\n".join(filter(None, questions)))
+        asked = [q for q in questions if q]
+        raise Question("\n".join(map(str, asked)), [o for q in asked for o in q.options])
     bx, by = other.columns[columns["x"]], other.columns[columns["y"]]
     if theirs is not None:
         theirs = other.columns[columns["sigma"]]
@@ -736,7 +762,7 @@ def baseline(table: Table, x: str, y: str, degree: int | None = None, ranges=Non
         _usable(out, [weighted], "baseline")
     if question := _zeros(out, [(y, weighted)] if weighted else _errors_beside(out, y), x, zeros,
                           "baseline"):
-        raise ValueError(question)
+        raise question
     values, signal = _values(out, x), _values(out, y)
     if (points is None) == (degree is None):
         raise ValueError("baseline: give either degree and ranges, or points")
@@ -851,15 +877,20 @@ def molar(table: Table, column: str, ions: float, mass: float | None = None,
     return out
 
 
-def _field_gauss(table: Table, field, field_unit: str | None) -> np.ndarray:
-    """The field in gauss (oersted in vacuum) from a column or a number."""
+def _field_gauss(table: Table, field, field_unit: str | None, of: str) -> np.ndarray:
+    """The field in gauss (oersted in vacuum) from a column or a number. of: the step."""
     if isinstance(field, str):
         unit = unit_of(table, field, *TESLA)
         values = table.columns[field]
     else:
         unit = canonical(field_unit or "")
         if unit not in TESLA:
-            raise ValueError("give the unit of the field: T, mT, G, Oe, kOe or kG (field_unit)")
+            text = (f"give the unit of the field: T, mT, G, Oe, kOe or kG (field_unit; "
+                    f"{of}.field_unit=UNIT with --set or in a [data] line)")
+            if field_unit:
+                raise ValueError(text)
+            raise Question(text, offer(f"{of}.field_unit",
+                                       {u: f"the field is in {u}" for u in TESLA}))
         values = np.full(len(table), float(field))
     return values * TESLA[unit] * 1e4
 
@@ -872,7 +903,7 @@ def susceptibility(table: Table, column: str, field, field_unit: str | None = No
     data set (option ``field``), so that M/H is calculated at that field."""
     out = copy_table(table)
     unit = unit_of(out, column, "emu/mol", "mu_B")
-    gauss = _field_gauss(out, field, field_unit)
+    gauss = _field_gauss(out, field, field_unit, "susceptibility")
     if np.any(gauss == 0):
         raise ValueError("susceptibility: the field is 0 in some rows; mask them")
     _times(out, column, (EMU_PER_MU_B if unit == "mu_B" else 1.0) / gauss, error)
@@ -899,15 +930,16 @@ def diamagnetic(table: Table, column: str, chi0: float, chi0_unit: str, field=No
     unit = unit_of(out, column, "emu/mol", "m^3/mol", "mu_B")
     if field is None:
         if unit == "mu_B":
-            raise ValueError("diamagnetic: a moment needs field=")
+            raise Question("diamagnetic: a moment needs field= (diamagnetic.field=VALUE with "
+                           "--set or in a [data] line)", offer("diamagnetic.field", {
+                None: "the applied field: a column, or a number with field_unit"}))
         _before_adding(out, column, chi, zeros, "diamagnetic")
         out.columns[column] = out.columns[column] - chi / _CHI[unit]
     else:
         if unit == "m^3/mol":
             raise ValueError("diamagnetic: field= is for a moment, not a susceptibility")
-        _before_adding(out, column, chi * _field_gauss(out, field, field_unit), zeros,
-                       "diamagnetic")
-        moment = chi * _field_gauss(out, field, field_unit)     # emu/mol
+        moment = chi * _field_gauss(out, field, field_unit, "diamagnetic")     # emu/mol
+        _before_adding(out, column, moment, zeros, "diamagnetic")
         out.columns[column] = out.columns[column] - moment / (EMU_PER_MU_B if unit == "mu_B"
                                                              else 1.0)
     out.notes.append(f"diamagnetic: chi0 = {chi0:g} {chi0_unit} per mole of ion subtracted; its "

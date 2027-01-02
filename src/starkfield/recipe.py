@@ -40,6 +40,9 @@ measurement.
 ``columns`` takes ``sigma`` for a column of standard deviations; steps that change the data change
 it too. Its unit must be that of the data. A point with a sigma of 0 or less has no usable weight
 and is left out, with a note. Without ``sigma`` it is estimated from the residuals of the fit.
+The option ``sigma`` takes one number in the unit of the data or, for a susceptibility, a
+magnetisation, a heat capacity and g values, a percentage of each value (``sigma="0.5%"``): of the
+final value, after all steps, and a value below 1 % of the largest gets the error of one at 1 %.
 The data set carries ``assumed``, what was taken that neither file nor recipe states.
 
 Smoothing is not offered as a step: it correlates the errors of neighbouring points, so the error
@@ -65,10 +68,11 @@ from pathlib import Path
 import numpy as np
 
 from . import _curves, _steps
+from ._question import Question, offer
 from ._steps import TESLA, canonical, copy_table, step, steps
 from .export import replacing
 from .field import unit_factor
-from .fit.datasets import DataSet, kinds
+from .fit.datasets import _LEAST_VALUE, DataSet, kinds
 from .readers import Table, detect, read, read_all
 
 log = logging.getLogger(__name__)
@@ -131,6 +135,15 @@ _UNITS = {
 _CHI = {"chi": _same("emu/mol", "m^3/mol"),                      # by the option "quantity"
         "chiT": {"emuK/mol": "emu/mol", "m^3K/mol": "m^3/mol"},
         "inverse": {"mol/emu": "emu/mol", "mol/m^3": "m^3/mol"}}
+
+
+def _choices(quantity, options: Mapping) -> dict:
+    """The units that a column of ``quantity`` can be in, as answers of a question."""
+    found = (_CHI.get(options.get("quantity", "chi"), _CHI["chi"]) if quantity == "chi"
+             else _UNITS.get(quantity))
+    return found or {None: "its unit"}
+
+
 _PER_MOLE = "Convert it with the step to molar units (step molar: sample mass, molar mass, ions)"
 _HINTS = dict.fromkeys(("emu", "A m^2", "J/K", "mJ/K", "uJ/K"), _PER_MOLE)
 
@@ -275,6 +288,37 @@ def _meaning(name: str) -> str:
     return _MEANING.get(name, "")
 
 
+#: names whose answers are few: {name: {answer: what it means}}
+_ANSWERS = {
+    "medium": {"air": "wavelengths stated in air", "vacuum": "wavelengths stated in vacuum"},
+    "kind": {"absorption": "an absorption spectrum", "emission": "an emission spectrum"},
+    "quantity": {"chi": "the column holds chi", "inverse": "the column holds 1/chi"},
+    **dict.fromkeys(_ZEROS_OPTIONS, {
+        "counted": "measured, nothing counted", "missing": "not measured",
+        "detectors": "whole detectors not measured, other zeros counted"}),
+}
+
+
+def _with_option(entries: list, step_name: str, option: str, value) -> list:
+    """The steps of a recipe with ``option`` of the steps ``step_name`` set where it is absent."""
+    if not any(e["step"] == step_name for e in entries):
+        raise ValueError(f"{step_name}.{option}: the recipe has no step {step_name!r}")
+    accepted = list(inspect.signature(steps()[step_name]).parameters)[1:]
+    if option not in accepted:
+        raise ValueError(f"{step_name}.{option}: the step has no option {option!r}; it has "
+                         f"{', '.join(accepted)}")
+    out = []
+    for entry in entries:
+        if entry["step"] == step_name:
+            own = entry.get(option)
+            if own is not None and own != value and not str(own).startswith("ask"):
+                raise ValueError(f"{step_name}.{option}={value} is given, but the recipe has "
+                                 f"{option}={own}: change it there")
+            entry = dict(entry) | {option: value}
+        out.append(entry)
+    return out
+
+
 def _placeholders(value, marker: str) -> list[str]:
     return list(dict.fromkeys(s[len(marker):] for s in _strings(value) if s.startswith(marker)))
 
@@ -299,6 +343,56 @@ def _check_numbers(function, values: Mapping, where: str) -> None:
                     hint = (" (write a decimal point, not a comma)"
                             if isinstance(item, str) and "," in item else "")
                     raise ValueError(f"{where}: {key} must be a number, got {item!r}{hint}")
+
+
+#: kinds whose sigma may be a percentage of each value
+_PERCENT_KINDS = ("susceptibility", "magnetization", "heat-capacity", "g-values")
+
+
+def _percent(options: dict, kind: str) -> float | None:
+    """p of the option sigma "p%", which is taken out of ``options``; None if there is none."""
+    text = options.get("sigma")
+    if not (isinstance(text, str) and text.strip().endswith("%")):
+        return None
+    if kind not in _PERCENT_KINDS:
+        raise ValueError(f"sigma={text}: errors in percent of each value are taken for "
+                         f"{', '.join(_PERCENT_KINDS)}; give {kind} its sigma in the unit of the "
+                         "data")
+    try:
+        part = float(text.strip()[:-1]) / 100
+    except ValueError:
+        part = math.nan
+    if not 0 < part < math.inf:
+        raise ValueError(f"sigma={text}: write a positive number before the %, as 0.5%")
+    del options["sigma"]
+    return part
+
+
+def _of_each_value(part: float, values, what: str) -> np.ndarray:
+    """sigma_i = part max(|value_i|, 1 % of the largest |value|)."""
+    size = np.abs(np.asarray(values, float))
+    if not size.max(initial=0) > 0:
+        raise ValueError(f"sigma in percent of each value: all values of {what} are exactly 0, "
+                         "and an error of 0 is no error. Give sigma in the unit of the data")
+    return part * np.maximum(size, _LEAST_VALUE * size.max())
+
+
+#: steps after which a sigma in percent is not that of the measured values, and what follows
+_SUBTRACTED = "after a subtraction the real errors are larger than that"
+_AVERAGED = "after an average of n rows they are smaller"
+_CHANGES_ERRORS = {"subtract": _SUBTRACTED, "baseline": _SUBTRACTED,
+                   "average_repeats": _AVERAGED, "rebin": _AVERAGED}
+
+
+def _of_which_value(table: Table, steps_: list) -> None:
+    """The warning of a sigma in percent after steps that change what an error of a value is."""
+    names = list(dict.fromkeys(s["step"] for s in steps_ if s["step"] in _CHANGES_ERRORS))
+    if names:
+        what = "; ".join(dict.fromkeys(_CHANGES_ERRORS[n] for n in names))
+        _steps._tell(table, (
+            f"sigma in percent of each value is taken after the step{'s' if len(names) > 1 else ''} "
+            f"{' and '.join(names)}, of the final values: {what}. A column of errors goes through "
+            "the steps."))
 
 
 def _assumed(kind: str, args: Mapping, done: set) -> list[str]:
@@ -482,9 +576,10 @@ def _neutron(args: dict, said, table: Table, columns: Mapping, history: list) ->
                          "scan against the monitor then needs no factor kf/ki)")
     if fixed == "Ei":
         if "Ei" not in args:
-            raise ValueError("the file says that the incident energy was held fixed: give Ei= in "
-                             "meV, so that the factor kf/ki is applied (the change of the "
-                             "analyser's acceptance with kf is not: correct the counts for it)")
+            raise Question("the file says that the incident energy was held fixed: give Ei= in "
+                           "meV, so that the factor kf/ki is applied (the change of the "
+                           "analyser's acceptance with kf is not: correct the counts for it)",
+                           offer("Ei", {None: "incident energy in meV"}))
         history.append("fixed incident energy: the change of the analyser's acceptance with kf "
                        "is not corrected")
     if "Ei" not in args:
@@ -499,9 +594,10 @@ def _neutron(args: dict, said, table: Table, columns: Mapping, history: list) ->
                              "ki/kf: leave the statement out (ki_over_kf=...)")
         corrected = stated
     if corrected is None and said == "from-file":
-        raise ValueError("the file does not say whether its intensities have been multiplied by "
-                         "ki/kf already (Mantid's reductions do that unless told not to): give "
-                         "ki_over_kf=yes or ki_over_kf=no")
+        raise Question("the file does not say whether its intensities have been multiplied by "
+                       "ki/kf already (Mantid's reductions do that unless told not to): give "
+                       "ki_over_kf=yes or ki_over_kf=no", offer("ki_over_kf", {
+                           "yes": "multiplied by ki/kf already", "no": "not yet"}))
     if corrected:
         del args["Ei"]
         history.append("the intensities are already multiplied by ki/kf: the model leaves that "
@@ -701,16 +797,31 @@ class Recipe:
 
     def filled(self, **values) -> Recipe:
         """A copy with "ask:NAME" and "ask?:NAME" replaced; a name that is not asked for becomes
-        an option of the data set (``direction="z"``, ``sigma=0.01``)."""
+        an option of the data set (``direction="z"``, ``sigma=0.01``). Three kinds of name say
+        where else a value goes: ``units.COLUMN`` (the unit of a column), ``STEP.OPTION`` (of the
+        steps of that name that lack it, e.g. ``diamagnetic.field``) and ``part`` (which table of
+        the file)."""
         asked = {*self.asks(), *self.optional()}
 
         def one(text):
             head, colon, name = text.partition(":")
             return values[name] if colon and head in ("ask", "ask?") and name in values else text
-        options = _walk(self.options, one) | {                  # zeros: for every step, see _run
-            k: v for k, v in values.items() if k not in asked or k in _ZEROS_OPTIONS}
-        return replace(self, steps=_walk(self.steps, one), reader=_walk(self.reader, one),
-                       units=_walk(self.units, one), options=options)
+        steps_, units = _walk(self.steps, one), _walk(self.units, one)
+        options, part = _walk(self.options, one), self.part
+        for key, value in values.items():
+            head, dot, name = key.partition(".")
+            if key in asked and key not in _ZEROS_OPTIONS:
+                continue
+            if dot and head == "units":
+                units[name] = value
+            elif dot and head in steps():
+                steps_ = _with_option(steps_, head, name, value)
+            elif key == "part":
+                part = value
+            else:                                           # zeros: for every step, see _run
+                options[key] = value
+        return replace(self, steps=steps_, reader=_walk(self.reader, one), units=units,
+                       options=options, part=part)
 
     def header_says(self, path: str | Path, meta: Mapping | None = None) -> str:
         """What the header of a MultiVu file states for values that are asked and not given, as a
@@ -746,10 +857,12 @@ class Recipe:
         """Without the optional values that were not given; refused if a needed one is missing."""
         if missing := self.asks():
             listed = "; ".join(f"{n} ({_meaning(n)})" if _meaning(n) else n for n in missing)
-            raise ValueError(f"this recipe needs for each file: {listed}. Give "
-                             f"{' '.join(f'{n}=...' for n in missing)} (after the recipe in a "
-                             "[data] line, with --set on the command line, or recipe.filled(...) "
-                             "in Python)")
+            asked = [o for n in missing
+                     for o in offer(n, _ANSWERS.get(n, {None: _meaning(n) or n}))]
+            raise Question(f"this recipe needs for each file: {listed}. Give "
+                           f"{' '.join(f'{n}=...' for n in missing)} (after the recipe in a "
+                           "[data] line, with --set on the command line, or recipe.filled(...) "
+                           "in Python)", asked)
 
         def drop(value):
             if isinstance(value, Mapping):
@@ -776,6 +889,38 @@ class Recipe:
                               and p.stem == file.stem and p.suffix.lower() in suffixes]
             out.append(group)
         return out
+
+    def _also_open(self, asked: Question, path: Path, folder: Path) -> Question:
+        """``asked`` with what the file itself leaves open besides: a unit that nothing states,
+        points 0 +- 0. One call then names all that is needed."""
+        try:
+            table = self.read(path, folder)
+            first = self._columns(table, False)
+        except (OSError, ValueError, TypeError, KeyError, ImportError):
+            return asked
+        have = {o["name"] for o in asked.options}
+        more = {}                                          # name -> (options, what it is)
+        for key, unit in self.units.items():
+            name = first.get(key[1:]) if key.startswith("@") else None
+            ask = str(unit).removeprefix("ask?:")
+            if ask != str(unit) and name in table.columns and not canonical(table.units[name]):
+                choices = _choices(arguments(self.kind).get(key[1:]), self.options)
+                more[ask] = (offer(ask, {u: f"column {name!r} is in {u}" for u in choices}),
+                             f"the unit of column {name!r}")
+        y = first.get(_KINDS[self.kind].y) if self.kind in _KINDS else None
+        sigma = first.get("sigma")
+        if "ask?:zeros" in _strings(self.steps) and y in table.columns and sigma in table.columns:
+            if count := int(((table.columns[y] == 0) & (table.columns[sigma] == 0)).sum()):
+                answers = {a: m for a, m in _ANSWERS["zeros"].items()
+                           if a != "detectors" or "detector" in table.pixels}
+                more["zeros"] = (offer("zeros", answers),
+                                 f"what the {count} points 0 +- 0 of the file are")
+        if not (more := {n: v for n, v in more.items() if n not in have}):
+            return asked
+        listed = ", ".join(f"{n} ({what})" for n, (_, what) in more.items())
+        return Question(f"{str(asked).rstrip('.')}. The file also leaves open: {listed}; give "
+                        "them in the same call.",
+                        [*asked.options, *(o for found, _ in more.values() for o in found)])
 
     def data_files(self, path: str | Path, folder: str | Path | None = None) -> list[Path]:
         """Files beside ``path`` that the data set is made from: the second file of a Bruker
@@ -878,8 +1023,13 @@ class Recipe:
         try:
             recipe = self._complete()
         except ValueError as error:
+            if isinstance(error, Question):
+                error = self._also_open(error, path, folder)
             said = self.header_says(path)
-            raise ValueError(f"{error}. {said}" if said else str(error)) from None
+            if said:
+                joiner = " " if str(error).endswith(".") else ". "
+                raise ValueError(f"{error}{joiner}{said}") from error
+            raise error from None
         table = recipe.read(path, folder)
         first = recipe._columns(table, False)
         if table.format == "ill-tas" and "EN" in table.units:            # "UN=THZ", "UN=MEV"
@@ -898,9 +1048,14 @@ class Recipe:
             if given:
                 table.units[name] = unit
             elif not said:
-                usual = "T or mT" if ask == "field_unit" else "meV, cm^-1 or nm"
-                raise ValueError(f"{path.name}: the file states no unit for column {name!r}: give "
-                                 f"the unit it is in, e.g. {usual} ({ask}=...)")
+                quantity = arguments(self.kind).get(key[1:])
+                usual = ("T or mT" if ask == "field_unit" else
+                         "meV" if quantity == "transfer" else "meV, cm^-1 or nm")
+                choices = _choices(quantity, self.options)
+                raise self._also_open(Question(
+                    f"{path.name}: the file states no unit for column {name!r}: give the unit it "
+                    f"is in, e.g. {usual} ({ask}=...)", offer(
+                        ask, {u: f"column {name!r} is in {u}" for u in choices})), path, folder)
         sigma, y = first.get("sigma"), first.get(_KINDS[self.kind].y if self.kind in _KINDS
                                                   else getattr(_class(self.kind), "recipe_y", ""))
         table.meta["_errors"] = {y: sigma} if sigma and y else {}
@@ -1203,6 +1358,7 @@ class Recipe:
                 value = options[key]
                 options[key] = ([_axis(v) for v in value] if isinstance(value, list)
                                 and any(isinstance(v, str) for v in value) else _axis(value))
+        percent = _percent(options, self.kind)
         _check_numbers(_class(self.kind).__init__, options, self.kind)
         args: dict = dict(options)
         units: dict = {}
@@ -1258,11 +1414,16 @@ class Recipe:
                     raise ValueError(f"column {name!r} holds 1/chi ({unit}), but chi is what is "
                                      "expected: say that the column holds 1/chi (quantity=inverse)")
                 said = f"is in {unit!r}" if unit else "has no unit"
-                raise ValueError(
+                text = (
                     f"column {name!r} for {arg!r} {said}; {self.kind} takes "
                     f"{', '.join(table_)}. " + _HINTS.get(unit, "If the file states no unit, "
                                                           "give it; otherwise convert the numbers "
                                                           "with a step (units=...)"))
+                if unit:
+                    raise ValueError(text)
+                raise Question(f"{text} (units.{name}=UNIT with --set or in a [data] line)",
+                               offer(f"units.{name}", {u: f"column {name!r} is in {u}"
+                                                       for u in table_}))
             keyword = spec.unit.get(arg)
             if keyword:
                 told = table_[unit]
@@ -1276,6 +1437,15 @@ class Recipe:
         if "sigma" in columns and y in units and units["sigma"] not in ("", units[y]):
             raise ValueError(f"the sigma column is in {units['sigma']!r} and the data in "
                              f"{units[y] or 'no unit'!r}")
+        if percent is not None:
+            if "sigma" in args:
+                raise ValueError("'sigma' is given twice, as a column and as a value: keep one "
+                                 "of them (columns or options of the recipe)")
+            what = f"column {columns[y]!r}" if y in columns else repr(y)
+            args["sigma"] = _of_each_value(percent, args[y], what)
+            history.append(f"errors: {100 * percent:g}% of each value after the steps, a value "
+                           "below 1 % of the largest taken as 1 % of it")
+            _of_which_value(table, self.steps)
         if "sigma" not in args:
             history.append("no sigma given: it is estimated from the residuals of this data set")
         if self.kind == "neutron-spectrum":
@@ -1377,18 +1547,23 @@ def library_folders(project: str | Path | None = None) -> list[Path]:
     return [*beside, user_folder(), _SHIPPED]
 
 
-def library(project: str | Path | None = None) -> dict[str, Path]:
+def library(project: str | Path | None = None, broken: dict | None = None) -> dict[str, Path]:
     """{name: file} of all recipes; the first folder that has a name wins. JSON files without the
-    key "recipe" are not recipes (a project file, for example)."""
+    key "recipe" are not recipes (a project file, for example). broken: gets {name: why} of the
+    files that cannot be read."""
     out: dict[str, Path] = {}
     for folder in library_folders(project):
         for path in sorted(folder.glob("*.json")) if folder.is_dir() else ():
             try:
+                if not path.stat().st_size:     # "... --json > FILE.json" makes it before the run
+                    continue
                 if path.stat().st_size < 1_000_000 and "recipe" in json.loads(
                         path.read_text(encoding="utf-8-sig")):
                     out.setdefault(path.stem, path)
-            except (OSError, ValueError, TypeError, RecursionError):
+            except (OSError, ValueError, TypeError, RecursionError) as error:
                 log.warning("%s is not a readable recipe", path)
+                if broken is not None:
+                    broken.setdefault(path.stem, str(error))
     return out
 
 

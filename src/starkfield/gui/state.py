@@ -287,8 +287,10 @@ def load_entry(doc: dict, folder: Path | None, name: str) -> Loaded:
 #: option of a data set -> (label, tool tip)
 OPTION_HELP = {
     "T": ("Temperature (K)", "Sample temperature of the measurement"),
-    "sigma": ("Sigma of the data", "One standard deviation; empty: "
-              "estimated from the residuals, and chi2 then tests nothing"),
+    "sigma": ("Sigma of the data", "One standard deviation, or a part of each value as 0.5% "
+              "(bulk quantities and g values; of the values after the steps, and a value below 1 % "
+              "of the largest counts as 1 % of it); empty: estimated from the residuals, and chi2 "
+              "then tests nothing"),
     "Ei": ("Incident energy Ei (meV)", "Always in meV, whatever the unit of the energy axis. "
            "Empty: the data are taken as already multiplied by ki/kf"),
     "Q": ("|Q| (1/angstrom)", "A number, or [Qmin, Qmax] for an average over the range"),
@@ -1060,6 +1062,9 @@ class Session:
             for name in free:
                 if name in values:
                     doc["parameters"][name] = float(values[name])
+            if "point_charges" in doc:                  # fitted values now, if equal too
+                doc["point_charges"] = [n for n in doc["point_charges"]
+                                        if not (n in free and n in values)]
         self.edit(change)
 
     # ------------------------------------------------------------ changes
@@ -1075,6 +1080,9 @@ class Session:
         problem, else ValueError and nothing changes. True if something changed."""
         doc, off = copy.deepcopy(self.doc), copy.deepcopy(self.off)
         change(doc, off)
+        if "point_charges" in doc:               # a value that is replaced is no estimate any more
+            doc["point_charges"] = [n for n in doc["point_charges"] if doc["parameters"].get(n)
+                                    == self.doc["parameters"].get(n)]
         try:
             doc = _parse(doc, self.folder).to_dict()
         except KeyError as error:
@@ -1982,6 +1990,10 @@ class Session:
                              "are determined", "several": "several solutions fit the data"}[kind])
         elif self.result.misfit:
             out["result"] = ("warn", "the model misses data: errors enlarged")
+        elif getattr(self.result, "estimates", None):
+            out["result"] = ("warn", "point-charge values were held: see the result page")
+        elif getattr(self.result, "sigma_doubted", None):
+            out["result"] = ("warn", "an assumed sigma is in doubt: give errors")
         elif kind == "local":
             out["result"] = ("warn", "one start only: other solutions were not looked for")
         elif kind != "single":
@@ -2378,7 +2390,8 @@ def tone(result) -> tuple[str, str]:
         return "error", STATES[kind][1]
     if kind not in STATES:
         return "info", ""
-    if kind == "single" and result.misfit:
+    if kind == "single" and (result.misfit or getattr(result, "estimates", None)
+                             or getattr(result, "sigma_doubted", None)):
         return "warn", "warn"
     return ("info" if kind == "single" else "warn"), STATES[kind][1]
 

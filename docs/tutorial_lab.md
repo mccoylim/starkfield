@@ -189,7 +189,11 @@ no sigma given: it is estimated from the residuals of this data set
 
 A project file names the data files and their recipes. Here B20 is to be fitted and the other
 parameters are held. No sigma is given, so it is estimated from the residuals, and the result says
-so.
+so: one size for all points of a set. Where the noise of your instrument is a part of each value, say
+so, as a column or as `sigma=0.5%` (susceptibility, magnetisation, heat capacity and g values). The
+percentage is taken of the final values, after the steps of the recipe, and a value below 1 % of the
+largest gets the error of one at 1 %; a column of errors goes through the steps. For a
+bulk quantity that spans decades the fit warns if this would move a parameter far.
 
 ```python
 from starkfield.io import load_problem, save_problem

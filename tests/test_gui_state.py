@@ -191,7 +191,7 @@ def test_levels_text_and_units():
         session.set_levels("4I15/2: 0 1\n4I13/2: 12,5")
     session.set_levels("0 25 60")
     assert session.problem().levels == [0.0, 25.0, 60.0]
-    session.edit(lambda doc, off: doc.update(levels=[{"energy": 1.0, "g": 2.0}]))
+    session.edit(lambda doc, off: doc.update(levels=[{"energy": 1.0, "g": {"z": 2.0}}]))
     assert session.levels_locked
     with pytest.raises(ValueError, match="g values"):
         session.set_levels("0 1")
@@ -788,20 +788,21 @@ def test_the_project_of_a_report_folder_repeats_the_claim_of_the_report(tmp_path
                "free": ["B20"], "search": {"method": "lm", "seed": 3}}
     (tmp_path / "p.json").write_text(json.dumps(project), encoding="utf-8")
 
-    def said(*argv):
+    def said(*argv, code=0):
         capsys.readouterr()
-        assert not main([str(a) for a in argv])
+        assert main([str(a) for a in argv]) == code
         return capsys.readouterr().out
 
-    def claim(*argv):
-        out = json.loads(said("fit", *argv, "--json"))["result"]
+    def claim(*argv, code=0):
+        out = json.loads(said("fit", *argv, "--json", code=code))["result"]
         return out["state"], out["state_text"]
 
     said("report", tmp_path / "p.json", "--method", "multistart", "--out", tmp_path / "rep")
     written = json.loads((tmp_path / "rep" / "project.json").read_text(encoding="utf-8"))
     assert written["search"] == {"seed": 3}
-    asked = claim(tmp_path / "p.json", "--method", "multistart")
-    assert claim(tmp_path / "rep" / "project.json") == asked != claim(tmp_path / "p.json")
+    # exit 1 under --json: the search finds several solutions; a local fit (the file's "lm") is 0
+    asked = claim(tmp_path / "p.json", "--method", "multistart", code=1)
+    assert claim(tmp_path / "rep" / "project.json", code=1) == asked != claim(tmp_path / "p.json")
 
 
 def test_a_search_that_holds_only_defaults_does_not_mark_a_file_as_changed(tmp_path):
@@ -1755,3 +1756,8 @@ def test_sentences_of_a_prediction_wrap_in_the_report_and_tables_keep_their_colu
     found = predict(problem, ["magnetization"], T=[2.0], B=[1.0, 2.0, 3.0, 4.0], direction=["z"])
     assert "<pre>" not in report._prediction(found, str)
     assert "<pre>" in report._prediction(predict(problem, ["levels"]), str)
+
+
+def test_a_doubted_sigma_is_a_warning_of_the_claim():
+    result = SimpleNamespace(state="single", state_text="", misfit={}, sigma_doubted=["chi"])
+    assert state.tone(result) == ("warn", "warn")

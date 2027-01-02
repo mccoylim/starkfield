@@ -65,7 +65,7 @@ import numpy as np
 
 from .constants import C_SI, GHZ, H_SI, K_B
 from .grade import Graded
-from .hamiltonian import Hamiltonian
+from .hamiltonian import Hamiltonian, _derivative_of
 from .hyperfine import _prepare, _spin, _warn_open_shell
 from .levels import check_temperature, equal_groups, finite_vector
 from .rate_fit import RateFit, fit_rates
@@ -164,7 +164,7 @@ def _ion_states(hamiltonian: Hamiltonian, params, B, strain_coupling, k, n_state
                                            and group[n_states] == group[n_states - 1]):
             raise ValueError(f"n_states = {n_states} is out of range or cuts a level")
         E, v = E[:n_states], v[:, :n_states]
-    plain = Hamiltonian(ion)
+    plain = _derivative_of(ion)
     strain = [plain.matrix(strain_coupling.get(c, {}), csr=True) for c in COMPONENTS]
     H = bare.matrix(values)                                     # without the Zeeman term
     J = [ion.operator("J" + axis) for axis in "xyz"]

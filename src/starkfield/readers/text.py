@@ -41,6 +41,7 @@ from __future__ import annotations
 import csv
 import datetime
 import re
+import sys
 import tokenize
 import zipfile
 import zlib
@@ -1092,6 +1093,7 @@ def read_hdf5(path: str | Path) -> list[Table]:
     tables, total, lost, all_words = [], 0, [], []
     with hdf5_errors(path):
         check_heaps(path)
+        sys.audit("starkfield.h5py", str(path), "r")      # opened in C
         with h5py.File(path, "r") as file:
             for where, group in _walk_hdf5(file, path.name):
                 items, words, meta, not_read = [], [], {}, []

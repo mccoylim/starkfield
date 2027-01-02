@@ -40,7 +40,7 @@ from scipy import sparse
 from .constants import GHZ, MEV
 from .environment import Environment
 from .field import CrystalField, unit_factor
-from .hamiltonian import Hamiltonian
+from .hamiltonian import Hamiltonian, _derivative_of
 from .levels import populations
 from .ligand_field import point_charge_field
 from .neutron import Neutron
@@ -73,7 +73,7 @@ class Mode:
         """V in the basis of the ion."""
         v = self.coupling
         if isinstance(v, (Mapping, CrystalField)):
-            return Hamiltonian(ion).matrix(v, csr=True)
+            return _derivative_of(ion).matrix(v, csr=True)
         v = v if sparse.issparse(v) else np.asarray(v)
         if v.shape != (ion.dim, ion.dim):
             raise ValueError(f"the coupling has shape {v.shape}; the ion has {ion.dim} states")

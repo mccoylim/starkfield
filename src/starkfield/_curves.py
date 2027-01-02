@@ -26,6 +26,7 @@ from typing import NamedTuple
 import numpy as np
 
 from . import _steps
+from ._question import Question, offer
 from .readers import Table
 
 #: how the note of the second outcome begins; the window shows such a note as a warning
@@ -446,12 +447,15 @@ def one_curve(table: Table, kind: str, columns: dict, options: dict, answers: li
         ways = ("Leave out a column that says nothing about the sample, such as a direction, range "
                 f"or status code (ignore={name}), or read all rows as one curve, as repeats of a "
                 f"measurement are (curve={before}together)")
+        others = [*offer("curve", {f"{before}together": "all rows are one curve, as repeats are"}),
+                  *offer("ignore", {name: "this column says nothing about the sample"})]
         if words:
-            raise ValueError(f"{head}. Give a file of one of them (curve= takes numbers, not "
-                             f"words). {ways}")
+            raise Question(f"{head}. Give a file of one of them (curve= takes numbers, not "
+                           f"words). {ways}", others)
         if not answers:
-            raise ValueError(f"{head}. Take one by its value of {name!r} "
-                             f"(curve={before}{said[0]}). {ways}")
+            choices = {f"{before}{v}": f"{name} = {v}{unit}" for v in said[:50]}
+            raise Question(f"{head}. Take one by its value of {name!r} "
+                           f"(curve={before}{said[0]}). {ways}", offer("curve", choices) + others)
         word = answers[0]
         try:
             value = float(word)

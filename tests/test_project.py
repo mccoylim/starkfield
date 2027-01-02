@@ -815,3 +815,36 @@ def test_the_report_writes_symbols_and_names_as_the_window_does(tmp_path, true):
     assert "cm^-1" in (tmp_path / "out" / "parameters.csv").read_text(encoding="utf-8")
     for name, value in result.values.items():
         assert f">{value:.6g}<".replace("-", "\u2212") in page_ or result.errors[name] > 0
+
+
+def test_sigma_in_percent_from_a_project_line_and_from_set(capsys, tmp_path, true):
+    line, n = susceptibility_file(tmp_path, true)
+    path = project(tmp_path, f"{line} sigma=2%")
+    problem = load_problem(path)
+    (data,) = problem.data_sets()
+    assert data.known and len(data) == n
+    assert data.shape / data.factor == pytest.approx(0.02 * np.abs(data.to_data(data.y)))
+    save_problem(problem, tmp_path / "kept.json")
+    (again,) = load_problem(tmp_path / "kept.json").data_sets()
+    assert np.array_equal(again.shape, data.shape)
+    path = project(tmp_path, line)
+    code, out, err = run(capsys, "data", tmp_path / "mt.dat", "--recipe", "qd_mt", "--set",
+                         f"mass={MASS * 1e3}", "--set", f"molar_mass={MOLAR}", "--set", "ions=1",
+                         "--set", "sigma=2%", "--json")
+    assert code == 0 and json.loads(out)["sigma_given"], err
+    code, out, err = run(capsys, "fit", path, "--set", "mt.sigma=2%", "--starts", 2, "--json")
+    assert code == 0, err
+    assert not json.loads(out)["result"]["sigmas"]["mt"]["estimated"]
+
+
+def test_both_fits_of_levels_free_the_same_parameters():
+    """A project that marks nothing: all that the group allows, also for --certify and stages."""
+    text = ("ion Dy3+\ngroup D3h\nunit cm^-1\nbasis multiplet\nsigma 0.2\n[levels]\n"
+            "6H15/2: 0 7.1 10.1 12.5 35.9 38.0 41.6 71.4\n")
+    problem = parse_problem(text)
+    for fit in (problem.level_fit(), problem.data_fit()):
+        assert list(fit.problem.names) == ["B20", "B40", "B60", "B66"]
+    held = parse_problem(text.replace("[levels]", "[parameters]\nB20 -30\n[levels]"))
+    for fit in (held.level_fit, held.data_fit):
+        with pytest.raises(ValueError, match="no parameter is free"):
+            fit()

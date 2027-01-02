@@ -66,8 +66,9 @@ a            {'A43': -12921.49043622062, 'A4-3': 12921.49043622062}
 
 ## Axes and rotations
 
-- z is the main axis of the site; x lies on a two-fold axis or in a mirror plane. The exceptions and
-  the other settings are listed in `starkfield.symmetry`.
+- z is the main axis of the site; x lies on a two-fold axis or in a mirror plane, except for D3 in the
+  default setting, whose two-fold axis is along y. The other settings are listed in
+  `starkfield.symmetry`, and `axes` of `levels --json` says where x, y, z lie for the group at hand.
 - `rotate(params, R)` turns the field and leaves the axes: `V'(r) = V(R^-1 r)`.
 - Euler angles `(alpha, beta, gamma)` in radians mean `R = Rz(alpha) Ry(beta) Rz(gamma)`.
 - A turn by `alpha` about z multiplies `B^k_q` by `exp(-i q alpha)`: 45 degrees reverses `B44` and

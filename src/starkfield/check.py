@@ -34,7 +34,7 @@ from .field import unit_factor
 from .fit._claims import NO_ERRORS
 from .fit.datasets import (EPR_GHZ, DataSet, EPRSpectrum, GValues, HeatCapacity, Levels, Lines,
                            Magnetization, NeutronSpectrum, OpticalSpectrum, ResonanceFields,
-                           Susceptibility, _EMU_PER_MOL, _MOLAR, _Spectrum)
+                           Susceptibility, _EMU_PER_MOL, _LEAST_VALUE, _MOLAR, _Spectrum)
 from .fit.result import chi2_text
 from .freeion import free_ion
 from .hamiltonian import Hamiltonian
@@ -2146,6 +2146,17 @@ _NO_GAIN = 10.0         # chi2 that a crystal field gains on noise, plus 2 per p
 _GROWS = 2.0            # ratio of the scatter at large and small signal that is said
 _GROWS_P = 1e-5         # and how sure it must be
 _NOISE = 1e-4           # an estimated sigma below this part of the spread is no noise
+# the other error model, sigma proportional to the value (see _other_weights)
+_SPAN = 5.0             # calculated values that span less than this factor hardly tell them apart
+_MOVED = 2.0            # error bars by which a parameter must move, to be said
+_DECIDES = 3.0          # difference of log-likelihoods, per correlation length, that names a model
+
+
+def _newton(jacobian: np.ndarray) -> np.ndarray:
+    """The pseudo-inverse of the jacobian, with columns of any size."""
+    length = np.linalg.norm(jacobian, axis=0)
+    length = np.where(length > 0, length, 1.0)
+    return np.linalg.pinv(jacobian / length) / length[:, None]
 
 
 def _scale_note(problem, result, jacobian: np.ndarray) -> list[str]:
@@ -2157,9 +2168,7 @@ def _scale_note(problem, result, jacobian: np.ndarray) -> list[str]:
                             & ~np.isin(problem.names, result.optimality.active))
     if not len(inside):
         return []
-    length = np.linalg.norm(jacobian[:, inside], axis=0)
-    length = np.where(length > 0, length, 1.0)
-    inverse = np.linalg.pinv(jacobian[:, inside] / length) / length[:, None]
+    inverse = _newton(jacobian[:, inside])
     out = []
     for s, part in zip(problem.data, problem.slices().values()):
         if s.scale or not isinstance(s, (*_BULK, NeutronSpectrum)):
@@ -2199,6 +2208,126 @@ def _scale_note(problem, result, jacobian: np.ndarray) -> list[str]:
     return out
 
 
+def _with_errors(problem, s: DataSet, x, weight: np.ndarray):
+    """(a copy of the problem, its set) with errors of ``s`` proportional to ``weight`` (values in
+    the units of the data). Their size keeps the share of chi2 that the set has at x, and the
+    linear terms of the set (scale, background, lattice) are solved with these errors."""
+    old = problem.solved(x, s)
+    difference = old.residual[:len(s)] * old.sigma              # calculated - observed
+    new, other = problem._copy(), copy.copy(s)
+    other.shape = s.factor * weight
+    new.data = [other if d is s else d for d in problem.data]
+    size = float(np.sqrt(np.mean((difference / other.shape) ** 2)))
+    new.scales[s.name] = size
+    r = new.solved(x, other).residual[:len(s)]
+    new.scales[s.name] = size * float(np.sqrt(r @ r / np.sum(old.residual[:len(s)] ** 2)))
+    new._clear()
+    return new, other
+
+
+def _likelihood(s: DataSet, constant: np.ndarray, proportional: np.ndarray,
+                weight: np.ndarray) -> float:
+    """log L(sigma_i = c weight_i) - log L(sigma_i = s), each with its best size c or s and with
+    the residuals of its own fit (calculated - observed, internal units). Gaussian and independent:
+    n ln(rms(d_s) / rms(d_c / weight)) - sum ln(weight_i), d in the units of the data."""
+    one = np.mean((constant / s.factor) ** 2)
+    two = np.mean((proportional / (s.factor * weight)) ** 2)
+    return float(0.5 * len(s) * np.log(one / two) - np.sum(np.log(weight)))
+
+
+def _rounded(value: float, error: float) -> tuple[str, str]:
+    """A value and its error, both to the second digit of the error."""
+    digits = max(0, 1 - int(np.floor(np.log10(error))))
+    return f"{value:.{digits}f}", f"{error:.{digits}f}"
+
+
+def _proportional_fits(problem, result):
+    """Of each bulk set without errors that tells the two error models apart: (set, place in x of
+    the parameter that moves furthest, how far, log-likelihood ratio per correlation length).
+    Sigma_i = c |calculated_i| instead of one sigma: Gauss-Newton steps from the minimum found,
+    no new fit. A set in whose parameters nothing can move much is passed over. Where the steps
+    leave the bounds they are no estimate of a fit within them: how far is then infinite, and the
+    parameter the one of the largest first step."""
+    errors = np.sqrt(np.diag(result.covariance))
+    inside = np.flatnonzero(np.isfinite(errors)
+                            & ~np.isin(problem.names, result.optimality.active))
+    asked = inside < len(problem.ham_names)                 # widths of a set are not asked
+    if not asked.any():
+        return
+    x, match = np.array(result.x, float), result.context[0].best.match
+    for s, part in zip(problem.data, problem.slices().values()):
+        if (s.known or not isinstance(s, _BULK)
+                or not problem.scales[s.name] > _NOISE * np.std(s.to_data(s.y))):
+            continue
+        old = problem.solved(x, s)
+        difference = old.residual[:len(s)] * old.sigma
+        size = np.abs(s.to_data(s.y + difference))          # the calculated values
+        if not (np.isfinite(size).all() and size.max() > _SPAN * size.min()):
+            continue
+        weight = np.maximum(size, _LEAST_VALUE * size.max())
+        try:
+            new, other = _with_errors(problem, s, x, weight)
+            inverse = _newton(new.jacobian(x, match)[:, inside])
+            steps = [-inverse @ new.residual(x, match)]
+            if not np.any(np.abs(steps[0])[asked] > 0.5 * _MOVED * errors[inside][asked]):
+                continue
+            moved = x.copy()
+            for _ in range(2):
+                moved[inside] = x[inside] + steps[-1]
+                residual = new.residual(np.clip(moved, problem.lo, problem.hi), match)
+                steps.append(steps[-1] - inverse @ residual)
+            moved[inside] = x[inside] + steps[-1]
+            outside = any(np.any((x[inside] + step < problem.lo[inside])
+                                 | (x[inside] + step > problem.hi[inside])) for step in steps)
+            solved = new.solved(np.clip(moved, problem.lo, problem.hi), other)
+        except ValueError:
+            continue
+        linear, first, total = steps
+        # as for the size of a set: the linear estimate must hold, and the second step confirm
+        with np.errstate(divide="ignore", invalid="ignore"):
+            holds = ((first / linear >= 1 / 1.5) & (first / linear <= 1.5)
+                     & (total / first >= 1 / 1.2) & (total / first <= 1.2))
+        ratio = (np.where(asked, np.abs(linear) / errors[inside], 0.0) if outside else
+                 np.where(asked & holds, np.abs(total) / errors[inside], 0.0))
+        worst = int(np.argmax(ratio))
+        if outside:             # a first step that is too short to be said stays as it is
+            total = np.where(ratio > _MOVED, np.inf, linear)
+        if not ratio[worst] > 0:
+            continue
+        again = solved.residual[:len(s)] * solved.sigma
+        score = _likelihood(s, difference, again, weight)
+        score /= max(1.0, problem._tau(s, solved.residual[:len(s)]))
+        yield s, int(inside[worst]), float(total[worst]), score
+
+
+def _other_weights(problem, result) -> dict[str, str]:
+    """Bulk sets without errors whose parameters depend on what was assumed about them. One size
+    of the noise is estimated for each; the noise of a curve that spans decades is often
+    proportional to the value instead. Said where a parameter would move by more than ``_MOVED``
+    of its error bars, unless the residuals clearly speak for one size: then the move is that of
+    a fit which gives the noisiest points the largest weight, and means nothing. The set is then
+    named in ``result.sigma_doubted``: the values rest on an assumption that the data do not
+    support. {set: warning}."""
+    out = {}
+    errors = np.sqrt(np.diag(result.covariance))
+    for s, j, shift, score in _proportional_fits(problem, result):
+        if not abs(shift) > _MOVED * errors[j] or score < -_DECIDES:
+            continue
+        if s.name not in result.sigma_doubted:      # the claim of the fit says it too
+            result.sigma_doubted.append(s.name)
+        says = ("the scatter of the data fits that better, or the model misses something that "
+                "grows with the signal" if score > _DECIDES else
+                "the scatter of the data does not decide between the two")
+        value, error = _rounded(result.x[j], errors[j])
+        other = (f"would be {_rounded(result.x[j] + shift, errors[j])[0]} instead of {value} +- {error}"
+                 if np.isfinite(shift) else
+                 f"would leave its bounds or move towards them, from {value} +- {error}")
+        out[s.name] = (f"'{s.name}' has no errors, and one size for all of them was assumed. With "
+                       f"errors proportional to the value {problem.names[j]} {other}; {says}. Give sigma (0.5% is taken as half "
+                       "a percent of each value).")
+    return out
+
+
 def _no_line(problem, result) -> list[str]:
     """Spectra that the crystal field describes hardly better than a background does."""
     out = []
@@ -2224,15 +2353,15 @@ def _no_line(problem, result) -> list[str]:
     return out
 
 
-def _grows(problem, result) -> list[str]:
+def _grows(problem, result, said=()) -> list[str]:
     """Sets whose one estimated sigma stands for a scatter that grows with the signal. The second
     differences of the residuals are looked at: an error of the model, smooth along the axis,
-    drops out of them."""
+    drops out of them. said: sets that have a warning about their one sigma already."""
     out = []
     for s, part in zip(problem.data, problem.slices().values()):
         # an estimated sigma below 1e-4 of the spread of the data is rounding, not noise (as for
         # the misfit of a set)
-        if (s.known or s.name in problem.level_problems or s.name in result.misfit
+        if (s.known or s.name in said or s.name in problem.level_problems or s.name in result.misfit
                 or not problem.scales[s.name] > _NOISE * np.std(s.to_data(s.y))):
             continue
         r = problem.residual(result.x, result.context[0].best.match)[part][:len(s)]
@@ -2255,7 +2384,9 @@ def _grows(problem, result) -> list[str]:
                        "where it is large), but one constant error was estimated for all its "
                        "points: the error bars of the parameters may be wrong by several times, "
                        "either way. Give an error for each point (a column of the file, if it "
-                       "has one).")
+                       "has one"
+                       + (", or sigma=0.5% for half a percent of each value)."
+                          if isinstance(s, _BULK) else ")."))
     return out
 
 
@@ -2295,6 +2426,8 @@ def claims(problem, result, jacobian: np.ndarray) -> tuple[list[str], list[str]]
         warnings.append("There are as many unknowns as data: the fit reproduces them by "
                         "construction, nothing tests the model, and the errors say only how the "
                         "errors of the data carry over.")
-    warnings += _no_line(problem, result) + _grows(problem, result)
+    other = _other_weights(problem, result)
+    warnings += (_no_line(problem, result) + _grows(problem, result, other)
+                 + list(other.values()))
     notes += _scale_note(problem, result, jacobian)
     return warnings, notes

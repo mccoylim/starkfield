@@ -25,7 +25,8 @@ import numpy as np
 
 from . import radial
 from ._rotations import rotation_matrix
-from .cif import CIFError, Crystal, read_cif
+from ._question import Question, offer
+from .cif import CIFError, Crystal, _charge_question, read_cif
 from .field import CrystalField, _convention, _GroupForm, _parse, rotate, unit_factor
 from .freeion import ions as free_ion_sets
 from .io import Problem, _scaled_level, _translator
@@ -157,9 +158,12 @@ def _ligands(crystal: Crystal, site: str, charges: dict, rmax: float | None):
     around = crystal.neighbours(site, rmax=rmax + 4.0)          # for the next distance
     inside = crystal.neighbours(site, rmax=rmax)
     if unknown := sorted({a.label for a in inside if _charge(a, charges) is None}):
-        raise ValueError(f"the file gives no charge (oxidation state) for {', '.join(unknown)}, "
-                         f"within {rmax:.2f} angstrom of {site}: give it for each of these sites "
-                         "or elements, in units of e (for example O = -2)")
+        missing = [s.label for s in crystal.sites if _charge(s, charges) is None]
+        raise _charge_question(
+            crystal, missing,
+            f"the file gives no charge (oxidation state) for {', '.join(unknown)}, within "
+            f"{rmax:.2f} angstrom of {site}: give one for each of {', '.join(missing)}, as sites "
+            "or elements, in units of e (for example O = -2)")
     found = [a for a in inside if candidate(a)]
     if not found:
         first = next((f"; the nearest is at {a.distance:.3f}" for a in around if candidate(a)), "")
@@ -263,8 +267,11 @@ def from_cif(path: str | Path, site: str | None, ion: str | None, *,
     if site is None:
         found = candidate_sites(crystal)
         if len(found) != 1:
-            raise ValueError(f"say on which site of {name} the ion sits: "
-                             f"{', '.join(found) or listed}")
+            raise Question(f"say on which site of {name} the ion sits: "
+                           f"{', '.join(found) or listed}", offer(
+                               "site", {label: "a site of the CIF" for label in
+                                        found or [s.label for s in crystal.sites]},
+                               "--site VALUE"))
         site = found[0]
     if site not in [s.label for s in crystal.sites]:
         raise ValueError(f"there is no site {site!r} in {name}; its sites are {listed}")
@@ -273,7 +280,8 @@ def from_cif(path: str | Path, site: str | None, ion: str | None, *,
     if centre.oxidation and centre.oxidation > 0:
         own = f"{centre.element}{round(centre.oxidation)}+"
     if ion is None and own is None:
-        raise ValueError(f"say which ion sits on {site}: the file gives it no positive charge")
+        raise Question(f"say which ion sits on {site}: the file gives it no positive charge",
+                       offer("ion", {None: "the ion, e.g. Er3+"}, "--ion VALUE"))
     ion = _ion(own if ion is None else ion)
     if ion not in radial.ions():
         raise ValueError(f"there are no radial integrals <r^k> for {ion}, so no point-charge start "
@@ -365,12 +373,13 @@ def from_cif(path: str | Path, site: str | None, ion: str | None, *,
                      "polarisation in a known direction across z.")
     source, note = _free_ion(ion, "full", {})
     problem = Problem(ion=ion, group=group.name, setting=group.setting, free_ion=source,
+                      point_charges=list(free),
                       parameters={n: float(params.get(n, 0.0)) for n in free}, free=list(free),
                       citation=f"start: point charges of {name}, site {site}; axes {words}; as "
                                "rows x, y, z in Cartesian axes (X along a, Y in the ab plane): "
                                f"[{matrix}]" + (f"; one of {turned} orientations" if turned > 1
                                                 else ""))
-    return Prepared(problem, [*notes, note])
+    return Prepared(problem, [*notes, *([note] if note else [])])
 
 
 # ---------------------------------------------------------------- from published parameters
@@ -716,20 +725,24 @@ def _add_levels(problem: Problem, levels, unit: str) -> tuple[int, list[str]]:
     return count, notes
 
 
-def from_levels(ion: str, levels, *, group: str | None = None, unit: str) -> Prepared:
+def from_levels(ion: str, levels, *, group: str | None = None, unit: str,
+                basis: str = "full") -> Prepared:
     """A project from observed levels.
 
     levels : {"4I15/2": [0, 38, 41, None], ...} or a list of energies; an entry may be a dict with
     energy, sigma, irrep, g, g_sigma. group : point group of the site; it limits the number of
-    levels of each multiplet. unit : cm^-1, meV, K, GHz or THz.
+    levels of each multiplet. unit : cm^-1, meV, K, GHz or THz. basis : "full", "term" or
+    "multiplet" (the levels of the ground multiplet alone).
 
     All crystal-field parameters of the group are free, without start values.
     """
     ion = _ion(ion)
     chosen = _asked(group)[0] if group is not None else None
     free = (chosen or PointGroup("C1")).free_parameters(_kmax(ion))
-    source, note = _free_ion(ion, "full", {})
-    problem = Problem(ion=ion, group=chosen and _kept(group, chosen), setting=chosen and chosen.setting,
+    Ion(ion, basis)                                                 # says if there is no such
+    source, note = _free_ion(ion, basis, {})
+    problem = Problem(ion=ion, basis=basis, group=chosen and _kept(group, chosen),
+                      setting=chosen and chosen.setting,
                       free_ion=source, parameters=dict.fromkeys(free), free=list(free))
     count, notes = _add_levels(problem, levels, unit)
     if chosen is None:
@@ -741,4 +754,4 @@ def from_levels(ion: str, levels, *, group: str | None = None, unit: str) -> Pre
     if count <= len(free):
         notes.append(f"{count} energies, one of which only sets the zero, cannot determine "
                      f"{len(free)} parameters.")
-    return Prepared(problem, [*notes, note])
+    return Prepared(problem, [*notes, *([note] if note else [])])

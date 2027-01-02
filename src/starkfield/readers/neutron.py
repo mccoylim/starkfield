@@ -17,6 +17,7 @@ exist.
 from __future__ import annotations
 
 import re
+import sys
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -205,6 +206,7 @@ def _hdf5(path):
         raise ValueError(f"{path.name}: reading it needs h5py (pip install h5py)") from None
     with hdf5_errors(path):
         check_heaps(path)
+        sys.audit("starkfield.h5py", str(path), "r")      # opened in C
         with h5py.File(path, "r") as file:
             yield file
 

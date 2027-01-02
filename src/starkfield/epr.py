@@ -66,6 +66,8 @@ _MOST = 200_000              # most intervals alive at once
 _FLAT = 1e-3                 # GHz/T: a line flatter than this has no field-sweep intensity
 _ELEMENTS = 500_000          # method="fields": matrix elements of H diagonalised at once
 _PROFILE = 2 ** 22            # line shapes (fields x lines) held at once
+_REACH = 4.0                 # widths: further out a gaussian is below 1e-19 of its height
+_NARROW = 0.25               # share of the field points within reach below which this pays
 
 
 @dataclass(frozen=True)
@@ -779,6 +781,8 @@ class _Sweep:
         if powder is not None:
             n, weights = _powder_grid(species[0][0], powder, b_max, T)
         self.fields, self.width, self.in_GHz = fields, width, width_GHz is not None
+        self.order = np.argsort(fields, kind="stable")
+        self.sorted = fields[self.order]
         self.shape, self.eta, self.derivative = shape, eta, derivative
         self.frequency, self.b_max, self.b1 = frequency, b_max, b1
         self.T, self.tolerance = T, tolerance
@@ -820,15 +824,35 @@ class _Sweep:
         return int(np.sum(same & (slope[a] * slope[b] < 0)
                           & (table["B"][b] - table["B"][a] < width)))
 
-    def _profiles(self, B, slope, width) -> np.ndarray:
-        """(fields, lines): the profile of unit area of every line, or its derivative."""
-        w = width / slope if self.in_GHz else np.full(len(B), 1e-3 * width)
-        x = self.fields[:, None] - B
+    def _widths(self, B, slope, width) -> np.ndarray:
+        """The width of every line in the field (tesla)."""
+        return width / slope if self.in_GHz else np.full(len(B), 1e-3 * width)
+
+    def _profile(self, x, w) -> np.ndarray:
+        """The profile of unit area at x from the line, or its derivative with the field."""
         if not self.derivative:
             return _shape(x, w, self.shape, self.eta)
         h = 1e-5 * w
         return (_shape(x + h, w, self.shape, self.eta)
                 - _shape(x - h, w, self.shape, self.eta)) / (2 * h)
+
+    def _profiles(self, B, slope, width) -> np.ndarray:
+        """(fields, lines): :meth:`_profile` of every line."""
+        return self._profile(self.fields[:, None] - B, self._widths(B, slope, width))
+
+    def _add(self, B, slope, width, weight) -> np.ndarray:
+        """``_profiles(B, slope, width) @ weight``. Where gaussian lines are narrow, each one is
+        calculated only within ``_REACH`` widths of it; what is left out is below rounding."""
+        if self.shape == "gaussian":
+            w = self._widths(B, slope, width)
+            first = np.searchsorted(self.sorted, B - _REACH * w)
+            count = np.searchsorted(self.sorted, B + _REACH * w, side="right") - first
+            if count.sum() < _NARROW * len(B) * len(self.fields):
+                line = np.repeat(np.arange(len(B)), count)
+                at = np.arange(len(line)) - np.repeat(np.cumsum(count) - count - first, count)
+                values = self._profile(self.sorted[at] - B[line], w[line])
+                return np.bincount(self.order[at], values * weight[line], len(self.fields))
+        return self._profiles(B, slope, width) @ weight
 
     def _blocks(self, n: int) -> list[slice]:
         """The n lines in parts, so that the memory does not grow with fields times lines."""
@@ -842,7 +866,7 @@ class _Sweep:
             rows = keep[part]
             slope = np.abs(table["slope"][rows])
             area = table["probability"][rows] * table["population"][rows] / slope
-            out += self._profiles(table["B"][rows], slope, width) @ (table["weight"][rows] * area)
+            out += self._add(table["B"][rows], slope, width, table["weight"][rows] * area)
         return out
 
     def spectrum(self, width: float | None = None) -> np.ndarray:
@@ -933,8 +957,8 @@ class _Sweep:
                         area = (P + sign * e * dP[:, k]) * (p + sign * e * dp[:, k]) / steep
                         weight = sign * abundance * table["weight"][rows] * area / (2 * e)
                         for part in self._blocks(len(rows)):
-                            out[:, k] += self._profiles(at[part], steep[part], self.width) \
-                                @ weight[part]
+                            out[:, k] += self._add(at[part], steep[part], self.width,
+                                                   weight[part])
             if again.any():
                 out += abundance * self._searched(
                     system, changes, steps, [(up[first][again], down[first][again])

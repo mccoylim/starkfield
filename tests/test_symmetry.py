@@ -559,3 +559,10 @@ def test_trigonal_symbols_say_where_x_is(symbol, name, axis):
 def test_symbol_and_setting_must_agree(symbol, setting):
     with pytest.raises(ValueError, match="contradicts"):
         PointGroup(symbol, setting)
+
+
+@pytest.mark.parametrize("name", ["T", "Th", "O", "Td", "Oh"])
+def test_the_words_for_the_axes_of_a_cubic_group(name):
+    said = PointGroup(name)._axes()
+    assert said == "x, y and z along the cubic axes [100], [010] and [001]"
+    assert PointGroup(name, setting="111")._axes() == "z along [111], x along [1 1 -2]"

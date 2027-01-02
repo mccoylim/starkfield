@@ -12,7 +12,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from starkfield import Hamiltonian, Ion, PointGroup, check, cli, free_ion
+from starkfield import Hamiltonian, Ion, PointGroup, check, cli, free_ion, headless
 from starkfield.check import advice, explain
 from starkfield.cli import main
 from starkfield.constants import GHZ, K_B, MEV, MU_B
@@ -544,7 +544,7 @@ def test_the_command_line_searches_only_when_asked(tmp_path, capsys, monkeypatch
     assert code == 0 and calls and "trying the known mistakes" in err
     assert out.index("possible causes") > out.index("B20") and "meV" in out
     code, out, err = run(capsys, "fit", path, "--explain", "--json")
-    assert code == 0 and "meV" in json.loads(out)["possible_causes"][0]
+    assert code == 1 and "meV" in json.loads(out)["possible_causes"][0]     # 1: the model misses
 
     def stopped(*a, **k):
         raise KeyboardInterrupt
@@ -2318,3 +2318,256 @@ def test_no_crystal_field_makes_chi_t_fall_that_far(name):
         chi_t = np.trace(susceptibility(h, p, t), axis1=1, axis2=2) * t
         fall = 1 - chi_t / np.maximum.accumulate(chi_t)
         assert fall.max() < check._FALL - 0.03, (name, group.name, fall.max())
+
+
+# ------------------------------------------------------------------ one size for all errors
+
+# made data: Ce3+ in D2d with B40 = -900 cm^-1, chi with a noise of 0.4 % of each value
+CE = Hamiltonian(Ion("Ce3+"), PointGroup("D2d"))
+CE_P = free_ion("Ce3+", "LaF3") | {"B20": -480.0, "B40": -900.0, "B44": 500.0, "B60": 0.0,
+                                   "B64": 0.0}
+CE_T = np.array([2, 4, 6, 10, 15, 20, 30, 40, 50, 65, 80, 100, 120, 140, 160, 180, 200, 225, 250,
+                 275, 300.0])
+CE_CHI = np.array([2.146866e-01, 1.083665e-01, 7.257981e-02, 4.443504e-02, 3.042661e-02,
+                   2.324307e-02, 1.611505e-02, 1.256403e-02, 1.036377e-02, 8.450740e-03,
+                   7.112753e-03, 6.032550e-03, 5.255620e-03, 4.652913e-03, 4.227838e-03,
+                   3.884009e-03, 3.543954e-03, 3.209765e-03, 2.954523e-03, 2.736320e-03,
+                   2.532780e-03])
+
+
+def ce_fit(*sets, levels=(206.0, 385.0)):
+    levels = ds.Levels([0.0, *levels], sigma=2.0, name="levels")
+    free = ["B20", "B40", "B44"]
+    model = DataFit(CE, [levels, *sets], CE_P, free=free)
+    return model.fit(method="lm", start={name: CE_P[name] for name in free})
+
+
+def ce_clean():
+    """(chi, the two excited levels) of CE_P."""
+    energies = CE.solve(CE_P).energies
+    return (np.trace(susceptibility(CE, CE_P, CE_T), axis1=1, axis2=2) / 3,
+            energies[1:3] - energies[0])
+
+
+def one_size(result):
+    return [w for w in result.warnings if "one size for all of them was assumed" in w]
+
+
+def other_weights(result):
+    """(shift in errors, log-likelihood ratio) of each set, also of those that move little."""
+    errors = np.sqrt(np.diag(result.covariance))
+    return [(abs(shift) / errors[j], score)
+            for _, j, shift, score in check._proportional_fits(result.problem, result)]
+
+
+def test_one_size_assumed_for_errors_that_grow_with_the_value(monkeypatch):
+    result = ce_fit(ds.Susceptibility(CE_T, CE_CHI, name="chi"))
+    (said,) = one_size(result)
+    assert result.values["B40"] == pytest.approx(-844.4, abs=0.5)
+    assert "B40 would be -91" in said and "instead of -844 +- 11; " in said
+    assert "the scatter of the data fits that better" in said and "0.5% is taken" in said
+    assert "better, or the model misses something that grows with the signal. Give" in said
+    given = ce_fit(ds.Susceptibility(CE_T, CE_CHI, 0.004 * CE_CHI, name="chi"))
+    stated = float(said.split("would be ")[1].split()[0])
+    assert stated == pytest.approx(given.values["B40"], abs=0.2 * given.errors["B40"])
+    assert given.values["B40"] == pytest.approx(-900, abs=2 * given.errors["B40"])
+    assert one_size(given) == []
+    # the warning is all that the check adds
+    monkeypatch.setattr(check, "_other_weights", lambda problem, result: {})
+    without = ce_fit(ds.Susceptibility(CE_T, CE_CHI, name="chi"))
+    assert without.warnings == [w for w in result.warnings if w != said]
+    assert (without.state, without.determined) == (result.state, result.determined)
+    assert np.array_equal(without.x, result.x)
+    assert np.array_equal(without.covariance, result.covariance)
+
+
+@pytest.mark.parametrize("term", ["chi0", "scale"])
+def test_the_linear_terms_are_solved_with_the_other_errors(monkeypatch, term):
+    """The estimate is the refit with 0.4 % given, also where a term is eliminated inside."""
+    chi, levels = ce_clean()
+    chi = chi + 3e-4 if term == "chi0" else 0.97 * chi
+    chi = chi * (1 + 0.004 * np.random.default_rng(1).normal(size=len(CE_T)))
+    result = ce_fit(ds.Susceptibility(CE_T, chi, name="chi", **{term: True}), levels=levels)
+    given = ce_fit(ds.Susceptibility(CE_T, chi, 0.004 * chi, name="chi", **{term: True}),
+                   levels=levels)
+    monkeypatch.setattr(check, "_MOVED", 0.0)             # every set, however little it moves
+    ((_, j, shift, _),) = check._proportional_fits(result.problem, result)
+    assert result.x[j] + shift == pytest.approx(given.x[j], abs=0.2 * given.errors[result.free[j]])
+
+
+def test_errors_of_one_size_are_left_alone(monkeypatch):
+    """Noise of one size: errors proportional to the value move B40 far, because they give the
+    noisiest points the largest weight. The residuals say so, and nothing is warned."""
+    chi, levels = ce_clean()
+    chi = chi + 1e-4 * np.random.default_rng(0).normal(size=len(CE_T))
+    result = ce_fit(ds.Susceptibility(CE_T, chi, name="chi"), levels=levels)
+    ((moved, score),) = other_weights(result)
+    assert moved > 2 and score < -3
+    assert one_size(result) == []
+    monkeypatch.setattr(check, "_DECIDES", np.inf)
+    (said,) = check._other_weights(result.problem, result).values()
+    assert "does not decide" in said and "the model misses" not in said
+
+
+def test_one_size_is_not_asked_about_a_set_that_cannot_tell():
+    chi, levels = ce_clean()
+    chi = chi * (1 + 0.004 * np.random.default_rng(1).normal(size=len(CE_T)))
+    high = CE_T >= 140                                  # chi changes by less than a factor of 2
+    result = ce_fit(ds.Susceptibility(CE_T[high], chi[high], name="chi"), levels=levels)
+    assert other_weights(result) == [] and one_size(result) == []
+    # chi T with its errors changes little over the range, too
+    result = ce_fit(ds.Susceptibility(CE_T, chi * CE_T, quantity="chiT", name="chi"),
+                    levels=levels)
+    assert other_weights(result) == []
+
+
+# where other errors give other values and the scatter does not speak for one size, the claim is
+# not "determined"
+def test_a_contradicted_sigma_is_not_called_determined(tmp_path, capsys):
+    (tmp_path / "chi.csv").write_text("T (K),chi (emu/mol)\n" + "".join(
+        f"{t:g},{c:.6e}\n" for t, c in zip(CE_T, CE_CHI)))
+    project = ("ion Ce3+\ngroup D2d\nunit cm^-1\nfree_ion LaF3\n[parameters]\nB20 free\n"
+               "B40 free\nB44 free\nB60 0\nB64 0\n[levels]\n2F5/2: 0 206+-2 385+-2\n"
+               "[data]\nchi chi.csv chi.json")
+    (tmp_path / "chi.json").write_text(json.dumps(
+        {"recipe": 1, "kind": "susceptibility", "columns": {"T": "T", "chi": "chi"}}))
+    (tmp_path / "ce.txt").write_text(project + "\n")
+
+    def run(*options):
+        code = main(["fit", str(tmp_path / "ce.txt"), "--json", *options])
+        return code, json.loads(capsys.readouterr().out)
+
+    code, document = run()
+    claim, result = document["claim"], document["result"]
+    assert claim["state"] == result["state"] == "single"
+    assert (code, claim["determined"], claim["sigma_doubted"]) == (1, False, ["chi"])
+    assert result["sigma_doubted"] == ["chi"]
+    assert ("The errors of 'chi' were not given, and the one size that was assumed for it is in "
+            "doubt (see the warnings). Do not quote these values: they may be wrong by several of their error "
+            "bars. Give sigma and fit again") in claim["state_text"]
+    assert "all determined" not in claim["state_text"]
+    assert "sigma assumed for chi" in claim["grade"]
+    assert headless.record_claim(result) == claim
+    old = {k: v for k, v in result.items() if k != "sigma_doubted"}     # a file of 1.6
+    assert headless.record_claim(old)["determined"] is True
+    # a sigma that is given: determined again, and no new key in the result
+    code, said = run("--set", "chi.sigma=0.4%")
+    assert (code, said["claim"]["determined"], said["claim"]["sigma_doubted"]) == (0, True, [])
+    assert "sigma_doubted" not in said["result"] and "Do not quote" not in str(said["claim"])
+    # the text, and the levels of the result file, say it once
+    (tmp_path / "fit.json").write_text(json.dumps(document))
+    for command in (["fit", str(tmp_path / "ce.txt")], ["levels", str(tmp_path / "fit.json")]):
+        main(command)
+        text = " ".join(capsys.readouterr().out.split())
+        assert text.count("Do not quote these values") == 1 and "all determined" not in text
+    main(["levels", str(tmp_path / "fit.json"), "--json"])
+    assert json.loads(capsys.readouterr().out)["claim"]["sigma_doubted"] == ["chi"]
+    predict = ["predict", str(tmp_path / "fit.json"), "--quantity", "chi", "--T", "10"]
+    code = main([*predict, "--json"])
+    said = json.loads(capsys.readouterr().out)["claim"]
+    assert (code, said["sigma_doubted"], said["determined"]) == (1, ["chi"], False)
+    main(predict)
+    assert "one size for all of them was assumed" in " ".join(capsys.readouterr())
+
+
+def test_a_misfit_in_the_basis_of_one_multiplet_names_the_full_basis():
+    sets = [ds.Levels([0.0, 206.0, 385.0], sigma=2.0), ds.Susceptibility(CE_T, CE_CHI, 0.004 * CE_CHI)]
+    fixed = {"B60": 0.0, "B64": 0.0}
+    start = {"B20": -487.0, "B40": -912.0, "B44": 493.0}
+    h = Hamiltonian(Ion("Ce3+", "multiplet"), "D2d")
+    result = DataFit(h, sets, free=list(start)).fit(method="lm", start=start)
+    assert result.misfit and "try the full basis" in result.state_text
+    h = Hamiltonian(Ion("Ce3+"), "D2d")
+    result = DataFit(h, sets, free_ion("Ce3+", "LaF3") | fixed, free=list(start)).fit(
+        method="lm", start=start)
+    assert not result.misfit and "full basis" not in result.state_text
+
+
+def test_a_contradicted_sigma_of_a_local_fit(monkeypatch):
+    chi = ds.Susceptibility(CE_T, CE_CHI, name="chi")
+    result = ce_fit(chi)
+    assert result.sigma_doubted == ["chi"] and not result.determined
+    claim = headless.fit_claim(result)
+    assert claim["state"] == "local" and headless.exit_code(claim) == 1
+    assert "Do not quote these values" in claim["state_text"]
+    assert result.to_dict()["sigma_doubted"] == ["chi"]
+    # the same where the scatter does not decide: the values rest on an assumption
+    monkeypatch.setattr(check, "_DECIDES", np.inf)
+    result = ce_fit(chi)
+    assert "does not decide" in one_size(result)[0] and result.sigma_doubted == ["chi"]
+    assert headless.exit_code(headless.fit_claim(result)) == 1
+
+
+def test_the_other_errors_do_not_name_a_value_outside_the_bounds(monkeypatch):
+    """With 0.4 % given B40 is -912: where the bound is -880 the doubt stays, without a value."""
+    levels = ds.Levels([0.0, 206.0, 385.0], sigma=2.0, name="levels")
+    free = ["B20", "B40", "B44"]
+    start = CE_P | {"B40": -850.0}
+
+    def warned(low):
+        sets = [levels, ds.Susceptibility(CE_T, CE_CHI, name="chi")]
+        result = DataFit(CE, sets, start, free=free, bounds={"B40": (low, 0.0)}).fit(
+            method="lm", start={name: start[name] for name in free})
+        assert result.values["B40"] == pytest.approx(-844.4, abs=0.5)
+        return one_size(result), result.sigma_doubted
+
+    monkeypatch.setattr(check, "_MOVED", 10.0)          # a bound makes no short step a long one
+    assert warned(-880.0) == ([], [])
+    monkeypatch.undo()
+    (said,), doubted = warned(-880.0)
+    assert "would leave its bounds or move towards them, from -" in said and doubted == ["chi"]
+    (said,), doubted = warned(-2000.0)
+    assert "B40 would be -912" in said and doubted == ["chi"]
+
+
+def test_a_failed_fit_is_not_told_to_give_sigma():
+    result = ce_fit(ds.Susceptibility(CE_T, np.linspace(0.01, 0.2, len(CE_T)), name="chi"))
+    assert result.state == "failed" and result.sigma_doubted == []
+    assert "Do not quote" not in result.state_text
+
+
+def test_a_sigma_far_above_the_scatter_from_point_to_point_is_doubted():
+    """A molecular field that the model lacks: the search finds another crystal field, which fits
+    better and is wrong. Its one estimated sigma is many times the scatter of the points."""
+    chi, levels = ce_clean()
+    chi = 1 / (1 / chi - 0.1) + 2e-5 * np.random.default_rng([1, 4]).normal(size=len(CE_T))
+    free = ["B20", "B40", "B44"]
+    sets = [ds.Levels([0.0, *levels], sigma=2.0, name="levels")]
+    wrong = {"B20": 344.0, "B40": -751.0, "B44": -801.0}
+    result = DataFit(CE, [*sets, ds.Susceptibility(CE_T, chi, name="chi")], CE_P, free=free).fit(
+        method="lm", start=wrong)
+    assert result.values["B20"] == pytest.approx(344, abs=10)
+    assert any("times its scatter from point to point" in w for w in result.warnings)
+    assert result.sigma_doubted == ["chi"] and headless.exit_code(headless.fit_claim(result)) == 1
+    # what the text advises shows that the model misses the data
+    given = ds.Susceptibility(CE_T, chi, 0.005 * chi, name="chi")
+    result = DataFit(CE, [*sets, given], CE_P, free=free).fit(method="lm", start=wrong)
+    assert "chi" in result.misfit
+
+
+def test_one_warning_of_errors_that_grow_with_the_signal(monkeypatch):
+    """Enough points for the older warning too: one of the two speaks, and it names sigma=0.5%."""
+    temperatures = np.sort(np.concatenate([CE_T, (CE_T[1:] + CE_T[:-1]) / 2]))
+    chi = np.trace(susceptibility(CE, CE_P, temperatures), axis1=1, axis2=2) / 3
+    chi = chi * (1 + 0.004 * np.random.default_rng(11).normal(size=len(temperatures)))
+    data = ds.Susceptibility(temperatures, chi, name="chi")
+    older = "grows with the signal ("
+    result = ce_fit(data)
+    assert len(one_size(result)) == 1 and not [w for w in result.warnings if older in w]
+    monkeypatch.setattr(check, "_MOVED", np.inf)
+    result = ce_fit(data)
+    assert one_size(result) == []
+    (said,) = [w for w in result.warnings if older in w]
+    assert "sigma=0.5%" in said
+
+
+def test_the_text_of_a_result_file_says_nothing_twice():
+    problem = SimpleNamespace(hamiltonian=SimpleNamespace(group=None), basis="full")
+    claim = {"state": "single", "state_text": "the model misses data.",
+             "misfit": {"chi": 1.004, "M": 2.5}}
+    fit = {"claim": claim, "warnings": ["The model misses data.", "another"], "solutions": [],
+           "record": {"result": {"state": "single"}}}
+    text = "\n".join(cli._said_of(SimpleNamespace(problem="fit.json"), problem, fit))
+    assert text.lower().count("the model misses data.") == 1 and "warning: another" in text
+    assert "misfit: the model misses chi slightly" in text
+    assert "misfit: the model misses M by a factor 2.5" in text

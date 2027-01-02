@@ -6,7 +6,7 @@ measured data and reports their uncertainties and correlations. For level fits w
 parameters it can also bound chi-square from below, which shows whether a fit is the global minimum.
 
 **If you use starkfield in research, please cite it** in the paper, thesis, talk or data set: M. Lim,
-*starkfield* 1.6.2 (2027), https://doi.org/10.5281/zenodo.25807400 (BibTeX on GitHub).
+*starkfield* 1.7.0 (2027), https://doi.org/10.5281/zenodo.25807400 (BibTeX on GitHub).
 
 ## Install
 
@@ -15,9 +15,7 @@ It needs Python 3.10, numpy 2.0 and scipy 1.15, or later ones:
 ```
 pip install starkfield              # numpy and scipy only
 pip install "starkfield[plot]"      # with matplotlib
-pip install "starkfield[hdf5]"      # with h5py, for HDF5 files
-pip install "starkfield[excel]"     # with openpyxl, for Excel files
-pip install "starkfield[yaml]"      # with PyYAML, for phonopy files
+pip install "starkfield[hdf5,excel,yaml]"   # to read HDF5, Excel and phonopy files
 pip install "starkfield[gui]"       # the desktop program
 ```
 
@@ -55,7 +53,10 @@ The fit is certified and still wrong about the g value: EPR gives g_par = 3.137 
 1971, quoted by Kulpa). See the limits below. Changing the sign of both B44 and B64 gives the same levels.
 
 There is also a command line: `starkfield template --out yb.txt`, then `starkfield levels yb.txt`;
-`starkfield --help` lists the other commands.
+`starkfield --help` lists the other commands. A language model should begin with `starkfield guide`.
+With `--json` each result says first what it may be used for, and a question, such as the unit of a
+column, comes with its possible answers. Check numbers yourself before you publish them. A chat app
+that cannot run commands needs [the connector](https://github.com/mccoylim/starkfield/blob/main/docs/llm.md): `pip install "starkfield[mcp]"`.
 
 ## Data of every kind
 
@@ -66,14 +67,12 @@ There is also a command line: `starkfield template --out yb.txt`, then `starkfie
 - Measurement files are read by format, and a recipe says what the columns mean. A project file lists
   them; `starkfield report project.json` fits it and writes an HTML report and the script that
   repeats the fit ([tutorial for your own instrument](https://github.com/mccoylim/starkfield/blob/main/docs/tutorial_lab.md)).
-- `starkfield new` starts a project from a crystal structure file, published parameters or observed
-  levels, and says what it assumed.
+- `starkfield new` starts a project from a CIF file, published parameters or levels, and says what it assumed.
 - Before a fit, `starkfield fit` names data that look wrong for the ion. After a misfit, `--explain`
   tries the known mistakes of units, columns and amounts; it misses some.
 - `starkfield predict` shows what the next measurement would see, with a band for the uncertainty of
   the parameters, and a range where nothing fixes x ([tutorial](https://github.com/mccoylim/starkfield/blob/main/docs/tutorial_predict.md)).
-- The same in a window: `pip install "starkfield[gui]"`, then `starkfield gui`
-  ([the desktop program](https://github.com/mccoylim/starkfield/blob/main/docs/gui.md)).
+- [The same in a window](https://github.com/mccoylim/starkfield/blob/main/docs/gui.md): `starkfield gui`.
 
 ## What is in it
 

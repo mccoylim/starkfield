@@ -1,0 +1,21 @@
+# starkfield
+
+> Crystal-field levels, spectra and fits for open-shell (4f, 5f, 3d, 4d, 5d) ions. A Python package
+> and a command line; `--json` on every command that gives a result.
+
+## Start here
+
+- [Guide for a language model](src/starkfield/data/guide/start.md): also `starkfield guide`
+- [Documents, errors, exit codes](src/starkfield/data/guide/json.md): `starkfield guide json`
+- [Project file](src/starkfield/data/guide/files.md): `starkfield guide files`
+- [Conventions of the parameters](src/starkfield/data/guide/conventions.md): `starkfield guide conventions`
+- [From Python, what has no command](src/starkfield/data/guide/python.md): `starkfield guide python`
+- JSON Schemas: `starkfield schema project|recipe|result`
+
+## More
+
+- [README](README.md)
+- [Command line, and the connector for chat apps](docs/llm.md)
+- [Conventions in full](docs/conventions.md)
+- [Manual (LaTeX source)](docs/manual.tex)
+- [For work in the repository](AGENTS.md)

@@ -61,6 +61,7 @@ def _short(key: str, what: str, sentence: str) -> str:
         for part, short in (("no acceptable", "no acceptable fit"),
                             ("not finished", "not finished"), ("several", "several solutions"),
                             ("misses data", "model misses data"), ("one start", "one start only"),
+                            ("assumed sigma", "sigma in doubt"),
                             ("see the", "see the result")):
             if part in sentence:
                 return short

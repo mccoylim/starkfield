@@ -38,7 +38,7 @@
 
 \title{starkfield\\[0.3em]\large A manual with worked examples}
 \author{}
-\date{Version 1.6.2}
+\date{Version 1.7.0}
 
 \begin{document}
 \maketitle
@@ -235,8 +235,9 @@ E1/2 and E3/2 in $D_{2d}$. \code{adapted\_basis} and the level schemes know the 
 give \code{parity=-1} for odd $n$.
 Some papers label levels by rotations alone, which is \code{parity=+1}. Check one level before you copy the labels of a paper.
 
-\textbf{Axes.} The main axis is $z$, and $x$ lies on a two-fold axis or in a mirror plane. For some groups there is a choice, given by
-\code{setting}. The module text of \code{starkfield.symmetry} lists all of them.
+\textbf{Axes.} The main axis is $z$, and $x$ lies on a two-fold axis or in a mirror plane. The exception is $D_3$ in the default setting,
+whose two-fold axis is along $y$. For some groups there is a choice, given by
+\code{setting}. The module text of \code{starkfield.symmetry} lists all of them, and \code{axes} of \code{levels -{}-json} says where $x$, $y$ and $z$ lie for the group at hand.
 
 \textbf{Free axes.} In low symmetry the axes are not fixed. In $S_4$ any rotation about $z$ is allowed, so one of the seven parameters only says where $x$ points.
 Remove it before a fit: \code{free\_parameters(fix\_axes=True)}.
@@ -1107,7 +1108,7 @@ Common tasks need no Python code. If the command \code{starkfield} is not found,
 \listing{template}
 
 \code{starkfield new} starts a project (Section~\ref{sec:start}), \code{starkfield fit yb.txt} fits the parameters marked \code{free} with the joint fit of Section~\ref{sec:datafit} (\code{-{}-explain}: Section~\ref{sec:checks}), and \code{starkfield predict} calculates what a measurement would show (Section~\ref{sec:predict}). \code{-{}-certify} uses \code{LevelFit} and tries to prove the minimum. \code{spectrum} writes a neutron or magnetic-dipole spectrum, and \code{charges file.cif -{}-n 8} a point-charge
-estimate. For long fits, \code{-{}-max-seconds} sets a time limit (Section~\ref{sec:time}; with \code{-{}-certify} it also limits the search for the proof, 60~s by default), and \code{-{}-workers} shares the starts among processes. \code{starkfield COMMAND -h} explains the options. Use \code{-{}-json} for output that other programs read; \code{fit -{}-json} writes a result file that \code{io.load\_result} reads. An existing file is never replaced unless you say \code{-{}-overwrite}.
+estimate. For long fits, \code{-{}-max-seconds} sets a time limit (Section~\ref{sec:time}; with \code{-{}-certify} it also limits the search for the proof, 60~s by default), and \code{-{}-workers} shares the starts among processes. \code{starkfield COMMAND -h} explains the options. Use \code{-{}-json} for output that other programs or a language model read: one document with the key \code{claim}, which says what the result may be used for, before the values (\code{starkfield guide json} describes it, \code{starkfield guide} is written for a language model); \code{fit -{}-json} writes a result file that \code{io.load\_result} reads. An existing file is never replaced unless you say \code{-{}-overwrite}.
 
 \subsection{Files and export from Python}
 

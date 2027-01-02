@@ -23,6 +23,7 @@ unit where the file states none; which column is the energy, and in which unit, 
 """
 from __future__ import annotations
 
+import json
 import logging
 import threading
 from collections.abc import Callable, Mapping
@@ -31,6 +32,8 @@ from importlib import import_module, metadata
 from pathlib import Path
 
 import numpy as np
+
+from .._question import Question, offer
 
 log = logging.getLogger(__name__)
 
@@ -231,6 +234,17 @@ def _part_name(tables: list[Table], index: int) -> int | str:
     return index if _holds(tables, index) else tables[index].label
 
 
+def _part_answer(tables: list[Table], index: int) -> str:
+    """_part_name as the word of --set, which reads 2 as a number and not as a label."""
+    label = tables[index].label
+    try:
+        json.loads(label)
+    except ValueError:
+        if label:
+            return label
+    return str(_part_name(tables, index))
+
+
 def _uncertain(tables: list[Table], number) -> str:
     names = ", ".join(repr(t.label) for t in tables[:20])
     return (f"part {number} is not certain: it counts over a sheet that is not wholly read; give "
@@ -244,8 +258,9 @@ def read(path: str | Path, format: str | None = None, part: int | str | None = N
     if part is None:
         if len(tables) > 1:
             names = ", ".join(t.label or str(i) for i, t in enumerate(tables[:20]))
-            raise ValueError(f"{Path(path).name} holds {len(tables)} tables; choose part= from "
-                             + names)
+            raise Question(f"{Path(path).name} holds {len(tables)} tables; choose part= from "
+                           + names, offer("part", {_part_answer(tables, i): f"table {i} of the file"
+                                                   for i in range(min(len(tables), 50))}))
         return tables[0]
     if isinstance(part, str):
         found = [t for t in tables if t.label == part]

@@ -818,6 +818,11 @@ def _default_bounds(h: Hamiltonian, levels: list[Level], name: str, start: float
 class LevelFit:
     """Least-squares fit of a crystal-field Hamiltonian to observed levels.
 
+    It fits levels and g values alone and does not ask whether the model describes them. Levels
+    together with a susceptibility, a magnetisation or spectra: :class:`~starkfield.fit.data.DataFit`,
+    or a project file and ``starkfield fit``, which look for other solutions and say what is
+    determined (``starkfield.guide()``).
+
     Parameters
     ----------
     ion : :class:`~starkfield.ion.Ion`, or its name for the full l^n basis.

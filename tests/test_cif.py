@@ -142,6 +142,17 @@ def test_mixed_ligand_site(tmp_path):
     assert env.elements == ["O"] * 6 and env.find_symmetry()[1] == "Oh"
 
 
+def test_without_oxidation_states_every_atom_is_a_ligand_and_it_is_said(tmp_path, caplog):
+    tags = "".join(f"_atom_site_{t}\n" for t in
+                   ("label", "type_symbol", "fract_x", "fract_y", "fract_z"))
+    cell = "".join(f"_cell_length_{x} 10\n" for x in "abc")
+    rows = "Y1 Y 0 0 0\nO1 O 0.22 0 0\nP1 P 0 0.3 0\n"
+    crystal = read_cif(write(tmp_path, "data_n\n" + cell + "loop_\n" + tags + rows))
+    env = crystal.environment("Y1", n=2, charges={"O": -2.0, "P": 5.0})
+    assert env.elements == ["O", "P"]
+    assert "every atom counts as a ligand" in caplog.text
+
+
 def test_site_distances():
     env = read_cif(DATA / "yb2ti2o7.cif").environment("Yb1", n=8)
     a, x = 10.01247, 0.33180

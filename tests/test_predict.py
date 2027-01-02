@@ -2,9 +2,11 @@
 published Yb2Ti2O7 set (J. Gaudet et al., Phys. Rev. B 92, 134420 (2015), values in
 examples/literature), a turn of the axes, bands against closed forms and against draws, every state
 of a fit result, result files, wrong input and the command line. Coverage of the bands (slow)."""
+import gc
 import json
 import math
 import sys
+import weakref
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -19,6 +21,7 @@ from starkfield.constants import G_S, GHZ, MU_B
 from starkfield.epr import rotation_pattern
 from starkfield.field import euler_matrix, rotate, unit_factor
 from starkfield.fit import datasets as ds
+from starkfield.fit._model import Model
 from starkfield.fit.data import DataFit
 from starkfield.hyperfine import SpinSystem
 from starkfield.io import parse_problem
@@ -29,6 +32,8 @@ from starkfield.optical import (Transitions, absorption_spectrum, emission_spect
                                 intensity_basis)
 from starkfield.predict import QUANTITIES, predict
 from starkfield.prepare import from_parameters
+from starkfield.relaxation import Lattice, SpinLattice
+from starkfield.response import COMPONENTS, level_response
 from starkfield.symmetry import rotation_matrix
 from test_docs import assert_same, run_page, workplace
 
@@ -1286,7 +1291,8 @@ def test_command_on_a_fit_result(tmp_path, capsys):
     path.write_text("ion Yb3+\nbasis multiplet\ngroup D2d\n[parameters]\nB20 400 free\n"
                     "B40 -800\n[levels]\n2F7/2: 0 107 219 276\n", encoding="utf-8")
     fit = tmp_path / "fit.json"
-    assert cli.main(["fit", str(path), "--out", str(fit), "--json"]) == 0
+    # exit 1: the model misses these levels, so the claim says "not determined"
+    assert cli.main(["fit", str(path), "--out", str(fit), "--json"]) == 1
     capsys.readouterr()
     assert cli.main(["predict", str(fit), "--quantity", "chiT", "--T", "2:6:2"]) == 0
     assert "chiT powder: 3 values" in capsys.readouterr().out
@@ -1702,3 +1708,27 @@ def test_the_whole_field_is_tried_where_the_best_rank_fails_its_refit(monkeypatc
     assert held_by(1) == ""
     assert band["x_fixed"], band["x_why"]
     band_holds(fit, truth)
+
+
+def test_a_model_is_freed_without_the_collector():
+    """The states of a field keep no cycle: the eigenvectors of the models of a band would pile
+    up until the garbage collector ran (2 GB for the bands of Dy3+ in the whole basis)."""
+    ion = Ion("Yb3+", "multiplet")
+    model = Model(Hamiltonian(ion, "D2d"), {"B20": 400.0}, ["B20"])
+    assert model.low(3000.0).dE.shape == (1, 8)
+    gone = weakref.ref(model)
+    gc.disable()
+    try:
+        del model
+        assert gone() is None
+    finally:
+        gc.enable()
+
+
+def test_a_derivative_is_not_judged_by_its_size(caplog):
+    h = Hamiltonian(Ion("Yb3+", "multiplet"))
+    strain = {c: {"B20": 3e4} for c in COMPONENTS}
+    SpinLattice.from_field(h, {"B20": 400.0, "B40": -500.0}, [0, 0, 1.0], strain,
+                           Lattice(4.2, 6000, 3500, 300), because="made up")
+    level_response(h.solve({"B20": 400.0}), {"B22": 3e4})
+    assert "power of ten" not in caplog.text

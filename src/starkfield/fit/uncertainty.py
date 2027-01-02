@@ -29,8 +29,11 @@ log = logging.getLogger(__name__)
 
 
 def _around(fit: FitResult) -> bool:
-    """Are the parameters fixed near this solution, whether or not others were looked for?"""
-    return fit.determined or getattr(fit, "state", "") == "local" and not fit.misfit
+    """Are the parameters fixed near this solution, whether or not others were looked for? A doubt
+    about an assumed sigma (``sigma_doubted``) is said by the fit and stops nothing here."""
+    doubted = getattr(fit, "sigma_doubted", None)
+    return (fit.determined or getattr(fit, "state", "") == "local" and not fit.misfit
+            or bool(doubted) and fit.state == "single" and not fit.misfit and not fit.estimates)
 
 
 def _need_determined(fit: FitResult, what: str) -> None:

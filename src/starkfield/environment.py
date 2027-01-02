@@ -365,6 +365,12 @@ class Environment:
         - "inertia": z is the outlying principal axis of the ligand moment of inertia.
         - "shape": z is the best approximate 4-, 3-, 5- or 2-fold axis (in this order) whose
           symmetry measure 100 sum |R v - v'|^2 / (2 sum |v|^2) is below ``threshold``.
+
+        The third axis is x = y cross z, so x, y, z are right-handed. Of a ``y`` that is given,
+        only the part normal to ``z`` is used. A y that comes from a symmetry element (also with
+        ``z`` given and no ``y``) or from the search for a mirror has its sign chosen so that the
+        highest ligand off z nearest the xz plane has x > 0; this fixes the signs of the odd-q
+        parameters.
         """
         if method not in ("symmetry", "inertia", "shape"):
             raise ValueError("method must be 'symmetry', 'inertia' or 'shape'")

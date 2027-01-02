@@ -27,7 +27,7 @@ from scipy.linalg import eigh
 from .constants import C_SI, E_SI, GHZ, H_SI
 from .environment import Environment
 from .field import CrystalField
-from .hamiltonian import Hamiltonian
+from .hamiltonian import Hamiltonian, _derivative_of
 from .hyperfine import _say_once, hyperfine_levels
 from .levels import LevelScheme, equal_groups, finite_vector, rounding
 from .magnetism import zeeman_operators
@@ -192,7 +192,7 @@ def electric_operator(ion, A: Mapping[str, float], E, local_field: float = 1.0,
 def _matrix(ion, V) -> np.ndarray:
     """V as a dense Hermitian matrix in the ion basis; dicts are crystal-field parameters."""
     if isinstance(V, (Mapping, CrystalField)):
-        return Hamiltonian(ion).matrix(V)
+        return _derivative_of(ion).matrix(V)
     m = V.toarray() if sparse.issparse(V) else np.asarray(V)
     if m.shape != (ion.dim, ion.dim) or not np.isfinite(m).all():
         raise ValueError(f"V must be a finite {ion.dim} x {ion.dim} matrix or a dict of B^k_q")
@@ -253,7 +253,7 @@ def perturbed(hamiltonian: Hamiltonian, params, V, *, k: float = 1.0) -> LevelSc
         values[name] = sum(c * values.get(free, 0.0) for free, c in tie.items())
     extra = dict(hamiltonian._extra)
     if isinstance(V, (Mapping, CrystalField)):
-        for name, value in Hamiltonian(hamiltonian.ion).resolve(V).items():
+        for name, value in _derivative_of(hamiltonian.ion).resolve(V).items():
             values[name] = values.get(name, 0.0) + value
     else:
         extra["response_V"] = _matrix(hamiltonian.ion, V)
@@ -329,7 +329,7 @@ def transition_response(hamiltonian: Hamiltonian, params, V, isotope, levels: Se
 
     def states(lam):
         """(energies in GHz, eigenvectors on electron x nucleus states of the ion basis)."""
-        v = ({n: lam * x for n, x in Hamiltonian(hamiltonian.ion).resolve(V).items()}
+        v = ({n: lam * x for n, x in _derivative_of(hamiltonian.ion).resolve(V).items()}
              if isinstance(V, (Mapping, CrystalField)) else lam * matrix)
         scheme = perturbed(hamiltonian, params, v, k=k)
         mine = [j for j in range(len(scheme))

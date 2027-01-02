@@ -38,7 +38,11 @@ def test_levels(capsys, problem):
     assert [r["energy"] for r in data["levels"]] == pytest.approx(expected.energies_in("meV"))
     assert data["levels"][0]["multiplet"] == "2F7/2"
     _, out, _ = run(capsys, "levels", problem)
-    assert out.rstrip("\n") == expected.to_table()
+    table, _, said = out.rstrip("\n").partition("\n# ")
+    assert table == expected.to_table()                     # then what the table does not say
+    assert said.splitlines()[0].startswith("basis: full")
+    assert "H = sum B^k_q C^k_q" in said and "axes: D2d, z the main axis, x on a two-fold" in said
+    assert data["basis"] == "full" and data["axes"] == "z the main axis, x on a two-fold axis"
     assert data["unit"] == "meV" and data["params_unit"] == "cm^-1"
     assert data["params"]["B20"] == 400                     # not converted with the energies
     assert "tabular" in run(capsys, "levels", problem, "--latex", "--eigenvectors")[1]
@@ -218,8 +222,6 @@ def test_errors(capsys, tmp_path):
 
 
 @pytest.mark.parametrize("argv", [
-    ["levels", "PROBLEM", "--json", "--eigenvectors"],
-    ["levels", "PROBLEM", "--json", "--latex"],
     ["levels", "PROBLEM", "--field", "0", "0", "nan"],
     ["symmetry", "D2d", "--J", "1/0"],
     ["spectrum", "PROBLEM", "--range", "0", "inf", "--fwhm", "1", "--temperature", "4"],
@@ -231,6 +233,13 @@ def test_wrong_use(capsys, problem, argv):
         main([problem if a == "PROBLEM" else a for a in argv])
     out, err = capsys.readouterr()
     assert exit_.value.code == 2 and out == "" and "error:" in err
+
+
+@pytest.mark.parametrize("option", ["--eigenvectors", "--latex"])
+def test_wrong_use_under_json_is_a_document(capsys, problem, option):
+    assert main(["levels", problem, "--json", option]) == 2
+    out, err = capsys.readouterr()
+    assert json.loads(out)["error"]["kind"] == "usage" and "error:" in err
 
 
 @pytest.mark.parametrize("argv, message", [

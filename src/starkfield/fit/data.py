@@ -39,7 +39,7 @@ points of a set they are a little small (Student t).
 
 **A model that misses data** by more than their errors, or with residuals that are correlated
 along the axis, is named in ``result.misfit`` (set: factor), and the error bars are scaled for
-that (:mod:`._claims`); ``determined`` is True only for "single" without a misfit. The scaled
+that (:mod:`._claims`); ``determined`` is True only for "single" without a misfit and without a doubted sigma. The scaled
 errors do not contain the error of the model itself.
 
 **Where the search starts.** With level energies, at the solutions of these. With spectra only, at
@@ -84,6 +84,7 @@ from scipy.stats import qmc
 
 from ..constants import MEV
 from .. import check
+from .._question import Question, WrongArguments, offer
 from ..field import _find_rotation, equivalent_solutions, rotate, strength
 from ..hamiltonian import Hamiltonian
 from ..symmetry import PointGroup, rotation_matrix
@@ -177,6 +178,7 @@ class _DataProblem(Problem):
     # followed along it for thousands of steps
     tolerances = ((1e-9, 60, 3), (1e-6, 8, 10))
     rival_warnings = False              # the state of a DataResult says it
+    estimates = ()                      # Problem.point_charges: said by the claim if held
 
     @property
     def unstable(self) -> str:
@@ -666,11 +668,14 @@ class _DataProblem(Problem):
             if s.known:
                 continue
             if spare < _SPARE:
-                raise ValueError(
+                asked = Question(
                     f"sigma of '{s.name}' cannot be estimated: {len(residual)} points, and only "
                     f"{spare:.1f} are left to show the scatter after the parameters have taken the "
                     "rest. Give the error of the data (sigma = ... on the data line, or a column "
-                    "of errors)")
+                    "of errors)", offer("sigma", {None: "the error of the data of this set, in "
+                                                   "their units"}))
+                asked.dataset = s.name
+                raise asked
             square = float(residual @ residual) * self._tau(s, residual)
             scatter = self.scales[s.name] * math.sqrt(square / spare)
             data = np.abs(s.to_data(s.y))
@@ -1053,7 +1058,10 @@ class DataResult(FitResult):
     the same in words. misfit : {set:
     factor} of the sets that the model misses by more than their errors; then ``errors`` and
     ``covariance`` are scaled for that, and ``unscaled_errors`` are those of the sigmas alone.
-    ``determined`` : state "single" and no misfit. explained : {set: part} for the sets that miss
+    sigma_doubted : bulk sets given without errors for which the data do not support the one size that
+    was assumed: it is far above the scatter from point to point, or other errors give other values (:func:`starkfield.check.claims`).
+    ``determined`` : state "single", no misfit, nothing held at an estimate and no such set.
+    explained : {set: part} for the sets that miss
     their noise, the part of what a fit without the crystal field leaves over that the crystal
     field removes. solutions : the distinct solutions close to the best, this one first, each
     {"params", "chi2", "x", "levels", "g", "distance", "z", "misses"} (the last three: chi2 above the
@@ -1091,10 +1099,14 @@ class DataResult(FitResult):
     explained: dict = None
     unscaled_covariance: np.ndarray = field(default=None, repr=False)
     context: tuple = field(default=None, repr=False)
+    estimates: list = None               # held at point-charge values of the problem, not fitted
+    local_because: str = ""              # state "local": a key of _claims._LOCAL, or "doubt"
+    sigma_doubted: list = None           # sets whose assumed sigma is in doubt
 
     @property
     def determined(self) -> bool:
-        return self.state == "single" and not self.misfit
+        return (_claims.determined(self.state, self.misfit) and not self.estimates
+                and not self.sigma_doubted)
 
     @property
     def aic(self) -> float:
@@ -1275,7 +1287,9 @@ class DataResult(FitResult):
             "weak": self.weak, "misfit": self.misfit, "explained": self.explained,
             "unscaled_errors": self.unscaled_errors,
             "sigmas": {n: {"sigma": s, "estimated": e} for n, (s, e) in self.sigmas.items()},
-            "band": _band_data(self)})
+            "band": _band_data(self)} | ({"estimates": self.estimates} if self.estimates else {})
+            | ({"local_because": self.local_because} if self.local_because else {})
+            | ({"sigma_doubted": self.sigma_doubted} if self.sigma_doubted else {}))
 
 
 # ------------------------------------------------------------------- what a prediction needs
@@ -1852,13 +1866,13 @@ class DataFit:
         begin = time.perf_counter()
         if method == "multistart":
             if options:
-                raise ValueError(f"unknown options for 'multistart': {', '.join(options)}")
+                raise WrongArguments(f"unknown options for 'multistart': {', '.join(options)}")
             if n_starts < 1 or n_screen < 1 or workers != int(workers) or workers < 1:
-                raise ValueError("n_starts, n_screen and workers must be positive integers")
+                raise WrongArguments("n_starts, n_screen and workers must be positive integers")
             if max_seconds is not None and not max_seconds > 0:
-                raise ValueError("max_seconds must be positive")
+                raise WrongArguments("max_seconds must be positive")
         elif max_seconds is not None or workers != 1:
-            raise ValueError("max_seconds and workers are for 'multistart'")
+            raise WrongArguments("max_seconds and workers are for 'multistart'")
         for s in self.data:                 # grids of an earlier fit
             if hasattr(s, "floor"):
                 s._grid, s.floor, s.rough = None, (0, 0), False
@@ -1883,7 +1897,7 @@ class DataFit:
         searched = "one" if method == "lm" else method
         if method == "lm":
             if missing := [n for n in problem.ham_names if n not in given]:
-                raise ValueError(f"method='lm' needs start values for {', '.join(missing)}")
+                raise WrongArguments(f"method='lm' needs start values for {', '.join(missing)}")
             try:                # the sigmas of the start: others could lead away from it
                 problem.set_scales(problem.estimate(x0, problem.match(x0)))
             except ValueError as error:
@@ -2535,7 +2549,8 @@ def _settle(problem: _DataProblem, found: Search) -> Search:
 
 _WARNED = ("powder average not converged", "level", "parameters at an exact degeneracy",
            "no state in the window", "the sign of A", "close levels",
-           "the quadrupole coupling holds", "several curves?")   # notes of a set that need attention
+           "the quadrupole coupling holds", "several curves?",
+           "sigma in percent")                                   # notes of a set that need attention
 
 
 def _said(problem: _DataProblem, x: np.ndarray) -> tuple[list[str], list[str]]:
@@ -2585,7 +2600,7 @@ def _result(problem: _DataProblem, found: Search, searched: str,
     unfinished = quick and found.best.stable            # a minimum, but not tested
     values = {f.name: getattr(result, f.name) for f in fields(FitResult)}
     out = DataResult(
-        **values, information={}, linear={}, weak=[], notes=notes,
+        **values, information={}, linear={}, weak=[], notes=notes, sigma_doubted=[],
         sigmas={s.name: (float(problem.scales[s.name]), not s.known) for s in problem.data},
         misfit={} if timed else problem.misfit(x, match),
         explained={} if timed else problem.explained(x, match),
@@ -2601,6 +2616,8 @@ def _result(problem: _DataProblem, found: Search, searched: str,
             continue
         ratio = problem.scales[s.name] / _point_noise(s)
         if ratio > 3:
+            if isinstance(s, check._BULK):        # the values rest on that sigma: not "determined"
+                out.sigma_doubted.append(s.name)
             out.warnings.append(
                 f"{s.name}: sigma is {ratio:.0f} times its scatter from point to point: the model "
                 "does not describe this set (or its points are not independent), and it has "
@@ -2679,14 +2696,19 @@ def _result(problem: _DataProblem, found: Search, searched: str,
             out.state_text += (f" Is the phase of '{s.name}' inverted? The first lobe of a "
                                "derivative, at the lowest field, is positive (an absorption "
                                "spectrum points up); multiply the signal by -1 if not.")
+    if out.state == "local":
+        out.local_because = "doubt" if demoted else searched
+    out.estimates = [n for n in problem.estimates if n not in out.free]
+    if out.estimates:                               # the claim says it, wherever it goes
+        if not out.state_text.endswith((".", "?")):
+            out.state_text += "."
+        out.state_text += " " + _claims.estimates_text(out.estimates)
     if best is not found.best:
         out.state_text = f"{_claims.not_best_text(out, best.chi2)} {out.state_text}"
     if out.state in _claims.NO_ERRORS:
         out.covariance = np.full_like(out.covariance, np.nan)
     if out.misfit or out.state == "failed":         # said by the state
         out.warnings = [w for w in out.warnings if not w.startswith("chi2/dof = ")]
-    if demoted or out.misfit or out.state in (*_claims.NO_ERRORS, "several"):
-        out.warnings.insert(0, out.state_text[0].upper() + out.state_text[1:])
     out.information = {} if timed else _information(problem, out, jacobian, factors)
     out.linear = _linear(problem, out)
     out.advice = list(getattr(problem, "checked", []))
@@ -2695,6 +2717,12 @@ def _result(problem: _DataProblem, found: Search, searched: str,
         warnings, notes = check.claims(problem, out, jacobian)
         out.warnings += warnings
         out.notes = [*out.notes, *notes]
+        if out.state in _claims.NO_ERRORS:      # nothing there to quote, whatever sigma is
+            out.sigma_doubted = []
+        if out.sigma_doubted:
+            out.state_text = _claims.sigma_doubted_text(out.state_text, out.sigma_doubted)
+    if demoted or out.misfit or out.state in (*_claims.NO_ERRORS, "several"):
+        out.warnings.insert(0, out.state_text[0].upper() + out.state_text[1:])
     return out
 
 

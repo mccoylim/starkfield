@@ -8,7 +8,7 @@ A problem (ion, site, parameters, observed levels) is one JSON object:
 key             value
 ==============  ==================================================================================
 format          "starkfield-problem"
-version         1; 2 if there is ``data``
+version         1; 2 if there is ``data``; 3 if there are ``point_charges``
 ion             "Er3+" (required)
 basis           "full" (default), "term" or "multiplet"; ``multiplet``: its label, or null
 group           point group of the site, e.g. "D2d", or null; ``setting``: axis setting, or null
@@ -81,12 +81,14 @@ import os
 import re
 import sys
 from collections.abc import Callable, Mapping
+import dataclasses
 from dataclasses import dataclass, field, fields
 from pathlib import Path
 
 import numpy as np
 
 from ._citation import MARK, MARKED
+from ._question import question_in
 from .constants import FIELD_MOST
 from .export import replacing
 from .field import _convention, convert, unit_factor
@@ -112,6 +114,7 @@ __all__ = ["Problem", "load_problem", "parse_problem", "save_problem", "template
 
 PROBLEM, RESULT, VERSION = "starkfield-problem", "starkfield-result", 1
 DATA_VERSION = 2                    # of a problem file with data sets
+POINT_VERSION = 3                   # of one with point_charges, a key that 1.6 does not know
 SEARCH_METHODS = ("multistart", "lm", "de", "basinhopping", "annealing")   # of DataFit.fit
 
 
@@ -145,6 +148,11 @@ class Problem:
     temperature: float | None = None
     citation: str = ""
 
+    #: parameters whose values are still the estimates of point charges (set by "new --cif"): what
+    #: is calculated from them is labelled an estimate; a name leaves the list when its value is
+    #: replaced
+    point_charges: list[str] = dataclasses.field(default_factory=list)   # ``field`` is taken
+
     folder = None       # of the project file, where relative file names of ``data`` start
 
     def __post_init__(self):
@@ -153,10 +161,13 @@ class Problem:
         _check_search(self.search)
         h = self.hamiltonian
         h._check_names([*self.free, *self.ties])
+        h._starts = frozenset(self.free)        # so that a warning of their size names them
         given = h.resolve({n: v for n, v in self.parameters.items() if v is not None})
+        h._starts = frozenset()
         # values that the group ties to others (B44 in Oh) have been checked and are redundant
         self.parameters = {n: v for n, v in self.parameters.items() if n in given or not v
                            and n not in h._ties}
+        self.point_charges = [n for n in self.point_charges if self.parameters.get(n) is not None]
         if twice := set(self.parameters) & set(self.ties):
             raise ValueError(f"both a value and a tie: {', '.join(sorted(twice))}")
         if twice := set(self.free) & set(self.ties):
@@ -197,7 +208,10 @@ class Problem:
             if name in self.ties:
                 return sum(c * value(n, (*path, name)) for n, c in self.ties[name].items())
             if name not in values:
-                raise ValueError(f"no value for {name}")
+                why = (": it is free and has no start value. Fit first ('starkfield fit'; "
+                       "'starkfield levels' also takes the file that 'fit --json' writes), or give "
+                       "a start value under [parameters]") if name in self.free else ""
+                raise ValueError(f"no value for {name}{why}")
             return values[name]
 
         return {name: value(name) for name in dict.fromkeys([*values, *self.free, *self.ties])}
@@ -231,11 +245,13 @@ class Problem:
         self._zero_field()
         if self.data:
             raise ValueError("this problem has data sets: fit it with data_fit()")
-        if not self.free or not self.levels:
-            raise ValueError("a fit needs free parameters and observed levels")
-        fixed = {n: v for n, v in self._known().items() if n not in self.free}
+        if not self.levels:
+            raise ValueError("a fit of levels needs observed levels ([levels])")
         h = self.hamiltonian
-        fit = LevelFit(h.ion, self.levels, h.group, free=list(self.free), fixed=fixed,
+        free = self._free() or [n for n in (h.group or PointGroup("C1")).free_parameters(2 * h.ion.l)
+                                if n not in self.ties]
+        fixed = {n: v for n, v in self._known().items() if n not in free}
+        fit = LevelFit(h.ion, self.levels, h.group, free=free, fixed=fixed,
                        ties=self.ties, bounds={n: tuple(b) for n, b in self.bounds.items()},
                        sigma=self.sigma, offset=self.offset, truncate=self.truncate)
         if self.k != 1.0 and fit.problem.g:
@@ -245,6 +261,16 @@ class Problem:
         if self.k != 1.0:               # for the g values of the scheme, tables and reports
             fit.problem.k = self.k
         return fit
+
+    def _free(self) -> list[str]:
+        """The parameters marked free; none: all that the group allows, if the file has no value
+        of any of them."""
+        scalars = self.hamiltonian.ion.configuration.scalar_names
+        if not self.free and (held := [n for n in self.parameters if n not in scalars]):
+            raise ValueError(f"no parameter is free: mark those to fit 'free' (now fixed: "
+                             f"{', '.join(held)}). Without any crystal-field value in the file, "
+                             "all that the group allows are free")
+        return list(self.free)
 
     def _zero_field(self) -> None:
         if self.field is not None and np.any(self.field):
@@ -269,14 +295,13 @@ class Problem:
         if self.basis != "multiplet" and not (scalars - {"E0"}) & {*known, *self.free}:
             raise ValueError("there are no free-ion parameters: add 'free_ion LaF3' (in JSON "
                              '"free_ion": "LaF3") to the problem, or give F2, F4, F6, zeta')
-        free = list(self.free) or "auto"
-        if free == "auto" and (held := [n for n in self.parameters if n not in scalars]):
-            raise ValueError(f"no parameter is free: mark those to fit 'free' (now fixed: "
-                             f"{', '.join(held)}). Without any crystal-field value in the file, "
-                             "all that the group allows are free")
+        free = self._free() or "auto"
         sets = ([Levels(self.levels, self.sigma, offset=self.offset)] if self.levels else [])
-        return DataFit(h, sets + self.data_sets(), known, free=free, ties=self.ties,
-                       bounds={n: tuple(b) for n, b in self.bounds.items()}, k=self.k)
+        fit = DataFit(h, sets + self.data_sets(), known, free=free, ties=self.ties,
+                      bounds={n: tuple(b) for n, b in self.bounds.items()}, k=self.k)
+        if held := [n for n in self.point_charges if n not in self.ties]:
+            fit.problem.estimates = held            # the fit says so if it holds them
+        return fit
 
     # ------------------------------------------------------------ data sets
     def data_sets(self) -> list:
@@ -286,6 +311,8 @@ class Problem:
             try:
                 out.append(self._data_set(entry))
             except (ValueError, KeyError, ImportError) as error:
+                if asked := question_in(error):
+                    asked.dataset = entry["name"]
                 raise ValueError(f"data set {entry['name']!r}: {error}") from None
         return out
 
@@ -338,13 +365,16 @@ class Problem:
 
     def to_dict(self) -> dict:
         """The JSON object of the module docstring."""
-        out = {"format": PROBLEM, "version": DATA_VERSION if self.data else VERSION,
+        version = POINT_VERSION if self.point_charges else DATA_VERSION if self.data else VERSION
+        out = {"format": PROBLEM, "version": version,
                "unit": "cm^-1", "convention": "starkfield"}
         out |= {f.name: getattr(self, f.name) for f in fields(self)}
         if not self.data:
             del out["data"]
         if not self.search:
             del out["search"]
+        if not self.point_charges:
+            del out["point_charges"]
         return _plain(out)
 
 
@@ -361,13 +391,26 @@ def _check_physical(field, temperature, k) -> None:
                          f"bonds): it must lie above 0 and at most 1.5, not {k:g}")
 
 
+#: the key "search": {name: (test, JSON Schema)}
+_SEARCH = {
+    "method": (lambda x: x in SEARCH_METHODS, {"enum": list(SEARCH_METHODS)}),
+    "seed": (lambda x: type(x) is int and x >= 0, {"type": "integer", "minimum": 0}),
+    "n_starts": (lambda x: type(x) is int and x > 0, {"type": "integer", "minimum": 1})}
+#: the keys of an entry of "data" and of a level that is an object
+_ENTRY_KEYS = {"name": {"type": "string"}, "file": {"type": "string"},
+               "recipe": {"type": ["object", "string"]}, "sha256": {"type": "string"},
+               "others": {"type": "object"}, "set": {"type": "object"}}
+_LEVEL_KEYS = {"energy": {"type": ["number", "null"]}, "sigma": {"type": ["number", "null"]},
+               "irrep": {"type": ["string", "null"]},
+               "g": {"type": ["array", "object", "null"]},
+               "g_sigma": {"type": ["number", "array", "object", "null"]},
+               "multiplet": {"type": ["string", "null"]}}
+
+
 def _check_search(search) -> None:
     """The key "search": arguments of ``fit`` that the project keeps."""
-    right = {"method": lambda x: x in SEARCH_METHODS,
-             "seed": lambda x: type(x) is int and x >= 0,
-             "n_starts": lambda x: type(x) is int and x > 0}
-    if not (isinstance(search, Mapping) and set(search) <= set(right)
-            and all(right[k](v) for k, v in search.items())):
+    if not (isinstance(search, Mapping) and set(search) <= set(_SEARCH)
+            and all(_SEARCH[k][0](v) for k, v in search.items())):
         raise ValueError(f"'search' takes method (one of {', '.join(SEARCH_METHODS)}), seed "
                          f"(0, 1, 2 ...) and n_starts (1, 2 ...), not {json.dumps(search)}")
 
@@ -378,8 +421,7 @@ def _entries(data, folder) -> list[dict]:
         raise ValueError("'data' must be a list of data sets")
     out, names = [], set()
     for number, entry in enumerate(data, 1):
-        known = {"name", "file", "recipe", "sha256", "others", "set"}
-        if not isinstance(entry, Mapping) or set(entry) - known:
+        if not isinstance(entry, Mapping) or set(entry) - set(_ENTRY_KEYS):
             raise ValueError(f"data set {number}: give name, file and recipe (also sha256, "
                              "others, set)")
         name, file, recipe = entry.get("name"), entry.get("file"), entry.get("recipe")
@@ -486,21 +528,30 @@ def _refuse_odd(value, where: str = "", flags: bool = False) -> None:
                          "or null where nothing is known")
 
 
+def _number(x) -> bool:
+    return isinstance(x, (int, float))
+
+
+# What the reader of a problem checks, each entry with the JSON Schema that says the same: one
+# table, from which :mod:`starkfield.schema` is made.
+_NUM, _TEXT = {"type": "number"}, {"type": "string"}
+_TYPES = (
+    (("sigma", "k"), "a number", _number, _NUM),
+    (("temperature", "truncate"), "a number or null", lambda x: x is None or _number(x),
+     {"type": ["number", "null"]}),
+    (("ion", "basis", "unit", "convention"), "a text", lambda x: isinstance(x, str), _TEXT),
+    (("multiplet", "group", "setting", "free_ion", "offset", "citation"), "a text or null",
+     lambda x: x is None or isinstance(x, str), {"type": ["string", "null"]}),
+    (("free", "point_charges"), "a list of names", lambda x: isinstance(x, list),
+     {"type": "array", "items": _TEXT}),
+    (("field",), "three numbers [Bx, By, Bz] in tesla, or null",
+     lambda x: x is None or isinstance(x, list) and len(x) == 3 and all(map(_number, x)),
+     {"type": ["array", "null"], "items": _NUM, "minItems": 3, "maxItems": 3}))
+
+
 def _check_types(data: Mapping) -> None:
     """Entries whose wrong type would show only later, or not at all."""
-    def number(x):
-        return isinstance(x, (int, float))
-
-    wanted = (
-        (("sigma", "k"), "a number", number),
-        (("temperature", "truncate"), "a number or null", lambda x: x is None or number(x)),
-        (("ion", "basis", "unit", "convention"), "a text", lambda x: isinstance(x, str)),
-        (("multiplet", "group", "setting", "free_ion", "offset", "citation"), "a text or null",
-         lambda x: x is None or isinstance(x, str)),
-        (("free",), "a list of names", lambda x: isinstance(x, list)),
-        (("field",), "three numbers [Bx, By, Bz] in tesla, or null",
-         lambda x: x is None or isinstance(x, list) and len(x) == 3 and all(map(number, x))))
-    for keys, what, right in wanted:
+    for keys, what, right, _ in _TYPES:
         for key in keys:
             if key in data and not right(data[key]):
                 raise ValueError(f"{key!r} must be {what}, not {json.dumps(data[key])}")
@@ -521,11 +572,13 @@ def _scaled_level(level, scale: float):
         return None if level is None else level * scale
     if not isinstance(level, Mapping):
         raise ValueError(f"a level must be a number, null or an object, not {level!r}")
-    known = ("energy", "sigma", "irrep", "g", "g_sigma", "multiplet")
-    if unknown := set(level) - set(known):
+    if unknown := set(level) - set(_LEVEL_KEYS):
         for key in unknown:
             _refuse_intensities("oscillator_strengths" if key == "f" else key)
         raise ValueError(f"unknown keys of a level: {', '.join(sorted(unknown))}")
+    if isinstance(level.get("g"), (int, float)):
+        raise ValueError(f"g of a level: {level['g']!r} is one number; give the three principal "
+                         'values [g1, g2, g3] or {direction: |g|}, as {"z": 2.0}')
     return {k: v * scale if k in ("energy", "sigma") and v is not None else v
             for k, v in level.items()}
 
@@ -537,9 +590,10 @@ def _from_dict(data: Mapping, folder: Path | None = None) -> Problem:
     _refuse_odd(data)
     _check_types(data)
     version = data.pop("version", DATA_VERSION if data.get("data") else VERSION)
-    if version not in (VERSION, DATA_VERSION):
+    if version not in (VERSION, DATA_VERSION, POINT_VERSION):
         raise ValueError(f"version {version} of the problem format is not supported; this "
-                         f"starkfield reads versions {VERSION} and {DATA_VERSION}: a newer "
+                         f"starkfield reads versions {VERSION} and {DATA_VERSION}, and "
+                         f"{POINT_VERSION} with point_charges: a newer "
                          "one may have written the file")
     if version == VERSION and data.get("data"):
         raise ValueError(f"data sets need version {DATA_VERSION} of the problem format")
@@ -572,6 +626,7 @@ def _from_dict(data: Mapping, folder: Path | None = None) -> Problem:
     out = data | {
         "parameters": dict(scaled(n, v) for n, v in data.get("parameters", {}).items()),
         "free": [translate(n)[0] for n in data.get("free", [])],
+        "point_charges": [translate(n)[0] for n in data.get("point_charges", [])],
         "bounds": dict(limits(n, pair) for n, pair in data.get("bounds", {}).items())}
     out["ties"] = {}
     for name, terms in data.get("ties", {}).items():
@@ -619,13 +674,15 @@ def _setting_line(line: str, data: dict) -> None:
     key, value = key.rstrip(":=").lower(), value.strip().lstrip(":=").strip()
     if not value:
         raise ValueError(f"no value after {key!r}")
-    if key not in ("field", *_NUMBERS, *_WORDS):
+    if key not in ("field", "point_charges", *_NUMBERS, *_WORDS):
         _refuse_intensities(key)
         raise ValueError(f"unknown key {key!r}")
     if key in data:
         raise ValueError(f"{key!r} is given twice")
     if key == "field":
         data[key] = [float(x) for x in re.split(r"[,\s]+", value.strip("[]()"))]
+    elif key == "point_charges":
+        data[key] = re.split(r"[,\s]+", value.strip("[]()"))
     elif key in _NUMBERS:
         data[key] = None if value.lower() in _NONE else float(value)
     else:
@@ -862,6 +919,12 @@ def _plain(value):
     return value
 
 
+def _spelled(text: str) -> str:
+    """JSON text with each lone surrogate (of a file name that is not UTF-8) spelled out as the six
+    characters \\udcb5: no UTF-8 file takes it, and no strict reader the escape."""
+    return re.sub(r"[\ud800-\udfff]", lambda m: f"\\\\u{ord(m[0]):04x}", text)
+
+
 def write_text(text: str, path: str | Path, overwrite: bool = False) -> None:
     """Write a file; an existing one raises ``FileExistsError`` unless ``overwrite``.
 
@@ -890,17 +953,24 @@ def save_result(result, path: str | Path, overwrite: bool = False) -> None:
     write_text(_result_text(content), path, overwrite)
 
 
-def load_result(path: str | Path) -> dict:
-    """The dict written by :func:`save_result`."""
+def _result_record(path, text: str | None = None) -> dict:
+    """The whole document of a result file, checked; text: as read, else ``path`` is read."""
     try:
-        record = json.loads(Path(path).read_text(encoding="utf-8"), object_pairs_hook=_unique)
+        if text is None:
+            text = Path(path).read_text(encoding="utf-8")
+        record = json.loads(text, object_pairs_hook=_unique)
     except ValueError as error:
         raise ValueError(f"{path}: not valid JSON: {error}") from None
     if not isinstance(record, dict) or record.get("format") != RESULT:
         raise ValueError(f"{path}: not a starkfield result file")
     if record.get("version") != VERSION:
         raise ValueError(f"{path}: version {record.get('version')} is not supported")
-    return record["result"]
+    return record
+
+
+def load_result(path: str | Path) -> dict:
+    """The dict written by :func:`save_result`."""
+    return _result_record(path)["result"]
 
 
 # ---------------------------------------------------------------- measured spectra

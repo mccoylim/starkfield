@@ -118,6 +118,8 @@ class Ion:
     name : e.g. ``"Er3+"``, ``"U4+"``, ``"Cr3+"``. Use :meth:`Ion.shell` for any other l^n.
     basis : ``"full"`` for all states of l^n; ``"term"`` for one S L term, so J-mixing inside the
         term is kept; ``"multiplet"`` for one S L J level (the Stevens operator-equivalent method).
+        A fit takes "full": one level has no mixing with the others, which changes parameters, g
+        values and susceptibility, most of all for Ce3+, Sm3+ and Eu3+.
     multiplet : level for ``basis="multiplet"`` (``"4I13/2"``, ``"2H(2)11/2"``) or term for
         ``basis="term"`` (``"4I"``). Default: the Hund ground level or term.
 

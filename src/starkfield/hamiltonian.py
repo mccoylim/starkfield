@@ -84,6 +84,13 @@ class BlockMatrices:
         return self.constant + np.tensordot(np.asarray(x, float), self.derivatives, 1)
 
 
+def _derivative_of(ion) -> Hamiltonian:
+    """A Hamiltonian for derivatives dB^k_q/dx, whose size says nothing about a parameter."""
+    h = Hamiltonian(ion)
+    h._size_said = True
+    return h
+
+
 class Hamiltonian:
     """H of one ion on a site of a given point-group symmetry.
 
@@ -134,6 +141,7 @@ class Hamiltonian:
         self._block_operators: dict[tuple, sparse.csr_matrix] = {}
         self._designs: dict[tuple, sparse.csc_matrix] = {}
         self._size_said = False                    # a fit would repeat the warning at every step
+        self._starts: frozenset = frozenset()      # names whose values are start values
         self._projections: dict[tuple, list] = {}
 
     def __repr__(self) -> str:
@@ -215,9 +223,10 @@ class Hamiltonian:
         if abs(values[name]) <= limit:
             return
         self._size_said = True
+        what = f"the start value {name}" if name in self._starts else name
         log.warning("%s = %.3g cm^-1 (starkfield's convention) is %.2g times the largest published "
                     "crystal-field parameter of a %s ion that this package knows (%.5g cm^-1): "
-                    "check the power of ten, the unit and the convention", name, values[name],
+                    "check the power of ten, the unit and the convention", what, values[name],
                     abs(values[name]) / known, "d" if kind == "d" else kind, known)
 
     def _as_dict(self, params) -> dict:

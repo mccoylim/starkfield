@@ -19,6 +19,7 @@ from pathlib import Path
 
 import numpy as np
 
+from ._question import Question, offer, quoted
 from .environment import Environment, _classify
 
 log = logging.getLogger(__name__)
@@ -241,6 +242,22 @@ def _by_position(atoms: list[Neighbour], tol: float) -> list[list[Neighbour]]:
 _AROUND = np.array(list(itertools.product((-1, 0, 1), repeat=3)))
 
 
+def _charge_question(crystal: Crystal, missing: list[str], message: str) -> Question:
+    """``message`` as a question for the charges of the sites ``missing`` (labels): one for all
+    sites of an element that has no oxidation state anywhere, else one per site."""
+    names = {}
+    for label in missing:
+        element = crystal.site(label).element
+        whole = all(s.oxidation is None for s in crystal.sites if s.element == element)
+        names[element if whole else label] = whole and element == "O"
+    options = []
+    for name, oxide in names.items():
+        answer, means = (("-2", "the usual charge of an oxide ion, if it is one here") if oxide
+                         else (None, f"charge of {name} in units of e"))
+        options += offer("charge", {answer: means}, f"--charge {quoted(name + '=VALUE')}")
+    return Question(message, options)
+
+
 def _reduced(lattice: np.ndarray) -> np.ndarray:
     """Integer U such that the rows of U @ lattice are a Minkowski-reduced (shortest) basis.
 
@@ -446,27 +463,40 @@ class Crystal:
                     ion: str | None = None) -> Environment:
         """Ion and ligands around ``site``.
 
-        Ligands are ``elements`` if given, otherwise the anions (all atoms when the file has no
-        oxidation states). ``charges`` maps a site label or element to a charge in units of e; the
+        Ligands are ``elements`` if given, otherwise the anions: the atoms to which the file gives
+        a negative oxidation state. When it gives none, every atom is a ligand, cations too, and a
+        warning says so; ``charges`` does not change which atoms are ligands.
+        ``charges`` maps a site label or element to a charge in units of e; the
         default is the oxidation state. Charges are multiplied by the site occupancy, which is the
         virtual-crystal average; atoms sharing a position become one ligand with the summed
         charge. Split positions further apart than ``tol`` remain separate ligands.
         """
         anions = elements is None and any((s.oxidation or 0) < 0 for s in self.sites)
         near = self.neighbours(site, n, rmax, elements, anions)
+        if elements is None and not anions:
+            log.warning("the file gives no negative oxidation state, so every atom counts as a "
+                        "ligand, cations too: check what n or rmax takes, or give elements= "
+                        "in Python")
         return self._environment_of(site, near, charges, ion)
 
     def _environment_of(self, site: str | int, near: list[Neighbour],
                         charges: dict[str, float] | None, ion: str | None) -> Environment:
         """:meth:`environment` with exactly the atoms ``near`` (sorted by distance) as ligands."""
         ligands = _by_position(near, self.tol)
+        charges = charges or {}
+        if missing := list(dict.fromkeys(
+                a.label for group in ligands for a in group
+                if charges.get(a.label, charges.get(a.element, a.oxidation)) is None)):
+            listed = ", ".join(missing)
+            raise _charge_question(
+                self, missing,
+                f"no oxidation state for {listed}; give the charge in e (--charge NAME=VALUE "
+                "on the command line, NAME a site or element; charges={...} in Python)")
         values = []
         for group in ligands:
             total = 0.0
             for a in group:
-                q = (charges or {}).get(a.label, (charges or {}).get(a.element, a.oxidation))
-                if q is None:
-                    raise ValueError(f"no oxidation state for {a.label}; pass charges={{...}}")
+                q = charges.get(a.label, charges.get(a.element, a.oxidation))
                 if a.occupancy < 1 - 1e-6:
                     log.warning("ligand %s has occupancy %.3f; its charge is scaled by it",
                                 a.label, a.occupancy)

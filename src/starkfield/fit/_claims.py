@@ -17,7 +17,7 @@ where its clock left no time for the errors of a minimum):
           minimum, a time limit, or too few data to compare solutions.
 "single"  a multistart that ended in time and followed the levels of its solutions to others found
           one solution. Only this state counts as determined, and only without a
-          misfit.
+          misfit, a parameter held at an estimate or a doubted sigma.
 
 A set is judged for "failed" only if the fit without the crystal field misses it by more than
 ``STRUCTURE`` times its spare points (in units of its noise): a weak signal has no structure to
@@ -87,6 +87,36 @@ _LOCAL = {
     "time": "the time limit ended the search for others",
     "few": "there are too few data to compare it with others",
 }
+
+
+def estimates_text(names) -> str:
+    """The sentence about parameters that a fit held at point-charge estimates."""
+    one = len(names) == 1
+    return (f"{', '.join(names)} {'was' if one else 'were'} not fitted but held at "
+            f"{'a point-charge estimate' if one else 'point-charge estimates'} of a structure: "
+            "the fitted values depend on that, and their error bars do not contain its error.")
+
+
+def sigma_doubted_text(state_text: str, names) -> str:
+    """``state_text`` of a fit with sets whose assumed sigma is in doubt: nothing in it calls
+    the parameters determined, and it says why."""
+    text = state_text.replace("all determined to first order by the data.",
+                              "the data fix all parameters near this solution.").replace(
+        "The others are determined to first order by the data for",
+        "Near this solution the data fix the others for")
+    if not text.endswith((".", "?")):
+        text += "."
+    whose = "it" if len(names) == 1 else "them"
+    sets = " and ".join(f"'{n}'" for n in names)
+    return (f"{text} The errors of {sets} were not given, and the one size that was assumed for "
+            f"{whose} is in doubt (see the warnings). Do not quote these values: they may be wrong "
+            "by several of their error bars. Give sigma and fit again; if nobody knows it, take a "
+            "part of each value (sigma=0.5%) and say that this was assumed.")
+
+
+def determined(state: str, misfit) -> bool:
+    """One solution, searched for, of a model that describes the data: the values hold."""
+    return state == "single" and not misfit
 
 
 def correlation_time(curves: list, residual: np.ndarray) -> float:
@@ -172,6 +202,14 @@ def state_of(result) -> str:
     return "single" if result.context[1] in _SEARCHED else "local"
 
 
+def _basis_text(result) -> str:
+    """What a misfit may come from in the basis of one J multiplet."""
+    if result.problem.hamiltonian.ion.basis != "multiplet":
+        return ""
+    return ("The basis is one J multiplet, without its mixing with the others: try the full basis, "
+            "with free-ion parameters.")
+
+
 def _edge_text(result) -> str:
     if not getattr(result, "edge", ""):
         return ""
@@ -197,7 +235,7 @@ def state_text(result, searched: str, otherwise: str) -> str:
                      f"ion, the point group and the units of the data; or {_ADVICE}.")
         else:
             text += f"Check the ion, the point group and the units of the data; or {_ADVICE}."
-        return " ".join(filter(None, [text, _next_text(result)]))
+        return " ".join(filter(None, [text, _basis_text(result), _next_text(result)]))
     if result.misfit:                       # nothing is "determined" by a model that misses data
         otherwise = otherwise.replace("The others are determined to first order by the data for",
                                       "Near this solution the data fix the others for")
@@ -224,11 +262,13 @@ def state_text(result, searched: str, otherwise: str) -> str:
         else:
             text += (f"fit equally well (chi2 within {WITHIN:g} of the best: {chi2}). The error "
                      "bars hold only around the one shown.")
+    if searched == "time" and result.state in ("open", "several"):
+        text += " The time limit ended the search, so a better solution may have been missed."
     if not result.misfit:
         return text
     text = text[0].upper() + text[1:]
-    return " ".join(filter(None, [misfit_text(result), _edge_text(result), text, _elastic_text(result),
-                                 _next_text(result)]))
+    return " ".join(filter(None, [misfit_text(result), _edge_text(result), text, _basis_text(result),
+                                 _elastic_text(result), _next_text(result)]))
 
 
 def _against(solution: dict) -> str:

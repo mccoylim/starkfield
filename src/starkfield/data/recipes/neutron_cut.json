@@ -5,6 +5,7 @@
   "kind": "neutron-spectrum",
   "columns": {"energy": ["E", "Energy"], "intensity": ["I", "Intensity"],
               "sigma": ["dI", "Error", "error"], "_Q": "Q"},
+  "units": {"@energy": "ask?:energy_unit"},
   "steps": [
     {"step": "drop_missing"},
     {"step": "crop", "column": "@_Q", "low": "ask:Q_min", "high": "ask:Q_max"},

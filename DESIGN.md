@@ -13,7 +13,7 @@ uncertainties and, where the mathematics allows it, a certificate of optimality.
 ## Rules for every module
 
 1. Dependencies: numpy and scipy only. Optional: matplotlib, imported inside plotting functions; h5py, openpyxl and PyYAML, imported when
-   such a file is read or written; PySide6 and pyqtgraph, imported only in `gui/`.
+   such a file is read or written; PySide6 and pyqtgraph, imported only in `gui/`; the MCP SDK, imported only by `starkfield mcp`.
 2. No printing (use `logging.getLogger(__name__)`; examples and the command line may print), no global side effects, no writes
 unless the
    caller gives a path. No absolute paths, e-mail addresses, host names or collaborator names.
@@ -212,8 +212,10 @@ itself (phi in multiples of 12) and warns at its largest one; `epr` takes the nu
 
 `io.py` : `Problem` (one JSON or text file: ion, group, parameters, levels, data sets, search), `run_fit` (the one way the command line
 and the window fit), results, measured spectra and maps.
-`cli.py` : `starkfield new|levels|predict|fit|report|data|recipe|formats|symmetry|convert|spectrum|charges|template|gui`; `__main__.py` : the same
+`cli.py` : `starkfield new|levels|predict|fit|report|data|recipe|formats|symmetry|convert|spectrum|charges|template|cite|schema|guide|gui|mcp`; `__main__.py` : the same
 as `python -m starkfield`.
+`_connector.py` : `starkfield mcp`, the MCP server (four tools). `_sandbox.py` : the process of one of its runs, whose audit hook holds
+files to one folder. A file that is opened in C is announced with `sys.audit("starkfield.h5py", path, mode)` first.
 `plot.py` : `plot_levels, plot_zeeman, plot_residuals, plot_correlations, plot_matrix(hamiltonian, params), plot_spectrum,
 plot_map`, drawn
 into given axes; `wavelength_color(nm)` for display.
@@ -259,6 +261,13 @@ field maps are fits of `fit/infield.py`.
 - One evaluation solves the Hamiltonian once for all data sets (`fit/_model.py`: levels, states, states in a field, each kept).
 - `free="auto"` frees the crystal-field parameters that the group allows; free-ion parameters stay at the values of `params`.
 - An unknown sigma is estimated from the residuals of its data set, with the correlation of neighbouring points, and the result says so.
+  One size per set. For a bulk quantity that spans more than a factor of 5 the result also warns (`check.claims`) where errors
+  proportional to the value would move a parameter by more than 2 error bars (Gauss-Newton steps, no new fit) and the likelihood of
+  the residuals does not clearly speak for one size. That set, and a bulk set whose estimated sigma is more than 3 times the
+  scatter from point to point, is named in `sigma_doubted`, `state_text` says so and `determined` is false: a value that rests on
+  an assumption which the data do not support is not determined. The weights are never changed by the program. A recipe takes `sigma` as a
+  percentage of each value for bulk quantities and g values (of the value after all steps, at least that of 1 %
+  of the largest); the classes take numbers and arrays only.
 - The search starts from the level data where there are any; else from the peak positions of spectra read as levels and from spectra
   broadened first and sharpened in steps; else from a screen of the bounds. Then `fit/_rivals.py` looks for other solutions with the
   levels of the best ones.
@@ -418,6 +427,15 @@ order 2 differs from it by 0.01. So its time is never called a limit; `T2Limit.e
 `holes.py`, extended (solver in `_thick.py`): burning in a crystal that is optically thick, with an inhomogeneous line of finite width. The
 light is followed frequency piece by frequency piece; `Burnt.error` compares two cuttings that share no edge. `memory.comb` reads
 the depth, background, finesse and echo of a comb from the spectrum.
+
+### Use by programs and language models (version 1.7)
+
+`headless.py` : the contract of `--json`: the envelope of a document, `claim` before every value, error and question documents, exit
+codes. Keys are added, never renamed or removed. `schema.py` : JSON Schemas, made from the tables of the readers, not written by hand.
+`_question.py` : `Question`, a `ValueError` with the possible answers; an input that nothing states is asked for, never assumed.
+`data/guide/` : the only source of the guide; `AGENTS.md` and `llms.txt` point to it, and the tests run its examples.
+No compiled part: for the stacks of small matrices that take most of a slow powder fit, C++ calling LAPACK was no faster than numpy.
+No threads of our own: they gained at most 24 % and only for 10 to 17 states, because numpy's OpenBLAS starts its own above that.
 
 ## Optimality: what is claimed
 

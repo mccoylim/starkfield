@@ -71,6 +71,9 @@ EPR_MOST = 20000.0          # and above this one (GHz) refused
 #: emu/mol per mu_B per tesla and ion.
 _MOLAR = N_A * MU_B_SI * MU_0 * 1e6 / (4 * np.pi)
 _EMU_PER_MOL = N_A * MU_B_SI * 1e3          # emu/mol of one mu_B per ion (1 A m^2 = 1000 emu)
+#: errors that are a part of each value: a value below this part of the largest gets the error
+#: of one at it (a sigma in percent of a recipe, and the other errors of starkfield.check)
+_LEAST_VALUE = 0.01
 _CHI = {"emu/mol": 1.0, "cm^3/mol": 1.0, "m^3/mol": 1e6 / (4 * np.pi)}
 _HEAT = {"J/(mol K)": 1.0, "J/(K mol)": 1.0, "mJ/(mol K)": 1e-3, "mJ/(K mol)": 1e-3}
 _KEPT = 32                      # evaluations of an EPR spectrum whose lines are kept

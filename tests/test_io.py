@@ -222,7 +222,7 @@ def test_level_fit_gets_the_problem(monkeypatch):
     assert options["fixed"] == {"zeta": pytest.approx(360 * MEV)}
     assert options["free"] == ["B20", "B40"] and options["ties"] == p.ties
     assert options["bounds"]["B40"] == tuple(p.bounds["B40"]) and options["offset"] == "auto"
-    with pytest.raises(ValueError, match="needs free parameters"):
+    with pytest.raises(ValueError, match="needs observed levels"):
         parse_problem("ion Yb3+").level_fit()
 
 

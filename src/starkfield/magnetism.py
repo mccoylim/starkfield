@@ -4,7 +4,9 @@
 
 The magnetic moment of one ion is mu = -mu_B (k L + g_s S), k the orbital reduction factor, so
 H_Z = mu_B B.(k L + g_s S). In the "multiplet" and "term" bases L and S are projected on the
-basis (for a multiplet, L + g_s S = g_J J), which is exact for a field-independent basis.
+basis (for a multiplet, L + g_s S = g_J J), which is exact for a field-independent basis. What lies
+outside the basis is left out: its mixing by the crystal field, and the susceptibility through it.
+To fit measured curves use :class:`starkfield.fit.data.DataFit` or ``starkfield fit``.
 
 Magnetisations are in mu_B per ion, fields in tesla, temperatures in kelvin. Molar
 susceptibilities are in emu/mol ("cgs", i.e. cm^3/mol) or m^3/mol ("si" = 4 pi 1e-6 x cgs);

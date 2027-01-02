@@ -2,17 +2,23 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """starkfield: crystal-field levels, spectra and fits for open-shell ions.
 
+Start with the guide: ``print(starkfield.guide())``, or ``starkfield guide`` on the command line. It is
+short and written for a language model too: order of work, conventions, what a result allows one to
+say. ``starkfield.guide("python")`` has an example for each calculation from Python. A fit, a check of
+measured data against parameters and a change of convention need no code: see ``starkfield --help``.
+
 Submodules and the main classes are imported on first use, so ``import starkfield`` stays cheap.
 """
 from __future__ import annotations
 
 from importlib import import_module as _import_module
 
-__version__ = "1.6.2"
+__version__ = "1.7.0"
 
 # public name -> submodule that defines it
 _EXPORTS = {
     "citation": "_citation",
+    "guide": "headless",
     "Ion": "ion",
     "Shell": "shell",
     "free_ion": "freeion",

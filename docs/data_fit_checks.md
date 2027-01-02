@@ -56,6 +56,61 @@ correlated, and for a long correlation it is too small: it finds 15, 12 and 7 in
 of 1000, 150 and 40 points whose residuals keep 0.9 of their value from point to point, and 25 instead
 of 66 for 150 points and 0.97.
 
+## One size for all errors, where they are not given
+
+Without errors, one sigma is estimated for each data set. The noise of a susceptibility, a magnetisation
+or a heat capacity that spans decades is often proportional to the value instead, and then the parameters
+and their error bars are others: Ce3+ in D2d, two levels and chi from 2 to 300 K with a noise of 0.4 % of
+the value, gives B40 = -844 +- 11 cm^-1 with one size (true: -900) and -912 +- 11 with 0.4 % given.
+
+For each bulk set without errors whose calculated values span more than a factor of 5, the fit takes two
+or three Gauss-Newton steps from the minimum found with errors proportional to the calculated values (a
+value below 1 % of the largest gets the error of one at 1 %), with the same share of chi2 for the set.
+It warns where a parameter moves by more than 2 of its error bars, **unless the residuals clearly speak for
+one size** (likelihood ratio below 1/20): with noise of one size the other errors give the noisiest points
+the largest weight, and the move means nothing. No number is changed, but the values then rest on an
+assumption that the data do not support: `determined` is false, `state_text` says why, and
+`sigma_doubted` names the set. The same holds for a bulk set whose estimated sigma is more than 3 times
+its scatter from point to point: most often the model misses something. Give `sigma`, as a column, a
+number or a percentage (`sigma=0.5%`).
+
+How often this is right, with the default search (Ce3+ in D2d, two levels and 21 points of chi, 24 sets
+in each line; "wrong": some parameter more than 5 error bars from the truth):
+
+| chi has | determined | of these wrong |
+|---|---|---|
+| noise of one size | 23 | 0 |
+| noise of 0.4 % of the value | 11 | 0 |
+| noise of 2 % of the value | 1 | 0 |
+| a molecular field of 0.1 mol/emu, not in the model | 0 | 0 |
+
+With the molecular field the search finds another crystal field (B20 = +344 instead of -480 cm^-1). With
+`sigma=0.5%`, tried on three of these sets, it finds the right one and names the misfit.
+
+The price (fits from the true values): with noise of one size, 3 to 15 of 100 fits to 5 to 8 points of chi are doubted without need,
+and 25 to 41 if a constant chi0 is fitted to 6 or 8 points; with 21 points at most 1 of 100. A single
+point far off (20 sigma) also raises the doubt, in 13 to 59 of 100. Look at the curve first.
+
+Ce3+ in D2d, fits from the true values, 50 sets in each line with a seed each
+(`python benchmarks/weights.py`). chi and M: B20, B40, B44; Cp: B40, B44. "Outside": some true parameter
+is more than 2 error bars from the fit with one size. "Right": the likelihood ratio is beyond 20 for the
+noise that the data were made with.
+
+| set | noise | outside | moved by 2 errors | warned | of these, the named parameter outside | likelihood: right / wrong / undecided |
+|---|---|---|---|---|---|---|
+| chi | one size | 4 | 29 | 0 | - | 50 / 0 / 0 |
+| chi | proportional | 30 | 24 | 24 | 23 | 50 / 0 / 0 |
+| M | one size | 7 | 37 | 0 | - | 50 / 0 / 0 |
+| M | proportional | 5 | 3 | 3 | 2 | 50 / 0 / 0 |
+| Cp | one size | 6 | 48 | 0 | - | 50 / 0 / 0 |
+| Cp | proportional | 6 | 0 | 0 | - | 50 / 0 / 0 |
+
+**Silence is no proof.** Of the 41 fits with noise proportional to the value and a parameter outside 2
+errors, 25 were warned; in the other 16 no parameter moved by 2 error bars. Nothing is said either where
+the steps do not settle, as for heat capacities that hardly fix the parameters. Errors that are partly of
+one size and partly proportional are neither of the two, and no such mix is estimated. Each set is asked
+about by itself, with the others as they are.
+
 ## Is the right solution in the list?
 
 599 fits of the right model with the errors of the first table; 534 had a misfit and at least two

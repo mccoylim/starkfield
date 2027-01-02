@@ -1,5 +1,63 @@
 # Changelog
 
+## 1.7.0 - 2027-01-02
+
+### Added
+
+- **For programs and language models.** `starkfield guide` (and `guide python`, `json`, `files`, `conventions`) explains how to work
+  with the program and what each result allows one to say. With `--json` every command that gives a result writes one document; its
+  key `claim` comes before the values and says whether a fit is determined, which data the model misses, and which parameters ended
+  at a bound or were held at point-charge estimates. Errors and questions are documents too; a question lists its answers and how to
+  give them. `starkfield schema project|recipe|result` gives JSON Schemas. `-` reads a project from the standard input.
+- **`starkfield mcp FOLDER`** (`pip install "starkfield[mcp]"`, Python 3.11), a connector for chat apps that cannot run commands: an MCP
+  server with the tools `guide`, `schema`, `files` and `run`. It reads only below FOLDER (and Python, the installed packages and the
+  user folder of recipes), writes only with `--write`, and opens no network connection. See `docs/llm.md`.
+- `--set` for `fit`, `report` and `recipe new`, also for the unit of a column (`units.COLUMN=`), an option of a step and the table of a
+  file (`part=`); `convert --result`; `charges --charge` and `--rk`; `new --levels` with `--basis`; g values with their axes.
+- `sigma` as a percentage of each value (`sigma=0.5%`) for a susceptibility, a magnetisation, a heat capacity and g values: in a
+  recipe, a `[data]` line, `--set` and JSON.
+  It is a part of the final value, after all steps (with a warning after `subtract`, `baseline`, `average_repeats` or
+  `rebin`), and a value below 1 % of the largest gets the error of one at 1 %.
+- **A warning where one assumed size of the errors decides a result.** A susceptibility, magnetisation or heat capacity without
+  errors gets one sigma for all points; noise that is proportional to the value then gives wrong parameters with small error bars.
+  The fit now says what the parameters would be with errors proportional to the value, where one moves by more than 2 error bars
+  and the residuals do not speak for one size. The fit is then not "determined" (`sigma_doubted` in the claim and the result;
+  exit code 1 under `--json`), and neither is one whose estimated sigma is more than 3 times the scatter from point to point.
+  Curves of fewer than about 10 points without errors are more often left undetermined by this. No number of a fit changes.
+  `docs/data_fit_checks.md` has the simulations.
+- `levels` also takes a result of `fit --json` (levels of the fitted values, with the claim of that fit) and says the basis, the
+  form of the parameters and where x, y, z lie (JSON: `basis`, `setting`, `axes`).
+- The older warning of a scatter that grows with the signal is left out for a set that has the new one, and names `sigma=0.5%`.
+  The text of `levels` and `convert` from a result file says a misfit factor below 1.05 as "slightly" and does not repeat the
+  claim among the warnings.
+- For a cubic group `levels` says that x, y and z lie along the cubic axes (not "z the main axis").
+- The guide shows Stevens parameters from Python and g values from EPR line positions at several angles.
+
+### Changed
+
+- **Exit codes with `--json`:** an error is 2 (it was 1), a question 3, and a fit whose values are not determined 1 (it was 0). Without
+  `--json` nothing changes.
+- **A project of `new --cif` is called an estimate** until its point-charge values are fitted or replaced (key `point_charges`). Such a
+  project file has version 3, which 1.6 and older refuse to read. Without that key files are as before.
+- A level of a project with one number as `g` is refused when the file is read, not only by the fit: give `[g1, g2, g3]` or
+  `{"z": 2.0}`.
+- EPR spectra with narrow gaussian lines are faster, because each line is calculated only near its centre: a powder spectrum of Yb3+
+  within a fit took 0.45 instead of 1.14 s, one of Er3+ 0.85 instead of 1.14 s (3 mT wide, 2048 fields, one core). With hyperfine
+  structure the search for the lines takes most of the time and little is gained. Values change by rounding.
+- The warning "check the power of ten" says when it judges a start value, and no longer judges derivatives (strain couplings).
+  A free parameter without a value is answered with what to do.
+
+### Fixed
+
+- `fit --certify` and `--method stages` of a project that marks nothing as free: all parameters that the group allows are free, as
+  for `fit` without them; they were refused.
+- `starkfield levels FILE --json > out.json` no longer warns that the new, still empty `out.json` is not a readable recipe.
+- The manual and `docs/conventions.md` name D3 as the exception among the default axes: its two-fold axis is y, not x. The
+  program always used y.
+- The text of an open fit, or of one with several solutions, says when the time limit ended its search; before, only a warning did.
+- The memory of error bands, and of fits of data in a field, no longer grows with every set of parameters until the garbage collector
+  runs: bands of Dy3+ in the whole basis took more than 2 GB, now about 0.5 GB.
+
 ## 1.6.2 - 2027-01-01
 
 ### Fixed

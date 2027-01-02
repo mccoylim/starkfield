@@ -9,6 +9,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from starkfield.fit.data import _WARNED
 from starkfield.optical import air_index
 from starkfield.readers import Table
 from starkfield.recipe import Recipe, canonical, find, library, propose, step, steps, user_folder
@@ -629,3 +630,86 @@ def test_counts_as_an_emission_spectrum():
     assert any("kind=emission" in n for n in notes)
     data = recipe.filled(T=5.0, medium="air", kind="emission", upper="2F5/2").apply(path)
     assert not any("absorption" in a for a in data.assumed)
+
+
+# ---------------------------------------------------------------- sigma as a percentage
+
+@pytest.mark.parametrize("quantity, unit", [("chi", "emu/mol"), ("chiT", "emu K/mol"),
+                                            ("inverse", "mol/emu")])
+def test_sigma_in_percent_is_a_part_of_each_value(tmp_path, quantity, unit):
+    path = write(tmp_path / "a.csv", "T (K),m\n2,0.2\n100,-0.004\n300,0.002\n")
+    stated = recipe(units={"m": unit}, options={"quantity": quantity, "sigma": "0.5%"})
+    asked = recipe(units={"m": unit}, options={"quantity": quantity}).filled(sigma="0.5 %")
+    for made in (stated, asked):
+        data = made.apply(path)
+        assert data.known and data.to_data(data.y) == pytest.approx([0.2, -0.004, 0.002])
+        assert data.shape / data.factor == pytest.approx([0.001, 0.00002, 0.00001])
+        assert any("sigma = 0.5" in line for line in data.history)
+        assert not any("no sigma given" in line for line in data.history)
+
+
+def test_sigma_in_percent_of_g_values(tmp_path):
+    path = write(tmp_path / "g.csv", "angle (deg),g\n0,6.0\n90,-2.0\n")
+    data = Recipe("g-values", columns={"values": "g", "angle": "angle"},
+                  options={"plane": ["z", "x"], "sigma": "2%"}).apply(path)
+    assert data.known and data.shape == pytest.approx([0.12, 0.04])
+
+
+@pytest.mark.parametrize("change, said", [
+    (dict(options={"sigma": "one%"}), "write a positive number before the %"),
+    (dict(options={"sigma": "-1%"}), "write a positive number before the %"),
+    (dict(options={"sigma": "0%"}), "write a positive number before the %"),
+    (dict(options={"sigma": "1%"}, columns={"T": "T", "chi": "m", "sigma": "dm"}), "given twice"),
+    (dict(options={"sigma": "0.5"}), "sigma must be a number")])
+def test_sigma_in_percent_that_cannot_be_taken(tmp_path, change, said):
+    path = write(tmp_path / "a.csv", "T (K),m (emu/mol),dm (emu/mol)\n2,3,0.1\n3,0,0.1\n4,1,0.1\n")
+    with pytest.raises(ValueError, match=said):
+        recipe(**change).apply(path)
+
+
+def test_sigma_in_percent_of_a_small_value_is_that_of_1_percent_of_the_largest(tmp_path):
+    path = write(tmp_path / "a.csv", "T (K),m (emu/mol)\n2,2\n100,0.001\n300,0\n")
+    data = recipe(options={"sigma": "1%"}).apply(path)
+    assert data.shape / data.factor == pytest.approx([0.02, 0.0002, 0.0002])
+    assert any("1 % of the largest" in line and "after the steps" in line for line in data.history)
+    assert not [n for n in data.notes if "sigma in percent" in n]
+    write(path, "T (K),m (emu/mol)\n2,0\n3,0\n")
+    with pytest.raises(ValueError, match="all values of column 'm' are exactly 0"):
+        recipe(options={"sigma": "1%"}).apply(path)
+
+
+@pytest.mark.parametrize("step, said", [
+    ({"step": "average_repeats", "x": "T", "tolerance": 0.1}, "after an average of n rows"),
+    ({"step": "rebin", "x": "T", "width": 0.5}, "after an average of n rows"),
+    ({"step": "subtract", "file": "bg.csv", "x": "T", "y": "m", "columns": {"x": "T", "y": "m"}},
+     "after a subtraction the real errors are larger"),
+    ({"step": "baseline", "x": "T", "y": "m", "degree": 0, "ranges": [[90, 300]]},
+     "after a subtraction the real errors are larger")])
+def test_sigma_in_percent_after_a_step_says_of_which_value(tmp_path, step, said):
+    rows = "T (K),m (emu/mol)\n2,0.2\n2,0.202\n10,0.05\n100,0.005\n200,0.004\n"
+    path = write(tmp_path / "a.csv", rows)
+    write(tmp_path / "bg.csv", "T (K),m (emu/mol)\n1,0.001\n300,0.001\n")
+    data = recipe(steps=[step], options={"sigma": "1%"}).apply(path)
+    (note,) = [n for n in data.notes if "sigma in percent" in n]
+    assert f"taken after the step {step['step']}" in note and said in note
+    assert "A column of errors goes through the steps" in note
+    assert note.removeprefix(f"{data.name}: ").startswith(_WARNED)
+    # errors that go through the steps, or none: nothing to say
+    assert not [n for n in recipe(steps=[step]).apply(path).notes if "percent" in n]
+
+
+def test_sigma_in_percent_is_not_taken_for_levels(tmp_path):
+    path = write(tmp_path / "a.csv", "E (cm^-1)\n0\n200\n")
+    r = Recipe("levels", columns={"levels": "E"}, options={"sigma": "1%"})
+    with pytest.raises(ValueError, match="percent of each value are taken for susceptibility"):
+        r.apply(path)
+
+
+def test_an_empty_json_file_beside_a_project_is_no_broken_recipe(tmp_path, caplog):
+    """The shell makes out.json before "starkfield ... --json > out.json" runs."""
+    (tmp_path / "out.json").write_text("")
+    (tmp_path / "bad.json").write_text("{")
+    broken = {}
+    assert "out" not in library(tmp_path, broken)
+    assert "out" not in broken and "bad" in broken
+    assert "bad.json" in caplog.text and "out.json" not in caplog.text

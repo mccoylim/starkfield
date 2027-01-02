@@ -71,8 +71,8 @@ def test_cli_cite(capsys):
     out = run(capsys, "cite")
     assert MARK in out and starkfield.citation(bibtex=True) in out
     assert "sources of the data and of the parameter" in out
-    assert json.loads(run(capsys, "cite", "--json")) == {
-        "made_with": MARK, "bibtex": starkfield.citation(bibtex=True)}
+    said = json.loads(run(capsys, "cite", "--json"))
+    assert (said["made_with"], said["bibtex"]) == (MARK, starkfield.citation(bibtex=True))
 
 
 def test_source_files_name_owner_and_licence():

@@ -1636,3 +1636,34 @@ def test_the_advised_limit_is_enough_for_a_powder_spectrum():
             break
     assert result.state not in ("failed", "unfinished") and np.isfinite(result.covariance).all()
     assert seconds <= 1.1 * limit
+
+
+@pytest.mark.parametrize("keywords", [dict(width=3.0), dict(width=3.0, derivative=False),
+                                      dict(width=0.1, width_unit="GHz"),
+                                      dict(width=200.0)])
+def test_narrow_gaussians_give_the_spectrum_of_all_field_points(keywords, monkeypatch):
+    """A narrow gaussian is calculated near its line only. Value and derivative with respect to
+    the parameters are those of every line at every field, also for fields in any order."""
+    fields = np.random.default_rng(1).permutation(np.linspace(0.05, 1.5, 500))
+    narrow = keywords["width"] < 100
+    keywords = dict(points=8) | keywords
+    model = site_model("S4", names=["B20", "B44"])
+
+    def calculate():
+        data = ds.EPRSpectrum(fields, fields, NU, 8.0, 1.0, **keywords)
+        curve = data.curve(model, {})
+        return curve.columns[:, 0], curve.derivative(np.array([1.0]))[0]
+
+    dense = []
+    real = _Sweep._profiles
+    monkeypatch.setattr(_Sweep, "_profiles",
+                        lambda self, *args: dense.append(1) or real(self, *args))
+    value, slopes = calculate()
+    assert bool(dense) != narrow                     # which of the two ways was taken
+    monkeypatch.setattr(epr, "_NARROW", 0.0)
+    everywhere, every_slope = calculate()
+    assert np.abs(everywhere).max() > 0 and np.abs(every_slope).max() > 0
+    np.testing.assert_allclose(value, everywhere, rtol=0, atol=1e-13 * np.abs(everywhere).max())
+    # the slopes are central differences with steps of 1e-4 of a width
+    np.testing.assert_allclose(slopes, every_slope, rtol=0,
+                               atol=1e-10 * np.abs(every_slope).max())

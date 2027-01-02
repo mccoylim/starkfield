@@ -38,6 +38,7 @@ import json
 import logging
 import os
 import re
+import sys
 import tempfile
 from contextlib import contextmanager
 from decimal import ROUND_CEILING, ROUND_FLOOR, Context
@@ -162,6 +163,7 @@ def _write_h5(path: Path, *content) -> None:
         import h5py
     except ImportError as error:
         raise ImportError("a .h5 file needs the package h5py; .npz and .json need none") from error
+    sys.audit("starkfield.h5py", str(path), "w")          # opened in C
     with h5py.File(path, "w") as out:
         for name, array in _arrays(*content).items():
             if array.dtype.kind == "U":
