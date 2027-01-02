@@ -37,6 +37,7 @@ use of the command line. With ``--json``, errors are documents too and the codes
 from __future__ import annotations
 
 import argparse
+import errno
 import json
 import logging
 import math
@@ -1422,18 +1423,17 @@ def main(argv=None) -> int:
         if args.out:
             files.write_text(text, args.out, args.overwrite)
             if as_json:                         # the claim is not only in the file
-                sys.stdout.write(_written(text, args.out, args.written))
+                _print(_written(text, args.out, args.written))
         else:
             if as_json and not text.isascii():  # readable whatever the encoding of the pipe
                 text = json.dumps(json.loads(text), indent=2) + "\n"
-            sys.stdout.write(text)
+            _print(text)
         after = getattr(args, "after", None)        # what may be stopped without losing the text
         if after and (more := after()):
             if args.out:
                 files.write_text(text + more, args.out, True)
             else:
-                sys.stdout.write(more)
-        sys.stdout.flush()              # a closed pipe shows here, not as the interpreter ends
+                _print(more)
     except BrokenPipeError:              # the reader has gone: nothing can be told
         os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
         return 2 if as_json else 1
@@ -1445,6 +1445,18 @@ def main(argv=None) -> int:
             return _fail(_message(error))
         raise
     return (args.code or headless.exit_code(args.claim)) if as_json else 0
+
+
+def _print(text: str) -> None:
+    """Write to the standard output at once, so that a closed pipe shows here and not as the
+    interpreter ends. Windows calls a reader that has gone an invalid argument."""
+    try:
+        sys.stdout.write(text)
+        sys.stdout.flush()
+    except OSError as error:
+        if error.errno in (errno.EPIPE, errno.EINVAL):
+            raise BrokenPipeError(errno.EPIPE, "the reader of the output has gone") from None
+        raise
 
 
 def _written(text: str, path: str, beside: dict = {}) -> str:
@@ -1486,8 +1498,7 @@ def _emit(document: dict, code: int) -> int:
     sys.stderr.write(f"starkfield: error: {document['error']['message']}\n")
     try:
         spelled = files._spelled(json.dumps(document, ensure_ascii=False))
-        sys.stdout.write(json.dumps(json.loads(spelled), indent=2) + "\n")
-        sys.stdout.flush()              # a closed pipe shows here, not as the interpreter ends
+        _print(json.dumps(json.loads(spelled), indent=2) + "\n")
     except BrokenPipeError:
         os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
     return code
